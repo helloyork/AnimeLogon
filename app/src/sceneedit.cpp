@@ -28,6 +28,8 @@ constexpr double kStageSide = 1080;
 constexpr int kMaxWorn = 256;
 // What the ids of layers cut out of a picture begin with ("cut-1"), which names them (DefaultName).
 constexpr const wchar_t *kCut = L"cut";
+// What an area of a particles layer's is called when it is where they are born: "<layer>#emit" (sceneedit.h AreaId).
+constexpr const wchar_t *kEmitArea = L"#emit";
 
 bool IsLayer(const Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; }
 bool IsMotion(const Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
@@ -49,6 +51,29 @@ void Put(Element *e, const std::wstring &name, const std::optional<std::wstring>
     }
 }
 
+// The assets an element names: its source (particles may wear several, apart by spaces), its mask, the mask
+// particles are born on, and its rig.
+std::vector<std::wstring> Named(const Element &e) {
+    std::vector<std::wstring> out;
+    const std::wstring source = Get(e, L"source");
+    if (e.name != L"particles") out.push_back(source);
+    else
+        for (size_t i = 0; i < source.size();) {
+            const size_t end = std::min(source.find(L' ', i), source.size());
+            if (end > i) out.push_back(source.substr(i, end - i));
+            i = end + 1;
+        }
+    for (const wchar_t *name : {L"mask", L"emit-mask", L"rig"}) out.push_back(Get(e, name));
+    out.erase(std::remove(out.begin(), out.end(), std::wstring()), out.end());
+    return out;
+}
+// What particles wear, as the format writes it.
+std::wstring Joined(const std::vector<std::wstring> &words) {
+    std::wstring s;
+    for (const auto &w : words) s += (s.empty() ? L"" : L" ") + w;
+    return s;
+}
+
 using scenedrag::Text;
 bool Number(const std::wstring &s, double *out) {
     wchar_t *end = nullptr;
@@ -64,6 +89,7 @@ template <class E, class F> void Each(E &e, const F &fn) {
 
 Result Refuse(const char *key) { return {nullptr, i18n::Tr(key), {}}; }
 Result Refuse(const char *key, size_t n) { return {nullptr, i18n::Tr(key, {{L"n", std::to_wstring(n)}}), {}}; }
+Result Refuse(const char *key, const std::wstring &n) { return {nullptr, i18n::Tr(key, {{L"n", n}}), {}}; }
 
 // A scene being edited: the document's elements, which an edit changes as it likes, and what makes a
 // moment of them again (Done).
@@ -124,6 +150,21 @@ public:
         return &root.children.back();
     }
 
+    // The scene's <clips>, made when `make` before its layers; null without one.
+    Element *Clips(bool make) {
+        for (Element &c : root.children)
+            if (c.name == L"clips") return &c;
+        if (!make) return nullptr;
+        const auto at = std::find_if(root.children.begin(), root.children.end(), [](const Element &e) { return e.name != L"settings" && e.name != L"assets"; });
+        return &*root.children.insert(at, Element{L"clips", {}, {}, 0});
+    }
+    Element *Clip(const std::wstring &id) {
+        if (Element *clips = Clips(false))
+            for (Element &c : clips->children)
+                if (Get(c, L"id") == id) return &c;
+        return nullptr;
+    }
+
     // An id nothing in the scene has: `stem` and the number after the highest in use.
     std::wstring NewId(const std::wstring &stem) const {
         long long most = 0;
@@ -154,7 +195,7 @@ public:
     int Uses(const std::wstring &asset) const {
         int n = 0;
         Each(root, [&](const Element &e) {
-            for (const wchar_t *name : {L"source", L"mask", L"rig"}) n += Get(e, name) == asset;
+            for (const auto &named : Named(e)) n += named == asset;
         });
         return n;
     }
@@ -224,10 +265,10 @@ public:
             return Refuse(says(L"only one keys or drive") ? "project.refused.moved" : says(L"unsuitable kind or range") ? "project.refused.setting_use" : "project.refused.value");
         }
         m->scene.pixels = std::move(pixels_);
-        // A layer or an effect that has gone takes its name with it, and a rig those of its chains.
+        // A layer, an effect or a clip that has gone takes its name with it, and a rig those of its chains.
         std::set<std::wstring> layers;
         Each(root, [&](const Element &e) {
-            if (IsLayer(e) || IsEffect(e)) layers.insert(Get(e, L"id"));
+            if (IsLayer(e) || IsEffect(e) || e.name == L"clip") layers.insert(Get(e, L"id"));
         });
         for (const auto &[id, name] : names_)
             if (layers.count(id) || m->scene.pixels.count(id.substr(0, id.find(L'/')))) m->names[id] = name;
@@ -247,16 +288,17 @@ private:
         return {};
     }
 
-    // Takes out the pictures, masks and rigs nothing names any more, and bones nothing is said of.
+    // Takes out the pictures, masks and rigs nothing names any more, and bones and shapes nothing is said of.
     void DropUnused() {
         Each(root, [](Element &e) {
             auto &list = e.children;
-            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" && c.children.empty() && c.attributes.size() < 2; }), list.end());
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) {
+                return (c.name == L"bone" || c.name == L"shape") && c.children.empty() && c.attributes.size() < 2;
+            }), list.end());
         });
         std::set<std::wstring> used;
         Each(root, [&](const Element &e) {
-            for (const wchar_t *name : {L"source", L"mask", L"rig"})
-                if (const std::wstring *v = e.Find(name)) used.insert(*v);
+            for (const auto &named : Named(e)) used.insert(named);
         });
         for (size_t i = 0; i < root.children.size(); ++i) {
             if (root.children[i].name != L"assets") continue;
@@ -291,12 +333,25 @@ private:
         auto refuse = [&](const char *key, size_t n) {
             if (over.why.empty()) over = Refuse(key, n);
         };
+        // Keys: so many on a track, and in the whole scene; motions: so many on one layer, bone or the camera.
+        size_t keys = 0;
+        Each(root, [&](const Element &in) {
+            size_t motions = 0;
+            for (const Element &c : in.children) {
+                motions += IsMotion(c);
+                if (c.name != L"keys") continue;
+                keys += c.children.size();
+                if (c.children.size() > sg::kMaxKeys) refuse("project.refused.keys", sg::kMaxKeys);
+            }
+            if (motions > sg::kMaxMotionsPerNode) refuse("project.refused.motions", sg::kMaxMotionsPerNode);
+        });
+        if (keys > sg::kMaxAllKeys) refuse("project.refused.all_keys", sg::kMaxAllKeys);
+        for (const Element &c : root.children)
+            if (c.name == L"clips" && c.children.size() > sg::kMaxClips) refuse("project.refused.clips", sg::kMaxClips);
         const std::function<void(const Element &, size_t)> walk = [&](const Element &in, size_t depth) {
-            size_t own = 0, motions = 0;
+            size_t own = 0;
             for (const Element &c : in.children) {
                 own += IsEffect(c);
-                motions += IsMotion(c);
-                if (c.name == L"keys" && c.children.size() > sg::kMaxKeys) refuse("project.refused.keys", sg::kMaxKeys);
                 if (!IsLayer(c)) continue;
                 ++layers;
                 if (c.name == L"particles") {
@@ -309,7 +364,6 @@ private:
             }
             effects += own;
             if (own > sg::kMaxEffectsPerNode) refuse("project.refused.layer_effects", sg::kMaxEffectsPerNode);
-            if (motions > sg::kMaxMotionsPerNode) refuse("project.refused.motions", sg::kMaxMotionsPerNode);
         };
         walk(root, 0);
         if (!layers) refuse("project.refused.last", 0);
@@ -740,7 +794,7 @@ Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name)
     } else {
         // A chain of bones is "<rig>/<chain>".
         const size_t slash = id.find(L'/');
-        if (slash == std::wstring::npos ? !s.Layer(id) && !s.Effect(id) : !s.IsAsset(id.substr(0, slash), L"rig")) return Refuse("project.refused.gone");
+        if (slash == std::wstring::npos ? !s.Layer(id) && !s.Effect(id) && !s.Clip(id) : !s.IsAsset(id.substr(0, slash), L"rig")) return Refuse("project.refused.gone");
         s.Name(id, called);
     }
     return s.Done();
@@ -850,6 +904,717 @@ Result RemoveMotion(const Moment &m, const std::wstring &id, int at) {
     return s.Done();
 }
 
+// --- keyframes ---------------------------------------------------------------------------------
+
+namespace {
+
+bool Additive(const Element &e) { return Get(e, L"add") == L"true"; }
+bool IsTrack(const Element &e, const Track &t) {
+    return e.name == L"keys" && Get(e, L"property") == t.property && (t.add.empty() ? !Additive(e) : Additive(e) && Get(e, L"id") == t.add);
+}
+Element *TrackIn(Element *holder, const Track &t) {
+    if (holder)
+        for (Element &c : holder->children)
+            if (IsTrack(c, t)) return &c;
+    return nullptr;
+}
+double AtOf(const Element &key) {
+    double at = 0;
+    return Number(Get(key, L"at"), &at) ? at : 0;
+}
+// The key of a track nearest `at`, within kKeyApart of it; -1 for none.
+int KeyNear(const Element &track, double at) {
+    int best = -1;
+    double nearest = kKeyApart * (1 + 1e-9);
+    for (size_t i = 0; i < track.children.size(); ++i)
+        if (const double off = std::abs(AtOf(track.children[i]) - at); off <= nearest) {
+            nearest = off;
+            best = (int)i;
+        }
+    return best;
+}
+// Every track in the scene, as `pick` says.
+std::vector<Element *> TracksWhere(Scene &s, const std::function<bool(const Element &)> &pick) {
+    std::vector<Element *> out;
+    Each(s.root, [&](Element &e) {
+        if (e.name == L"keys" && pick(e)) out.push_back(&e);
+    });
+    return out;
+}
+
+// What a track's keys lie along: from `low` to `high` seconds, or along an input (`input`), whose values usually
+// run from `low` to `high`.
+struct Span {
+    double low = 0, high = 0;
+    bool input = false;
+};
+Span InputSpan(Scene &s, const std::wstring &by) {
+    Span span{0, 1, true};  // the time of day, waking, the sound, the battery, how far media has played
+    if (by == L"date.month") span = {1, 12, true};
+    else if (!by.empty() && by[0] == L'$')
+        if (Element *settings = s.Settings(false))
+            Each(*settings, [&](const Element &e) {
+                double low = 0, high = 1;
+                if (e.name != L"number" || Get(e, L"id") != by.substr(1)) return;
+                if (e.Find(L"min")) Number(Get(e, L"min"), &low);
+                if (e.Find(L"max")) Number(Get(e, L"max"), &high);
+                if (low < high) span = {low, high, true};
+            });
+    return span;
+}
+Span SpanOf(Scene &s, const Element &track) {
+    if (const std::wstring *by = track.Find(L"by")) return InputSpan(s, *by);
+    double length = sg::kDefaultLength, v = 0;
+    if (const std::wstring *clip = track.Find(L"clip")) {
+        const Element *c = s.Clip(*clip);
+        if (c && c->Find(L"by")) return InputSpan(s, Get(*c, L"by"));
+        if (c && Number(Get(*c, L"length"), &v)) length = v;
+    } else if (Number(Get(track, L"duration"), &v)) {
+        length = v;
+    } else if (Number(Get(s.root, L"length"), &v)) {
+        length = v;
+    }
+    return {0, length, false};
+}
+Result Outside(const Span &span) { return Refuse("project.refused.key_time", Text(span.high)); }
+bool Within(const Element &track, const Span &span) {
+    return span.input || std::all_of(track.children.begin(), track.children.end(), [&](const Element &k) {
+        const double at = AtOf(k);
+        return at >= -1e-9 && at <= span.high + 1e-9;
+    });
+}
+// Keys are apart, as written with their times rounded (scenedrag::Text), when at least this far.
+constexpr double kWrittenApart = kKeyApart * 0.85;
+// A track's keys moved from lying along `from` to lying along `to`, spread over it as they were. False where two of
+// them would come too near.
+bool Spread(Element *track, const Span &from, const Span &to) {
+    const double f = from.high > from.low ? (to.high - to.low) / (from.high - from.low) : 1;
+    for (Element &k : track->children) Put(&k, L"at", Text(to.low + (AtOf(k) - from.low) * f));
+    for (size_t i = 1; i < track->children.size(); ++i)
+        if (AtOf(track->children[i]) - AtOf(track->children[i - 1]) < kWrittenApart) return false;
+    return true;
+}
+// The keys of tracks that follow something else now: spread over it with `fit`, or where they were if they fit there.
+Result Refit(Scene &s, const std::vector<Element *> &tracks, const std::vector<Span> &was, bool fit) {
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        const Span now = SpanOf(s, *tracks[i]);
+        if (fit) {
+            if (!Spread(tracks[i], was[i], now)) return Refuse("project.refused.keys_near");
+        } else if (!Within(*tracks[i], now)) return Outside(now);
+    }
+    return {};
+}
+
+// How the curve runs on from a key; nothing for an empty `ease`.
+void SetEase(Element *key, const std::wstring &ease, const std::wstring &bezier) {
+    if (ease.empty()) return;
+    Put(key, L"ease", ease == L"linear" ? std::nullopt : std::optional(ease));
+    // CSS's "ease" where a key is made a curve of its own without one.
+    const std::wstring curve = !bezier.empty() ? bezier : key->Find(L"bezier") ? Get(*key, L"bezier") : L"0.25 0.1 0.25 1";
+    Put(key, L"bezier", ease == L"bezier" ? std::optional(curve) : std::nullopt);
+}
+
+// Takes a track from what holds it, and with an additive one what moves its weight.
+void Drop(Element *holder, const Element *track) {
+    const std::wstring weight = Additive(*track) && track->Find(L"id") ? Get(*track, L"id") + L".weight" : L"";
+    auto &list = holder->children;
+    list.erase(list.begin() + (track - list.data()));
+    if (!weight.empty())
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return IsMotion(c) && Get(c, L"property") == weight; }), list.end());
+}
+// A camera that does not move is not written.
+void DropStillCamera(Scene &s) {
+    auto &list = s.root.children;
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &e) { return e.name == L"camera" && e.children.empty(); }), list.end());
+}
+
+// The lowest and highest a property's numbers may be, from the reader's tables: what keys of it may hold, and an
+// additive track as much below nothing as above. Unbounded where the tables do not bound it: a place, a shader's numbers.
+struct Bounds {
+    double low = -1e300, high = 1e300;
+};
+Bounds BoundsOf(Scene &s, const Track &t) {
+    static const std::vector<sg::AttributeInfo> table = sg::AttributeTable();
+    Bounds b;
+    const auto from = [&](const std::wstring &element, const std::wstring &name) {
+        for (const sg::AttributeInfo &a : table)
+            if (a.element == element && a.name == name && a.high > a.low) {
+                b = {a.low, a.high};
+                return true;
+            }
+        return false;
+    };
+    Element *holder = s.Mover(t.on, false);
+    const size_t dot = t.property.find(L'.');
+    const std::wstring owner = dot == std::wstring::npos ? L"" : t.property.substr(0, dot), name = t.property.substr(dot + 1);
+    const bool weight = holder && name == L"weight" && std::any_of(holder->children.begin(), holder->children.end(), [&](const Element &c) {
+        return c.name == L"keys" && Additive(c) && Get(c, L"id") == owner;
+    });
+    if (!holder) return b;
+    if (weight) b = {0, 1};
+    else if (t.on.empty()) { if (t.property == L"scale") b = {0.1, 10}; }
+    else if (t.on.find(L'/') != std::wstring::npos) from(owner.empty() ? L"bone" : owner, owner.empty() ? t.property : name);
+    else if (!owner.empty()) {
+        for (const Element &c : holder->children)
+            if (IsEffect(c) && Get(c, L"id") == owner && c.Find(L"type")) from(L"effect " + Get(c, L"type"), name);
+    } else if (!from(holder->name, t.property)) {
+        from(L"node", t.property);
+    }
+    if (!t.add.empty() && b.high - b.low < 1e299) b = {-(b.high - b.low), b.high - b.low};
+    return b;
+}
+// The numbers of a value moved by `by`, kept within `bounds`; a colour, a setting and words stay as they are.
+std::wstring Shifted(const std::wstring &value, double by, const Bounds &bounds) {
+    if (by == 0 || value.empty() || value[0] == L'$' || value[0] == L'#') return value;
+    std::wstring out;
+    size_t at = 0;
+    while (at < value.size()) {
+        const size_t end = std::min(value.find(L' ', at), value.size());
+        double v = 0;
+        if (!Number(value.substr(at, end - at), &v)) return value;
+        out += (out.empty() ? L"" : L" ") + Text(std::clamp(v + by, bounds.low, bounds.high));
+        at = value.find_first_not_of(L' ', end);
+        if (at == std::wstring::npos) break;
+    }
+    return out.empty() ? value : out;
+}
+// What a property is written as where its holder says so: an attribute, an effect's parameter, a shader's or a
+// Lottie animation's numbers; empty where it is not written.
+std::wstring WrittenOf(const Element &holder, const std::wstring &property) {
+    const size_t dot = property.find(L'.');
+    if (dot == std::wstring::npos) return Get(holder, property.c_str());
+    const std::wstring owner = property.substr(0, dot), name = property.substr(dot + 1);
+    for (const Element &c : holder.children) {
+        if (owner == L"param" && c.name == L"param" && Get(c, L"slot") == name) return Get(c, L"value");
+        if (owner == L"slot" && c.name == L"slot" && Get(c, L"id") == name) return Get(c, L"value");
+        if (IsEffect(c) && Get(c, L"id") == owner) return Get(c, name.c_str());
+        if (owner == L"sway" && c.name == L"sway") return Get(c, name.c_str());
+    }
+    return {};
+}
+// How many numbers a property has: those it is written with, or one.
+size_t WidthOf(const Element &holder, const std::wstring &property) {
+    const std::wstring written = WrittenOf(holder, property);
+    if (written.empty() || written[0] == L'$' || written[0] == L'#') return 1;
+    return std::max<size_t>(1, std::min<size_t>(4, sg::Components(written).size()));
+}
+std::wstring Numbers(const std::vector<double> &v) {
+    std::wstring out;
+    for (const double n : v) out += (out.empty() ? L"" : L" ") + Text(n);
+    return out;
+}
+
+// Where a property of a layer, a bone or the camera is in a frame: its `width` numbers, or none when it is not there.
+const sg::Placed *PlacedOf(const std::vector<sg::Placed> &nodes, const std::wstring &id) {
+    for (const sg::Placed &p : nodes) {
+        if (p.node->id == id) return &p;
+        if (const sg::Placed *c = PlacedOf(p.children, id)) return c;
+    }
+    return nullptr;
+}
+std::vector<double> Probe(const sg::Frame &f, const std::wstring &on, const std::wstring &property, size_t width) {
+    if (on.empty()) {
+        if (property == L"x") return {f.cameraX};
+        if (property == L"y") return {f.cameraY};
+        if (property == L"scale") return {f.cameraScale};
+        if (property == L"rotation") return {f.cameraRotation};
+        return {};
+    }
+    const size_t slash = on.find(L'/');
+    const sg::Placed *p = PlacedOf(f.nodes, on.substr(0, slash));
+    if (!p) return {};
+    if (slash != std::wstring::npos) {
+        for (const sg::PlacedBone &b : p->bones) {
+            if (b.bone->id != on.substr(slash + 1)) continue;
+            const std::map<std::wstring, double> pose{{L"rotation", b.pose.rotation}, {L"x", b.pose.x}, {L"y", b.pose.y}, {L"scale-x", b.pose.scaleX},
+                                                      {L"scale-y", b.pose.scaleY}, {L"sway.strength", b.sway.strength}, {L"sway.period", b.sway.period},
+                                                      {L"sway.lag", b.sway.lag}, {L"sway.irregularity", b.sway.irregularity},
+                                                      {L"sway.lean", b.sway.lean}, {L"sway.phase", b.sway.phase}};
+            const auto it = pose.find(property);
+            if (it != pose.end() && (property.compare(0, 5, L"sway.") != 0 || b.sways)) return {it->second};
+        }
+        return {};
+    }
+    const auto numbers = [&](const std::array<float, 4> &v) { return std::vector<double>(v.begin(), v.begin() + std::min<size_t>(width, 4)); };
+    const size_t dot = property.find(L'.');
+    if (dot != std::wstring::npos && property.compare(0, dot, L"param") != 0 && property.compare(0, dot, L"slot") != 0) {
+        for (const sg::PlacedEffect &e : p->effects)
+            if (e.effect->id == property.substr(0, dot))
+                if (const auto it = e.values.find(property.substr(dot + 1)); it != e.values.end()) return numbers(it->second);
+        return {};
+    }
+    const auto it = p->values.find(property);
+    return it == p->values.end() ? std::vector<double>{} : numbers(it->second);
+}
+
+// A curve through keys with automatic eases, as the reader works it out (scenegraph.cpp KeysAt with Ease::Auto): one
+// component of it at time t.
+struct AutoCurve {
+    const std::vector<double> &at;
+    const std::vector<std::vector<double>> &value;
+    const std::vector<size_t> &keys;  // which of the samples are keys, in order
+    double Slope(size_t i, size_t c) const {
+        if (i == 0 || i + 1 >= keys.size()) return 0;
+        const double tp = at[keys[i - 1]], tk = at[keys[i]], tn = at[keys[i + 1]];
+        const double vp = value[keys[i - 1]][c], vk = value[keys[i]][c], vn = value[keys[i + 1]][c];
+        const double before = (vk - vp) / (tk - tp), after = (vn - vk) / (tn - tk);
+        if (before * after <= 0) return 0;
+        const double s = (vn - vp) / (tn - tp), most = 3 * std::min(std::abs(before), std::abs(after));
+        return std::clamp(s, -most, most);
+    }
+    // Between the a-th key and the next.
+    double operator()(size_t a, double t, size_t c) const {
+        const size_t b = a + 1;
+        const double ta = at[keys[a]], tb = at[keys[b]], dt = tb - ta, u = std::clamp((t - ta) / dt, 0.0, 1.0), u2 = u * u, u3 = u2 * u;
+        return (2 * u3 - 3 * u2 + 1) * value[keys[a]][c] + (u3 - 2 * u2 + u) * dt * Slope(a, c) + (3 * u2 - 2 * u3) * value[keys[b]][c] +
+               (u3 - u2) * dt * Slope(b, c);
+    }
+};
+// The fewest of the samples, the first and the last always, through which a curve with automatic eases stays within
+// `within` of every sample: the one it misses most is added until none is missed. Empty when more than `most` would be.
+std::vector<size_t> Fewest(const std::vector<double> &at, const std::vector<std::vector<double>> &value, double within, size_t most) {
+    std::vector<size_t> keys{0, at.size() - 1};
+    for (;;) {
+        const AutoCurve curve{at, value, keys};
+        double worst = 0;
+        size_t miss = 0, next = 1;
+        for (size_t i = 1; i + 1 < at.size(); ++i) {
+            // Samples are in order, so the segment only moves on.
+            while (next + 1 < keys.size() && keys[next] < i) ++next;
+            if (keys[next] == i) continue;
+            for (size_t c = 0; c < value[i].size(); ++c)
+                if (const double off = std::abs(curve(next - 1, at[i], c) - value[i][c]); off > worst) {
+                    worst = off;
+                    miss = i;
+                }
+        }
+        if (worst <= within) return keys;
+        if (keys.size() >= most) return {};
+        keys.insert(std::upper_bound(keys.begin(), keys.end(), miss), miss);
+    }
+}
+
+}  // namespace
+
+Result SetKey(const Moment &m, const Track &t, const KeyAt &key) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(key.at)) return Refuse("project.refused.value");
+    Element *holder = s.Mover(t.on, t.add.empty());
+    Element *track = TrackIn(holder, t);
+    if (!holder || (!track && !t.add.empty())) return Refuse("project.refused.gone");
+    if (!track) {
+        // Keys and a drive cannot both set it.
+        for (const Element &c : holder->children)
+            if (c.name == L"drive" && Get(c, L"property") == t.property) return Refuse("project.refused.moved");
+        holder->children.push_back({L"keys", {{L"property", t.property}}, {}, 0});
+        track = &holder->children.back();
+    }
+    const Span span = SpanOf(s, *track);
+    double at = key.at;
+    if (!span.input) {
+        if (at < -kKeyApart || at > span.high + kKeyApart) return Outside(span);
+        at = std::clamp(at, 0.0, span.high);
+    }
+    auto &keys = track->children;
+    Element *k = nullptr;
+    if (const int found = KeyNear(*track, at); found >= 0) {
+        k = &keys[found];
+        if (key.value) Put(k, L"value", *key.value);
+    } else {
+        if (!key.value) return Refuse("project.refused.gone");
+        size_t i = 0;
+        while (i < keys.size() && AtOf(keys[i]) < at) ++i;
+        Element made{L"key", {{L"at", Text(at)}, {L"value", *key.value}}, {}, 0};
+        // It runs on as the key before it does, or as the one after it where it is the first.
+        if (const Element *like = i > 0 ? &keys[i - 1] : i < keys.size() ? &keys[i] : nullptr)
+            for (const wchar_t *name : {L"ease", L"bezier"})
+                if (const std::wstring *v = like->Find(name)) Put(&made, name, *v);
+        k = &*keys.insert(keys.begin() + i, std::move(made));
+    }
+    SetEase(k, key.ease, key.bezier);
+    return s.Done();
+}
+
+Result RemoveKeys(const Moment &m, const Track &t, const std::vector<double> &at) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *holder = s.Mover(t.on, false), *track = TrackIn(holder, t);
+    if (!track || at.empty()) return Refuse("project.refused.gone");
+    std::set<size_t> going;
+    for (const double a : at) {
+        const int i = std::isfinite(a) ? KeyNear(*track, a) : -1;
+        if (i < 0) return Refuse("project.refused.gone");
+        going.insert((size_t)i);
+    }
+    for (auto i = going.rbegin(); i != going.rend(); ++i) track->children.erase(track->children.begin() + *i);
+    if (track->children.empty()) Drop(holder, track);
+    DropStillCamera(s);
+    return s.Done();
+}
+
+Result MoveKeys(const Moment &m, const Moment &before, const std::vector<Keys> &keys, const Shift &shift) {
+    Scene s(m), from(before);
+    if (!s.ok() || !from.ok()) return s.Broken();
+    for (const double v : {shift.by, shift.scale, shift.pivot, shift.value})
+        if (!std::isfinite(v)) return Refuse("project.refused.value");
+    if (keys.empty() || !(shift.scale > 0)) return Refuse("project.refused.value");
+    // Each track as it was when the gesture began, which of its keys move, and where it is now.
+    struct Job {
+        Track track;
+        Element *to;
+        std::vector<Element> was;
+        std::vector<bool> moved;
+        Span span;
+        std::vector<double> at;  // of the keys that move, in order
+    };
+    std::vector<Job> jobs;
+    for (const Keys &k : keys) {
+        const Element *was = TrackIn(from.Mover(k.track.on, false), k.track);
+        Element *to = TrackIn(s.Mover(k.track.on, false), k.track);
+        if (!was || !to || k.at.empty()) return Refuse("project.refused.gone");
+        auto job = std::find_if(jobs.begin(), jobs.end(), [&](const Job &j) { return j.to == to; });
+        if (job == jobs.end()) job = jobs.insert(jobs.end(), Job{k.track, to, was->children, std::vector<bool>(was->children.size()), SpanOf(s, *to), {}});
+        for (const double a : k.at) {
+            const int i = std::isfinite(a) ? KeyNear(*was, a) : -1;
+            if (i < 0) return Refuse("project.refused.gone");
+            job->moved[(size_t)i] = true;
+        }
+    }
+    // Held back as a wall holds a drag: scaled no closer than kKeyApart, and no farther than keeps each track's keys
+    // within its run, about the moment asked where that can be...
+    const double pivot = shift.pivot;
+    double least = 0, most = std::numeric_limits<double>::infinity();
+    for (Job &j : jobs) {
+        for (size_t i = 0; i < j.was.size(); ++i)
+            if (j.moved[i]) j.at.push_back(AtOf(j.was[i]));
+        for (size_t i = 1; i < j.at.size(); ++i)
+            if (j.at[i] > j.at[i - 1]) least = std::max(least, kKeyApart / (j.at[i] - j.at[i - 1]));
+        if (j.span.input) continue;
+        if (j.at.back() > j.at.front()) most = std::min(most, j.span.high / (j.at.back() - j.at.front()));
+        const double before = j.at.front() < pivot ? pivot / (pivot - j.at.front()) : -1,
+                     after = j.at.back() > pivot ? (j.span.high - pivot) / (j.at.back() - pivot) : -1;
+        for (const double bound : {before, after})
+            if (bound > 0) most = std::min(most, bound);
+    }
+    const double scale = std::clamp(shift.scale, std::min(least, most), most);
+    // ...and shifted no farther than keeps each within it.
+    double low = -std::numeric_limits<double>::infinity(), high = -low;
+    for (const Job &j : jobs)
+        if (!j.span.input) {
+            low = std::max(low, -(pivot + (j.at.front() - pivot) * scale));
+            high = std::min(high, j.span.high - (pivot + (j.at.back() - pivot) * scale));
+        }
+    const double by = low <= high ? std::clamp(shift.by, low, high) : shift.by;
+    for (Job &j : jobs) {
+        const Bounds bounds = BoundsOf(s, j.track);
+        std::vector<Element> out;
+        std::vector<double> landed;
+        for (size_t i = 0; i < j.was.size(); ++i) {
+            if (!j.moved[i]) continue;
+            Element k = j.was[i];
+            double at = pivot + (AtOf(k) - pivot) * scale + by;
+            if (!j.span.input) at = std::clamp(at, 0.0, j.span.high);
+            Put(&k, L"at", Text(at));
+            Put(&k, L"value", Shifted(Get(k, L"value"), shift.value, bounds));
+            landed.push_back(AtOf(k));
+            out.push_back(std::move(k));
+        }
+        // A key that stays where one moved to gives way to it.
+        for (size_t i = 0; i < j.was.size(); ++i)
+            if (!j.moved[i] && std::none_of(landed.begin(), landed.end(), [&](double a) { return std::abs(a - AtOf(j.was[i])) < kKeyApart; })) out.push_back(j.was[i]);
+        std::stable_sort(out.begin(), out.end(), [](const Element &a, const Element &b) { return AtOf(a) < AtOf(b); });
+        // Two pressed together against an end are one.
+        for (size_t i = 1; i < out.size();)
+            if (AtOf(out[i]) - AtOf(out[i - 1]) < kWrittenApart) out.erase(out.begin() + i - 1);
+            else ++i;
+        j.to->children = std::move(out);
+    }
+    return s.Done();
+}
+
+Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (ease.empty() || keys.empty()) return Refuse("project.refused.value");
+    for (const Keys &k : keys) {
+        Element *track = TrackIn(s.Mover(k.track.on, false), k.track);
+        if (!track || k.at.empty()) return Refuse("project.refused.gone");
+        for (const double a : k.at) {
+            const int i = std::isfinite(a) ? KeyNear(*track, a) : -1;
+            if (i < 0) return Refuse("project.refused.gone");
+            SetEase(&track->children[(size_t)i], ease, bezier);
+        }
+    }
+    return s.Done();
+}
+
+Result PutInClip(const Moment &m, const Track &t, const std::wstring &clip, bool fit) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *track = TrackIn(s.Mover(t.on, false), t);
+    if (!track || (!clip.empty() && !s.Clip(clip))) return Refuse("project.refused.gone");
+    const Span was = SpanOf(s, *track);
+    for (const wchar_t *name : {L"duration", L"repeat", L"delay", L"gap", L"clip", L"by", L"smoothing"}) Put(track, name, std::nullopt);
+    if (!clip.empty()) Put(track, L"clip", clip);
+    if (Result refused = Refit(s, {track}, {was}, fit); !refused.why.empty()) return refused;
+    return s.Done();
+}
+
+Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, const std::vector<KeyAt> &keys, const std::wstring &clip) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!clip.empty() && !s.Clip(clip)) return Refuse("project.refused.gone");
+    const std::wstring id = s.NewId(L"track");
+    Element *holder = s.Mover(on.on, true);
+    if (!holder || on.property.empty()) return Refuse("project.refused.gone");
+    Element e{L"keys", {{L"property", on.property}, {L"add", L"true"}, {L"id", id}}, {}, 0};
+    if (!weight.empty()) Put(&e, L"weight", weight);
+    if (!clip.empty()) Put(&e, L"clip", clip);
+    const size_t width = WidthOf(*holder, on.property);
+    holder->children.push_back(std::move(e));
+    Element *track = &holder->children.back();
+    const Span span = SpanOf(s, *track);
+    std::vector<KeyAt> given = keys;
+    // One that adds nothing, where the track starts.
+    if (given.empty()) given.push_back({span.input ? span.low : 0, Numbers(std::vector<double>(width, 0)), L"", L""});
+    std::stable_sort(given.begin(), given.end(), [](const KeyAt &a, const KeyAt &b) { return a.at < b.at; });
+    for (const KeyAt &k : given) {
+        if (!std::isfinite(k.at) || !k.value) return Refuse("project.refused.value");
+        if (!span.input && (k.at < -kKeyApart || k.at > span.high + kKeyApart)) return Outside(span);
+        const double at = span.input ? k.at : std::clamp(k.at, 0.0, span.high);
+        if (!track->children.empty() && at - AtOf(track->children.back()) < kKeyApart) return Refuse("project.refused.value");
+        track->children.push_back({L"key", {{L"at", Text(at)}, {L"value", *k.value}}, {}, 0});
+        SetEase(&track->children.back(), k.ease, k.bezier);
+    }
+    s.made.push_back(id);
+    return s.Done();
+}
+
+Result SetTrack(const Moment &m, const Track &t, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *track = TrackIn(s.Mover(t.on, false), t);
+    if (!track) return Refuse("project.refused.gone");
+    for (const auto &[name, value] : values)
+        if (name != L"weight" && name != L"smoothing") return Refuse("project.refused.value");
+    Change(track, values);
+    return s.Done();
+}
+
+Result RemoveTrack(const Moment &m, const Track &t) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *holder = s.Mover(t.on, false), *track = TrackIn(holder, t);
+    if (!track) return Refuse("project.refused.gone");
+    Drop(holder, track);
+    DropStillCamera(s);
+    return s.Done();
+}
+
+Result AddClip(const Moment &m, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (Fixed(values, false)) return Refuse("project.refused.value");
+    Element clip{L"clip", {{L"id", s.NewId(L"clip")}}, {}, 0};
+    Change(&clip, values);
+    if (!clip.Find(L"length") && !clip.Find(L"by")) Put(&clip, L"length", L"1");
+    s.made.push_back(Get(clip, L"id"));
+    s.Clips(true)->children.push_back(std::move(clip));
+    return s.Done();
+}
+
+Result SetClip(const Moment &m, const std::wstring &id, const Values &values, bool fit) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *clip = s.Clip(id);
+    if (!clip) return Refuse("project.refused.gone");
+    if (Fixed(values, false)) return Refuse("project.refused.value");
+    const std::vector<Element *> tracks = TracksWhere(s, [&](const Element &e) { return Get(e, L"clip") == id; });
+    std::vector<Span> was;
+    for (const Element *t : tracks) was.push_back(SpanOf(s, *t));
+    // Along an input it has no time of its own, and the other way round.
+    const auto sets = [&](const wchar_t *name) { return std::any_of(values.begin(), values.end(), [&](const auto &v) { return v.first == name && v.second; }); };
+    if (sets(L"by"))
+        for (const wchar_t *name : {L"length", L"repeat", L"delay", L"gap", L"seed"}) Put(clip, name, std::nullopt);
+    if (sets(L"length"))
+        for (const wchar_t *name : {L"by", L"smoothing"}) Put(clip, name, std::nullopt);
+    Change(clip, values);
+    if (Result refused = Refit(s, tracks, was, fit); !refused.why.empty()) return refused;
+    return s.Done();
+}
+
+Result RemoveClip(const Moment &m, const std::wstring &id, bool fit) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!s.Clip(id)) return Refuse("project.refused.gone");
+    const std::vector<Element *> tracks = TracksWhere(s, [&](const Element &e) { return Get(e, L"clip") == id; });
+    std::vector<Span> was;
+    for (Element *t : tracks) {
+        was.push_back(SpanOf(s, *t));
+        Put(t, L"clip", std::nullopt);
+    }
+    // Before the clip goes, while the tracks are where they were found.
+    if (Result refused = Refit(s, tracks, was, fit); !refused.why.empty()) return refused;
+    Element *clips = s.Clips(false);
+    auto &list = clips->children;
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return Get(c, L"id") == id; }), list.end());
+    if (list.empty()) s.root.children.erase(s.root.children.begin() + (clips - s.root.children.data()));
+    return s.Done();
+}
+
+Result SetLength(const Moment &m, double length, bool fit) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(length)) return Refuse("project.refused.value");
+    const std::vector<Element *> tracks = TracksWhere(s, [](const Element &e) { return !e.Find(L"duration") && !e.Find(L"clip") && !e.Find(L"by"); });
+    std::vector<Span> was;
+    for (const Element *t : tracks) was.push_back(SpanOf(s, *t));
+    Put(&s.root, L"length", Text(length));
+    if (Result refused = Refit(s, tracks, was, fit); !refused.why.empty()) return refused;
+    return s.Done();
+}
+
+Result SetStill(const Moment &m, double still) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(still) || still < 0 || still > 3600) return Refuse("project.refused.value");
+    Put(&s.root, L"still", Text(still));
+    return s.Done();
+}
+
+Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property) {
+    Scene s(m);
+    sg::Document d;
+    if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
+    Element *holder = s.Mover(on, false);
+    if (!holder) return Refuse("project.refused.gone");
+    std::vector<size_t> waves;
+    std::optional<size_t> drive;
+    bool sets = false;
+    for (size_t i = 0; i < holder->children.size(); ++i) {
+        const Element &c = holder->children[i];
+        if (!IsMotion(c) || Get(c, L"property") != property) continue;
+        if (c.name == L"wave" || c.name == L"wander") waves.push_back(i);
+        else if (c.name == L"drive") drive = i;
+        else if (!Additive(c)) sets = true;
+    }
+    if (waves.empty() && !drive) return Refuse("project.refused.bake");
+
+    // A drive: the same line, as keys along its input.
+    if (drive) {
+        const std::vector<sg::Motion> *motions = &d.camera;
+        if (!on.empty()) {
+            const std::function<const sg::Node *(const std::vector<sg::Node> &)> find = [&](const std::vector<sg::Node> &nodes) -> const sg::Node * {
+                for (const sg::Node &n : nodes)
+                    if (n.id == on.substr(0, on.find(L'/'))) return &n;
+                    else if (const sg::Node *c = find(n.children)) return c;
+                return nullptr;
+            };
+            const sg::Node *n = find(d.nodes);
+            if (!n) return s.Broken();
+            motions = &n->motions;
+            if (const size_t slash = on.find(L'/'); slash != std::wstring::npos)
+                for (const sg::Bone &b : n->bones)
+                    if (b.id == on.substr(slash + 1)) motions = &b.motions;
+        }
+        const auto read = std::find_if(motions->begin(), motions->end(), [&](const sg::Motion &x) { return x.kind == sg::MotionKind::Drive && x.property == property; });
+        if (read == motions->end()) return s.Broken();
+        double a = read->inLow, b = read->inHigh;
+        std::wstring va = read->from, vb = read->to;
+        if (a > b) {
+            std::swap(a, b);
+            std::swap(va, vb);
+        }
+        Element keys{L"keys", {{L"property", property}, {L"by", read->by}}, {}, 0};
+        if (const std::wstring *smoothing = holder->children[*drive].Find(L"smoothing")) Put(&keys, L"smoothing", *smoothing);
+        keys.children = {{L"key", {{L"at", Text(a)}, {L"value", va}}, {}, 0}, {L"key", {{L"at", Text(b)}, {L"value", vb}}, {}, 0}};
+        // In its place, so that what comes after it keeps the chance it is moved by (scenegraph.cpp Apply).
+        holder->children[*drive] = std::move(keys);
+        sets = true;
+    }
+
+    if (!waves.empty()) {
+        // The scene twice, each drawing everything whatever its condition says: once with the waves and wanders, each
+        // wave made to come round a whole number of times in the main timeline, once with them still in their places.
+        const double length = d.length;
+        double fade = 0;
+        Scene with(m), still(m);
+        for (Scene *copy : {&with, &still})
+            for (Element &c : copy->root.children)
+                if (c.name != L"settings")
+                    Each(c, [](Element &e) {
+                        Put(&e, L"hidden", std::nullopt);
+                        Put(&e, L"when", std::nullopt);
+                    });
+        const auto number = [&](const std::wstring &text) {
+            double v = 0;
+            Number(!text.empty() && text[0] == L'$' ? sg::ValueOf(d, {}, text.substr(1)) : text, &v);
+            return v;
+        };
+        Element *moving = with.Mover(on, false), *resting = still.Mover(on, false);
+        for (const size_t i : waves) {
+            Element &w = moving->children[i];
+            const double period = std::max(0.05, number(Get(w, L"period")));
+            if (w.name == L"wave") Put(&w, L"period", Text(length / std::max(1.0, std::round(length / period))));
+            else fade = std::max(fade, std::min(length / 3, period));
+            Put(&resting->children[i], L"amplitude", L"0");
+        }
+        sg::Document a, b;
+        if (!sg::Parse(xml::Write(with.root), sg::Mode::Package, &a, nullptr) || !sg::Parse(xml::Write(still.root), sg::Mode::Package, &b, nullptr)) return s.Broken();
+        const size_t width = WidthOf(*holder, property);
+        const auto added = [&](double t) {
+            sg::Inputs in;
+            in.time = t;
+            const std::vector<double> x = Probe(sg::EvaluateAll(a, {}, in), on, property, width), y = Probe(sg::EvaluateAll(b, {}, in), on, property, width);
+            std::vector<double> out(width);
+            for (size_t c = 0; c < width && c < x.size() && c < y.size(); ++c) out[c] = x[c] - y[c];
+            return x.size() == width && y.size() == width ? out : std::vector<double>{};
+        };
+        // Where nothing sets the property, the keys do: what it is written as, and what the waves add.
+        const std::vector<double> rest = sets ? std::vector<double>(width, 0) : Probe(sg::AtRest(b), on, property, width);
+        if (rest.size() != width) return Refuse("project.refused.bake");
+        const Track track{on, property, sets ? s.NewId(L"track") : L""};
+        const Bounds bounds = BoundsOf(s, track);
+        const size_t samples = std::clamp<size_t>((size_t)std::ceil(length * 30), 8, 3600);
+        std::vector<double> at(samples + 1);
+        std::vector<std::vector<double>> value(samples + 1);
+        double lowest = 1e300, highest = -1e300;
+        for (size_t i = 0; i <= samples; ++i) {
+            at[i] = length * i / samples;
+            std::vector<double> v = added(at[i]);
+            if (v.empty()) return Refuse("project.refused.bake");
+            // A wander fades at the end into how it began, so that it comes round smoothly.
+            if (fade > 0 && at[i] > length - fade) {
+                const double u = (at[i] - (length - fade)) / fade, w = u * u * (3 - 2 * u);
+                const std::vector<double> begun = added(at[i] - length);
+                if (begun.size() != width) return Refuse("project.refused.bake");
+                for (size_t c = 0; c < width; ++c) v[c] += w * (begun[c] - v[c]);
+            }
+            for (size_t c = 0; c < width; ++c) {
+                v[c] = std::clamp(rest[c] + v[c], bounds.low, bounds.high);
+                lowest = std::min(lowest, v[c]);
+                highest = std::max(highest, v[c]);
+            }
+            value[i] = std::move(v);
+        }
+        const std::vector<size_t> chosen = Fewest(at, value, std::max(1e-4, (highest - lowest) * 0.005), sg::kMaxKeys);
+        if (chosen.empty()) return Refuse("project.refused.keys", sg::kMaxKeys);
+        Element keys{L"keys", {{L"property", property}}, {}, 0};
+        if (sets) {
+            Put(&keys, L"add", L"true");
+            Put(&keys, L"id", track.add);
+        }
+        for (const size_t i : chosen) keys.children.push_back({L"key", {{L"at", Text(at[i])}, {L"value", Numbers(value[i])}, {L"ease", L"auto"}}, {}, 0});
+        // In the first one's place, so that what comes after the waves keeps the chance it is moved by.
+        auto &list = holder->children;
+        list[waves.front()] = std::move(keys);
+        for (size_t i = waves.size(); i-- > 1;) list.erase(list.begin() + waves[i]);
+        if (sets) s.made.push_back(track.add);
+    }
+    return s.Done();
+}
+
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
@@ -891,8 +1656,13 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
         bones.push_back(c);
         Put(&bones.back(), L"id", now->second);
     }
+    // What weighs a shape stays while the rig still has it: a shape moves points of the mesh it was made over.
+    for (const Element &c : at->children)
+        if (c.name == L"shape" && made.rig &&
+            std::any_of(made.rig->shapes.begin(), made.rig->shapes.end(), [&](const animelogon::rig::Shape &kept) { return kept.id == Get(c, L"id"); }))
+            bones.push_back(c);
     for (const auto &[id, sway] : made.sways) {
-        auto bone = std::find_if(bones.begin(), bones.end(), [&, of = id](const Element &e) { return Get(e, L"id") == of; });
+        auto bone = std::find_if(bones.begin(), bones.end(), [&, of = id](const Element &e) { return e.name == L"bone" && Get(e, L"id") == of; });
         if (bone == bones.end()) bone = bones.insert(bones.end(), Element{L"bone", {{L"id", id}}, {}, 0});
         bone->children.insert(bone->children.begin(), Element{L"sway", sway, {}, 0});
     }
@@ -910,20 +1680,41 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
     at = s.Layer(layer);
     Put(&*at, L"rig", asset.empty() ? std::nullopt : std::optional(asset));
     auto &list = at->children;
-    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" || c.name == L"shape"; }), list.end());
     list.insert(list.end(), bones.begin(), bones.end());
     s.made = made.drawn;
     return s.Done();
 }
 
+namespace {
+// What an area is of, and the attribute that holds its mask: a layer's or an effect's `mask`; or, for "<layer>#emit"
+// (kEmitArea), the `emit-mask` particles are born on. Null when there is no such thing.
+Scene::At AreaHolder(Scene &s, const std::wstring &on, std::wstring *attribute) {
+    const size_t emit = on.size() > wcslen(kEmitArea) ? on.rfind(kEmitArea) : std::wstring::npos;
+    if (emit != std::wstring::npos && emit + wcslen(kEmitArea) == on.size()) {
+        *attribute = L"emit-mask";
+        const Scene::At at = s.Layer(on.substr(0, emit));
+        return at && at->name == L"particles" ? at : Scene::At{};
+    }
+    *attribute = L"mask";
+    const Scene::At layer = s.Layer(on);
+    return layer ? layer : s.Effect(on);
+}
+// Puts a mask where an area keeps it; particles born on one are born on it, and without it at the top again.
+void PutArea(Element *e, const std::wstring &attribute, const std::optional<std::wstring> &mask) {
+    Put(e, attribute, mask);
+    if (attribute == L"emit-mask") Put(e, L"emit", mask ? std::optional<std::wstring>(L"mask") : std::nullopt);
+}
+}  // namespace
+
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
-    if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
+    std::wstring attribute;
+    if (!AreaHolder(s, id, &attribute)) return Refuse("project.refused.gone");
     const std::wstring mask = s.AddAsset(L"mask", L"masks", pixels, area);
     // Found after the asset is in: that may have moved the layers along.
-    const Scene::At layer = s.Layer(id), at = layer ? layer : s.Effect(id);
-    Put(&*at, L"mask", mask);
+    PutArea(&*AreaHolder(s, id, &attribute), attribute, mask);
     s.made.push_back(mask);
     return s.Done();
 }
@@ -960,8 +1751,9 @@ std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, b
     if (id.chosen) return m.chosen.layer == id.on ? m.chosen.pixels : std::wstring();
     Scene s(m);
     if (!s.ok()) return {};
-    const Scene::At layer = s.Layer(id.on), at = layer ? layer : s.Effect(id.on);
-    const std::wstring asset = at ? Get(*at, L"mask") : std::wstring();
+    std::wstring attribute;
+    const Scene::At at = AreaHolder(s, id.on, &attribute);
+    const std::wstring asset = at ? Get(*at, attribute.c_str()) : std::wstring();
     const auto named = m.scene.pixels.find(asset);
     if (asset.empty() || named == m.scene.pixels.end()) return {};
     if (mask) *mask = asset;
@@ -972,7 +1764,15 @@ std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, b
 bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::wstring *pixels) {
     Scene s(m);
     if (!s.ok()) return false;
+    std::wstring attribute;
     const Scene::At at = s.Layer(id.on), effect = at || id.chosen ? Scene::At{} : s.Effect(id.on);
+    // Particles are no picture: the area they are born on lies over their box.
+    const Scene::At born = at || effect || id.chosen ? Scene::At{} : AreaHolder(s, id.on, &attribute);
+    if (born) {
+        *layer = Get(*born, L"id");
+        pixels->clear();
+        return true;
+    }
     if (!at && !effect) return false;
     const Element &e = at ? *at : *effect.parent;
     *layer = Get(e, L"id");
@@ -999,8 +1799,8 @@ Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, co
     } else {
         const std::wstring own = pixels.empty() ? std::wstring() : s.AddAsset(L"mask", L"masks", pixels);
         // Found after the asset is in: that may have moved the layers along.
-        const Scene::At at = s.Layer(id.on), on = at ? at : s.Effect(id.on);
-        Put(&*on, L"mask", own.empty() ? std::nullopt : std::optional(own));
+        std::wstring attribute;
+        PutArea(&*AreaHolder(s, id.on, &attribute), attribute, own.empty() ? std::nullopt : std::optional(own));
     }
     return s.Done();
 }
@@ -1050,14 +1850,69 @@ Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canv
     return last.Done();
 }
 
-Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels, bool add) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
-    if (const Scene::At at = s.Layer(id); !at || at->name != L"particles") return Refuse("project.refused.gone");
+    const Scene::At at = s.Layer(id);
+    if (!at || at->name != L"particles") return Refuse("project.refused.gone");
+    std::vector<std::wstring> worn = add ? Named(Element{L"particles", {{L"source", Get(*at, L"source")}}, {}, 0}) : std::vector<std::wstring>{};
+    if (worn.size() >= sg::kMaxParticleSources) return Refuse("project.refused.worn", sg::kMaxParticleSources);
     std::wstring image = s.ImageOf(pixels);
     if (image.empty()) image = s.AddAsset(L"image", L"pictures", pixels);
+    // One they wear already is not worn twice.
+    if (std::find(worn.begin(), worn.end(), image) == worn.end()) worn.push_back(image);
     // Found after the asset is in: that may have moved the layers along.
-    Put(&*s.Layer(id), L"source", image);
+    Put(&*s.Layer(id), L"source", Joined(worn));
+    return s.Done();
+}
+
+scenedraft::Pixels Worn(const scenedraft::Pixels &p) {
+    const int longer = std::max(p.width, p.height);
+    if (p.format != scenedraft::Format::Color || longer <= kMaxWorn) return p;
+    const int w = std::max(1, p.width * kMaxWorn / longer), h = std::max(1, p.height * kMaxWorn / longer);
+    scenedraft::Pixels out{scenedraft::Format::Color, w, h, std::vector<uint8_t>((size_t)w * h * 4)};
+    // Each pixel is the average of those it covers, the colours weighted by their alpha so that what is clear adds none.
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int x0 = (int)((int64_t)x * p.width / w), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * p.width / w));
+            const int y0 = (int)((int64_t)y * p.height / h), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * p.height / h));
+            double sum[4] = {}, n = 0;
+            for (int v = y0; v < y1; ++v)
+                for (int u = x0; u < x1; ++u) {
+                    const uint8_t *q = &p.bytes[((size_t)v * p.width + u) * 4];
+                    for (int c = 0; c < 3; ++c) sum[c] += q[c] * (double)q[3];
+                    sum[3] += q[3];
+                    ++n;
+                }
+            uint8_t *o = &out.bytes[((size_t)y * w + x) * 4];
+            for (int c = 0; c < 3; ++c) o[c] = sum[3] > 0 ? (uint8_t)std::lround(sum[c] / sum[3]) : 0;
+            o[3] = (uint8_t)std::lround(sum[3] / n);
+        }
+    return out;
+}
+
+Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &property, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>> &keys) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(id);
+    if (!at || at->name != L"particles") return Refuse("project.refused.gone");
+    if (property != L"size" && property != L"opacity" && property != L"color") return Refuse("project.refused.value");
+    if (keys.size() > sg::kMaxLifeKeys) return Refuse("project.refused.life_keys", sg::kMaxLifeKeys);
+    auto &list = at->children;
+    const auto curve = std::find_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"over-life" && Get(c, L"property") == property; });
+    // In place of the one there was, or after the effects and before what moves the layer.
+    size_t place = curve != list.end() ? curve - list.begin() : list.size();
+    if (curve != list.end()) list.erase(curve);
+    else
+        for (size_t i = 0; i < list.size(); ++i)
+            if (IsMotion(list[i])) { place = i; break; }
+    if (!keys.empty()) {
+        Element e{L"over-life", {{L"property", property}}, {}, 0};
+        for (const auto &k : keys) e.children.push_back({L"key", k, {}, 0});
+        list.insert(list.begin() + place, std::move(e));
+    }
+    // A curve takes the place of the older value at the end of a life.
+    Put(&*at, property + L"-end", std::nullopt);
     return s.Done();
 }
 
@@ -1174,8 +2029,8 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         const std::function<void(const Element &)> walk = [&](const Element &e) {
             ++n;
             for (const Element &c : e.children) {
-                // A bone's motions are drawn by its layer's number.
-                const bool bone = c.name == L"bone";
+                // A bone's motions, and a shape's, are drawn by its layer's number.
+                const bool bone = c.name == L"bone" || c.name == L"shape";
                 for (const Element *motion = bone ? c.children.data() : &c, *end = motion + (bone ? c.children.size() : 1); motion != end; ++motion)
                     if (motion->name == L"wander" || (motion->name == L"keys" && motion->Find(L"gap"))) numbered = n;
                 if (IsLayer(c)) walk(c);
@@ -1274,12 +2129,20 @@ Result RemoveAsset(const Moment &m, const std::wstring &asset) {
     Each(s.root, [&](Element &e) {
         auto &list = e.children;
         list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"layer" && Get(c, L"source") == asset; }), list.end());
-        // Particles that wear it go back to their own shape.
-        if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
+        // Particles that wear it wear the others, or go back to their own shape; those born on it are born at the top.
+        if (e.name == L"particles") {
+            std::vector<std::wstring> worn = Named(Element{L"particles", {{L"source", Get(e, L"source")}}, {}, 0});
+            worn.erase(std::remove(worn.begin(), worn.end(), asset), worn.end());
+            Put(&e, L"source", worn.empty() ? std::nullopt : std::optional(Joined(worn)));
+            if (Get(e, L"emit-mask") == asset) {
+                Put(&e, L"emit-mask", std::nullopt);
+                Put(&e, L"emit", std::nullopt);
+            }
+        } else if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
         if (Get(e, L"mask") == asset) Put(&e, L"mask", std::nullopt);
         if (Get(e, L"rig") == asset) {
             Put(&e, L"rig", std::nullopt);
-            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" || c.name == L"shape"; }), list.end());
         }
     });
     return s.Done();
@@ -1331,7 +2194,16 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
             for (size_t i = 0; i < n.motions.size() && i < there->motions.size(); ++i) {
                 const sg::Motion &to = n.motions[i], &from = there->motions[i];
                 const Scene::At motion = MotionAt(&*at, (int)i);
-                if (!motion || to.property != from.property || to.kind != from.kind || to.keys.size() != from.keys.size()) continue;
+                if (!motion || to.property != from.property || to.kind != from.kind) continue;
+                // A key made where the drag set the property at a moment (scenedrag::Drag::at): the one at a time the
+                // keys there were did not have.
+                if (to.keys.size() == from.keys.size() + 1 && to.keys.size() == motion->children.size() + 1) {
+                    size_t made = 0;
+                    while (made < from.keys.size() && std::abs(to.keys[made].at - from.keys[made].at) < 1e-9) ++made;
+                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}, {L"ease", L"auto"}}, {}, 0};
+                    motion->children.insert(motion->children.begin() + made, std::move(key));
+                }
+                if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
@@ -1383,6 +2255,22 @@ std::vector<std::wstring> Ids(const json::Value &v) {
     return out;
 }
 int IndexOf(const json::Value &v) { return v.IsNumber() && v.Num() >= 0 && v.Num() < 1e6 ? (int)v.Num() : -1; }
+double NumberOr(const json::Value &v, double otherwise) { return v.IsNumber() ? v.Num() : otherwise; }
+// A track as the page names it: {id, property, track}, `track` the id of an additive one.
+Track TrackOf(const json::Value &v) { return {v[L"id"].Str(), v[L"property"].Str(), v[L"track"].Str()}; }
+KeyAt KeyOf(const json::Value &v) { return {NumberOr(v[L"at"], std::nan("")), ValueOf(v[L"value"]), v[L"ease"].Str(), v[L"bezier"].Str()}; }
+// Where keys are: a number, or several.
+std::vector<double> Ats(const json::Value &v) {
+    if (v.IsNumber()) return {v.Num()};
+    std::vector<double> out;
+    for (const json::Value &a : v.Items()) out.push_back(NumberOr(a, std::nan("")));
+    return out;
+}
+std::vector<Keys> KeysOf(const json::Value &v) {
+    std::vector<Keys> out;
+    for (const json::Value &k : v.Items()) out.push_back({TrackOf(k), Ats(k[L"at"])});
+    return out;
+}
 int EdgeOf(const json::Value &v) { return v[L"edge"].IsNumber() ? (int)std::clamp(v[L"edge"].Num(), 0.0, 100.0) : kAreaEdge; }
 // A mask that lets the same through everywhere, or with an `area` in that shape.
 std::wstring Flat(const json::Value &v, const Keep &keep) {
@@ -1464,6 +2352,21 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
         }
         w.EndArray();
         WriteMotions(w, e);
+        // Particles' curves over their lives, each as its keys' attributes.
+        if (e.name == L"particles") {
+            w.Key(L"life").BeginObject();
+            for (const Element &c : e.children) {
+                if (c.name != L"over-life") continue;
+                w.Key(Get(c, L"property")).BeginArray();
+                for (const Element &k : c.children) {
+                    w.BeginObject();
+                    for (const auto &[name, value] : k.attributes) w.Member(name, value);
+                    w.EndObject();
+                }
+                w.EndArray();
+            }
+            w.EndObject();
+        }
         if (e.Find(L"rig")) {
             w.Key(L"bones").BeginArray();
             for (const Element &b : e.children) {
@@ -1528,6 +2431,14 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // without an `id` it is the camera's, and a name is the scene's; with "<layer>/<bone>" it is a bone's, as is boneSet's
 // {id, values}. The last three are the pointer's: from where
 // it was pressed to where it is, each [x, y] in fractions of the picture (scenedrag::Drag has the rest).
+//
+// Keyframes. A track is {id, property, track}: `id` its layer's, "<layer>/<bone>" or "" for the camera, `track` an
+// additive one's own id. keySet {...track, at, value, ease, bezier}; keyRemove {...track, at: one or several};
+// keysMove {keys: [{...track, at: [...]}], shift, scale, pivot, value}, reckoned from the scene when the gesture began
+// as a drag is; keysEase {keys, ease, bezier}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
+// keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
+// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
+// clip's id too.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
     const int at = IndexOf(v[L"at"]);
@@ -1553,6 +2464,26 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
     if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
     if (what == L"motionRemove") return RemoveMotion(m, id, at);
+    if (what == L"keySet") return SetKey(m, TrackOf(v), KeyOf(v));
+    if (what == L"keyRemove") return RemoveKeys(m, TrackOf(v), Ats(v[L"at"]));
+    if (what == L"keysMove")
+        return MoveKeys(m, with.before ? *with.before : m, KeysOf(v[L"keys"]),
+                        {NumberOr(v[L"shift"], 0), NumberOr(v[L"scale"], 1), NumberOr(v[L"pivot"], 0), NumberOr(v[L"value"], 0)});
+    if (what == L"keysEase") return EaseKeys(m, KeysOf(v[L"keys"]), v[L"ease"].Str(), v[L"bezier"].Str());
+    if (what == L"trackClip") return PutInClip(m, TrackOf(v), v[L"clip"].Str(), v[L"fit"].Bool());
+    if (what == L"trackAdd") {
+        std::vector<KeyAt> keys;
+        for (const json::Value &k : v[L"keys"].Items()) keys.push_back(KeyOf(k));
+        return AddTrack(m, {id, v[L"property"].Str(), L""}, ValueOf(v[L"weight"]).value_or(L""), keys, v[L"clip"].Str());
+    }
+    if (what == L"trackSet") return SetTrack(m, TrackOf(v), ValuesOf(v[L"values"]));
+    if (what == L"trackRemove") return RemoveTrack(m, TrackOf(v));
+    if (what == L"clipAdd") return AddClip(m, ValuesOf(v[L"values"]));
+    if (what == L"clipSet") return SetClip(m, v[L"clip"].Str(), ValuesOf(v[L"values"]), v[L"fit"].Bool());
+    if (what == L"clipRemove") return RemoveClip(m, v[L"clip"].Str(), v[L"fit"].Bool());
+    if (what == L"sceneLength") return SetLength(m, NumberOr(v[L"length"], std::nan("")), v[L"fit"].Bool());
+    if (what == L"sceneStill") return SetStill(m, NumberOr(v[L"still"], std::nan("")));
+    if (what == L"bake") return Bake(m, id, v[L"property"].Str());
     if (what == L"maskAdd" || what == L"maskFill") {
         const bool add = what == L"maskAdd";
         // Only a mask is filled: a picture has other pixels.
@@ -1566,7 +2497,12 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"wear") {
         const char *why = nullptr;
         const std::wstring pixels = Worn(v, with.keep, &why);
-        return pixels.empty() ? Refuse(why) : Wear(m, id, pixels);
+        return pixels.empty() ? Refuse(why) : Wear(m, id, pixels, v[L"add"].Bool());
+    }
+    if (what == L"lifeSet") {
+        std::vector<std::vector<std::pair<std::wstring, std::wstring>>> keys;
+        for (const json::Value &k : v[L"keys"].Items()) keys.push_back(Written(k));
+        return SetLife(m, id, v[L"property"].Str(), keys);
     }
     if (what == L"setting") {
         Setting s{id, v[L"kind"].Str() == L"color", v[L"label"].Str(), v[L"min"].Num(), v[L"max"].Num(), v[L"step"].Num(), {}, v[L"on"].Str(), v[L"name"].Str()};
@@ -1586,6 +2522,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         drag.middle = v[L"middle"].Bool();
         drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
         drag.free = v[L"free"].Bool();
+        if (v[L"at"].IsNumber()) drag.at = std::max(0.0, v[L"at"].Num());
         return Drag(m, with.before ? *with.before : m, with.canvas, drag);
     }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());
@@ -1595,7 +2532,19 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
 void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
     sg::Document d;
     if (!sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return;
-    w.Member(L"name", d.name).Member(L"width", d.width).Member(L"height", d.height);
+    w.Member(L"name", d.name).Member(L"width", d.width).Member(L"height", d.height).Member(L"length", d.length).Member(L"still", d.still);
+    w.Key(L"clips").BeginArray();
+    for (const Element &e : d.xml.children)
+        for (const Element &c : e.children) {
+            if (e.name != L"clips") continue;
+            const std::wstring clip = Get(c, L"id");
+            const auto named = m.names.find(clip);
+            w.BeginObject().Member(L"id", clip).Member(L"name", named == m.names.end() ? std::wstring() : named->second);
+            for (const auto &[name, value] : c.attributes)
+                if (name != L"id") w.Member(name, value);
+            w.EndObject();
+        }
+    w.EndArray();
     WriteLayers(w, d.xml, m);
     w.Key(L"camera").BeginObject();
     const auto camera = std::find_if(d.xml.children.begin(), d.xml.children.end(), [](const Element &e) { return e.name == L"camera"; });
@@ -1644,7 +2593,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
 void WriteCatalog(json::Writer &w) {
     const auto table = sg::AttributeTable();
     w.Key(L"layers").BeginObject();
-    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles", L"bone", L"sway"}) {
+    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles", L"bone", L"sway", L"shape"}) {
         w.Key(element);
         WriteTable(w, table, element);
     }
@@ -1680,7 +2629,8 @@ void WriteCatalog(json::Writer &w) {
     w.Key(L"most").BeginObject();
     w.Member(L"layers", (int)sg::kMaxNodes).Member(L"nesting", (int)sg::kMaxNesting).Member(L"layerEffects", (int)sg::kMaxEffectsPerNode);
     w.Member(L"effects", (int)sg::kMaxEffects).Member(L"particleLayers", (int)sg::kMaxEmitters).Member(L"pictures", (int)sg::kMaxImages);
-    w.Member(L"motions", (int)sg::kMaxMotionsPerNode).Member(L"keys", (int)sg::kMaxKeys).EndObject();
+    w.Member(L"motions", (int)sg::kMaxMotionsPerNode).Member(L"keys", (int)sg::kMaxKeys).Member(L"allKeys", (int)sg::kMaxAllKeys);
+    w.Member(L"clips", (int)sg::kMaxClips).Member(L"worn", (int)sg::kMaxParticleSources).Member(L"lifeKeys", (int)sg::kMaxLifeKeys).EndObject();
 }
 
 }  // namespace app::sceneedit

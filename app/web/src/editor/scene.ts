@@ -33,6 +33,9 @@ export const sceneLayer = (id: string | null) => findLayer(id)?.layer;
 export const groundOf = (s: ProjectScene | null = scene()) => (s?.layers[0]?.attributes.full === 'true' ? s.layers[0] : undefined);
 export const isGround = (id: string | null) => !!id && groundOf()?.id === id;
 
+// Where a particles layer's particles are born, as an area: "<layer>#emit" (app/src/sceneedit.h AreaId).
+export const EMIT = '#emit';
+
 // An effect is selected as a part of its layer.
 const EFFECT = 'fx:';
 export const effectPart = (effect: string) => EFFECT + effect;
@@ -289,6 +292,12 @@ export async function addPicture() {
 // Another picture in place of one of the scene's, wherever that is shown.
 export async function replacePicture(asset: string) {
   const a = await ask('projectPicture', { gesture: newGesture(), asset });
+  if (!a.ok && a.why) toast(a.why);
+}
+
+// One more picture the particles layer `layer` wears, which the person picks; made small enough for them there.
+export async function wearPicture(layer: string) {
+  const a = await ask('projectPicture', { gesture: newGesture(), wear: layer });
   if (!a.ok && a.why) toast(a.why);
 }
 

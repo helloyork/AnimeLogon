@@ -120,13 +120,80 @@ Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion);
 Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion);
 Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
 
+// --- Keyframes ---
+// A track is one <keys>: of a layer, of a bone ("<layer>/<bone>") or with no `on` of the camera, moving `property`
+// ("x", "<effect>.<parameter>", "sway.strength", "<track>.weight"). Without `add` it is the one that sets the
+// property; with it, the additive track of that id, which adds to what sets it.
+struct Track {
+    std::wstring on, property, add;
+};
+// A key is found by where it is on its track: its time in seconds, or along an input the input's value. Keys of a
+// track are never nearer to one another than kKeyApart, and a key is found within that of where it is asked for.
+constexpr double kKeyApart = 0.001;
+struct KeyAt {
+    double at = 0;
+    std::optional<std::wstring> value;  // a literal or $setting; none leaves the value of a key there is
+    std::wstring ease, bezier;          // empty: as it was, or for a new key as the key before it (after it, if first)
+};
+// Keys of one track, by where they are.
+struct Keys {
+    Track track;
+    std::vector<double> at;
+};
+
+// One key set: added where there is none, else changed. A track that sets the property is made for it if there is
+// none (one that is driven is refused); a key's time is within what the track follows.
+Result SetKey(const Moment &m, const Track &track, const KeyAt &key);
+// Keys taken away. A track without keys goes, and an additive one's weight with it.
+Result RemoveKeys(const Moment &m, const Track &track, const std::vector<double> &at);
+// Keys of several tracks moved together, as one drag moves them, reckoned from `before`, the scene when the gesture
+// began: their times scaled by `scale` about `pivot`, then shifted by `by`; their values, those that are numbers,
+// shifted by `value`. What would take a key past the ends of what its track follows, or two of them nearer than
+// kKeyApart, is held back as a wall holds a drag; a key moved onto one that is not moved takes its place.
+struct Shift {
+    double by = 0, scale = 1, pivot = 0, value = 0;
+};
+Result MoveKeys(const Moment &m, const Moment &before, const std::vector<Keys> &keys, const Shift &shift);
+// How the curve runs from each of the keys to the next: "linear", "smooth", "in", "out", "step", "auto", or "bezier"
+// with `bezier` its four numbers.
+Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier);
+
+// What a track follows: a clip, or with an empty `clip` the scene's main timeline. With `fit` its keys are spread
+// over that as they were over what it followed (from start to end, or an input's lowest to highest); without, they stay
+// where they are, and it is refused where one would be past its end.
+Result PutInClip(const Moment &m, const Track &track, const std::wstring &clip, bool fit);
+// A track that adds to a property, times `weight` (a number from 0 to 1 or a $setting; empty for 1), with `keys` or
+// one that adds nothing, on the main timeline or in `clip`. Its id is in `made`.
+Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, const std::vector<KeyAt> &keys, const std::wstring &clip = L"");
+// A track's own values: "weight" of an additive one, "smoothing" of one along the sound.
+Result SetTrack(const Moment &m, const Track &track, const Values &values);
+Result RemoveTrack(const Moment &m, const Track &track);
+
+// Clips: a run of time several tracks share ("length", "repeat", "delay", "gap", "seed") or an input they follow
+// ("by", "smoothing"). One added has an id of its own, in `made`; set to follow an input it no longer has a length,
+// and the other way round. Taken away, its tracks go back to the main timeline. `fit` as PutInClip's.
+Result AddClip(const Moment &m, const Values &values);
+Result SetClip(const Moment &m, const std::wstring &clip, const Values &values, bool fit);
+Result RemoveClip(const Moment &m, const std::wstring &clip, bool fit);
+// The main timeline's length in seconds; `fit` as PutInClip's, for the tracks that follow it.
+Result SetLength(const Moment &m, double length, bool fit);
+// The moment of the scene, in seconds, its still picture and thumbnail are taken at: 0 to an hour.
+Result SetStill(const Moment &m, double still);
+
+// Everything that moves a property without keys made keys, in one step. A drive becomes keys along its input, the
+// lowest of its range at its `from` and the highest at its `to`. Waves and wanders become keys over the main timeline
+// that come round to where they began at its end, few enough to keep their shape: keys that set the property where
+// nothing else does, else an additive track. A wave's period is made to fit the timeline a whole number of times, and
+// a wander fades at the end into how it began.
+Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property);
+
 // How a bone, "<layer>/<bone>", is held: "rotation" ...; and how it sways: "sway.strength" ... A value for "sway"
 // itself makes it sway; without one it no longer does, and what moves the sway goes with it.
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values);
 // Puts what became of a layer's bones into the scene: `rig` is the name of made.rig's file among the pixels.
 Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made);
 
-// A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
+// A new mask over a layer or an effect, or where particles are born ("<layer>#emit", AreaId), in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
 // A mask in one of the ready-made shapes: "whole", "lower", "upper", "left", "right" or "middle", or not valid for
@@ -134,8 +201,9 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
 // are full a fifth of the picture farther; nothing of them is beyond it.
 constexpr int kAreaEdge = 50;
 animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
-// The area of a layer or an effect: its mask; or with `chosen`, what is being chosen of a layer to be cut out of it
-// (project::Chosen).
+// The area of a layer or an effect: its mask; with `on` "<layer>#emit", the mask a particles layer's particles are
+// born on (its emit-mask, which makes it emit="mask"); or with `chosen`, what is being chosen of a layer to be cut out
+// of it (project::Chosen).
 struct AreaId {
     std::wstring on;
     bool chosen = false;
@@ -161,8 +229,15 @@ struct CutPart {
 };
 Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canvas);
 
-// The picture a layer of particles wears. A picture the scene has already is not taken in twice.
-Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+// A picture made small enough for particles to wear: its longer side at most 256 pixels.
+animelogon::scenedraft::Pixels Worn(const animelogon::scenedraft::Pixels &picture);
+// The picture a layer of particles wears; with `add`, one more beside those it wears (at most
+// scenegraph::kMaxParticleSources). A picture the scene has already is not taken in twice.
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels, bool add = false);
+// A curve over the particles' lives for "size", "opacity" or "color" (an <over-life>): the attributes of each of its
+// keys, in their order; none takes the curve away. It takes the place of the property's -end attribute.
+Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &property,
+               const std::vector<std::vector<std::pair<std::wstring, std::wstring>>> &keys);
 
 // What whoever uses the theme can set (scenegraph::Setting): a number within a range, or a colour.
 struct Setting {
@@ -206,7 +281,8 @@ struct With {
 // An edit as the page sends it, an object whose `do` names it (the list is in the function).
 Result Apply(const Moment &m, const json::Value &edit, const With &with);
 
-// The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
+// The scene for the page, as members of the object being written: `name`, `width`, `height`, `length` (of the
+// main timeline) and `still`; `clips`, each with its `id`, `name` and its attributes as written; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
 // `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
 // its ready-made `area` and that one's `edge` until it is painted on; and `settings`.

@@ -86,8 +86,9 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"layer.repeat", L"How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back."},
     {L"layer.gap", L"A frame sequence rests on its first frame this long between runs, a different time from the range "
                    L"each run. `2.5-6` with `repeat=\"bounce\"` blinks an eye."},
-    {L"layer.rig", L"What bends the layer: a mesh over its picture, with bones. `<bone>`s inside the layer move them. The picture "
-                   L"is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for."},
+    {L"layer.rig", L"What bends the layer: a mesh over its picture, with bones and perhaps shapes. `<bone>`s inside the layer move "
+                   L"the bones, `<shape>`s weigh the shapes. The picture is an `<image>` or `<frames>` of the scene's own, of the shape "
+                   L"the rig was made for."},
     {L"bone.rotation", L"Degrees clockwise about the bone's head, from how it is at rest. What hangs from the bone turns with it."},
     {L"bone.x", L"Moved across, in widths of the layer's box, as the bone it hangs from is turned."},
     {L"bone.y", L"Moved down, in heights of the layer's box."},
@@ -102,6 +103,8 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"sway.lean", L"How far the tip is turned all the time, in degrees, as by a steady wind."},
     {L"sway.phase", L"A head start, in swings. Strands side by side look best 0.05 to 0.1 apart."},
     {L"sway.seed", L"Picks another irregularity."},
+    {L"shape.weight", L"How much of the rig's shape the layer shows: 0 none of it, 1 all of it, between in proportion. The shape moves "
+                      L"the points first; the bones then bend them from there."},
     {L"scene.length", L"The main timeline, in seconds: `<keys>` that follow neither a `duration`, a `clip` nor `by` run along "
                       L"it, over and over."},
     {L"clip.length", L"Seconds of one run. Its keys' `at` are from 0 to this. Needed unless the clip follows `by`."},
@@ -136,13 +139,14 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"fill.color", L"The fill's colour."},
     {L"fill.colors", L"A gradient instead of one colour."},
     {L"fill.gradient", L"Which way the gradient runs: top to bottom, or left to right."},
-    {L"particles.source", L"What each particle looks like. Unwritten: a soft dot, or a streak when `stretch` is above 0."},
+    {L"particles.source", L"What each particle looks like. Unwritten: a soft dot, or a streak when `stretch` is above 0. "
+                          L"Several pictures apart by spaces: each particle wears one of them, as many each."},
     {L"particles.preset", L"A set of defaults (see Presets below). Anything written on the element wins."},
     {L"particles.rate", L"Particles born a second, at most `max` alive at once. The user's particle density setting thins "
                         L"them."},
     {L"particles.lifetime", L"Seconds each particle lives, give or take a fifth."},
     {L"particles.emit", L"Where they are born: just outside one edge of the box, at its centre (`point`), along its "
-                        L"middle across (`line`), or anywhere in it (`area`)."},
+                        L"middle across (`line`), anywhere in it (`area`), or where `emit-mask` is bright (`mask`)."},
     {L"particles.speed", L"Speed at birth, in points a second; each particle's own is `speed-random` times it."},
     {L"particles.angle", L"Direction at birth, in degrees: 0 right, 90 down, 180 left, 270 up."},
     {L"particles.spread", L"Directions at birth spread over this many degrees around `angle`."},
@@ -152,10 +156,13 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"particles.spin", L"Degrees a second each particle turns, either way and as many times as fast as `spin-random` "
                         L"picks. Each starts at an angle `rotation-random` picks."},
     {L"particles.size", L"Size in points; each particle's own is `size-random` times it."},
-    {L"particles.size-end", L"Size at the end of a particle's life; unwritten, the same as `size`."},
-    {L"particles.opacity-end", L"Opacity at the end of a particle's life; unwritten, 1."},
+    {L"particles.size-end", L"Size at the end of a particle's life; unwritten, the same as `size`. An `<over-life>` curve "
+                            L"for the size takes its place."},
+    {L"particles.opacity-end", L"Opacity at the end of a particle's life; unwritten, 1. An `<over-life>` curve for the "
+                               L"opacity takes its place."},
     {L"particles.color", L"Colour, which also tints a picture."},
-    {L"particles.color-end", L"Colour at the end of a particle's life; unwritten, the same as `color`."},
+    {L"particles.color-end", L"Colour at the end of a particle's life; unwritten, the same as `color`. An `<over-life>` "
+                             L"curve for the colour takes its place."},
     {L"particles.fade", L"Share of a particle's life it fades in over, and out over at the end."},
     {L"particles.seed", L"Picks which pseudo-random particles appear. Two emitters with the same settings and seed look the "
                         L"same."},
@@ -180,6 +187,22 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"particles.focus", L"The distance that is sharp, 0 to 1, as `distance` counts it."},
     {L"particles.defocus", L"How soft particles away from `focus` are: at 1, one a whole distance from it is blurred over "
                            L"its own size. 0 leaves every particle sharp."},
+    {L"particles.emit-mask", L"With `emit=\"mask\"`, the mask they are born on, laid over the box: as many are born in a "
+                             L"place as it is bright there, none where it is black."},
+    {L"particles.turbulence", L"How far eddies carry each particle about the way it goes, in points: up to about twice "
+                              L"this each way. 0 leaves them be."},
+    {L"particles.turbulence-scale", L"How large an eddy is, in points: neighbours a fraction of this apart are carried "
+                                    L"alike."},
+    {L"particles.turbulence-speed", L"How fast the eddies change, a second: 0 keeps them where they are, so particles "
+                                    L"follow the same paths through them."},
+    {L"particles.vortex", L"Degrees a second each particle turns about `vortex-center` as it ages, clockwise; less than 0 "
+                          L"the other way. 0 is no whirl."},
+    {L"particles.vortex-center", L"The whirl's centre, as fractions of the box across and down; it may lie outside it."},
+    {L"particles.vortex-radius", L"How far from the centre, in points, the whirl turns half as fast as at it; farther "
+                                 L"out, slower still."},
+    {L"over-life.property", L"Which of a particle's values the curve multiplies over its life: its `size`, its `opacity` "
+                            L"or its `color`. Each `<key>`'s `at` is how far through its life, 0 at its birth to 1 at its "
+                            L"end, and its `value` a multiple (a colour multiplies each channel); `ease` as in `<keys>`."},
     // Effects. Distances are fractions of the node's box height unless said otherwise.
     {L"effect bend.strength", L"How far the far end swings: 1 is 12 percent of the box's length from its root."},
     {L"effect bend.period", L"Seconds for one swing there and back."},
@@ -365,7 +388,7 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
 }
 
 struct Tally {
-    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0, keys = 0;
+    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0, shapes = 0, keys = 0;
     double particles = 0;
     void Keys(const std::vector<sg::Motion> &list) {
         for (const auto &m : list) keys += (int)m.keys.size();
@@ -390,10 +413,16 @@ void Count(const sg::Node &n, Tally *t) {
     for (const auto &e : n.effects) (e.source.empty() ? t->effects : t->shaderEffects) += 1;
     t->motions += (int)n.motions.size();
     t->Keys(n.motions);
+    t->Keys(n.lives);
     t->bones += (int)n.bones.size();
     for (const auto &b : n.bones) {
         t->motions += (int)b.motions.size() + b.sways;
         t->Keys(b.motions);
+    }
+    t->shapes += (int)n.shapes.size();
+    for (const auto &sh : n.shapes) {
+        t->motions += (int)sh.motions.size();
+        t->Keys(sh.motions);
     }
     for (const auto &c : n.children) Count(c, t);
 }
@@ -533,6 +562,23 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
             if (n.kind == sg::NodeKind::Fill && !n.Find(L"depth") && !n.Find(L"width") && !n.Find(L"height") && !n.Find(L"space"))
                 warnings->push_back(Format(L"line %d: this fill covers the stage and moves with the camera, so an edge of the screen shows "
                                            L"past it; an overlay should say depth=\"0\"", n.line));
+    // Particles are drawn once for each frame of each picture they wear, over all the candidates each time.
+    const std::function<void(const sg::Node &)> draws = [&](const sg::Node &n) {
+        for (const sg::Node &c : n.children) draws(c);
+        const auto *source = n.Find(L"source");
+        if (n.kind != sg::NodeKind::Particles || !source || (*source)[0] == L'$') return;
+        size_t frames = 0;
+        std::wstring word;
+        for (const wchar_t ch : *source + L" ") {
+            if (ch != L' ') { word += ch; continue; }
+            if (const sg::Asset *a = word.empty() ? nullptr : d.FindAsset(word)) frames += a->files.size();
+            word.clear();
+        }
+        if (frames > 16)
+            warnings->push_back(Format(L"line %d: these particles are drawn %zu times a frame, once for each frame of each picture they "
+                                       L"wear; fewer frames draw faster", n.line, frames));
+    };
+    for (const sg::Node &n : d.nodes) draws(n);
     Tally t;
     for (const sg::Node &n : d.nodes) Count(n, &t);
     t.Keys(d.camera);
@@ -550,6 +596,7 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     count(t.effects, L"effect", L"effects");
     count(t.shaderEffects, L"effect shader", L"effect shaders");
     count(t.bones, L"moving bone", L"moving bones");
+    count(t.shapes, L"shape", L"shapes");
     count(t.motions, L"motion", L"motions");
     count(t.keys, L"key", L"keys");
     count((int)d.clips.size(), L"clip", L"clips");
@@ -571,7 +618,8 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                                                       : L"%zu picture files take %s of video memory once compressed",
                                   largest.size(), Megabytes(textures).c_str()) + big);
     for (const auto &[id, r] : rigs)
-        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()));
+        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()) +
+                           (r->shapes.empty() ? L"" : Format(L", %zu shape%s", r->shapes.size(), r->shapes.size() == 1 ? L"" : L"s")));
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
     if (!sounds.empty()) {
@@ -705,18 +753,20 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Effects in the scene | %zu |\n", sg::kMaxEffects);
     s += Format(L"| Particle emitters | %zu |\n", sg::kMaxEmitters);
     s += Format(L"| Particles, all emitters' `max` together | %zu |\n", sg::kMaxParticles);
+    s += Format(L"| Pictures one emitter wears | %zu |\n", sg::kMaxParticleSources);
+    s += Format(L"| Keys in one `<over-life>` | %zu |\n", sg::kMaxLifeKeys);
     s += Format(L"| Pictures and masks (a frame sequence counts once) | %zu |\n", sg::kMaxImages);
     s += Format(L"| Frames in one sequence | %zu |\n", sg::kMaxFrames);
     s += Format(L"| Videos | %zu |\n", sg::kMaxVideos);
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
     s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
-    s += Format(L"| Rigs | %zu, %zu bones and %zu vertices each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones, rig::kMaxVertices,
-                sg::kMaxRigVertices);
+    s += Format(L"| Rigs | %zu, %zu bones, %zu vertices and %zu shapes each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones,
+                rig::kMaxVertices, rig::kMaxShapes, sg::kMaxRigVertices);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
-    s += Format(L"| Motions on one node, on one bone, or on the camera | %zu |\n", sg::kMaxMotionsPerNode);
+    s += Format(L"| Motions on one node, on one bone, on one shape, or on the camera | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
-    s += Format(L"| Keys in the scene | %zu |\n", sg::kMaxAllKeys);
+    s += Format(L"| Keys in the scene, `<over-life>` keys among them | %zu |\n", sg::kMaxAllKeys);
     s += Format(L"| Clips | %zu |\n", sg::kMaxClips);
     s += Format(L"| Video memory of all pictures once compressed | %zu MB (300 MB or less is best) |\n", sg::kMaxTextureBytes >> 20);
     s += L"| A picture's longer side | 8192 pixels; larger ones are scaled down when imported |\n";

@@ -71,6 +71,26 @@ const std::vector<uint8_t> &HairRig() {
     return file;
 }
 
+// The same rig with two shapes: "lean" takes the blue strand over to the right, gradually from 45 pixels down to 75 and
+// by 20 pixels below; "lift" raises the red strand's lower end by 10 pixels.
+const std::vector<uint8_t> &ShapedRig() {
+    static const std::vector<uint8_t> file = [] {
+        rig::Rig r;
+        CHECK(rig::Read(HairRig().data(), HairRig().size(), &r, nullptr));
+        const double across = (double)r.mesh.width / kWidth, down = (double)r.mesh.height / kHeight;  // units a pixel
+        rig::Shape lean{L"lean", {}}, lift{L"lift", {}};
+        for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
+            const double x = r.mesh.vertices[v].x / across, y = r.mesh.vertices[v].y / down;
+            const auto dx = (int16_t)std::lround(std::clamp((y - 45) / 30, 0.0, 1.0) * 20 * across);
+            if (x > 59.5 && dx) lean.moves.push_back({(uint16_t)v, dx, 0});
+            if (x < 59.5 && y > 100) lift.moves.push_back({(uint16_t)v, 0, (int16_t)std::lround(-10 * down)});
+        }
+        r.shapes = {lean, lift};
+        return rig::Write(r);
+    }();
+    return file;
+}
+
 // --- Reading ---
 
 const std::string kAssets =
@@ -685,8 +705,29 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                    " y=\"40\"") +
              specks + camera,
          {L"l"}},
+        // Particles born on a mask, wearing two pictures and a frame sequence, sized and coloured over their lives,
+        // in a whirl and in eddies: what is made of the mask is kept between frames.
+        {L"particles on a mask, in a whirl and in eddies",
+         back + "<particles id=\"w\" emit=\"mask\" emit-mask=\"tip\" source=\"hair other blink\" size=\"12\" rate=\"30\" max=\"200\" lifetime=\"5\" "
+                "speed=\"20\" spread=\"360\" turbulence=\"18\" turbulence-scale=\"60\" vortex=\"40\" vortex-radius=\"80\" distance=\"0 0.6\">"
+                "<over-life property=\"size\"><key at=\"0\" value=\"0.2\" ease=\"auto\"/><key at=\"0.3\" value=\"1.4\" ease=\"auto\"/><key at=\"1\" value=\"0.6\"/></over-life>"
+                "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"smooth\"/><key at=\"1\" value=\"#FF804000\"/></over-life></particles>" + camera,
+         {L"w"}},
     };
-    for (const Case &c : cases) {
+    // The cases before do not weigh the shapes this rig has besides, which changes nothing in them.
+    s.Put(L"rigs/hair.rig", ShapedRig());
+    const Case shaped{L"shapes weighed by a clip and a wave on swaying bones",
+                      "<clips><clip id=\"blink\" length=\"0.5\" repeat=\"once\" gap=\"0.4-1.2\"/></clips>" + kBack +
+                          Layer(sway + "<shape id=\"lean\"><keys property=\"weight\" clip=\"blink\"><key at=\"0\" value=\"0\" ease=\"auto\"/>"
+                                       "<key at=\"0.25\" value=\"1\" ease=\"auto\"/><key at=\"0.5\" value=\"0\"/></keys></shape>"
+                                       "<shape id=\"lift\" weight=\"0.5\"><wave property=\"weight\" amplitude=\"0.5\" period=\"1.3\"/></shape>"
+                                       "<effect id=\"g\" type=\"glow\" threshold=\"0.1\" radius=\"0.06\" strength=\"1.5\"/>",
+                                " x=\"60\" y=\"20\"") +
+                          specks + camera,
+                      {L"l"}};
+    std::vector<Case> all(std::begin(cases), std::end(cases));
+    all.push_back(shaped);
+    for (const Case &c : all) {
         scene::Files library;
         std::wstring why;
         if (!s.Import(Scene(c.body, "", assets, kWidth * 2, kHeight), &library, &why)) {
@@ -1070,4 +1111,266 @@ TEST(ProjectsKeepTheBonesOfTheirLayers) {
     // (140, 90) and (82, 140) of the picture, four stage points each, on a display half the stage's size.
     const auto blue = [](const Shot &p, double x, double y) { const auto c = p.At((700 + x * 4) / 2, (200 + y * 4) / 2); return c[2] > 180 && c[0] < 60; };
     CHECK(blue(bent, 140, 90) && !blue(still, 140, 90) && !blue(bent, 82, 140) && blue(still, 82, 140));
+}
+
+// --- Shapes ---
+
+TEST(SceneShapesAreReadAndWeighed) {
+    sg::Document d;
+    std::wstring why;
+    const std::string settings = "<number id=\"shut\" label=\"Shut\" min=\"0\" max=\"1\" step=\"0.1\" default=\"0.3\"/>";
+    const std::string text = Scene(Layer("<bone id=\"red-1\" rotation=\"4\"/><shape id=\"lean\" weight=\"0.25\"/>"
+                                         "<shape id=\"lift\" weight=\"$shut\"><wave property=\"weight\" amplitude=\"0.4\" period=\"2\"/>"
+                                         "<keys property=\"weight\" add=\"true\" id=\"more\" weight=\"0.5\"><key at=\"0\" value=\"0\"/><key at=\"12\" value=\"1\"/></keys>"
+                                         "<drive property=\"more.weight\" by=\"audio.bass\" from=\"0\" to=\"1\"/></shape>"),
+                                   settings);
+    CHECK(Parses(text, &d, &why));
+    CHECK(sg::Write(d) == xml::Write(d.xml) && Parses(sg::Write(d)));
+    const sg::Node &n = d.nodes[0];
+    CHECK(n.shapes.size() == 2 && n.shapes[0].id == L"lean" && n.shapes[0].weight == L"0.25" && n.shapes[0].motions.empty());
+    CHECK(n.shapes[1].weight == L"$shut" && n.shapes[1].motions.size() == 3 && sg::Moves(d) && sg::ReadsSound(d));
+    // At a moment: the setting, a wave and additive keys whose weight the sound moves, held within 0..1.
+    sg::Inputs in;
+    in.time = 0.5;
+    const auto weights = [&](const sg::Values &values, const sg::Inputs &at) {
+        const sg::Frame f = sg::Evaluate(d, values, at);
+        CHECK(f.nodes[0].shapes.size() == 2 && f.nodes[0].shapes[0].shape == &n.shapes[0]);
+        return std::make_pair(f.nodes[0].shapes[0].weight, f.nodes[0].shapes[1].weight);
+    };
+    const auto [lean, lift] = weights({}, in);
+    CHECK(lean == 0.25f && std::abs(lift - (0.3 + 0.4 + 0)) < 1e-5);  // the wave at its top, the keys at 1/24 times 0 of the sound
+    in.time = 6;
+    in.audio = {0, 1, 0, 0};
+    in.audioSmoothed = {in.audio, in.audio};
+    CHECK(std::abs(weights({{L"shut", L"0.1"}}, in).second - (0.1 + 0.5)) < 1e-5);
+    in.time = 1.5;
+    CHECK(weights({{L"shut", L"0"}}, in).second == 0);  // the wave at its bottom: none, not less
+    in.time = 12 - 1e-9;
+    CHECK(weights({{L"shut", L"1"}}, in).second == 1);  // all, not more
+    // At rest: as written, without the motions.
+    const sg::Frame rest = sg::AtRest(d);
+    CHECK(rest.nodes[0].shapes[0].weight == 0.25f && std::abs(rest.nodes[0].shapes[1].weight - 0.3f) < 1e-6);
+    // By the rig's shapes, in its order; one it has and the layer does not name is not there.
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, &why) && r.shapes.size() == 2);
+    CHECK(Parses(Scene(Layer("<shape id=\"lift\" weight=\"0.7\"/>")), &d));
+    const sg::Frame f = sg::Evaluate(d, {}, {});
+    CHECK(sg::ShapesOf(f.nodes[0], r) == (std::vector<float>{0, 0.7f}));
+    // Only held, a shape does not move the scene; and a layer with one keeps all of its picture.
+    CHECK(!sg::Moves(d) && !sg::ReadsSound(d));
+    const auto most = [&](const std::string &inside) {
+        CHECK(Parses(Scene(Layer(inside)), &d));
+        return sg::MostScreenPixels(d, [](const std::wstring &) { return sg::Size{1200, 1600}; }, {{kWidth * 4., kHeight * 4.}})[L"hair.tex"];
+    };
+    CHECK(most("") > 0 && most("<shape id=\"lean\"/>") == 0);
+    // The rig must have every shape named.
+    CHECK(Parses(Scene("\n" + Layer("\n<shape id=\"lean\"/>\n<shape id=\"blink\"/>")), &d));
+    const auto read = [](const std::vector<uint8_t> &file) {
+        return [&file](const std::wstring &, std::vector<uint8_t> *bytes) { *bytes = file; return true; };
+    };
+    sg::Rigs rigs;
+    CHECK(!sg::ReadRigs(d, read(ShapedRig()), &rigs, &why) && why.find(L"line 4") == 0 && why.find(L"no shape blink") != std::wstring::npos);
+    CHECK(Parses(Scene(Layer("<shape id=\"lean\"/>")), &d) && sg::ReadRigs(d, read(ShapedRig()), &rigs, &why));
+    CHECK(!sg::ReadRigs(d, read(HairRig()), &rigs, &why) && why.find(L"no shape lean") != std::wstring::npos);
+}
+
+TEST(SceneShapesAreRefusedWhereTheyCannotBe) {
+    const auto refused = [](const std::string &body, const wchar_t *says, const std::string &settings = "") {
+        std::wstring why;
+        const bool ok = !Parses(Scene(body, settings), nullptr, &why) && why.find(says) != std::wstring::npos;
+        if (!ok) std::wprintf(L"    said: %s\n", why.c_str());
+        return ok;
+    };
+    CHECK(refused("<layer source=\"hair\"><shape id=\"a\"/></layer>", L"with a rig") && refused("<fill><shape id=\"a\"/></fill>", L"cannot hold shape"));
+    CHECK(refused(Layer("<shape/>"), L"its id") && refused(Layer("<shape id=\"A\"/>"), L"its id") && refused(Layer("<shape id=\"a\"/><shape id=\"a\"/>"), L"one <shape>"));
+    CHECK(refused(Layer("<shape id=\"a\" weight=\"1.5\"/>"), L"invalid value") && refused(Layer("<shape id=\"a\" weight=\"-0.1\"/>"), L"invalid value"));
+    CHECK(refused(Layer("<shape id=\"a\" rotation=\"1\"/>"), L"does not take rotation"));
+    CHECK(refused(Layer("<shape id=\"a\" weight=\"$big\"/>"), L"unsuitable", "<number id=\"big\" label=\"Big\" min=\"0\" max=\"2\" step=\"1\" default=\"1\"/>"));
+    CHECK(refused(Layer("<shape id=\"a\"><sway/></shape>"), L"cannot hold sway") && refused(Layer("<shape id=\"a\"><shape id=\"b\"/></shape>"), L"cannot hold shape"));
+    CHECK(refused(Layer("<shape id=\"a\"><wave property=\"rotation\" amplitude=\"1\" period=\"1\"/></shape>"), L"not an animated"));
+    CHECK(refused(Layer("<shape id=\"a\"><keys property=\"weight\"><key at=\"0\" value=\"2\"/></keys></shape>"), L"invalid value"));
+    CHECK(refused(Layer("<shape id=\"a\"><keys property=\"weight\"><key at=\"0\" value=\"0\"/></keys><drive property=\"weight\" by=\"wake\" from=\"0\" to=\"1\"/></shape>"),
+                  L"only one keys or drive"));
+    CHECK(refused(Layer("<wave property=\"a.weight\" amplitude=\"1\" period=\"1\"/><shape id=\"a\"/>"), L"not an animated"));
+    std::string many;
+    for (int i = 0; i <= 16; ++i) many += "<shape id=\"s" + std::to_string(i) + "\"/>";
+    CHECK(refused(Layer(many), L"too many shapes"));
+    CHECK(Parses(Scene(Layer(many.substr(0, many.rfind("<shape"))))));
+    // Beside the bones, in any order, and moved by a clip.
+    CHECK(Parses(Scene("<clips><clip id=\"blink\" length=\"0.3\" gap=\"2-5\" repeat=\"once\"/></clips>" +
+                       Layer("<shape id=\"a\"><keys property=\"weight\" clip=\"blink\"><key at=\"0\" value=\"0\"/><key at=\"0.3\" value=\"1\"/></keys></shape>"
+                             "<bone id=\"red-1\"/><shape id=\"b\"/>"))));
+}
+
+namespace {
+// The blue pixels of a picture of the hair: how many, and their middle. Only those 40 pixels or more from the strand's
+// root: nearer, a strand turned far folds over itself and the cap, and which of them shows is the drawing order's.
+struct Blue {
+    double x = 0, y = 0, n = 0;
+};
+bool FarOut(double x, double y) { return std::hypot(x - 82, y - 50) >= 40; }
+Blue BlueOf(const Shot &p) {
+    Blue b;
+    for (int y = 0; y < p.height; ++y)
+        for (int x = 0; x < p.width; ++x) {
+            const auto c = p.At(x, y);
+            if (c[2] > 128 && c[0] < 100 && FarOut(x + 0.5, y + 0.5)) b.x += x + 0.5, b.y += y + 0.5, ++b.n;
+        }
+    if (b.n) b.x /= b.n, b.y /= b.n;
+    return b;
+}
+// Where the blue pixels of the hair at rest go, as the rig moves them at a moment: the middle of the places each one's
+// triangle takes it to, in pixels of the layer's box.
+Blue BlueMoved(const rig::Rig &r, const std::vector<rig::Place> &places) {
+    Blue b;
+    for (int py = 0; py < kHeight; ++py)
+        for (int px = 0; px < kWidth; ++px) {
+            const uint32_t c = Hair(px + 0.5, py + 0.5);
+            if ((c >> 24) < 128 || (c & 0xFF) < 0xC0) continue;  // the blue strand's, not the grey cap's
+            const double ux = (px + 0.5) * r.mesh.width / kWidth, uy = (py + 0.5) * r.mesh.height / kHeight;
+            for (size_t t = 0; t < r.mesh.triangles.size(); t += 3) {
+                double part[3], sum = 0;
+                for (int i = 0; i < 3; ++i) {
+                    const rig::Vertex a = r.mesh.vertices[r.mesh.triangles[t + (i + 1) % 3]], z = r.mesh.vertices[r.mesh.triangles[t + (i + 2) % 3]];
+                    sum += part[i] = ((double)z.x - a.x) * (uy - a.y) - ((double)z.y - a.y) * (ux - a.x);
+                }
+                if (part[0] < 0 || part[1] < 0 || part[2] < 0) continue;
+                double x = 0, y = 0;
+                for (int i = 0; i < 3; ++i) {
+                    const rig::Place &at = places[r.mesh.triangles[t + i]];
+                    x += at.x * kWidth * part[i] / sum, y += at.y * kHeight * part[i] / sum;
+                }
+                if (FarOut(x, y)) b.x += x, b.y += y, ++b.n;
+                break;
+            }
+        }
+    if (b.n) b.x /= b.n, b.y /= b.n;
+    return b;
+}
+}  // namespace
+
+TEST(SceneLayerShowsItsShapesByTheirWeights) {
+    Stage s, plain;
+    s.Put(L"rigs/hair.rig", ShapedRig());
+    const std::string black = "<fill color=\"#000000\"/>", settings = "<number id=\"w\" label=\"W\" min=\"0\" max=\"1\" step=\"0.1\" default=\"0.5\"/>";
+    const auto wide = [&](Stage &on, const std::string &inside, double time = 0) {
+        return on.Draw(Scene(black + Layer(inside), settings, kAssets, kWidth * 2, kHeight), kWidth * 2, kHeight, time);
+    };
+    // At weight 0, to the bit as the rig without shapes draws it, and as a layer that names none.
+    const Shot none = wide(plain, ""), zero = wide(s, "<shape id=\"lean\"/>"), unnamed = wide(s, "");
+    CHECK(none.width && Furthest(none, zero) == 0 && Furthest(none, unnamed) == 0);
+    CHECK(Furthest(wide(plain, "<bone id=\"red-2\" rotation=\"20\"/>"), wide(s, "<bone id=\"red-2\" rotation=\"20\"/><shape id=\"lean\" weight=\"0\"/>")) == 0);
+    // Half and all of it: the blue strand over to the right by 10 and 20 pixels below where it leans in full, and
+    // nothing else moved.
+    const auto row = [](const Shot &p, int y, bool blue) {
+        double x = 0, n = 0;
+        for (int px = 0; px < p.width; ++px) {
+            const auto c = p.At(px, y);
+            if (blue ? c[2] > 128 && c[0] < 100 : c[0] > 128 && c[2] < 100) x += px, ++n;
+        }
+        return n ? x / n : -1;
+    };
+    const Shot half = wide(s, "<shape id=\"lean\" weight=\"0.5\"/>"), whole = wide(s, "<shape id=\"lean\" weight=\"1\"/>");
+    for (int y : {90, 120, 145}) {
+        std::printf("  row %d: the blue strand's middle at %.2f, %.2f, %.2f\n", y, row(none, y, true), row(half, y, true), row(whole, y, true));
+        CHECK(std::abs(row(half, y, true) - row(none, y, true) - 10) < 0.6 && std::abs(row(whole, y, true) - row(none, y, true) - 20) < 0.6);
+        CHECK(row(whole, y, false) == row(none, y, false));
+    }
+    CHECK(whole.At(70, 120) == (std::array<int, 3>{0, 0, 0}) && whole.At(115, 120)[2] > 200 && whole.At(60, 20)[0] == 128);
+    // The same weight however it comes: keys half way, a setting.
+    CHECK(Furthest(wide(s, "<shape id=\"lean\"><keys property=\"weight\"><key at=\"0\" value=\"0\"/><key at=\"2\" value=\"1\"/></keys></shape>", 1), half) == 0);
+    CHECK(Furthest(wide(s, "<shape id=\"lean\" weight=\"$w\"/>"), half) == 0);
+    // Two shapes at once, each as it is alone.
+    const Shot both = wide(s, "<shape id=\"lean\" weight=\"1\"/><shape id=\"lift\" weight=\"1\"/>"), lifted = wide(s, "<shape id=\"lift\" weight=\"1\"/>");
+    CHECK(Furthest(both, whole) > 100 && Furthest(both, lifted) > 100 && std::abs(row(both, 120, true) - row(whole, 120, true)) < 0.3);
+    CHECK(lifted.At(37, 145)[0] < 40 && none.At(37, 145)[0] > 200 && lifted.At(37, 130)[0] > 200);
+
+    // The bones bend the strand as the shape left it: with the strand turned out to the right, the lean goes the way
+    // the strand now points across, up and to the right, and the pixels go where sg::Bent puts the mesh.
+    sg::Document d;
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, nullptr));
+    const auto predicted = [&](const std::string &inside) {
+        CHECK(Parses(Scene(black + Layer(inside), "", kAssets, kWidth * 2, kHeight), &d));
+        const sg::Frame f = sg::Evaluate(d, {}, {});
+        std::vector<rig::Place> places(r.mesh.vertices.size());
+        sg::Bent(f.nodes[1], r, 0, places.data());
+        return BlueMoved(r, places);
+    };
+    const std::string turned = "<bone id=\"blue-1\" rotation=\"-60\"/>";
+    const Blue was = BlueOf(wide(s, turned)), now = BlueOf(wide(s, turned + "<shape id=\"lean\" weight=\"1\"/>"));
+    const Blue wasThere = predicted(turned), nowThere = predicted(turned + "<shape id=\"lean\" weight=\"1\"/>");
+    const double dx = now.x - was.x, dy = now.y - was.y, px = nowThere.x - wasThere.x, py = nowThere.y - wasThere.y;
+    std::printf("  turned and leant: drawn %.2f, %.2f; the mesh says %.2f, %.2f\n", dx, dy, px, py);
+    CHECK(was.n > 1000 && std::abs(dx - px) < 1 && std::abs(dy - py) < 1 && px > 5 && py < -8);
+    // Swaying, at any moment, with the shape: as the mesh says there too.
+    const std::string sway = "<bone id=\"blue-1\"><sway strength=\"35\" period=\"3\"/></bone>";
+    for (const double t : {0.4, 1.9}) {
+        const Blue a = BlueOf(wide(s, sway, t)), b = BlueOf(wide(s, sway + "<shape id=\"lean\" weight=\"0.8\"/>", t));
+        const auto at = [&](const std::string &inside) {
+            CHECK(Parses(Scene(black + Layer(inside), "", kAssets, kWidth * 2, kHeight), &d));
+            sg::Inputs in;
+            in.time = t;
+            const sg::Frame f = sg::Evaluate(d, {}, in);
+            std::vector<rig::Place> places(r.mesh.vertices.size());
+            sg::Bent(f.nodes[1], r, t, places.data());
+            return BlueMoved(r, places);
+        };
+        const Blue pa = at(sway), pb = at(sway + "<shape id=\"lean\" weight=\"0.8\"/>");
+        std::printf("  swaying at %.1f s: drawn %.2f, %.2f; the mesh says %.2f, %.2f\n", t, b.x - a.x, b.y - a.y, pb.x - pa.x, pb.y - pa.y);
+        CHECK(std::abs((b.x - a.x) - (pb.x - pa.x)) < 1 && std::abs((b.y - a.y) - (pb.y - pa.y)) < 1 && pb.x - pa.x > 10);
+    }
+}
+
+TEST(SceneShapedLayerIsPickedWhereItIs) {
+    sg::Document d;
+    CHECK(Parses(Scene("<fill id=\"back\" color=\"#102030\"/>" + Layer("<shape id=\"lean\" weight=\"1\"/>"), "", kAssets, kWidth * 2, kHeight), &d));
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, nullptr));
+    const sg::Frame frame = sg::Evaluate(d, {}, {});
+    const sg::OwnSize own = [](const sg::Placed &) { return sg::Size{kWidth, kHeight}; };
+    const sg::Coverage coverage = [](const std::wstring &, double u, double v) {
+        return u < 0 || v < 0 || u >= 1 || v >= 1 ? 0.0 : (Hair(u * kWidth, v * kHeight) >> 24) / 255.0;
+    };
+    const sg::Unbend unbend = [&](const sg::Placed &layer, sg::Point at) {
+        std::vector<rig::Place> posed(r.mesh.vertices.size());
+        sg::Bent(layer, r, 0, posed.data());
+        return sg::PlacesAt(r.mesh, posed, at);
+    };
+    const auto at = [&](double x, double y) {
+        std::wstring ids;
+        for (const sg::Node *n : sg::Under(frame, own, sg::StageOn(d, kWidth * 2, kHeight, {}), {x, y}, coverage, unbend)) ids += (ids.empty() ? L"" : L" ") + n->id;
+        return ids;
+    };
+    CHECK(at(115, 120) == L"l back" && at(68, 120) == L"back" && at(37, 120) == L"l back");
+}
+
+// In a project, a layer's shapes stay while its rig is made again with them, and go with the rig.
+TEST(ProjectsKeepTheShapesTheirRigsStillHave) {
+    namespace edit = app::sceneedit;
+    edit::Moment m;
+    m.scene.document = Scene(Layer("<bone id=\"red-1\" rotation=\"3\"/><shape id=\"lean\" weight=\"0.5\"/>"
+                                   "<shape id=\"lift\"><wave property=\"weight\" amplitude=\"0.5\" period=\"2\"/></shape>"));
+    for (const wchar_t *id : {L"hair", L"other", L"blink", L"tip", L"bones"}) m.scene.pixels[id] = std::wstring(L"pixels-") + id;
+    CHECK(Parses(m.scene.document));
+    const auto shapesOf = [](const edit::Result &r) {
+        std::wstring ids;
+        sg::Document d;
+        if (r && Parses(r.moment->scene.document, &d))
+            for (const sg::Shape &s : d.nodes[0].shapes) ids += (ids.empty() ? L"" : L" ") + s.id;
+        return ids;
+    };
+    // Made again with only one of the shapes: that one stays, with its weight; the bones are as before.
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, nullptr));
+    r.shapes.pop_back();
+    app::rigedit::Made made;
+    made.rig = std::make_shared<const rig::Rig>(r);
+    for (const rig::BoundBone &b : r.bones) made.bones.emplace_back(b.id, b.id);
+    const edit::Result bent = edit::Bend(m, L"l", L"pixels-new", made);
+    CHECK(shapesOf(bent) == L"lean" && bent.moment->scene.document.find("weight=\"0.5\"") != std::string::npos &&
+          bent.moment->scene.document.find("rotation=\"3\"") != std::string::npos);
+    // Without a rig, without its bones and shapes.
+    const edit::Result gone = edit::RemoveAsset(m, L"bones");
+    CHECK(gone && shapesOf(gone).empty() && gone.moment->scene.document.find("<bone") == std::string::npos);
 }

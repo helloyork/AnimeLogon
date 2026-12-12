@@ -447,7 +447,6 @@ expr::Value VarsOf(const Component &component, const expr::Value &kept) {
 
 bool IsAction(const std::wstring &action, int pages) {
     if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
-    if (action == L"theme.next" || action == L"theme.previous") return true;
     if (ParseSystemAction(action, nullptr) || ParseMediaAction(action, nullptr) || ParseWallpaperAction(action, nullptr))
         return true;
     const std::wstring set = L"component.page.set:";
@@ -473,7 +472,6 @@ const Method kMethods[] = {
     {L"Media.toggle", 0, L"toggle"},     {L"Media.next", 0, L"next"},          {L"Media.previous", 0, L"previous"},
     {L"Media.seek", 1, L"seek"},         {L"Media.setProgress", 1, L"progress"}, {L"Media.stepProgress", 1, L"progress"},
     {L"Wallpaper.setVolume", 1, L""},    {L"Wallpaper.stepVolume", 1, L""},    {L"Wallpaper.toggleMute", 0, L""},
-    {L"Theme.next", 0, L""},             {L"Theme.previous", 0, L""},
 };
 
 const Method *FindMethod(std::wstring_view callee) {
@@ -551,8 +549,6 @@ bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &ar
     if (name == L"Wallpaper.stepVolume") return set(L"wallpaper.volume", true);
     if (name == L"Wallpaper.toggleMute") return *action = L"wallpaper.mute.toggle", true;
     if (name.compare(0, 10, L"Wallpaper.") == 0) return *action = L"wallpaper." + name.substr(10), true;
-    if (name == L"Theme.next") return *action = L"theme.next", true;
-    if (name == L"Theme.previous") return *action = L"theme.previous", true;
     return false;
 }
 

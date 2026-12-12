@@ -95,8 +95,13 @@ DWORD SetEnabled(bool on);
 //
 // One line, and a button that opens `link`; `link` and `button` may be left out, and `text` and
 // `button` may each be one string for every language. The page shows each in its own language
-// (app/web/src/steam/DiscoverElsewhere.tsx). GitHub is asked first and GitCode's mirror only when
-// GitHub gives no readable answer. Nothing but the program's name and version is sent.
+// (app/web/src/steam/DiscoverElsewhere.tsx).
+//
+// The same file is on GitCode's mirror, for people GitHub is slow or closed to: the GitCode mirror
+// workflow (.github/workflows/gitcode.yml) copies master's discover.json to the default branch there
+// whenever it changes, and checks it every night. The two are asked one after the other, in the
+// order the update check uses (the mirror first in Chinese), and the second only when the first
+// gives no readable answer. Nothing but the program's name and version is sent.
 
 // Whether `url` may be opened from discover.json: https, a host name of letters, digits, dots and
 // hyphens with at most a port after it (no account, which could make it read as another host),
@@ -122,8 +127,13 @@ constexpr size_t kMostDiscoverLine = 200;
 // than this version reads says nothing to it; so does any member that is not as described above.
 bool ReadDiscover(std::wstring_view json, DiscoverContent *content);
 
-// Where discover.json is read from, in order.
+// Where discover.json is read from: GitHub's master branch, and GitCode's copy of it through
+// GitCode's contents API, which answers with the file inside JSON (FromGitCodeContents).
 extern const wchar_t *const kDiscoverUrls[2];
+
+// The file in an answer of GitCode's contents API, {"type": "file", "encoding": "base64",
+// "content": "..."}, or false when `answer` is not one.
+bool FromGitCodeContents(std::wstring_view answer, std::string *file);
 
 struct DiscoverAnswer {
     bool done = false;
@@ -132,11 +142,11 @@ struct DiscoverAnswer {
 };
 
 // One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
-// answer. With `file`, that file is read instead of the network (only for testing in the sandbox).
-// Destroying it stops a reading still running at once.
+// answer. GitCode's copy is asked first when `mirrorFirst`. With `file`, that file is read instead of
+// the network (only for testing in the sandbox). Destroying it stops a reading still running at once.
 class DiscoverCheck {
 public:
-    DiscoverCheck(std::wstring own, std::wstring file, HWND window, UINT done);
+    DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring file, HWND window, UINT done);
     ~DiscoverCheck();
     DiscoverCheck(const DiscoverCheck &) = delete;
     DiscoverCheck &operator=(const DiscoverCheck &) = delete;

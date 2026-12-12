@@ -172,10 +172,6 @@ struct Music {
     float crossfade = 0.0f;
 
     bool Plays() const { return !path.empty() || !tracks.empty(); }
-    // Whether `o` sounds the same, whichever theme it is of.
-    bool SameAs(const Music &o) const {
-        return soundTrack == o.soundTrack && path == o.path && tracks == o.tracks && volume == o.volume && crossfade == o.crossfade;
-    }
 };
 
 struct Plan {

@@ -782,7 +782,6 @@ std::vector<LuaWord> BuildLua() {
         Own(L"User", L"", L"The person who locked the computer, read-only; needs <user allow>.", kInterface),
         Own(L"Component", L"", L"The component's built-in methods, such as Component.nextPage().", kInterface),
         Own(L"Screen", L"", L"The lock screen's built-in methods: Screen.wake().", kInterface),
-        Own(L"Theme", L"", L"The themes' built-in methods: Theme.next() and Theme.previous().", kInterface),
         Own(L"Locale", L"", L"The lock screen language and the region's ways: language, resolved, region, hour12, firstWeekday, units."),
         Own(L"t", L"t(key, args)", L"The component's words for key in the lock screen's language, args filling in {placeholders}."),
         Own(L"Time", L"", L"Time.at(zone) and Time.offset alone: for the local time, use os.date."),

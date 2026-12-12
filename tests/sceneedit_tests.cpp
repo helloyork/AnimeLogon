@@ -73,8 +73,14 @@ bool Whole(const Moment &m) {
     if (!sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr) || sg::Write(d) != m.scene.document) return false;
     std::set<std::wstring> used, there;
     const std::function<void(const sg::Node &)> walk = [&](const sg::Node &n) {
-        for (const wchar_t *name : {L"source", L"mask"})
-            if (const std::wstring *v = n.Find(name)) used.insert(*v);
+        for (const wchar_t *name : {L"source", L"mask", L"emit-mask"})
+            if (const std::wstring *v = n.Find(name))
+                for (size_t i = 0; i < v->size();) {
+                    // Particles may wear several pictures, apart by spaces.
+                    const size_t end = std::min(v->find(L' ', i), v->size());
+                    used.insert(v->substr(i, end - i));
+                    i = end + 1;
+                }
         for (const sg::Effect &e : n.effects)
             if (!e.mask.empty()) used.insert(e.mask);
         for (const sg::Node &c : n.children) walk(c);
@@ -514,6 +520,68 @@ TEST(SceneEditWear) {
     // A picture of another length, too large a one, none, and what does not wear any.
     CHECK(!wear(*m, L"particles-1", 1, 1, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 2, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 1, L"AQIDBAUG"));
     CHECK(!wear(*m, L"particles-1", 257, 1, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 1, L"") && !wear(*m, L"particles-1", 2, 1, L"?") && !wear(*m, L"layer-1", 2, 1, L"AQIDBAUGBwg="));
+}
+
+// Particles wear one more picture each time, at most eight and none twice; one taken away leaves the others, or a soft
+// dot. Their curves over their lives take the place of the -end values; where they are born is an area of their own.
+TEST(SceneEditParticlesWearSeveralFollowCurvesAndAreBornOnAMask) {
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"particles","preset":"petals"})");
+    const auto wear = [&](const MomentRef &on, int n) {
+        json::Value v;
+        CHECK(json::Parse(Format(LR"({"do":"wear","id":"particles-1","width":1,"height":1,"bytes":"%ls","add":true})", n ? L"AQIDBA==" : L"CQIDBA=="), &v));
+        return edit::Apply(*on, v, {[](const scenedraft::Pixels &p) { return Pixels(200 + p.bytes[0]); }, nullptr, {}});
+    };
+    const edit::Result one = wear(m, 0), two = one ? wear(one.moment, 1) : edit::Result{}, again = two ? wear(two.moment, 1) : edit::Result{};
+    CHECK(two && *Read(two.moment).nodes[1].Find(L"source") == L"image-2 image-3" && Whole(*two.moment));
+    CHECK(again && *Read(again.moment).nodes[1].Find(L"source") == L"image-2 image-3");
+    MomentRef worn = two.moment;
+    worn = Done(worn, LR"({"do":"assetRemove","asset":"image-2"})");
+    CHECK(*Read(worn).nodes[1].Find(L"source") == L"image-3" && Whole(*worn));
+    // Nine are too many.
+    MomentRef many = m;
+    // One pixel each, its blue 0 to 7.
+    for (const wchar_t *bytes : {L"AAIDBA==", L"AQIDBA==", L"AgIDBA==", L"AwIDBA==", L"BAIDBA==", L"BQIDBA==", L"BgIDBA==", L"BwIDBA=="}) {
+        json::Value v;
+        CHECK(json::Parse(Format(LR"({"do":"wear","id":"particles-1","width":1,"height":1,"bytes":"%ls","add":true})", bytes), &v));
+        const edit::Result r = edit::Apply(*many, v, {[](const scenedraft::Pixels &p) { return Pixels(300 + p.bytes[0]); }, nullptr, {}});
+        CHECK(r);
+        if (r) many = r.moment;
+    }
+    CHECK(Refused(many, LR"({"do":"wear","id":"particles-1","width":1,"height":1,"bytes":"CAIDBA==","add":true})"));
+
+    // A curve, and the value at the end it takes the place of.
+    m = Done(m, LR"({"do":"set","id":"particles-1","values":{"size-end":4}})");
+    m = Done(m, LR"({"do":"lifeSet","id":"particles-1","property":"size","keys":[{"at":"0","value":"0.5"},{"at":"1","value":"2","ease":"auto"}]})");
+    sg::Document d = Read(m);
+    CHECK(d.nodes[1].lives.size() == 1 && d.nodes[1].lives[0].keys.size() == 2 && !d.nodes[1].Find(L"size-end"));
+    CHECK(Refused(m, LR"({"do":"lifeSet","id":"particles-1","property":"size","keys":[{"at":"0.5","value":"1"},{"at":"0.2","value":"1"}]})"));
+    CHECK(Refused(m, LR"({"do":"lifeSet","id":"particles-1","property":"speed","keys":[{"at":"0","value":"1"}]})"));
+    m = Done(m, LR"({"do":"lifeSet","id":"particles-1","property":"color","keys":[{"at":"0","value":"#FFFFFF"},{"at":"1","value":"#FF8000"}]})");
+    m = Done(m, LR"({"do":"lifeSet","id":"particles-1","property":"size","keys":[]})");
+    d = Read(m);
+    CHECK(d.nodes[1].lives.size() == 1 && d.nodes[1].lives[0].property == L"color");
+
+    // Born on a mask of their own: made whole, painted, then the edge again.
+    m = Done(m, LR"({"do":"maskAdd","id":"particles-1#emit","width":8,"height":4})");
+    d = Read(m);
+    CHECK(*d.nodes[1].Find(L"emit") == L"mask" && d.nodes[1].Find(L"emit-mask") && !d.nodes[1].Find(L"mask") && Whole(*m));
+    std::wstring layer, picture;
+    CHECK(edit::PictureUnder(*m, {L"particles-1#emit", false}, &layer, &picture) && layer == L"particles-1" && picture.empty());
+    CHECK(!edit::AreaPixels(*m, {L"particles-1#emit", false}).empty() && edit::AreaPixels(*m, {L"particles-1", false}).empty());
+    const edit::Result painted = edit::SetArea(*m, {L"particles-1#emit", false}, Pixels(77));
+    CHECK(painted && edit::AreaPixels(*painted.moment, {L"particles-1#emit", false}) == Pixels(77));
+    const edit::Result none = edit::SetArea(*painted.moment, {L"particles-1#emit", false}, L"");
+    CHECK(none && !Read(none.moment).nodes[1].Find(L"emit") && !Read(none.moment).nodes[1].Find(L"emit-mask") && Whole(*none.moment));
+    // What is not particles has no such area.
+    CHECK(!edit::PictureUnder(*m, {L"layer-1#emit", false}, &layer, &picture));
+    // A picture made small enough to wear.
+    sd::Pixels large;
+    large.format = sd::Format::Color;
+    large.width = 1000;
+    large.height = 500;
+    large.bytes.assign(1000 * 500 * 4, 200);
+    const sd::Pixels shrunk = edit::Worn(large);
+    CHECK(shrunk.width == 256 && shrunk.height == 128 && shrunk.bytes.size() == 256 * 128 * 4 && shrunk.bytes[0] == 200);
 }
 
 namespace {

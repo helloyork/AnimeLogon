@@ -228,6 +228,7 @@ struct Renderer::State {
     struct Posed {
         const rig::Rig *rig = nullptr;
         std::vector<rig::BonePose> pose;
+        std::vector<float> shapes;  // how much of each of the rig's shapes
         std::vector<rig::Place> places;
         Span span;
         // How far it is outside a box of w x h at most.
@@ -773,11 +774,16 @@ struct Renderer::State {
             const rig::Rig &rig = *r->second;
             Posed &at = posed[p.node];
             std::vector<rig::BonePose> pose = sg::PoseOf(p, rig, in->data.time);
-            if (at.rig == &rig && at.pose.size() == pose.size() && !std::memcmp(at.pose.data(), pose.data(), pose.size() * sizeof(pose[0]))) continue;
+            std::vector<float> shapes = sg::ShapesOf(p, rig);
+            if (at.rig == &rig && at.pose.size() == pose.size() && !std::memcmp(at.pose.data(), pose.data(), pose.size() * sizeof(pose[0])) &&
+                at.shapes == shapes)
+                continue;
             at.rig = &rig;
             at.pose = std::move(pose);
+            at.shapes = std::move(shapes);
             at.places.resize(rig.mesh.vertices.size());
-            rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data());
+            // The shapes move the points first, and the bones bend them from there (rig::Deform).
+            rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data(), at.shapes);
             at.span = SpanOf(at.places);
         }
     }
@@ -982,13 +988,17 @@ struct Renderer::State {
         }
         if (p.node->kind == sg::NodeKind::Particles) {
             // Particles fly out of their box, so they are not culled by it; each is blended on its own.
-            std::vector<ParticlePicture> frames;
+            ParticleSources sources;
             auto wear = [&](const Texture &t) {
-                frames.push_back({t.view.Get(), t.u, t.v, t.premultiplied, {t.crop[0], t.crop[1], t.crop[2], t.crop[3]}});
+                sources.back().push_back({t.view.Get(), t.u, t.v, t.premultiplied, {t.crop[0], t.crop[1], t.crop[2], t.crop[3]}});
             };
-            if (const auto it = pictures.find(p.source); it != pictures.end()) wear(it->second);
-            else if (const auto seq = sequences.find(p.source); seq != sequences.end())
-                for (const auto &t : seq->second) wear(t);
+            for (const std::wstring &source : p.sources) {
+                sources.emplace_back();
+                if (const auto it = pictures.find(source); it != pictures.end()) wear(it->second);
+                else if (const auto seq = sequences.find(source); seq != sequences.end())
+                    for (const auto &t : seq->second) wear(t);
+                if (sources.back().empty()) sources.pop_back();
+            }
             Cut(target);
             ParticleTarget pt;
             pt.target = target.target.Get(); pt.width = target.width; pt.height = target.height;
@@ -1001,7 +1011,14 @@ struct Renderer::State {
                 pt.mask = it->second.view.Get(); pt.maskU = it->second.u; pt.maskV = it->second.v;
             }
             if (const auto it = reaching.find(p.node); it != reaching.end()) std::tie(pt.across, pt.down) = it->second;
-            particles.Draw(p, frames, pt, in->data.time, density);
+            if (const auto born = p.text.find(L"emit-mask"); born != p.text.end() && !born->second.empty())
+                if (const auto it = pictures.find(born->second); it != pictures.end()) {
+                    pt.emitMask = it->second.view.Get(); pt.emitU = it->second.u; pt.emitV = it->second.v;
+                    std::string edition;
+                    Edition(born->second, &edition);
+                    if (edition.size() == sizeof(pt.emitEdition)) std::memcpy(&pt.emitEdition, edition.data(), sizeof(pt.emitEdition));
+                }
+            particles.Draw(p, sources, pt, in->data.time, density);
             return true;
         }
         if (!Visible(q, target)) return true;
@@ -1243,6 +1260,7 @@ struct Renderer::State {
         key.append(ToUtf8(p.mask)); key.push_back(0);
         Edition(p.mask, &key);
         key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
+        key.append((const char *)at.shapes.data(), at.shapes.size() * sizeof(at.shapes[0]));
         key.append((const char *)room.sides.data(), sizeof(room.sides));
         EffectsKey(after, &key);
         if (key != e->bentKey || !e->bent) {
@@ -1321,6 +1339,11 @@ struct Renderer::State {
         if (p.node->kind != sg::NodeKind::Particles) return;
         key->append((const char *)&in->data.time, sizeof(in->data.time));
         key->append((const char *)&density, sizeof(density));
+        // The pictures they wear besides the first, the mask they are born on, and their curves over a life, which
+        // settings can change.
+        for (size_t i = 1; i < p.sources.size(); ++i) Edition(p.sources[i], key);
+        if (const auto it = p.text.find(L"emit-mask"); it != p.text.end()) Edition(it->second, key);
+        for (const auto &[k, v] : p.life) { key->append(ToUtf8(k)); key->append((const char *)v.data(), v.size() * sizeof(v[0])); }
     }
     // A node's effects: their parameters and masks, the time when they move by themselves, and the
     // inputs when an author's shader can read them.

@@ -1,7 +1,12 @@
 // What end-to-end test scripts driving the page through DevTools read and call on it: the state
 // as globals and the actions a person would take. Nothing in the page uses these.
+import * as keyframes from './editor/keyframes';
+import * as tracks from './editor/tracks';
+import * as sheet from './editor/sheet';
+import * as keying from './editor/keying';
 import { liftFor, pv } from './preview';
 import { send } from './native';
+import { timing as thumbTiming } from './editor/fxthumbs';
 import { applyFlow, apply, closeProject, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
 
 export function exposeForTests() {
@@ -15,6 +20,8 @@ export function exposeForTests() {
     FEED: () => getState().feed,
     PROJECT: () => getState().project,
     STATE: () => getState(),
+    // When the effect browser's thumbnails came (editor/fxthumbs.ts).
+    FXTIMING: () => thumbTiming,
   };
   for (const [name, get] of Object.entries(getters)) Object.defineProperty(w, name, { get, configurable: true });
   Object.assign(w, {
@@ -47,5 +54,12 @@ export function exposeForTests() {
     // The old page rebuilt itself on render(); this one follows its state, so there is nothing to do.
     render: () => {},
     fitPreview: () => {},
+    // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
+    // track readers they are made of (editor/tracks.ts); where the dope sheet puts keys (editor/sheet.ts), and the keys
+    // selected on it and automatic keying (editor/keying.ts).
+    keyframes,
+    tracks,
+    sheet,
+    keying,
   });
 }

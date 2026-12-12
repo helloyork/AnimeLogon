@@ -8,6 +8,7 @@
 #include <string>
 
 #include "animelogon/log.h"
+#include "animelogon/text.h"
 #include "check.h"
 #include "updates.h"
 
@@ -145,27 +146,39 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     CHECK(!updates::ReadDiscover(L"<html><body>Sign in</body></html>", &c));
     CHECK(!updates::ReadDiscover(L"", &c));
     CHECK(std::wstring(updates::kDiscoverUrls[0]) == L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json");
-    CHECK(std::wstring(updates::kDiscoverUrls[1]) == L"https://gitcode.com/nominaawa/AnimeLogon/raw/master/discover.json");
+    CHECK(std::wstring(updates::kDiscoverUrls[1]) ==
+          L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
+}
+
+TEST(DiscoverReadsGitCodesCopyOutOfItsContentsApi) {
+    // As GitCode answers, trimmed: {"format": 1, "text": "壁"} in base64, here with a line break in it.
+    std::string file;
+    CHECK(updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "size": 31, "name": "discover.json",
+        "content": "eyJmb3JtYXQiOiAxLCAidGV4\ndCI6ICLlo4EifQ==", "sha": "95de6cb4"})",
+                                       &file));
+    CHECK(file == "{\"format\": 1, \"text\": \"\xE5\xA3\x81\"}");
+    updates::DiscoverContent c;
+    CHECK(updates::ReadDiscover(animelogon::FromUtf8(file), &c) && c.text.size() == 1 && c.text[0].second == L"\u58C1");
+    // Not the file: a folder, another encoding, nothing in it, or what GitCode says when there is none.
+    CHECK(!updates::FromGitCodeContents(LR"([{"type": "file", "encoding": "base64", "content": "e30="}])", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "dir", "encoding": "base64", "content": "e30="})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "utf-8", "content": "{}"})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "content": ""})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"message": "404 File Not Found"})", &file));
+    CHECK(!updates::FromGitCodeContents(L"<html></html>", &file));
 }
 
 namespace {
 
-// Reads discover.json from `text`, written to a file of its own, through a message-only window as the
-// settings window gets the answer.
-updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
-    wchar_t temp[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test-" + std::to_wstring(GetCurrentProcessId()) + L".json";
-    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    DWORD wrote = 0;
-    WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
-    CloseHandle(h);
+// Runs one reading of discover.json to its answer (from `file` when one is named, otherwise from the
+// network), through a message-only window as the settings window gets the answer.
+updates::DiscoverAnswer Discover(bool mirrorFirst, const std::wstring &file) {
     constexpr UINT kDone = WM_APP + 2;
     HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     updates::DiscoverAnswer answer;
     {
-        updates::DiscoverCheck check(L"0.0.1", file, window, kDone);
-        const ULONGLONG until = GetTickCount64() + 10000;
+        updates::DiscoverCheck check(L"0.0.1", mirrorFirst, file, window, kDone);
+        const ULONGLONG until = GetTickCount64() + 30000;
         MSG msg;
         while (GetTickCount64() < until) {
             if (PeekMessageW(&msg, window, kDone, kDone, PM_REMOVE)) break;
@@ -174,6 +187,19 @@ updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
         answer = check.answer();
     }
     DestroyWindow(window);
+    return answer;
+}
+
+// Reads discover.json from `text`, written to a file of its own.
+updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test-" + std::to_wstring(GetCurrentProcessId()) + L".json";
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD wrote = 0;
+    WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
+    CloseHandle(h);
+    const updates::DiscoverAnswer answer = Discover(false, file);
     DeleteFileW(file.c_str());
     return answer;
 }
@@ -236,4 +262,18 @@ TEST(UpdatesAskGitHubAndGitCodeForReal) {
     const ULONGLONG start = GetTickCount64();
     { updates::Check stopped(L"0.0.1", true, nullptr, 0); }
     CHECK(GetTickCount64() - start < 3000);
+}
+
+// discover.json as a version without Steam reads it, from GitCode's copy first (as in Chinese) and
+// from GitHub first. GitCode's copy is checked to be there; GitHub's master has it only once develop
+// has been merged there, and until then the reading goes on to GitCode.
+TEST(DiscoverReadsGitHubAndGitCodeForReal) {
+    const char *network = std::getenv("ANIMELOGON_NETWORK_TESTS");
+    if (!network || std::string(network) != "1") return;
+    for (const bool mirrorFirst : {true, false}) {
+        const updates::DiscoverAnswer a = Discover(mirrorFirst, L"");
+        CHECK(a.done && (mirrorFirst ? a.host == L"gitcode.com" : !a.host.empty()));
+        std::printf("      %s first: from %ls, %zu line(s), %ls\n", mirrorFirst ? "mirror" : "GitHub", a.host.c_str(),
+                    a.content.text.size(), a.content.link.empty() ? L"no link" : a.content.link.c_str());
+    }
 }

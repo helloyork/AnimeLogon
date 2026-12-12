@@ -131,8 +131,6 @@ target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 target_sources(animelogon_tests PRIVATE mediaexpect_tests.cpp)
 # Which media session is what plays, and the last track held between two tracks (header-only).
 target_sources(animelogon_tests PRIVATE mediasessions_tests.cpp)
-# Which installed theme a component's theme.next and theme.previous show (header-only).
-target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
@@ -385,6 +383,8 @@ target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
 target_sources(animelogon_tests PRIVATE alcgroups_tests.cpp)
 # A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
 target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
+# The effect browser's moving thumbnails, drawn by the sandboxed renderer.
+target_sources(animelogon_tests PRIVATE effectthumbs_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/effectthumbs.cpp)
 # The settings app's scene preview, in the sandbox, while its values change.
 target_sources(animelogon_tests PRIVATE scenepreview_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
@@ -404,6 +404,9 @@ target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
 # Scene format 3's timeline: the main timeline, clips, keys by an input, automatic eases and additive keys, read,
 # worked out and drawn; and format 2 scenes drawn alike written back as format 3.
 target_sources(animelogon_tests PRIVATE scenetimeline_tests.cpp)
+# The keyframe edits of a project's scene: each by itself, undone to the byte, any of them in any order against the scene
+# written and read back, and a theme built of keys moving as the project's scene does.
+target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")
 # The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
 target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)

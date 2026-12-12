@@ -2365,16 +2365,17 @@ TEST(alcmotion_wallpaper_actions_and_data) {
     for (const wchar_t *bad : {L"wallpaper.volume.step:5", L"wallpaper.volume.step:+0", L"wallpaper.volume.set:101", L"wallpaper.volume.set:07",
                                L"Wallpaper.volume", L"Wallpaper.mute", L"Wallpaper.sound.toggle", L"wallpaper.pause.toggle", L"wallpaper",
                                L"wallpaper.toggle", L"wallpaper.play", L"wallpaper.pause",
-                               L"theme.next:2", L"theme.random", L"scene.set:speed=2"})
+                               L"theme.next", L"theme.previous", L"theme.next:2", L"theme.random", L"scene.set:speed=2"})
         CHECK(!alc::ParseWallpaperAction(bad, nullptr) && !alc::IsAction(bad, 1));
-    CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.mute.toggle", 1));
+    CHECK(alc::IsAction(L"wallpaper.mute.toggle", 1));
     CHECK(alc::IsBindable(L"Wallpaper.volume") && !alc::IsBindable(L"Wallpaper.mute"));
-    CHECK(Compile(L"<permissions><keys key=\"right\" action={Theme.next()} description=\"right\"/></permissions><div><p><button on:click={Theme.previous()}>a</button>"
+    CHECK(Compile(L"<permissions><keys key=\"right\" action={Component.nextPage()} description=\"right\"/></permissions><div><p><button on:click={Component.previousPage()}>a</button>"
                   L"<button on:click={Wallpaper.toggleMute()} on:longpress={Wallpaper.setVolume(0.5)}>b</button></p></div>") != nullptr);
-    // A component never holds the wallpaper still.
-    for (const wchar_t *heldStill : {L"Wallpaper.toggle()", L"Wallpaper.pause()", L"Wallpaper.play()"}) {
+    // A component never holds the wallpaper still, nor shows another theme: which theme is up is
+    // AnimeLogon's to say.
+    for (const wchar_t *refused : {L"Wallpaper.toggle()", L"Wallpaper.pause()", L"Wallpaper.play()", L"Theme.next()", L"Theme.previous()"}) {
         std::wstring why;
-        CHECK(Compile(std::wstring(L"<div><p><button on:click={") + heldStill + L"}>b</button></p></div>", &why) == nullptr &&
+        CHECK(Compile(std::wstring(L"<div><p><button on:click={") + refused + L"}>b</button></p></div>", &why) == nullptr &&
               why.find(L"is not a method AnimeLogon has") != std::wstring::npos);
     }
 

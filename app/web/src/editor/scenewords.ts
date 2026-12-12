@@ -54,6 +54,7 @@ const UNITS: Record<string, Unit> = {
   'node.x': 'width', 'node.width': 'width', 'node.y': 'height', 'node.height': 'height',
   'particles.size': 'height', 'particles.size-end': 'height', 'particles.sway': 'height', 'particles.speed': 'speed', 'particles.wind': 'speed', 'particles.gravity': 'pull',
   'size-random': 'share', 'speed-random': 'share', 'opacity-random': 'share', 'spin-random': 'share', 'rotation-random': 'degrees', distance: 'share', focus: 'share', defocus: 'share',
+  'particles.turbulence': 'height', 'particles.turbulence-scale': 'height', 'particles.vortex-radius': 'height', 'particles.turbulence-speed': 'rate', 'particles.vortex': 'spin',
 };
 const unitOf = (of: string, name: string): Unit => UNITS[`${of}.${name}`] ?? UNITS[name] ?? 'plain';
 
@@ -65,6 +66,7 @@ const REACH: Record<string, [number, number]> = {
   'particles.size': [0, 160], 'particles.size-end': [0, 160], 'particles.spin': [-720, 720], 'particles.sway': [0, 200],
   'particles.stretch': [0, 0.2], 'particles.max': [1, 4000], 'particles.seed': [0, 100],
   'particles.size-random': [0, 3], 'particles.speed-random': [0, 3], 'particles.spin-random': [0, 3], 'particles.rotation-random': [-180, 360],
+  'particles.turbulence': [0, 300], 'particles.turbulence-scale': [10, 1500], 'particles.turbulence-speed': [0, 3], 'particles.vortex': [-360, 360], 'particles.vortex-radius': [10, 3000],
   'sway.strength': [0, 60], 'sway.lean': [-60, 60], 'sway.lag': [0, 1],
   period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'water.direction': [-180, 180], 'water.speed': [0, 4], 'water.size': [0.1, 4], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
   'speed-x': [-1, 1], 'speed-y': [-1, 1], 'glow.radius': [0, 0.2], 'glow.strength': [0, 2], 'rays.strength': [0, 2], 'wave.amplitude': [0, 0.05], 'wave.length': [0.01, 1],
@@ -161,4 +163,6 @@ export const PARTICLE_GROUPS: [string, Key, string[]][] = [
   // Each particle its own, and near and far: what keeps them from looking pasted on.
   ['depth', 'scene.depth', ['size-random', 'opacity-random', 'speed-random', 'rotation-random', 'spin-random', 'distance', 'focus', 'defocus']],
   ['motion', 'scene.motion', ['emit', 'angle', 'spread', 'gravity', 'drag', 'sway', 'spin', 'lifetime', 'fade', 'twinkle', 'stretch', 'size-end', 'opacity-end', 'color-end']],
+  // What carries them about after they are born.
+  ['flow', 'scene.flow', ['turbulence', 'turbulence-scale', 'turbulence-speed', 'vortex', 'vortex-center', 'vortex-radius']],
 ];

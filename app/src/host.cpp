@@ -905,6 +905,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kDrawn:
         Answered(drawing_.get());
         return 0;
+    case kEffectThumbs:
+        EffectThumbsMade();
+        return 0;
     case kCopied:
         Copied();
         return 0;
@@ -2515,15 +2518,9 @@ void Host::LockInput(const json::Value &m) {
                              device == L"pen" ? LockSession::Device::Pen : device == L"touch" ? LockSession::Device::Touch : LockSession::Device::Mouse,
                              (float)(m[L"x"].Num() * session->width()), (float)(m[L"y"].Num() * session->height()), (int)m[L"wheel"].Num());
     }
-    std::wstring next;
-    if (a.themeStep) {
-        std::vector<std::wstring> ids;
-        for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-        next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-    }
     json::Writer w;
     w.BeginObject().Member(L"type", L"lockInput").Member(L"seq", m[L"seq"].Num()).Member(L"wake", a.wake);
-    w.Member(L"took", a.took).Member(L"theme", next).EndObject();
+    w.Member(L"took", a.took).EndObject();
     Send(w);
 }
 
@@ -2728,6 +2725,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"fx/", 0) == 0 && EndsWith(path, L".jpg")) {
+        // fx/<key>.jpg: a moving thumbnail of the effect browser, once it is drawn (host_effects.cpp).
+        if (const auto kept = effectThumbs_ ? effectThumbs_->Kept(path.substr(3, path.size() - 7)) : nullptr) body = *kept;
+        type = L"image/jpeg";
     } else if (path.rfind(L"pixels/", 0) == 0 && EndsWith(path, L".png")) {
         // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
         body = ProjectThumb(path.substr(7, path.size() - 11));
@@ -2956,18 +2957,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // A component of the lock-screen preview that takes input, as it is this moment, cut to what it
         // touches: lock/<theme>/live/<instance>.bmp, X-Part-Box saying where. 204 when it is as last
         // sent. X-Live-Moving: it moves on its own, worth asking again soon. What a button held long
-        // enough did comes with it: X-Live-Wake, X-Live-Theme (the theme to show).
+        // enough did comes with it: X-Live-Wake.
         const size_t at = path.find(L"/live/");
         const std::wstring id = path.substr(5, at - 5), instance = path.substr(at + 6, path.size() - at - 6 - 4);
         if (LockSession *session = !IsIconic(hwnd_) ? LockFor(id, query) : nullptr) {
             const LockSession::Answer a = session->Tick();
             if (a.wake) liveHeaders += L"\r\nX-Live-Wake: 1";
-            if (a.themeStep) {
-                std::vector<std::wstring> ids;
-                for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-                const std::wstring next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-                if (!next.empty()) liveHeaders += L"\r\nX-Live-Theme: " + next;
-            }
             RECT where{};
             bool same = false, moving = false;
             int rate = kFpsDisplay;
@@ -3329,6 +3324,7 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring op = m[L"op"].Str();
     // What the other window saved a moment ago is read before anything here changes it.
     if (ready_ && library_.SettingsChanged()) Reread();
+    if (op == L"effectThumbs") return EffectThumbs(m);
     if (OnProjectMessage(op, m)) return;
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
@@ -3679,7 +3675,10 @@ void Host::OnMessage(const json::Value &m) {
             wchar_t named[MAX_PATH * 2] = L"";
             const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
             if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
-            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, file, hwnd_, kDiscoverDone);
+            // GitCode's copy first in Chinese, as the update check asks (CheckForUpdate).
+            const i18n::Lang lang = i18n::Current();
+            const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, mirrorFirst, file, hwnd_, kDiscoverDone);
         }
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {

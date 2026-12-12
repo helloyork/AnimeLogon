@@ -79,7 +79,7 @@ using Device = app::LockSession::Device;
 TEST(LockPreviewKnowsWhichComponentsTakeInput) {
     const auto plain = Compile(L"<meta format=\"2\" name=\"T\"/><div><p>Hello</p></div>");
     const auto button = Compile(Square(L"on:click={Component.nextPage()}"));
-    const auto hovered = Compile(L"<meta format=\"2\" name=\"T\"/><div><p><span on:pointerenter={Theme.next()}>a</span></p></div>");
+    const auto hovered = Compile(L"<meta format=\"2\" name=\"T\"/><div><p><span on:pointerenter={Wallpaper.toggleMute()}>a</span></p></div>");
     const auto keys = Compile(L"<meta format=\"2\" name=\"T\" pages=\"2\"/><permissions><keys key=\"space\" action={Component.nextPage()}"
                               L" description=\"Turns the page\"/></permissions><div><p>a</p></div>");
     CHECK(plain && !app::TakesInput(*plain));
@@ -112,15 +112,7 @@ TEST(LockPreviewPressesAButtonAndWakesElsewhere) {
 }
 
 TEST(LockPreviewShowsWhatIsAskedOfTheMachine) {
-    // Another theme is only said. (A component cannot turn the display off: there is nothing to show.)
-    float x = 0, y = 0;
-    auto next = Open(Compile(Square(L"on:click={Theme.next()}")));
-    CHECK(next && Middle(*next, &x, &y));
-    if (next) {
-        next->Pointer(Input::Down, Device::Mouse, x, y, 0);
-        const app::LockSession::Answer a = next->Pointer(Input::Up, Device::Mouse, x, y, 0);
-        CHECK(a.themeStep == 1 && !a.wake);
-    }
+    // (A component cannot turn the display off: there is nothing to show for it.)
     // A slider on the volume moves in what the component is shown, with no machine to set.
     auto volume = Open(Compile(L"<meta format=\"2\" name=\"T\"/><permissions><system allow=\"volume\" description=\"v\"/></permissions>"
                                L"<div anchor=\"top-left\" margin=\"0\" size=\"20\"><p><input type=\"range\" bind:value={System.volume}"
@@ -169,13 +161,4 @@ TEST(LockPreviewLongPressDoesItsAction) {
     CHECK(!s->Tick().wake);
     Sleep(700);
     CHECK(s->Tick().wake);
-}
-
-TEST(LockPreviewStepsThroughThemesAsTheLogonScreen) {
-    const std::vector<std::wstring> library{L"a", L"b", L"c"};
-    CHECK(app::StepTheme({}, library, L"a", true) == L"b");
-    CHECK(app::StepTheme({}, library, L"a", false) == L"c");
-    // The favourites first.
-    CHECK(app::StepTheme({L"c"}, library, L"c", true) == L"a");
-    CHECK(app::StepTheme({}, {L"a"}, L"a", true).empty());
 }

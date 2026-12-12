@@ -24,6 +24,9 @@
 //     pose <bone> rotation|x|y|scale-x|scale-y <amount>                        added all the time
 //     lock <bone>                         the brushes after it leave this bone's weight alone
 //     brush raise|lower|smooth <bone> <x> <y> <radius> <strength>
+//     shape <id> <x> <y> <radius> <dx> <dy>   a shape of the rig: the points within the radius go by dx, dy at its
+//                                         middle and less towards its rim; more lines with the same id add to it
+//     show <shape> <weight> [<period> [<phase>]]   in the frames, the shape at that weight, or from none to it and back
 #include <windows.h>
 
 #include <algorithm>
@@ -104,6 +107,16 @@ struct Text {
         std::vector<bool> locked;
     };
     std::vector<Stroke> strokes;
+    struct Dab {
+        std::string shape;
+        double x = 0, y = 0, radius = 0, dx = 0, dy = 0;  // in the box: fractions of its width, height and longer side
+    };
+    std::vector<Dab> dabs;
+    struct Show {
+        std::string shape;
+        double weight = 0, period = 0, phase = 0;  // without a period, all the time
+    };
+    std::vector<Show> shows;
 };
 
 bool ReadText(const std::wstring &path, Text *out, std::string *why) {
@@ -189,6 +202,17 @@ bool ReadText(const std::wstring &path, Text *out, std::string *why) {
             d.bone = find(id);
             d.x /= width, d.y /= height, d.radius /= std::max(width, height);
             out->strokes.push_back({d, locked});
+        } else if (what == "shape") {
+            Text::Dab d;
+            if (!(s >> d.shape >> d.x >> d.y >> d.radius >> d.dx >> d.dy) || d.radius <= 0) return false;
+            d.x /= width, d.y /= height, d.radius /= std::max(width, height), d.dx /= width, d.dy /= height;
+            out->dabs.push_back(d);
+        } else if (what == "show") {
+            Text::Show w;
+            if (!(s >> w.shape >> w.weight) || w.weight < 0 || w.weight > 1) return false;
+            if (s >> w.period && w.period <= 0) return false;
+            s >> w.phase;
+            out->shows.push_back(w);
         } else {
             return false;
         }
@@ -210,6 +234,50 @@ std::vector<rig::BonePose> PoseAt(const Text &text, const rig::Rig &rig, double 
     }
     for (const auto &s : text.sways) rig::AddSway(rig.bones, s.first, s.second, time, &pose);
     return pose;
+}
+
+// The rig's shapes from the text's dabs, in the order they are first named: each point within a dab's radius goes by
+// its offset times 1 - smoothstep of how far out it is.
+bool MakeShapes(const Text &text, rig::Rig *r, std::string *why) {
+    std::vector<std::string> order;
+    for (const Text::Dab &d : text.dabs)
+        if (std::find(order.begin(), order.end(), d.shape) == order.end()) order.push_back(d.shape);
+    if (order.size() > rig::kMaxShapes) return *why = "more than 16 shapes", false;
+    const double longer = std::max(r->mesh.width, r->mesh.height);
+    for (const std::string &id : order) {
+        std::vector<double> x(r->mesh.vertices.size()), y(r->mesh.vertices.size());
+        for (const Text::Dab &d : text.dabs) {
+            if (d.shape != id) continue;
+            for (size_t v = 0; v < r->mesh.vertices.size(); ++v) {
+                const double ax = r->mesh.vertices[v].x - d.x * r->mesh.width, ay = r->mesh.vertices[v].y - d.y * r->mesh.height;
+                const double out = std::sqrt(ax * ax + ay * ay) / (d.radius * longer);
+                if (out >= 1) continue;
+                const double f = 1 - out * out * (3 - 2 * out);
+                x[v] += f * d.dx * r->mesh.width, y[v] += f * d.dy * r->mesh.height;
+            }
+        }
+        rig::Shape shape{std::wstring(id.begin(), id.end()), {}};
+        for (size_t v = 0; v < x.size(); ++v) {
+            const auto mx = (int16_t)std::clamp(std::lround(x[v]), -(long)rig::kUnits, (long)rig::kUnits);
+            const auto my = (int16_t)std::clamp(std::lround(y[v]), -(long)rig::kUnits, (long)rig::kUnits);
+            if (mx || my) shape.moves.push_back({(uint16_t)v, mx, my});
+        }
+        r->shapes.push_back(std::move(shape));
+    }
+    return true;
+}
+
+// How much of each of the rig's shapes the frames show at `time`.
+std::vector<float> WeightsAt(const Text &text, const rig::Rig &rig, double time) {
+    std::vector<float> out(rig.shapes.size());
+    for (const Text::Show &w : text.shows)
+        for (size_t i = 0; i < rig.shapes.size(); ++i) {
+            if (Narrow(rig.shapes[i].id) != w.shape) continue;
+            double x = w.period > 0 ? time / w.period + w.phase : 0.25;
+            x -= std::floor(x);
+            out[i] = (float)(w.period > 0 ? w.weight * (0.5 - 0.5 * std::cos(2 * kPi * x)) : w.weight);
+        }
+    return out;
 }
 
 // --- Drawing ---
@@ -461,6 +529,9 @@ int Preview(int argc, wchar_t **argv) {
     std::printf("mesh %.0f ms, weights %.0f ms\n", t1 - t0, t2 - t1);
     for (const Text::Stroke &s : text.strokes) std::printf("brush: %zu vertices\n", rig::Brush(&r, s.dab, s.locked));
     if (!text.strokes.empty()) rig::SortTriangles(&r);
+    std::string unshaped;
+    if (!MakeShapes(text, &r, &unshaped)) return Fail(unshaped);
+    for (const rig::Shape &shape : r.shapes) std::printf("shape %s: %zu vertices\n", Narrow(shape.id).c_str(), shape.moves.size());
 
     // The smallest angle of each triangle, for how many are thin.
     size_t thin = 0;
@@ -543,16 +614,18 @@ int Preview(int argc, wchar_t **argv) {
     if (seconds <= 0) {
         for (const auto &s : text.sways) seconds = std::max(seconds, s.second.period);
         for (const Change &c : text.changes) seconds = std::max(seconds, c.period);
+        for (const Text::Show &w : text.shows) seconds = std::max(seconds, w.period);
         if (seconds <= 0) seconds = 1;
     }
     std::vector<std::vector<rig::BonePose>> poses;
+    std::vector<std::vector<float>> weights;
     std::vector<std::vector<rig::Place>> places(frames + 1, rest);
-    for (int f = 0; f <= frames; ++f) poses.push_back(PoseAt(text, r, seconds * f / frames));
+    for (int f = 0; f <= frames; ++f) poses.push_back(PoseAt(text, r, seconds * f / frames)), weights.push_back(WeightsAt(text, r, seconds * f / frames));
     const double p0 = Now();
     constexpr int kTimes = 200;
-    for (int k = 0; k < kTimes; ++k) rig::Deform(r, rig::Solve(r, poses[k % poses.size()]), places[0].data());
+    for (int k = 0; k < kTimes; ++k) rig::Deform(r, rig::Solve(r, poses[k % poses.size()]), places[0].data(), weights[k % weights.size()]);
     std::printf("posing %zu vertices: %.3f ms\n", r.mesh.vertices.size(), (Now() - p0) / kTimes);
-    for (int f = 0; f <= frames; ++f) rig::Deform(r, rig::Solve(r, poses[f]), places[f].data());
+    for (int f = 0; f <= frames; ++f) rig::Deform(r, rig::Solve(r, poses[f]), places[f].data(), weights[f]);
 
     const Measures m = Measure(r, places, poses, std::max(whole.width, whole.height));
     std::printf("loop of %.2f s in %d frames; in pixels of the picture:\n", seconds, frames);

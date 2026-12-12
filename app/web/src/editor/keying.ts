@@ -1,0 +1,159 @@
+// What the timeline and the properties panel share about key frames, kept outside React as the stage's clock is
+// (stageclock.ts): whether edits at the playhead write keys (automatic keying), the keys selected on the dope sheet
+// and the tracks picked there, what was copied, and the playhead's moment in a track's own time. Adding keys at the
+// playhead (the K key, a property's key mark) and taking them away go through here.
+import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { t as tr } from '../i18n';
+import { toast } from '../store';
+import type { ProjectScene } from '../types';
+import { alongOf, copyKeys, isInput, keepSelection, localAt, mainRun, pasted, trackKey, valueAt, type Copied, type Selection } from './sheet';
+import { edit, scene, type Edit } from './scene';
+import { stageTime, useStageClock } from './stageclock';
+import { keyNear, keyRemove, keySet, trackOf, type Ease, type Track, type TrackRef } from './tracks';
+
+/* --- a small store --- */
+interface Keying {
+  auto: boolean;         // edits at the playhead write keys
+  selected: Selection;   // keys selected on the dope sheet
+  picked: string[];      // tracks picked by their names (sheet.ts trackKey)
+}
+let state: Keying = { auto: false, selected: new Map(), picked: [] };
+const listeners = new Set<() => void>();
+const listen = (f: () => void) => {
+  listeners.add(f);
+  return () => { listeners.delete(f); };
+};
+function set(change: Partial<Keying>) {
+  state = { ...state, ...change };
+  listeners.forEach(f => f());
+}
+export const keying = () => state;
+export const useKeying = () => useSyncExternalStore(listen, keying);
+export const setAutoKey = (on: boolean) => set({ auto: on });
+export const selectSheet = (selected: Selection, picked: string[] = []) => set({ selected, picked });
+// What is selected of keys that are no longer there is let go of; the rest follow where `moved` says they went.
+export function keepSheet(s: ProjectScene, moved?: Parameters<typeof keepSelection>[2], near?: number) {
+  const kept = keepSelection(state.selected, s, moved, near);
+  const tracks = new Set([...kept.keys()]);
+  const picked = state.picked.filter(k => trackOfKey(s, k));
+  if (kept.size !== state.selected.size || [...state.selected].some(([k, v]) => !tracks.has(k) || kept.get(k)!.at.join() !== v.at.join()) || picked.length !== state.picked.length)
+    set({ selected: kept, picked });
+}
+const trackOfKey = (s: ProjectScene, key: string) => {
+  const [id, property, track] = key.split('|');
+  return trackOf(s, { id, property, ...(track ? { track } : {}) });
+};
+
+/* --- the playhead in a track's own time --- */
+// Where the playhead is in the time of the track (or, where it has none yet, of the main timeline, where a new one
+// goes); null for keys along an input. The end of the main timeline is its own end, not its start again.
+export function playheadIn(t: Track | null, s: ProjectScene, time = stageTime()): number | null {
+  const along = t ? alongOf(t, s) : mainRun(s.length);
+  if (isInput(along)) return null;
+  const at = along.main && time <= along.length + 1e-9 ? time : localAt(along, time);
+  return +at.toFixed(4);
+}
+
+/* --- keys added and taken away --- */
+// The tracks the dope sheet shows (DopeSheet.tsx), for K where the focus is not on it.
+let shown: TrackRef[] = [];
+export const setShownTracks = (refs: TrackRef[]) => { shown = refs; };
+// K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
+// the dope sheet shows.
+export function keyTracks() {
+  const { picked, selected } = state;
+  const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;
+  return addKeysHere(refs);
+}
+
+// The keys at the playhead of these tracks, as they are there now: one undo step.
+export function keysHere(refs: TrackRef[], s: ProjectScene | null = scene()): Edit[] {
+  const out: Edit[] = [];
+  if (!s) return out;
+  for (const ref of refs) {
+    const t = trackOf(s, ref), at = t && playheadIn(t, s);
+    if (!t || at === null) continue;
+    out.push(keySet(ref, { at, value: valueAt(t, s, stageTime()), ...(keyNear(t.motion, at) < 0 ? { ease: 'auto' as Ease } : {}) }));
+  }
+  return out;
+}
+export function addKeysHere(refs: TrackRef[]) {
+  const edits = keysHere(refs);
+  if (edits.length) void edit(edits);
+  return edits.length > 0;
+}
+// A key at the playhead of `ref` with `value` (what the property is there now), or the one there taken away.
+export function toggleKey(ref: TrackRef, value: string | number) {
+  const s = scene();
+  if (!s) return;
+  const t = trackOf(s, ref), at = playheadIn(t, s);
+  if (at === null) return;
+  const here = t ? keyNear(t.motion, at) : -1;
+  if (t && here >= 0) void edit([keyRemove(ref, [+t.motion.keys![here].at])]);
+  else void edit([keySet(ref, { at, value, ease: 'auto' })]);
+}
+// A value set in the panel or on the stage for a property that has keys: a key at the playhead, where automatic keying
+// is on or one is there already; null where it is neither, which is said once in a while.
+let toldAt = 0;
+export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null {
+  const s = scene(), t = s && trackOf(s, ref), at = t && s ? playheadIn(t, s) : null;
+  if (!t || at === null) return null;
+  const there = keyNear(t.motion, at) >= 0;
+  if (state.auto || there) return [keySet(ref, { at, value, ...(there ? {} : { ease: 'auto' as Ease }) })];
+  if (performance.now() - toldAt > 3000) {
+    toldAt = performance.now();
+    toast(tr('keys.not_here'));
+  }
+  return [];
+}
+
+// What a drag, a resize or a turn on the stage adds to say that with automatic keying on, a property set by keys is set
+// at the playhead: the key there changes, or one is made there (sceneedit.cpp, scenedrag::Drag::at).
+export const keyedAt = (): { at?: number } => (state.auto ? { at: +stageTime().toFixed(4) } : {});
+
+/* --- copying --- */
+let copied: Copied | null = null;
+export function copySelected() {
+  const s = scene();
+  const c = s && copyKeys(state.selected, s);
+  if (c) copied = c;
+  return !!c;
+}
+export const hasCopied = () => !!copied;
+// What was copied, from the playhead on, onto `onto` (the layer selected) where it all came from one other layer.
+export function pasteHere(onto: string | null) {
+  const s = scene();
+  if (!s || !copied) return;
+  const time = stageTime();
+  // Those that would fall past the end of their run are left out.
+  const room = (ref: TrackRef) => {
+    const t = trackOf(s, ref), along = t ? alongOf(t, s) : mainRun(s.length);
+    return isInput(along) ? 0 : along.length;
+  };
+  const keys = pasted(copied, onto, ref => playheadIn(trackOf(s, ref), s, time)).filter(k => k.key.at <= room(k.ref) + 1e-6);
+  if (!keys.length) return;
+  // What was pasted is what is selected once it is there.
+  const want: Selection = new Map();
+  for (const k of keys) {
+    const v = want.get(trackKey(k.ref)) ?? { ref: k.ref, at: [] };
+    v.at.push(k.key.at);
+    want.set(trackKey(k.ref), v);
+  }
+  void edit(keys.map(k => keySet(k.ref, k.key))).then(a => {
+    const now = scene();
+    if (a.ok && now) selectSheet(keepSelection(want, now));
+  });
+}
+
+// The playhead's moment, for what shows a value there: drawn again when the clock is taken somewhere, and a few times a
+// second while it plays (`on`: only while there is something that changes with it).
+export function usePlayhead(on: boolean): number {
+  const clock = useStageClock();
+  const [, tick] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    if (!on || !clock.playing) return;
+    const timer = window.setInterval(tick, 150);
+    return () => window.clearInterval(timer);
+  }, [on, clock.playing]);
+  return stageTime();
+}

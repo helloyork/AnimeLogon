@@ -54,7 +54,9 @@ animelogon_add_executable(app WIN32 LOCALES
         src/feedcards.cpp
         src/feeddata.cpp
         src/host.cpp
+        src/effectthumbs.cpp
         src/host_area.cpp
+        src/host_effects.cpp
         src/host_feed.cpp
         src/host_preview.cpp
         src/host_project.cpp

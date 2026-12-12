@@ -68,7 +68,8 @@ Choose the display language in **Settings > General > Display language**: 简体
 Each time the AnimeLogon window opens, it asks GitHub and the GitCode mirror for the latest version,
 sending only the program's name and version. When a newer one is out, the window says so and links
 to its setup program on whichever of the two answers from your PC. Turn this off under
-**Settings > About > Check for updates**.
+**Settings > About > Check for updates**. Opening **Discover** reads a one-line message from the
+same two places, again sending only the program's name and version.
 
 AnimeLogon shows an icon in the system tray. Click it to open the settings; right-click it to
 switch between recently used themes. Under **System tray** in the settings, the icon can be hidden

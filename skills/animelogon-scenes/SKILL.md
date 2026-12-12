@@ -96,8 +96,10 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - Every asset has a unique id and one `file` (a `<frames>` has 1 to 120 `<frame file>`). File paths
   are up to four parts of letters, digits, `.`, `_` and `-`. Pictures are PNG or JPEG; sounds are
   WAV, MP3, M4A or FLAC, at most 30 seconds.
-- A layer needs a `source`; a `mask` must name a `<mask>` asset; a particle `source` is an image or
-  frame sequence; an effect has a `type` or a `source` (a `kind="effect"` shader), not both.
+- A layer needs a `source`; a `mask` must name a `<mask>` asset; a particle `source` is one to eight
+  images or frame sequences apart by spaces; `emit="mask"` goes with an `emit-mask`, a `<mask>`; an
+  `<over-life>` curve (one each for size, opacity, colour, 1 to 32 keys at 0 to 1) replaces that
+  value's `-end` attribute; an effect has a `type` or a `source` (a `kind="effect"` shader), not both.
 - A value is either written out or a whole `$id`; `$id` must suit the attribute for every value the
   setting can take. `"$strength 14"` is refused: put the parts in separate slots.
 - A motion's `property` must be one that moves (`attributes.md`, **Moves**), and one `<keys>` or
@@ -107,12 +109,13 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   with none it runs along the main timeline, `length` seconds. Its keys' `at` go up, within the
   length it follows (any values along an input).
 - A `rig` goes on a layer whose source is an image or frames of the scene's own, and `<bone>`s inside that
-  layer, one for each bone, with ids the rig has.
+  layer, one for each bone, with ids the rig has; `<shape id weight>`s beside them weigh the rig's shapes
+  (0 to 1), up to 16, with ids the rig has.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name other settings.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
   particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 8 rigs, 16 sounds, 32 settings,
-  64 motions a node, bone or camera, 256 keys a `<keys>` and 8192 in all, 64 clips, 512 KB of
+  64 motions a node, bone, shape or camera, 256 keys a `<keys>` and 8192 in all, 64 clips, 512 KB of
   `scene.xml`, 512 MB of textures.
 - At most one `<greeting sounds="a b" volume="0.8"/>`: literal `<sound>` ids and a volume, no `$id`
   and no `when`. It only suggests the theme's greeting, which the user changes on the theme's page.
@@ -130,7 +133,8 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   blinking as a frame sequence with `gap`. Paint masks soft, over what moves and where it moves to.
   Long hair, ribbons and sleeves: a rig with a chain of bones down each strand and a `<sway>` on its
   first bone, strands side by side 0.05 to 0.1 apart in `phase`. Put bones that nothing moves in what
-  stays still.
+  stays still. Eyelids and mouths: shapes of the rig (`shape` lines in `rig_preview`), their `weight` in
+  a `<clip>` with a `gap` for blinking; the bones still turn them with the head.
 - **Time:** put most keys on the main timeline (`<keys>` without `duration`), so that what moves
   keeps in step, and make its last key the first one's value with `ease="auto"` for a seamless loop.
   What has its own rhythm, such as a blink at random moments, goes in a `<clip>`: every `<keys>` in it
@@ -141,7 +145,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - **Particles that look painted, not pasted:** give them a wide `size-random` and some
   `opacity-random`, and a `distance` such as `0 0.8` so that one emitter has near and far ones. A
   little `defocus` with `focus` on the far ones blurs the few large near ones. Keep them off faces:
-  put the emitter under the figure's layer, or give it a `mask`.
+  put the emitter under the figure's layer, or give it a `mask`. Let them grow and fade with
+  `<over-life>` curves, mix two or three pictures in `source`, pour them from a painted `emit-mask`
+  (petals off branches, sparks off a blade), and stir dust or smoke with a little `turbulence`.
 - **Give the user settings** for what they will want to change: weather on or off and how much,
   colours, how strongly things move. Group them, and hide dependent ones with `when`.
 - **Keep it fast:** keep textures under 300 MB and prefer a few effects on the parts that need them

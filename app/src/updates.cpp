@@ -11,6 +11,7 @@
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
+#include "base64.h"
 #include "json.h"
 
 #pragma comment(lib, "winhttp.lib")
@@ -298,8 +299,14 @@ DWORD SetEnabled(bool on) {
 
 // --- the Discover page without Steam ---------------------------------------------------------
 
-const wchar_t *const kDiscoverUrls[2] = {L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json",
-                                         L"https://gitcode.com/nominaawa/AnimeLogon/raw/master/discover.json"};
+// GitCode's copy is read through its contents API, which answers anyone. Its other addresses do
+// not serve the file: gitcode.com/<owner>/<repo>/raw/... answers with the site's HTML,
+// raw.gitcode.com/.../raw/main/... refuses .json files (403, "no preview yet"), and the address it
+// gives for a file's own bytes names that version's blob, so it changes with each one. The mirror's
+// default branch is main, as it was created.
+const wchar_t *const kDiscoverUrls[2] = {
+    L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json",
+    L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main"};
 // The places above as the page names them.
 static const wchar_t *const kDiscoverHosts[2] = {L"github.com", L"gitcode.com"};
 
@@ -387,6 +394,16 @@ std::vector<std::pair<std::wstring, std::wstring>> ReadLines(const json::Value &
 
 }  // namespace
 
+bool FromGitCodeContents(std::wstring_view answer, std::string *file) {
+    json::Value v;
+    std::vector<uint8_t> bytes;
+    if (!json::Parse(answer, &v) || !v.IsObject() || v[L"type"].Str() != L"file" || v[L"encoding"].Str() != L"base64" ||
+        !app::FromBase64(v[L"content"].Str(), &bytes))
+        return false;
+    file->assign(bytes.begin(), bytes.end());
+    return true;
+}
+
 bool ReadDiscover(std::wstring_view text, DiscoverContent *content) {
     *content = {};
     if (!text.empty() && text[0] == L'\xFEFF') text.remove_prefix(1);  // a byte order mark, as Notepad writes one
@@ -425,10 +442,12 @@ struct DiscoverCheck::State : net::Requests {
     std::thread thread;
 };
 
-DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, UINT done) : state_(std::make_shared<State>()) {
+DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring file, HWND window, UINT done)
+    : state_(std::make_shared<State>()) {
     state_->agent = L"AnimeLogon/" + own;
     std::shared_ptr<State> s = state_;
-    state_->thread = std::thread([s, file, window, done] {
+    state_->thread = std::thread([s, mirrorFirst, file, window, done] {
+        const int order[2] = {mirrorFirst ? 1 : 0, mirrorFirst ? 0 : 1};
         DiscoverAnswer a;
         a.done = true;
         if (!file.empty()) {
@@ -436,14 +455,19 @@ DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, U
             if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.content)) a.host = L"file";
             else ALOG(L"discover: %s is not a discover.json", file.c_str());
         }
-        for (int i = 0; file.empty() && i < 2 && a.host.empty(); ++i) {
+        for (int k = 0; file.empty() && k < 2 && a.host.empty(); ++k) {
+            const int i = order[k];
             DWORD status = 0, error = 0;
             std::string body;
             const ULONGLONG start = GetTickCount64();
-            if (!s->Get(kDiscoverUrls[i], false, kDiscoverTimeout, kMostDiscoverBytes, &status, &body, &error))
+            // GitCode's API sends the file in base64 inside JSON: a third again as large, and more.
+            const size_t most = i == 1 ? 2 * kMostDiscoverBytes : kMostDiscoverBytes;
+            if (!s->Get(kDiscoverUrls[i], false, kDiscoverTimeout, most, &status, &body, &error))
                 ALOG(L"discover: %s could not be reached (%lu, after %llu ms)", kDiscoverHosts[i], error, GetTickCount64() - start);
             else if (status != 200)
                 ALOG(L"discover: %s answered %lu", kDiscoverHosts[i], status);
+            else if (i == 1 && (!FromGitCodeContents(animelogon::FromUtf8(body), &body) || body.size() > kMostDiscoverBytes))
+                ALOG(L"discover: %s answered with no file", kDiscoverHosts[i]);
             else if (!ReadDiscover(animelogon::FromUtf8(body), &a.content))
                 ALOG(L"discover: %s answered with no discover.json", kDiscoverHosts[i]);
             else
