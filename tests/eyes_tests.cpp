@@ -507,6 +507,8 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
     const std::string shut = page.Now();
     CHECK(attribute(L"eyes-1", L"attach") == L"layer-2" && find(L"clip-1") && find(L"clip-2") && now().lids.at(L"layer-2").group == L"eyes-1" && now().lids.at(L"layer-2").count == 2);
     CHECK(shape(L"eyelid-1", L"left").find("clip-1") != std::string::npos && shape(L"lashes-1", L"right").find("clip-2") != std::string::npos);
+    // Their pictures go into a package uncompressed.
+    for (const wchar_t *id : {L"eyeball-1", L"eyelid-1", L"lashes-1"}) CHECK(attribute(attribute(id, L"source"), L"exact") == L"true");
     // Over the part of the layer they were made of.
     {
         const auto tops = scene::Tops(now());

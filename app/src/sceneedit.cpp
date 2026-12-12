@@ -281,6 +281,12 @@ public:
             for (Element &a : c.children)
                 if (a.name == L"mask" && Get(a, L"id") == asset) Put(&a, L"file", L"masks/" + asset + L".png");
     }
+    // An image a package keeps as it is, uncompressed.
+    void Exact(const std::wstring &image) {
+        for (Element &c : root.children)
+            for (Element &a : c.children)
+                if (c.name == L"assets" && a.name == L"image" && Get(a, L"id") == image) Put(&a, L"exact", L"true");
+    }
     // Whether it is an asset of that kind: "image", "mask", "rig".
     bool IsAsset(const std::wstring &id, const wchar_t *kind) const {
         for (const Element &c : root.children)
@@ -2304,7 +2310,9 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
                 Put(&*s.Layer(*ids[i]), attribute, own);
                 return own;
             };
-            keep(L"source", L"image", L"pictures", *pictures[i]);
+            // Small, and nearly all soft edges that have to come out over the layer's picture as if nothing were there:
+            // compressed, they would stand out from it in blocks.
+            s.Exact(keep(L"source", L"image", L"pictures", *pictures[i]));
             Change(&*s.Layer(*ids[i]), {{L"x", Text(box.w * made.part[0])}, {L"y", Text(box.h * made.part[1])},
                                         {L"width", Text(box.w * (made.part[2] - made.part[0]))}, {L"height", Text(box.h * (made.part[3] - made.part[1]))}});
             if (!rigs[i]) continue;
