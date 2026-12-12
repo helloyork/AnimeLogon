@@ -190,6 +190,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectBones(m);
     } else if (op == L"projectWeights") {
         ProjectWeights(m, seq);
+    } else if (op == L"projectSculpt") {
+        ProjectSculpt(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {

@@ -6,6 +6,10 @@
 #include <deque>
 #include <mutex>
 #include <numeric>
+#include <set>
+
+#include "animelogon/i18n.h"
+#include "animelogon/text.h"
 
 #include "rigedit.h"
 
@@ -395,7 +399,14 @@ void WriteWeights(json::Writer &w, const rig::Rig &r, const json::Value &asked) 
         for (const rig::Vertex &v : r.mesh.vertices) w.Int(v.x).Int(v.y);
         w.EndArray().Key(L"triangles").BeginArray();
         for (const uint16_t t : r.mesh.triangles) w.Int(t);
-        w.EndArray().EndObject();
+        // What each shape moves: the vertex, then how far across and down, in units.
+        w.EndArray().Key(L"shapes").BeginObject();
+        for (const rig::Shape &shape : r.shapes) {
+            w.Key(shape.id).BeginArray();
+            for (const rig::Shape::Move &m : shape.moves) w.Int(m.vertex).Int(m.x).Int(m.y);
+            w.EndArray();
+        }
+        w.EndObject().EndObject();
     }
     std::wstring weights;
     weights.reserve(r.bindings.size() * 2);
@@ -536,6 +547,286 @@ void CarryShapes(const rig::Rig &was, rig::Rig *now, std::vector<std::wstring> *
         }
         now->shapes.push_back(std::move(out));
     }
+}
+
+// --- shapes, as the person makes them ---------------------------------------------------------------------------
+
+namespace {
+
+using Offsets = std::vector<std::array<double, 2>>;  // by vertex, in units
+using Point2 = std::array<double, 2>;
+
+rig::Shape *ShapeIn(rig::Rig *r, const std::wstring &id) {
+    for (rig::Shape &s : r->shapes)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+Offsets Dense(const rig::Rig &r, const rig::Shape &s) {
+    Offsets out(r.mesh.vertices.size(), {0, 0});
+    for (const rig::Shape::Move &m : s.moves) out[m.vertex] = {(double)m.x, (double)m.y};
+    return out;
+}
+// Rounded to whole units, within the file's bounds; what rounds to nothing is no move.
+void Rounded(const Offsets &o, rig::Shape *s) {
+    s->moves.clear();
+    for (size_t v = 0; v < o.size(); ++v) {
+        const long long x = std::clamp<long long>(std::llround(o[v][0]), -rig::kUnits, rig::kUnits), y = std::clamp<long long>(std::llround(o[v][1]), -rig::kUnits, rig::kUnits);
+        if (x || y) s->moves.push_back({(uint16_t)v, (int16_t)x, (int16_t)y});
+    }
+}
+// The vertices joined to each by an edge, each once.
+std::vector<std::vector<int>> Joined(const rig::Mesh &mesh) {
+    std::vector<std::vector<int>> out(mesh.vertices.size());
+    for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+        const int a = mesh.triangles[t], b = mesh.triangles[t % 3 == 2 ? t - 2 : t + 1];
+        out[a].push_back(b), out[b].push_back(a);
+    }
+    for (std::vector<int> &list : out) {
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+    }
+    return out;
+}
+// A place of the box, 0 to 1 across and down, in units.
+Point2 InUnits(const rig::Mesh &m, const json::Value &p, Point2 fallback = {0, 0}) {
+    if (p.size() != 2 || !p[(size_t)0].IsNumber() || !p[(size_t)1].IsNumber()) return fallback;
+    return {std::clamp(p[(size_t)0].Num(), -1.0, 2.0) * m.width, std::clamp(p[(size_t)1].Num(), -1.0, 2.0) * m.height};
+}
+// How much of a dab a vertex gets at `f` of the radius from its middle: all of it inside the hard part, falling off
+// without a corner to nothing at the rim over the soft part.
+double Falloff(double f, double softness) {
+    if (f >= 1) return 0;
+    const double core = 1 - softness;
+    if (f <= core || softness <= 0) return 1;
+    const double u = (f - core) / softness;
+    return (1 - u * u) * (1 - u * u);
+}
+
+// A stroke of the deform brush (rigpaint.h, sculpt).
+enum class Sculpt { Push, Smooth, Restore };
+struct Brushing {
+    Sculpt kind = Sculpt::Push;
+    std::vector<Point2> points;  // in units
+    double radius = 0, softness = 0.5, strength = 0.5;
+    bool mirrored = false;
+    double axis = 0;  // in units across
+};
+void Sculpted(const rig::Mesh &mesh, const std::vector<std::vector<int>> &joined, const Brushing &b, Offsets *off) {
+    const size_t n = mesh.vertices.size();
+    const auto at = [&](size_t v) { return Point2{mesh.vertices[v].x + (*off)[v][0], mesh.vertices[v].y + (*off)[v][1]}; };
+    std::vector<int> seen(n, -1);
+    std::vector<int> reached;
+    std::vector<double> most(n, 0);  // smoothing and restoring: the most any middle of a dab gives a vertex
+    std::vector<Point2> pushed(n, {0, 0});
+    std::vector<int> touched;
+    int mark = 0;
+    // What a middle reaches: from the vertex nearest to it, along edges, as long as they stay inside the radius.
+    const auto reach = [&](Point2 middle) {
+        reached.clear();
+        ++mark;
+        int first = -1;
+        double least = b.radius;
+        for (size_t v = 0; v < n; ++v) {
+            const Point2 p = at(v);
+            if (const double d = std::hypot(p[0] - middle[0], p[1] - middle[1]); d < least) least = d, first = (int)v;
+        }
+        if (first < 0) return;
+        seen[first] = mark;
+        reached.push_back(first);
+        for (size_t i = 0; i < reached.size(); ++i)
+            for (const int to : joined[reached[i]]) {
+                if (seen[to] == mark) continue;
+                const Point2 p = at(to);
+                if (std::hypot(p[0] - middle[0], p[1] - middle[1]) >= b.radius) continue;
+                seen[to] = mark;
+                reached.push_back(to);
+            }
+    };
+    const auto give = [&](Point2 middle, Point2 by) {
+        reach(middle);
+        for (const int v : reached) {
+            const Point2 p = at(v);
+            const double g = Falloff(std::hypot(p[0] - middle[0], p[1] - middle[1]) / b.radius, b.softness);
+            if (g <= 0) continue;
+            if (most[v] == 0 && pushed[v][0] == 0 && pushed[v][1] == 0) touched.push_back(v);
+            if (b.kind == Sculpt::Push) pushed[v] = {pushed[v][0] + by[0] * g * b.strength, pushed[v][1] + by[1] * g * b.strength};
+            else most[v] = std::max(most[v], g * b.strength);
+        }
+    };
+    for (size_t d = 0; d < b.points.size(); ++d) {
+        // A push moves what lay under the brush where it was from there to where it is; the others work where it is.
+        const bool push = b.kind == Sculpt::Push;
+        if (push && d == 0) continue;
+        const Point2 middle = push ? b.points[d - 1] : b.points[d];
+        const Point2 by = push ? Point2{b.points[d][0] - middle[0], b.points[d][1] - middle[1]} : Point2{0, 0};
+        touched.clear();
+        give(middle, by);
+        if (b.mirrored) give({2 * b.axis - middle[0], middle[1]}, {-by[0], by[1]});
+        // All of a dab is reckoned from the offsets before it, so that the order of the vertices says nothing.
+        std::vector<std::pair<int, Point2>> next;
+        next.reserve(touched.size());
+        for (const int v : touched) {
+            Point2 o = (*off)[v];
+            if (b.kind == Sculpt::Push) {
+                o = {o[0] + pushed[v][0], o[1] + pushed[v][1]};
+            } else if (b.kind == Sculpt::Restore) {
+                const double keep = 1 - std::min(1.0, most[v]);
+                o = {o[0] * keep, o[1] * keep};
+            } else if (!joined[v].empty()) {
+                Point2 sum{0, 0};
+                for (const int to : joined[v]) sum = {sum[0] + (*off)[to][0], sum[1] + (*off)[to][1]};
+                const double k = std::min(1.0, most[v]), count = (double)joined[v].size();
+                o = {o[0] + (sum[0] / count - o[0]) * k, o[1] + (sum[1] / count - o[1]) * k};
+            }
+            next.emplace_back(v, o);
+            most[v] = 0;
+            pushed[v] = {0, 0};
+        }
+        for (const auto &[v, o] : next) (*off)[v] = {std::clamp(o[0], (double)-rig::kUnits, (double)rig::kUnits), std::clamp(o[1], (double)-rig::kUnits, (double)rig::kUnits)};
+    }
+}
+
+// What the offsets `o` of a mesh come to at a place at rest: as its triangle there has them, or the nearest vertex close
+// beside it; false where the mesh is not.
+bool Sample(const rig::Mesh &mesh, const Finder &finder, const Offsets &o, double x, double y, Point2 *out) {
+    double part[3]{}, away = 0;
+    if (const int t = finder.At(x, y, part); t >= 0) {
+        *out = {0, 0};
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 2; ++k) (*out)[k] += part[i] * o[mesh.triangles[(size_t)t + i]][k];
+        return true;
+    }
+    const int v = Nearest(mesh, x, y, &away);
+    if (v < 0 || away > 0.03 * rig::kUnits) return false;
+    *out = o[v];
+    return true;
+}
+// Left for right about x = axis (in units): false, with nothing changed, where the mesh opposite would take less than half
+// of what the shape moved.
+bool Mirror(const rig::Mesh &mesh, double axis, Offsets *off) {
+    const Finder finder(mesh);
+    Offsets out(off->size(), {0, 0});
+    for (size_t v = 0; v < out.size(); ++v) {
+        Point2 d{0, 0};
+        if (Sample(mesh, finder, *off, 2 * axis - mesh.vertices[v].x, mesh.vertices[v].y, &d)) out[v] = {-d[0], d[1]};
+    }
+    double wrong = 0, moved = 0;
+    for (size_t v = 0; v < out.size(); ++v) {
+        const Point2 o = (*off)[v];
+        if (o[0] == 0 && o[1] == 0) continue;
+        Point2 d{0, 0};
+        if (!Sample(mesh, finder, out, 2 * axis - mesh.vertices[v].x, mesh.vertices[v].y, &d)) d = {0, 0};
+        wrong += std::hypot(d[0] + o[0], d[1] - o[1]);
+        moved += std::hypot(o[0], o[1]);
+    }
+    if (moved > 0 && wrong > moved / 2) return false;
+    *off = std::move(out);
+    return true;
+}
+
+std::wstring NameOf(const json::Value &v) {
+    const std::wstring name(Trim(v[L"name"].Str()));
+    const bool fits = name.size() <= 64 && std::none_of(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; });
+    return fits ? name : std::wstring();
+}
+std::wstring FreshShape(const rig::Rig &r) {
+    long long most = 0;
+    for (const rig::Shape &s : r.shapes) {
+        long long n = 0;
+        if (s.id.rfind(L"shape-", 0) == 0 && ParseInt(std::wstring_view(s.id).substr(6), &n)) most = std::max(most, n);
+    }
+    return L"shape-" + std::to_wstring(most + 1);
+}
+
+const std::set<std::wstring> &ShapeEdits() {
+    static const std::set<std::wstring> kinds{L"shapeAdd", L"shapeDuplicate", L"shapeRemove", L"shapeReset", L"shapeMirror", L"sculpt", L"shapeDrag"};
+    return kinds;
+}
+
+}  // namespace
+
+bool IsShapeEdit(const json::Value &edit) { return ShapeEdits().count(edit[L"do"].Str()) != 0; }
+
+bool EditShapes(rig::Rig *r, const std::vector<json::Value> &edits, ShapesMade *out) {
+    const rig::Mesh &mesh = r->mesh;
+    std::vector<std::vector<int>> joined;
+    const auto fail = [&](const char *key) {
+        out->why = i18n::Tr(key);
+        return false;
+    };
+    for (const json::Value &v : edits) {
+        const std::wstring what = v[L"do"].Str(), id = v[L"shape"].Str();
+        if (what == L"shapeAdd" || what == L"shapeDuplicate") {
+            if (r->shapes.size() >= rig::kMaxShapes) {
+                out->why = i18n::Tr("project.refused.shapes", {{L"n", std::to_wstring(rig::kMaxShapes)}});
+                return false;
+            }
+            const rig::Shape *of = what == L"shapeAdd" ? nullptr : ShapeIn(r, id);
+            if (what == L"shapeDuplicate" && !of) return fail("project.refused.gone");
+            rig::Shape made = of ? *of : rig::Shape{};
+            made.id = FreshShape(*r);
+            out->made.push_back(made.id);
+            if (const std::wstring name = NameOf(v); !name.empty()) out->named.emplace_back(made.id, name);
+            r->shapes.push_back(std::move(made));
+            continue;
+        }
+        rig::Shape *shape = ShapeIn(r, id);
+        if (!shape || !IsShapeEdit(v)) return fail("project.refused.gone");
+        if (what == L"shapeRemove") {
+            r->shapes.erase(r->shapes.begin() + (shape - r->shapes.data()));
+            continue;
+        }
+        if (what == L"shapeReset") {
+            shape->moves.clear();
+            continue;
+        }
+        Offsets off = Dense(*r, *shape);
+        if (what == L"shapeMirror") {
+            if (!Mirror(mesh, std::clamp(v[L"axis"].Num(0.5), -1.0, 2.0) * mesh.width, &off)) return fail("project.refused.mirror");
+        } else if (what == L"sculpt") {
+            Brushing b;
+            const std::wstring kind = v[L"kind"].Str();
+            if (kind != L"push" && kind != L"smooth" && kind != L"restore") return fail("project.refused.value");
+            b.kind = kind == L"smooth" ? Sculpt::Smooth : kind == L"restore" ? Sculpt::Restore : Sculpt::Push;
+            b.radius = std::clamp(v[L"radius"].Num(0.05), 0.002, 0.5) * rig::kUnits;
+            b.softness = std::clamp(v[L"softness"].Num(0.5), 0.0, 1.0);
+            b.strength = std::clamp(v[L"strength"].Num(0.5), 0.0, 1.0);
+            for (const json::Value &p : v[L"points"].Items())
+                if (p.size() == 2 && b.points.size() < 4000) b.points.push_back(InUnits(mesh, p));
+            if (v[L"axis"].IsNumber()) b.mirrored = true, b.axis = std::clamp(v[L"axis"].Num(), -1.0, 2.0) * mesh.width;
+            if (joined.empty()) joined = Joined(mesh);
+            Sculpted(mesh, joined, b, &off);
+        } else if (what == L"shapeDrag") {
+            const Point2 about = InUnits(mesh, v[L"about"]), move = InUnits(mesh, v[L"move"]);
+            const json::Value &scale = v[L"scale"];
+            const double sx = scale.size() == 2 ? std::clamp(scale[(size_t)0].Num(1), -20.0, 20.0) : 1, sy = scale.size() == 2 ? std::clamp(scale[(size_t)1].Num(1), -20.0, 20.0) : 1;
+            const double turn = std::clamp(v[L"turn"].Num(), -3600.0, 3600.0) * 3.14159265358979323846 / 180, c = std::cos(turn), s = std::sin(turn);
+            std::vector<uint8_t> taken(off.size(), 0);
+            for (const json::Value &item : v[L"vertices"].Items()) {
+                const double n = item.Num(-1);
+                if (!(n >= 0 && n < (double)off.size()) || n != std::floor(n)) return fail("project.refused.value");
+                const size_t vertex = (size_t)n;
+                if (taken[vertex]) continue;
+                taken[vertex] = 1;
+                const double x = mesh.vertices[vertex].x + off[vertex][0] - about[0], y = mesh.vertices[vertex].y + off[vertex][1] - about[1];
+                // Scaled, then turned clockwise as seen (y runs down), then moved.
+                const double px = x * sx, py = y * sy;
+                const Point2 to{about[0] + px * c - py * s + move[0], about[1] + px * s + py * c + move[1]};
+                off[vertex] = {std::clamp(to[0] - mesh.vertices[vertex].x, (double)-rig::kUnits, (double)rig::kUnits),
+                               std::clamp(to[1] - mesh.vertices[vertex].y, (double)-rig::kUnits, (double)rig::kUnits)};
+            }
+        }
+        Rounded(off, shape);
+    }
+    return true;
+}
+
+std::vector<std::array<int, 2>> OffsetsOf(const rig::Rig &r, const std::wstring &id) {
+    std::vector<std::array<int, 2>> out(r.mesh.vertices.size(), {0, 0});
+    for (const rig::Shape &s : r.shapes)
+        if (s.id == id)
+            for (const rig::Shape::Move &m : s.moves) out[m.vertex] = {m.x, m.y};
+    return out;
 }
 
 }  // namespace app::rigedit

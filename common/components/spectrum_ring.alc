@@ -3,9 +3,9 @@
      the signed-in person's session while their screen is locked, and the wallpaper's own sound track
      when it has one. As bars, bars split into blocks, dots, a line or the area under it, growing out
      from an inner circle, in from the outer one, or both ways from between the two; at rest, while
-     nothing is heard, they lie low. The line has crests round the ring, each a share of the bands
-     from the bass up, rising as loud as they sound and travelling slowly round with them (or, with
-     no waves, it follows the bands themselves); it may glow softly in its own colours. The whole ring
+     nothing is heard, they lie low. The line is one even wave round the ring, its crests swelling
+     together as loud as the whole sound is and travelling slowly round (or, with no waves, it follows
+     the bands themselves); it may glow softly in its own colours. The whole ring
      may turn slowly. In the middle, unless its switch is off (Show center, which the Center row under
      Properties carries too), as set: the cover of what plays (a plain circle when there is none, as on
      the sign-in screen at startup, where nothing of the person's plays), a picture the person chooses
@@ -28,13 +28,13 @@
     </option>
     <option value="dots" label="圆点"/>
     <option value="line" label="曲线">
-      <number id="waves" label="波浪数量" detail="曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时曲线直接随各频段起伏。" default="7" min="0" max="24" step="1" zero="none"/>
+      <number id="waves" label="波浪数量" detail="曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时曲线直接随各频段起伏。" default="7" min="0" max="24" step="1" zero="none"/>
       <number id="wave_speed" label="波浪流动" detail="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。" default="6" min="-30" max="30" step="0.5" zero="none"/>
       <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.02" min="0.01" max="0.3" step="0.005" unit="em"/>
       <number id="glow" label="光晕" detail="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。" default="0.7" min="0" max="1" step="0.01" unit="percent" zero="none"/>
     </option>
     <option value="area" label="填充曲线">
-      <number id="area_waves" label="波浪数量" detail="填充曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时直接随各频段起伏。" default="7" min="0" max="24" step="1" zero="none"/>
+      <number id="area_waves" label="波浪数量" detail="填充曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时直接随各频段起伏。" default="7" min="0" max="24" step="1" zero="none"/>
       <number id="area_wave_speed" label="波浪流动" detail="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。" default="6" min="-30" max="30" step="0.5" zero="none"/>
     </option>
   </choice>
@@ -269,8 +269,8 @@
   <string key="波浪数量">Waves</string>
   <string key="波浪流动">Wave travel</string>
   <string key="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。">How fast the crests travel round the circle, in turns a minute; below 0 anticlockwise. At 0 they stay where they are.</string>
-  <string key="曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时曲线直接随各频段起伏。">How many crests the line has. Each takes a share of the pitch in turn, from low to high, and rises as loud as it sounds. At 0 the line follows the bands themselves.</string>
-  <string key="填充曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时直接随各频段起伏。">How many crests the filled curve has. Each takes a share of the pitch in turn, from low to high, and rises as loud as it sounds. At 0 it follows the bands themselves.</string>
+  <string key="曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时曲线直接随各频段起伏。">How many crests the line has. The whole line is one even wave that swells and settles with how loud the sound is. At 0 the line follows the bands themselves.</string>
+  <string key="填充曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时直接随各频段起伏。">How many crests the filled curve has. The whole curve is one even wave that swells and settles with how loud the sound is. At 0 it follows the bands themselves.</string>
   <string key="光晕">Glow</string>
   <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">How strongly the line glows round it in its own colours. At 0 it doesn't glow.</string>
   <string key="轨道不透明度">Track opacity</string>
@@ -366,8 +366,8 @@
   <string key="波浪数量">波の数</string>
   <string key="波浪流动">波の流れ</string>
   <string key="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。">波の山が円に沿って動く速さで、1 分間の回転数です。負の値は反時計回り、0 にすると動きません。</string>
-  <string key="曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时曲线直接随各频段起伏。">曲線の波の山の数です。各山は低い方から順に一定の帯域を受け持ち、その音の大きさに応じて高くなります。0 にすると曲線は各帯域にそのまま沿って起伏します。</string>
-  <string key="填充曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时直接随各频段起伏。">塗りつぶした曲線の波の山の数です。各山は低い方から順に一定の帯域を受け持ち、その音の大きさに応じて高くなります。0 にすると各帯域にそのまま沿って起伏します。</string>
+  <string key="曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时曲线直接随各频段起伏。">曲線の波の山の数です。曲線全体が均一な波になり、全体の音量に合わせて一緒に起伏します。0 にすると曲線は各帯域にそのまま沿って起伏します。</string>
+  <string key="填充曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时直接随各频段起伏。">塗りつぶした曲線の波の山の数です。曲線全体が均一な波になり、全体の音量に合わせて一緒に起伏します。0 にすると各帯域にそのまま沿って起伏します。</string>
   <string key="光晕">グロー</string>
   <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">曲線の周りに曲線自身の色で広がる柔らかな光の強さです。0 にすると光りません。</string>
   <string key="轨道不透明度">トラックの不透明度</string>
@@ -463,8 +463,8 @@
   <string key="波浪数量">波浪數量</string>
   <string key="波浪流动">波浪流動</string>
   <string key="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。">波峰繞圓移動的速度，以每分鐘的圈數計；負數為逆時針，為 0 時不移動。</string>
-  <string key="曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时曲线直接随各频段起伏。">曲線上波峰的個數。各波峰依次對應從低到高的一段頻率，隨其響度起伏；為 0 時曲線直接隨各頻段起伏。</string>
-  <string key="填充曲线上波峰的个数。各波峰依次对应从低到高的一段频率，随其响度起伏；为 0 时直接随各频段起伏。">填充曲線上波峰的個數。各波峰依次對應從低到高的一段頻率，隨其響度起伏；為 0 時直接隨各頻段起伏。</string>
+  <string key="曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时曲线直接随各频段起伏。">曲線上波峰的個數。整條曲線是一道均勻的波浪，隨整體音量一起起伏；為 0 時曲線直接隨各頻段起伏。</string>
+  <string key="填充曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时直接随各频段起伏。">填充曲線上波峰的個數。整條曲線是一道均勻的波浪，隨整體音量一起起伏；為 0 時直接隨各頻段起伏。</string>
   <string key="光晕">光暈</string>
   <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">曲線周圍以其自身顏色發出的柔光的強度；為 0 時不發光。</string>
   <string key="轨道不透明度">軌道不透明度</string>

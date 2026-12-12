@@ -12,8 +12,13 @@
 // From the page:
 //   projectRig {layer, edits, gesture}   edits to a layer's bones (rigedit::Make), one step; answered by
 //                                        projectAnswer, `made` being the chains drawn
-//   projectBones {layer, rest}           the layer whose joints each frame says the places of
-//                                        (LiveStage::Places), empty for none, and whether it is at rest
+//   projectBones {layer, rest, shape}    the layer whose joints each frame says the places of
+//                                        (LiveStage::Places), empty for none, whether it is at rest, and the shape of
+//                                        its rig it shows alone at its whole weight, empty for none
+//   projectSculpt {layer, edits}         edits of the layer's shapes (rigpaint.h EditShapes) shown on the stage before
+//                                        they are made: a stroke while it is drawn. No step; without edits the stage
+//                                        shows the project again. Answered by projectOffsets {seq, why, shape, moves}:
+//                                        what the shape of the first edit moves then, vertex, x and y in units each
 //   projectWeights {layer, chain, stroke, mesh}   how much of each vertex the chain has, or would have after a
 //                                        stroke of the weights' brush (a `weigh`), for the tint while it is
 //                                        drawn. Answered by projectWeights, with `mesh` with the mesh too
@@ -111,6 +116,7 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
         const project::MeshSetup &mesh = j->needs.mesh;
         j->from.detail = mesh.detail;
         j->from.outward = mesh.margin;
+        j->from.locked = mesh.locked;
         if (!mesh.finer.empty()) j->from.finer = folder->Get(mesh.finer);
         if (!mesh.still.empty()) j->from.still = folder->Get(mesh.still);
         // What was painted is told from the weights the rig had by itself, which follow from the picture it had, and from
@@ -170,16 +176,22 @@ void Host::FinishRig() {
     if (job->warm) return CheckRigs();  // what was asked for meanwhile
     std::vector<std::wstring> made;
     std::wstring why = job->made.why, file;
+    // What the person calls the shapes the new mesh cannot carry, read before the step forgets their names.
+    std::wstring lost;
+    if (!job->made.lost.empty() && projects_.open() && projects_.now().animation) {
+        const project::Animation &a = *projects_.now().animation;
+        sg::Document d;
+        const sg::Node *layer = sg::Parse(a.scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, job->layer) : nullptr;
+        const std::wstring *rig = layer ? layer->Find(L"rig") : nullptr;
+        for (const std::wstring &shape : job->made.lost)
+            lost += (lost.empty() ? L"" : i18n::Tr("list.separator")) + (rig ? rigedit::ShapeName(*rig, shape, a.names) : shape);
+    }
     projects_.Gesture(job->gesture);
     const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept);
     const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
     // A shape that the new mesh cannot carry is gone with this step, which brings it back undone.
-    if (ok && !job->made.lost.empty()) {
-        std::wstring names;
-        for (const std::wstring &shape : job->made.lost) names += (names.empty() ? L"" : i18n::Tr("list.separator")) + shape;
-        Toast(i18n::Tr("project.shapes_lost", {{L"names", names}}), i18n::Tr("edit.undo"), L"undo");
-    }
+    if (ok && !lost.empty()) Toast(i18n::Tr("project.shapes_lost", {{L"names", lost}}), i18n::Tr("edit.undo"), L"undo");
     if (job->again) {
         // Without one the layer keeps the mesh it has, which is asked for no second time.
         if (!ok) {
@@ -269,6 +281,7 @@ void Host::ProjectBones(const json::Value &m) {
         heldOf_ = layer;
     }
     rest_ = m[L"rest"].Bool() && !layer.empty();
+    shapeOf_ = layer.empty() ? std::wstring() : m[L"shape"].Str();
     if (layer.empty()) rigPictures_ = {}, weighedRig_ = nullptr;
     if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
     sg::Document d;
@@ -286,16 +299,90 @@ scenedraft::StateRef Host::StageScene() {
     const double at = Now(), step = std::clamp((at - heldAt_) / kRestMs, 0.0, 0.25);
     heldAt_ = at;
     heldPart_ = std::clamp(heldPart_ + (rest_ ? -step : step), 0.0, 1.0);
+    scenedraft::StateRef held = now;
     if (heldPart_ >= 1 || heldOf_.empty() || !now) {
         still_ = {};
-        return now;
+    } else {
+        if (still_.of != now || still_.layer != heldOf_ || still_.part != heldPart_) {
+            auto scene = std::make_shared<scenedraft::State>(*now);
+            scene->document = rigedit::Held(now->document, heldOf_, heldPart_ * heldPart_ * (3 - 2 * heldPart_));
+            still_ = {now, heldOf_, heldPart_, std::move(scene)};
+        }
+        held = still_.scene;
     }
-    if (still_.of != now || still_.layer != heldOf_ || still_.part != heldPart_) {
-        auto scene = std::make_shared<scenedraft::State>(*now);
-        scene->document = rigedit::Held(now->document, heldOf_, heldPart_ * heldPart_ * (3 - 2 * heldPart_));
-        still_ = {now, heldOf_, heldPart_, std::move(scene)};
+    // A stroke of a shape is shown with the rig it would make, until the project has that or another.
+    if (sculpt_.of && sculpt_.of != projects_.now().animation) sculpt_ = {};
+    if (!held || (shapeOf_.empty() && !sculpt_.pixels)) {
+        shaped_ = {};
+        return held;
     }
-    return still_.scene;
+    if (shaped_.of != held || shaped_.layer != bonesOf_ || shaped_.shape != shapeOf_ || shaped_.live != sculpt_.name) {
+        auto scene = std::make_shared<scenedraft::State>(*held);
+        if (sculpt_.pixels) scene->pixels[sculpt_.asset] = sculpt_.name;
+        // Only a shape the rig has: one just taken away may still be asked for.
+        if (!shapeOf_.empty() && !bonesOf_.empty()) {
+            sg::Document d;
+            const sg::Node *layer = sg::Parse(scene->document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, bonesOf_) : nullptr;
+            const std::wstring *asset = layer ? layer->Find(L"rig") : nullptr;
+            const auto file = asset ? scene->pixels.find(*asset) : scene->pixels.end();
+            const auto rig = file == scene->pixels.end() ? nullptr : file->second == sculpt_.name ? std::shared_ptr<const rig::Rig>() : RigOf(file->second);
+            const auto has = [&](const rig::Rig &r) { return std::any_of(r.shapes.begin(), r.shapes.end(), [&](const rig::Shape &s) { return s.id == shapeOf_; }); };
+            rig::Rig live;
+            const bool sculpted = file != scene->pixels.end() && file->second == sculpt_.name &&
+                                  rig::Read(sculpt_.pixels->bytes.data(), sculpt_.pixels->bytes.size(), &live, nullptr);
+            if ((rig && has(*rig)) || (sculpted && has(live))) scene->document = rigedit::Shown(scene->document, bonesOf_, shapeOf_);
+        }
+        shaped_ = {held, bonesOf_, shapeOf_, sculpt_.name, std::move(scene)};
+    }
+    return shaped_.scene;
+}
+
+std::shared_ptr<const rig::Rig> Host::RigOf(const std::wstring &name) {
+    if (rigRead_.first == name) return rigRead_.second;
+    const scenedraft::PixelsRef file = projects_.open() ? projects_.folder()->Get(name) : nullptr;
+    auto r = std::make_shared<rig::Rig>();
+    if (!file || file->format != scenedraft::Format::Rig || !rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr)) r = nullptr;
+    rigRead_ = {name, r};
+    return r;
+}
+
+void Host::ProjectSculpt(const json::Value &m, int seq) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectOffsets").Member(L"seq", seq);
+    const std::vector<json::Value> &edits = m[L"edits"].Items();
+    const auto answer = [&](const std::wstring &why) {
+        w.Member(L"why", why).EndObject();
+        Send(w);
+    };
+    if (edits.empty()) {
+        sculpt_ = {};
+        ShowStage();
+        return answer(L"");
+    }
+    if (!projects_.open() || !projects_.now().animation) return answer(i18n::Tr("project.refused.gone"));
+    sg::Document d;
+    Needs needs;
+    const sg::Node *layer = sg::Parse(projects_.now().animation->scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, m[L"layer"].Str()) : nullptr;
+    const std::shared_ptr<const rig::Rig> was = layer && NeedsOf(d, *layer, *projects_.now().animation, &needs) && !needs.rig.empty() ? RigOf(needs.rig) : nullptr;
+    if (!was || !std::all_of(edits.begin(), edits.end(), [](const json::Value &e) { return rigedit::IsShapeEdit(e); })) return answer(i18n::Tr("project.refused.gone"));
+    rig::Rig r = *was;
+    rigedit::ShapesMade made;
+    if (!rigedit::EditShapes(&r, edits, &made)) return answer(made.why);
+    std::vector<uint8_t> bytes = rig::Write(r);
+    if (bytes.empty()) return answer(i18n::Tr("project.refused.value"));
+    // A name of its own each time, so that the stage takes it as another rig; no file has it.
+    const int size = (int)bytes.size();
+    sculpt_ = {projects_.now().animation, *layer->Find(L"rig"), Format(L"sculpt-%d", ++sculpts_),
+               std::make_shared<scenedraft::Pixels>(scenedraft::Pixels{scenedraft::Format::Rig, size, 1, std::move(bytes)})};
+    ShowStage();
+    // Where the shape the stroke is of moves the vertices now, for the marks over the stage.
+    const std::wstring shape = edits.front()[L"shape"].Str();
+    w.Member(L"shape", shape).Key(L"moves").BeginArray();
+    for (const rig::Shape &s : r.shapes)
+        if (s.id == shape)
+            for (const rig::Shape::Move &move : s.moves) w.Int(move.vertex).Int(move.x).Int(move.y);
+    w.EndArray();
+    answer(L"");
 }
 
 }  // namespace app

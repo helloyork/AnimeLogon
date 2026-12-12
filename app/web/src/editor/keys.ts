@@ -6,6 +6,7 @@ import { cancelLine, drawn, dropPoint, endJoint, endLine } from './bonepointer';
 import { areaTool, leaveArea, meshPainted, sizeArea } from './areatool';
 import { boneTool, escapeBones } from './bonetool';
 import { sizeBrush } from './weightbrush';
+import { shapeKey, sizeSculpt } from './shapepointer';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
@@ -56,6 +57,7 @@ export function useKeys() {
         const by = e.code === 'BracketRight' ? 1.15 : 1 / 1.15;
         if (areaTool().on || meshPainted()) sizeArea(by);
         else if (boneTool().on && boneTool().mode === 'weights') sizeBrush(by);
+        else if (boneTool().on && boneTool().mode === 'shapes') sizeSculpt(by);
       }
       // Layers of a project's picture: these anywhere but in a text box, as undo is.
       const ids = chosen();
@@ -89,6 +91,8 @@ export function useKeys() {
         return;
       }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
+      // The vertices of a shape that are picked.
+      if (!e.altKey && shapeKey(e)) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back

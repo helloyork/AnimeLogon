@@ -27,6 +27,7 @@ export interface Owner {
   // "<layer>/<bone>"; `before` stands before the names of these values where it and what moves it says them.
   bone?: { id: string; name: string; values: Record<string, string>; motions: SceneMotion[]; before: string };
   of: string;
+  label?: string;  // what its rows are called, where not what `of` calls its values
 }
 const written = (o: Owner) => o.bone?.values ?? o.effect?.params ?? o.layer.attributes;
 const setting = (o: Owner, values: Values): Edit => {
@@ -211,7 +212,7 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 // A row: the place for its key frame mark, its label, its control, and at the end what it is bound to. Its label
 // is marked while it is changed from what it is by default, and lit while a preset that sets it is shown.
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  const raw = written(o)[a.name], label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
+  const raw = written(o)[a.name], label = o.label ?? valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
   const owner = o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
   // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
   const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;

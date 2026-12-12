@@ -26,7 +26,7 @@ import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
 import { CurveView } from './CurveView';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
-import { CAMERA, chainsOf, chosen, edit, findLayer } from './scene';
+import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { effectLabel } from './scenewords';
 import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageReach, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
 
@@ -368,6 +368,8 @@ function namesOf(s: ProjectScene): Names {
     },
     bone: (layer, bone) => {
       const l = findLayer(layer, s)?.layer, chain = bone.replace(/-\d+$/, ''), n = /-(\d+)$/.exec(bone)?.[1];
+      // A shape of the layer's rig goes by its name.
+      if (bone.startsWith(SHAPE)) return shapeOf(l, bone.slice(SHAPE.length), s)?.name ?? bone;
       const c = chainsOf(l, s).find(x => x.id === chain);
       return c ? (n ? `${c.name} ${n}` : c.name) : bone;
     },
