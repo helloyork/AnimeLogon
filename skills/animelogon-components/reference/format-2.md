@@ -75,7 +75,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - [Quick start](#quick-start): write a first clock component and try it in AnimeLogon.
 - [Examples](#examples): from a simple clock to a complete component that talks to Home Assistant.
-- [Markup and styles](#markup): panels written in an HTML-like syntax with a subset of CSS, and where a component sits on the screen.
+- [Markup and styles](#markup): panels written in ALC (HTML/CSS-like syntax), and where a component sits on the screen.
 - [CSS reference](css.md): the CSS properties, values and selectors a component may use.
 - [Data](#data): what settings, the Component data page, the store and variables are each for.
 
@@ -368,7 +368,7 @@ The exceptions: the markup's attributes and CSS properties are written as in HTM
 
 ## Markup and styles
 
-The markup follows the declarations and describes what the component shows on the lock screen. It is written in an HTML-like syntax and styled with a subset of CSS: in an element's `style` attribute, or in the `<style>` sheet at the end of the file. AnimeLogon parses and draws it itself, without a browser engine: there is no DOM and no JavaScript, and only the documented elements and properties are supported.
+The markup follows the declarations and describes what the component shows on the lock screen. It is written in ALC (HTML/CSS-like syntax). Styles go in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
 
 ```svelte
 <div anchor="bottom-left" size="9" class="clock">
