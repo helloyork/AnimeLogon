@@ -99,16 +99,16 @@ struct EffectChain::State {
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
+    static constexpr DXGI_FORMAT kColour = DXGI_FORMAT_B8G8R8A8_UNORM, kStencil = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    static constexpr DXGI_FORMAT kFine = DXGI_FORMAT_R16G16B16A16_FLOAT;  // with more than 256 steps a colour
+    static constexpr DXGI_FORMAT kMask = DXGI_FORMAT_R8_UNORM;
+    static constexpr uint64_t Each(DXGI_FORMAT format) { return format == kFine ? 8 : format == kMask ? 1 : 4; }  // bytes a pixel
     // Offscreen pictures kept between frames by their size (Surface::Fit): the low-resolution ones effects work in,
     // taken during one effect and given back after it (busy), those borrowed until they are returned, those kept by a
     // KeptSurface, and the stencils bent layers are drawn with. One of exactly the size asked for is taken, never a
     // larger one, so that what is drawn does not depend on what was drawn before. One that nothing has used for kKept
     // frames goes: soon, as a size that has moved on leaves a set of large pictures behind, but not at once, as two
     // sizes can take turns within a frame or two.
-    static constexpr DXGI_FORMAT kColour = DXGI_FORMAT_B8G8R8A8_UNORM, kStencil = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    static constexpr DXGI_FORMAT kFine = DXGI_FORMAT_R16G16B16A16_FLOAT;  // with more than 256 steps a colour
-    static constexpr DXGI_FORMAT kMask = DXGI_FORMAT_R8_UNORM;
-    static constexpr uint64_t Each(DXGI_FORMAT format) { return format == kFine ? 8 : format == kMask ? 1 : 4; }  // bytes a pixel
     struct Pooled {
         Surface surface;
         ComPtr<ID3D11DepthStencilView> stencil;
