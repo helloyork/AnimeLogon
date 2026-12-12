@@ -197,6 +197,12 @@ Size Written(const Placed &p, Size parent, const OwnSize &own) {
     const Size s = BoxOf(p, number(L"width"), number(L"height"), parent, own);
     return s.w > 0 && s.h > 0 ? s : Size{1, 1};
 }
+// To a billionth. What is found by way of the canvas differs in its last digits with where the camera has it there, though
+// it is the same in its group: rounded it stays the same, and so does the picture that the group keeps.
+Affine Rounded(Affine m) {
+    for (double *n : {&m.a, &m.b, &m.c, &m.d, &m.e, &m.f}) *n = std::round(*n * 1e9) / 1e9 + 0.;  // + 0: never -0
+    return m;
+}
 }  // namespace
 
 Ground Held(const Ground &g, const Placed &p) { return p.ride ? Ground{g.map * p.ride->map, p.ride->box, false} : g; }
@@ -351,9 +357,9 @@ void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, do
                 map = map * grown;
                 // In the units of what it is written in. What bends its group bends it there already.
                 const Affine back = ground.map.Inverse();
-                ride->map = back * map;
+                ride->map = Rounded(back * map);
                 ride->warps.assign(warps.begin(), warps.end() - std::min(warps.size(), around.size()));
-                for (Warp &w : ride->warps) w.box = back * w.box;
+                for (Warp &w : ride->warps) w.box = Rounded(back * w.box);
                 a.warps = std::move(warps);
                 ground = {map, still, false};
             }

@@ -408,6 +408,8 @@ target_sources(animelogon_tests PRIVATE sceneattach_tests.cpp)
 # Scene format 3's timeline: the main timeline, clips, keys by an input, automatic eases and additive keys, read,
 # worked out and drawn; and format 2 scenes drawn alike written back as format 3.
 target_sources(animelogon_tests PRIVATE scenetimeline_tests.cpp)
+# What a frame of a scene depends on, each by itself: the frame follows it, and is drawn again for nothing else.
+target_sources(animelogon_tests PRIVATE scenekey_tests.cpp)
 # The keyframe edits of a project's scene: each by itself, undone to the byte, any of them in any order against the scene
 # written and read back, and a theme built of keys moving as the project's scene does.
 target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)

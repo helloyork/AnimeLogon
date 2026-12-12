@@ -78,6 +78,7 @@ struct Lottie::State {
     uint32_t slot = 0;
     int width = 0, height = 0;
     float drawnFrame = -1;
+    uint64_t drawings = 0;
     float sourceWidth = 0, sourceHeight = 0;
     float frameRate = 0;
     std::vector<Marker> markers;
@@ -120,10 +121,8 @@ bool Lottie::HasSlot(const std::wstring &id) const {
     const auto it = s_->slots.find(id);
     return it != s_->slots.end() && it->second != Slot::Unsupported;
 }
-bool Lottie::Draw(const std::map<std::wstring, std::array<float, 4>> &values, double time, int width, int height,
-                  bool *changed, std::wstring *why) {
+bool Lottie::Draw(const std::map<std::wstring, std::array<float, 4>> &values, double time, int width, int height, std::wstring *why) {
     auto &s = *s_;
-    *changed = false;
     if (width != s.width || height != s.height) {
         s.pixels.assign((size_t)width*height,0);
         if (s.canvas->target(s.pixels.data(),width,width,height,tvg::ColorSpace::ARGB8888) != tvg::Result::Success) return Fail(why,L"Lottie target failed");
@@ -151,6 +150,10 @@ bool Lottie::Draw(const std::map<std::wstring, std::array<float, 4>> &values, do
         if (s.slot) s.animation->del(s.slot);
         if (s.animation->apply(next) != tvg::Result::Success) return Fail(why,L"Lottie slot override failed");
         s.slot = next; s.applied = slots; s.drawnFrame = -1;
+    } else if (values.empty() && s.slot) {
+        // Another layer that plays the animation gave it values.
+        if (s.animation->del(s.slot) != tvg::Result::Success) return Fail(why,L"Lottie slot override failed");
+        s.slot = 0; s.applied.clear(); s.drawnFrame = -1;
     }
     const double duration = s.animation->duration();
     const double fraction = std::fmod(std::max(0.0,std::isfinite(time) ? time : 0.0),duration)/duration;
@@ -159,10 +162,11 @@ bool Lottie::Draw(const std::map<std::wstring, std::array<float, 4>> &values, do
     s.animation->frame(frame);
     if (s.canvas->update() != tvg::Result::Success || s.canvas->draw(true) != tvg::Result::Success || s.canvas->sync() != tvg::Result::Success)
         return Fail(why,L"Lottie frame rendering failed");
-    s.drawnFrame = frame; *changed = true;
+    s.drawnFrame = frame; ++s.drawings;
     return true;
 }
 const uint8_t *Lottie::Pixels() const { return reinterpret_cast<const uint8_t *>(s_->pixels.data()); }
+uint64_t Lottie::Drawings() const { return s_->drawings; }
 float Lottie::Width() const { return s_->sourceWidth; }
 float Lottie::Height() const { return s_->sourceHeight; }
 float Lottie::Duration() const { return s_->animation->duration(); }

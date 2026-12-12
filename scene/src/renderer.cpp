@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "effects.h"
+#include "framekey.h"
 #include "lottie.h"
 #include "particles.h"
 #include "texencode.h"
@@ -104,6 +105,7 @@ struct Renderer::State {
         float crop[4]{0, 0, 1, 1};
         bool premultiplied = true;
         bool cover = false;  // a picture the user chose: cropped to cover the box it is drawn in
+        uint64_t drawing = 0;  // of a Lottie layer: which of its animation's drawings it holds (Lottie::Drawings)
     };
     struct Source {
         File *file = nullptr;
@@ -177,12 +179,12 @@ struct Renderer::State {
     // and all, is worked out again for each frame, from that frame alone.
     struct Effected {
         KeptSurface picture;
-        std::string key;
+        FrameKey key;
         int margin = 0;
         // A layer with a rig whose effects include some that spread past its outline: the layer bent, and
         // those run over that. `picture` is then what it is at rest, when others come before them.
         KeptSurface bent;
-        std::string bentKey;
+        FrameKey bentKey;
         int bentMargin = 0;
     };
     std::map<const sg::Node *, Effected> effected;  // its pictures are the chain's, which is made before and goes after it
@@ -199,7 +201,9 @@ struct Renderer::State {
     std::wstring videoId;
     uint64_t textureBytes = 0;
     uint32_t reduced = 0;
-    std::string lastKey;
+    static constexpr int kStandsStill = 90;
+    int still = 0;     // how many frames running have been the one before again, up to that many
+    FrameKey lastKey;  // empty when the canvas holds no frame that can be handed over again
     // Frames are timed in turn through a few sets of queries, so the main loop reads a frame's
     // time back a few frames later instead of waiting for the card.
     std::array<Timing, 4> timings;
@@ -255,7 +259,7 @@ struct Renderer::State {
     // how often they have been painted on.
     struct Sided {
         ComPtr<ID3D11ShaderResourceView> picture, mask;
-        std::string edition;
+        std::array<uint32_t, 2> edition;
         std::shared_ptr<const rig::Edges> edges;
     };
     std::vector<Sided> sided;
@@ -268,17 +272,14 @@ struct Renderer::State {
             t = &it->second[std::clamp<size_t>((size_t)std::max(0, p.frame), 0, it->second.size() - 1)];
         if (!t || !t->view) return nullptr;
         const MaskView *mask = MaskOf(p.mask);
-        std::string edition;
-        Edition(p.source, &edition);
-        edition.push_back(0);
-        Edition(p.mask, &edition);
+        const std::array<uint32_t, 2> edition{Edition(p.source), Edition(p.mask)};
         for (const Sided &r : sided)
             if (r.picture == t->view && r.mask.Get() == (mask ? mask->view : nullptr) && r.edition == edition) return r.edges;
         rig::Edges edges;
         if (!chain.ReadSides(t->view.Get(), (double)t->width * t->u, (double)t->height * t->v, t->width, t->height,
                              {t->crop[0], t->crop[1], t->crop[2], t->crop[3]}, mask, &edges)) return nullptr;
         if (sided.size() >= 256) sided.clear();
-        sided.push_back({t->view, mask ? mask->view : nullptr, std::move(edition), std::make_shared<const rig::Edges>(edges)});
+        sided.push_back({t->view, mask ? mask->view : nullptr, edition, std::make_shared<const rig::Edges>(edges)});
         return sided.back().edges;
     }
     std::vector<sg::Warp> warps;
@@ -365,12 +366,13 @@ struct Renderer::State {
         context->GenerateMips(draft->picture.view.Get());
         draft->stale = false;
     }
-    // What a key says about an asset whose pixels can change while the scene is drawn.
-    void Edition(const std::wstring &asset, std::string *key) const {
-        if (!live || asset.empty()) return;
+    // What a key says about an asset whose pixels can change while the scene is drawn: how often they have, 0 for one
+    // whose pixels stay.
+    uint32_t Edition(const std::wstring &asset) const {
+        if (!live || asset.empty()) return 0;
         const auto b = bound.find(asset);
         const auto it = b == bound.end() ? drafts.end() : drafts.find(b->second);
-        if (it != drafts.end()) key->append((const char *)&it->second.edition, sizeof(it->second.edition));
+        return it == drafts.end() ? 0 : it->second.edition;
     }
     // Gives the pictures of nodes with effects to the same nodes of the next document -- by id, or by
     // place among those without one -- so that an edit does not make them anew. Only the textures go
@@ -869,12 +871,14 @@ struct Renderer::State {
         return {(int)std::clamp(std::ceil(w), 1.0, std::min(cap, 4096.0)), (int)std::clamp(std::ceil(h), 1.0, std::min(cap, 4096.0))};
     }
 
+    // Whether a node shows the video. A scene without one has no id for it, and a node without a source none either.
+    bool ShowsVideo(const sg::Placed &p) const { return !videoId.empty() && p.source == videoId; }
     // What a layer shows: a texture view and its used part, drawing a Lottie or shader layer first.
     bool LayerPicture(const sg::Placed &p, const Affine &q, const Texture &target, const Texture **out, std::wstring *why) {
         // Bound to an <image> setting the user chose a picture for: that picture.
         if (const auto *raw = p.node->Find(L"source"); raw && raw->size() > 1 && (*raw)[0] == L'$')
             if (const auto it = chosen.find(raw->substr(1)); it != chosen.end() && it->second.view) { *out = &it->second; return true; }
-        if (p.source == videoId && videoView) {
+        if (videoView && ShowsVideo(p)) {
             videoPicture.view = videoView; videoPicture.u = videoPicture.v = 1; videoPicture.premultiplied = true;
             *out = &videoPicture;
             return true;
@@ -888,10 +892,9 @@ struct Renderer::State {
         if (const auto it = lotties.find(p.source); it != lotties.end()) {
             std::map<std::wstring, std::array<float, 4>> slots;
             for (const auto &[k, v] : p.values) if (k.rfind(L"slot.", 0) == 0) slots[k.substr(5)] = v;
-            bool changed = false;
             Texture &t = drawn[p.node];
             const bool fresh = t.width != w || t.height != h;
-            if (!it->second->Draw(slots, p.localTime, w, h, &changed, why)) return false;
+            if (!it->second->Draw(slots, p.localTime, w, h, why)) return false;
             if (fresh) {
                 t = Texture{};
                 D3D11_TEXTURE2D_DESC desc{};
@@ -901,7 +904,10 @@ struct Renderer::State {
                     FAILED(device->CreateShaderResourceView(t.texture.Get(), nullptr, &t.view))) return Fail(why, L"cannot allocate a Lottie texture");
                 t.width = w; t.height = h; t.premultiplied = true;
             }
-            if (changed || fresh) context->UpdateSubresource(t.texture.Get(), 0, nullptr, it->second->Pixels(), w * 4, 0);
+            // The layers that play one animation draw it one after another into the same pixels: another one's drawing
+            // may be the very one this layer needs.
+            if (fresh || t.drawing != it->second->Drawings()) context->UpdateSubresource(t.texture.Get(), 0, nullptr, it->second->Pixels(), w * 4, 0);
+            t.drawing = it->second->Drawings();
             *out = &t;
             return true;
         }
@@ -1247,9 +1253,7 @@ struct Renderer::State {
             if (const auto born = p.text.find(L"emit-mask"); born != p.text.end() && !born->second.empty())
                 if (const auto it = pictures.find(born->second); it != pictures.end()) {
                     pt.emitMask = it->second.view.Get(); pt.emitU = it->second.u; pt.emitV = it->second.v;
-                    std::string edition;
-                    Edition(born->second, &edition);
-                    if (edition.size() == sizeof(pt.emitEdition)) std::memcpy(&pt.emitEdition, edition.data(), sizeof(pt.emitEdition));
+                    pt.emitEdition = Edition(born->second);
                 }
             particles.Draw(p, sources, pt, in->data.time, density);
             return true;
@@ -1382,8 +1386,8 @@ struct Renderer::State {
         // What bends it bends the picture, once it is whole.
         const Unbent flat(this);
         const std::optional<Seen> here = placed && flat.was.empty() ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
-        std::string key;
-        LocalKey(p, effects, W, H, M, &key);
+        FrameKey key;
+        LocalKey(p, effects, W, H, M, box, parentBox, &key);
         if (std::any_of(effects.begin(), effects.end(), [](const auto &effect) { return EffectChain::Pushes(*effect.effect); })) RoomKey(p, room, &key);
         // Where the picture is well inside what can be seen, nothing in it is held, wherever it is.
         if (here) {
@@ -1393,10 +1397,10 @@ struct Renderer::State {
                 for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{(double)w, 0}, sg::Point{0, (double)h}, sg::Point{(double)w, (double)h}})
                     inside = inside && here->Beyond(i, corner) + within <= 0;
             if (!inside)
-                for (const Seen::Side &side : here->sides) key.append((const char *)&side, sizeof(side));
+                for (const Seen::Side &side : here->sides) key.Add(side.x, side.y, side.c);
         }
         if (key != e.key || !e.picture) {
-            e.key.clear();
+            e.key.Clear();
             if (!chain.Keep(&e.picture, w, h)) return Fail(why, L"cannot allocate an effect picture");
             const Texture picture = View(*e.picture, w, h);
             const float clear[4]{};
@@ -1489,17 +1493,14 @@ struct Renderer::State {
         // Bent into a picture of its own, in the layer's frame, with room for how far it swings.
         e->bentMargin = p.full ? 0 : EffectChain::Margin(after, W, H, at.Reach(W, H));
         const int M = e->bentMargin, w = W + 2 * M, h = H + 2 * M;
-        std::string key;
-        LocalKey(p, before, W, H, M, &key);
-        key.append(ToUtf8(p.mask)); key.push_back(0);
-        Edition(p.mask, &key);
-        key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
-        key.append((const char *)at.shapes.data(), at.shapes.size() * sizeof(at.shapes[0]));
-        key.append((const char *)room.sides.data(), sizeof(room.sides));
+        FrameKey key;
+        LocalKey(p, before, W, H, M, box, parentBox, &key);
+        key.Add(p.mask, Edition(p.mask), room.sides);
+        PoseKey(p, &key);
         EffectsKey(after, &key);
         if (key != e->bentKey || !e->bent) {
             const Unbent flat(this);
-            e->bentKey.clear();
+            e->bentKey.Clear();
             if (!chain.Keep(&e->bent, w, h)) return Fail(why, L"cannot allocate an effect picture");
             const Affine inside = Move(M, M) * Scale(W, H);
             const float clear[4]{};
@@ -1538,113 +1539,137 @@ struct Renderer::State {
         return Quad(target, out, p.blend, e->bent->view.Get(), nullptr, why);
     }
 
-    // What a node's effected picture depends on: everything Key() covers except where the node is
-    // placed and how it is composited, which only change the final quad.
-    void LocalKey(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, int w, int h, int margin, std::string *key) const {
-        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
-        const int size[]{w, h, margin};
-        put(size, sizeof(size));
-        put(&p.node, sizeof(p.node));
-        put(&p.frame, sizeof(p.frame));
-        key->append(ToUtf8(p.source)); key->push_back(0);
-        Edition(p.source, key);
-        for (const auto &[k, v] : p.values) {
-            if (k == L"x" || k == L"y" || k == L"width" || k == L"height" || k == L"rotation" || k == L"scale" || k == L"scale-x" ||
-                k == L"scale-y" || k == L"opacity")
-                continue;
-            key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4);
+    // --- What drawing depends on --------------------------------------------------------------------------------
+    // Key() is for the whole frame, node by node: when it is the same as the last frame's, the canvas already holds the
+    // picture. LocalKey() is for a picture a node keeps of its own (RestPicture, DrawBent). Both take what a node shows
+    // from ContentKey(), so whatever drawing comes to read goes into one place:
+    //   - where a node is, and how it lies on what is below it: Key(), which its own picture does not depend on;
+    //   - what it shows, wherever it is: ContentKey();
+    //   - how its rig is bent: PoseKey().
+    // Each takes the structure it reads apart into all its members, so that a new member stops the build here until
+    // somebody has said where it goes.
+
+    // A node and what is in it, as it is on what it is drawn onto.
+    void Key(const sg::Placed &p, FrameKey *key) const {
+        // `shown` is always true here: a node whose condition does not hold is not in the frame. The time and what the
+        // node shows are ContentKey's, its bones and its shapes PoseKey's.
+        const auto &[node, source, mask, x, y, w, h, pivotX, pivotY, turn, scaleX, scaleY, opacity, depth, anchor, shown, space, blend, fit, full,
+                     frame, localTime, text, values, effects, rigId, bones, pictureIds, life, weights, children, ride] = p;
+        key->Add(x, y, w, h, pivotX, pivotY, turn, scaleX, scaleY, opacity, depth, anchor, space, blend, fit, full);
+        key->Add(mask, Edition(mask));
+        PoseKey(p, key);
+        key->Add(ride != nullptr);
+        if (ride) RideKey(*ride, key);
+        ContentKey(p, effects, key);
+    }
+    // A picture a node keeps: what it shows with `effects` run over it, in w x h pixels with `margin` round them. Its box
+    // and its parent's say how large a unit is for what is in it, which the same pixels do not.
+    void LocalKey(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, int w, int h, int margin, Size box, Size parentBox, FrameKey *key) const {
+        key->Add(w, h, margin, box.w, box.h, parentBox.w, parentBox.h);
+        ContentKey(p, effects, key);
+    }
+    // What a node shows with `effects`, some or all of its own, run over it: the same wherever the node is put.
+    void ContentKey(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, FrameKey *key) const {
+        // Words as well as numbers: a fit or colour stops chosen by a setting. Those that say where the node is come
+        // along; they change with a setting alone.
+        key->Add(p.node, p.source, Edition(p.source), p.frame, p.text);
+        for (const auto &[name, value] : p.values)
+            if (std::none_of(std::begin(kWhere), std::end(kWhere), [&](const wchar_t *where) { return name == where; })) key->Add(name, value);
+        if (ShowsVideo(p)) key->Add(in->videoSequence, videoTexture.Get());
+        if (lotties.count(p.source)) key->Add(p.localTime);
+        if (shaders.count(p.source)) {
+            key->Add(p.localTime);
+            DataKey(key);
         }
-        for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
-        if (lotties.count(p.source) || shaders.count(p.source)) put(&p.localTime, sizeof(p.localTime));
-        if (p.source == videoId) put(&in->videoSequence, sizeof(in->videoSequence));
-        ParticlesKey(p, key);
+        if (p.node->kind == sg::NodeKind::Particles) ParticlesKey(p, key);
         EffectsKey(effects, key);
+        key->Add(p.children.size());
         for (const auto &c : p.children) Key(c, key);
+    }
+    // The numbers that say where a node is, how large, and how much of it shows.
+    static constexpr const wchar_t *kWhere[]{L"x", L"y", L"width", L"height", L"pivot", L"rotation", L"scale", L"scale-x", L"scale-y", L"opacity", L"depth"};
+    // How a layer's rig is bent (Pose).
+    void PoseKey(const sg::Placed &p, FrameKey *key) const {
+        const auto at = p.rig.empty() ? posed.end() : posed.find(p.node);
+        if (at == posed.end()) return;
+        for (const rig::BonePose &bone : at->second.pose) {
+            const auto &[turn, x, y, along, across] = bone;
+            key->Add(turn, x, y, along, across);
+        }
+        key->Add(at->second.shapes);
     }
     // What holding a node's picture at its sides depends on.
-    void RoomKey(const sg::Placed &p, const Room &room, std::string *key) const {
-        key->append((const char *)room.sides.data(), sizeof(room.sides));
-        if (!room.Tight()) return;
-        key->append(ToUtf8(p.mask)); key->push_back(0);
-        Edition(p.mask, key);
+    void RoomKey(const sg::Placed &p, const Room &room, FrameKey *key) const {
+        key->Add(room.sides);
+        if (room.Tight()) key->Add(p.mask, Edition(p.mask));
     }
-    // Particles move all the time, and how many there are follows the density setting.
-    void ParticlesKey(const sg::Placed &p, std::string *key) const {
-        if (p.node->kind != sg::NodeKind::Particles) return;
-        key->append((const char *)&in->data.time, sizeof(in->data.time));
-        key->append((const char *)&density, sizeof(density));
-        // The pictures they wear besides the first, the mask they are born on, and their curves over a life, which
-        // settings can change.
-        for (size_t i = 1; i < p.sources.size(); ++i) Edition(p.sources[i], key);
-        if (const auto it = p.text.find(L"emit-mask"); it != p.text.end()) Edition(it->second, key);
-        for (const auto &[k, v] : p.life) { key->append(ToUtf8(k)); key->append((const char *)v.data(), v.size() * sizeof(v[0])); }
+    // Particles move all the time, and how many there are follows the density setting. What they wear, the mask they are
+    // born on, their curves over a life and how far their box reaches can change with a setting.
+    void ParticlesKey(const sg::Placed &p, FrameKey *key) const {
+        key->Add(in->data.time, density, p.life);
+        for (const std::wstring &source : p.sources) key->Add(source, Edition(source));
+        if (const auto it = p.text.find(L"emit-mask"); it != p.text.end()) key->Add(Edition(it->second));
+        if (const auto it = reaching.find(p.node); it != reaching.end()) key->Add(it->second);
     }
-    // A node's effects: their parameters and masks, the time when they move by themselves, and the
-    // inputs when an author's shader can read them.
-    void EffectsKey(const std::vector<sg::PlacedEffect> &effects, std::string *key) const {
-        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
+    // A node's effects: their parameters and masks, the time when they move by themselves, and the inputs when an
+    // author's shader can read them.
+    void EffectsKey(const std::vector<sg::PlacedEffect> &effects, FrameKey *key) const {
+        key->Add(effects.size());
         bool moves = false, reads = false;
         for (const auto &e : effects) {
-            put(&e.effect, sizeof(e.effect));
-            if (e.mix <= 0) { key->push_back(0); continue; }  // nothing of it shows, so nothing it does changes anything
-            key->append(ToUtf8(e.mask)); key->push_back(0);
-            Edition(e.mask, key);
-            for (const auto &[k, v] : e.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
-            moves = moves || sg::EffectMoves(*e.effect);
-            reads = reads || !e.effect->source.empty();
+            const auto &[effect, mask, mix, values] = e;
+            // How much of it shows is one of its values. Those of one that shows nothing count as well: the room they ask
+            // for round the picture says where its pixels come to lie.
+            key->Add(effect, values);
+            if (mix <= 0) continue;
+            key->Add(mask, Edition(mask));
+            moves = moves || sg::EffectMoves(*effect);
+            reads = reads || !effect->source.empty();
         }
-        if (moves) put(&in->data.time, sizeof(in->data.time));
-        if (reads) {
-            const auto &data = in->data;
-            const double numbers[]{data.day, data.wake, data.battery, data.progress, (double)data.month, data.audio[0], data.audio[1], data.audio[2], data.audio[3]};
-            put(numbers, sizeof(numbers));
-            key->append(ToUtf8(data.mediaState)); key->push_back(0);
-        }
-        if (!effects.empty()) put(&soft, sizeof(soft));
+        if (moves) key->Add(in->data.time);
+        if (reads) DataKey(key);
+        if (!effects.empty()) key->Add(soft);
     }
-
-    // A short summary of everything a frame depends on: when it is the same as the last frame's,
-    // the canvas already holds the picture.
-    void Key(const sg::Placed &p, std::string *key) const {
-        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
-        const float numbers[]{p.x, p.y, p.width, p.height, p.pivotX, p.pivotY, p.rotation, p.scaleX, p.scaleY, p.opacity};
-        put(numbers, sizeof(numbers));
-        put(&p.frame, sizeof(p.frame));
-        put(&p.node, sizeof(p.node));
-        key->append(ToUtf8(p.source)); key->push_back(0);
-        key->append(ToUtf8(p.mask)); key->push_back(0);
-        Edition(p.source, key);
-        Edition(p.mask, key);
-        for (const auto &[k, v] : p.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
-        // Words as well as numbers: a blend, a fit or colour stops chosen by a setting.
-        for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
-        if (lotties.count(p.source) || shaders.count(p.source) || p.source == videoId) put(&p.localTime, sizeof(p.localTime));
-        ParticlesKey(p, key);
-        EffectsKey(p.effects, key);
-        if (const auto at = p.rig.empty() ? posed.end() : posed.find(p.node); at != posed.end()) {
-            put(at->second.pose.data(), at->second.pose.size() * sizeof(rig::BonePose));
-            put(at->second.shapes.data(), at->second.shapes.size() * sizeof(float));
-        }
-        if (p.ride) {
-            // Where what it is attached to has it, and how that is bent there: the layer may not be drawn itself, nor
-            // the bone be one the document names.
-            const sg::Ride &r = *p.ride;
-            put(&r.map, sizeof(r.map));
-            put(&r.box, sizeof(r.box));
-            put(&r.screen, sizeof(r.screen));
-            for (const sg::Warp &w : r.warps) {
-                put(&w.box, sizeof(w.box));
-                put(w.by->pose().data(), w.by->pose().size() * sizeof(rig::BonePose));
-                put(w.by->shapes().data(), w.by->shapes().size() * sizeof(float));
-                if (const rig::Hold &hold = w.by->hold(); hold.Any()) {
-                    put(hold.room.data(), sizeof(hold.room));
-                    put(hold.edges->sides.data(), sizeof(hold.edges->sides));
-                }
+    // What a node attached to a layer goes with: where that has it and how it is bent there. The layer may not be drawn
+    // itself, nor the bone be one the document names.
+    void RideKey(const sg::Ride &ride, FrameKey *key) const {
+        const auto place = [&](const Affine &m) { key->Add(m.a, m.b, m.c, m.d, m.e, m.f); };
+        const auto &[map, box, bends, screen] = ride;
+        place(map);
+        key->Add(box.w, box.h, screen, bends.size());
+        for (const auto &[by, on] : bends) {
+            place(on);
+            key->Add(&by->surface().rig());
+            for (const rig::BonePose &bone : by->pose()) {
+                const auto &[turn, x, y, along, across] = bone;
+                key->Add(turn, x, y, along, across);
             }
-            key->push_back(2);
+            key->Add(by->shapes());
+            const auto &[room, edges] = by->hold();
+            const bool held = by->hold().Any();
+            key->Add(held);
+            if (held) key->Add(room, edges->sides);
         }
-        for (const auto &c : p.children) Key(c, key);
-        key->push_back(1);
+    }
+    // What an author's shader is given of the moment besides the time (ShaderInputs).
+    void DataKey(FrameKey *key) const {
+        // It is given no smoothed sound and neither the battery's state nor the power source.
+        const auto &[time, day, wake, battery, progress, month, audio, audioSmoothed, batteryState, powerSource, mediaState] = in->data;
+        key->Add(day, wake, battery, progress, month, audio, mediaState);
+    }
+    // The whole frame on a canvas of cw x ch, handed over as `layout` says with pieces beginning at `begins` of its nodes.
+    FrameKey FrameKeyOf(const sg::Frame &frame, int cw, int ch, const PieceLayout &layout, const std::vector<size_t> &begins) const {
+        FrameKey key;
+        // The settings' values and the moment's data are in the frame, worked out, but for what the nodes read of them
+        // directly; the sequence only counts the inputs, and the video's goes with the nodes that show it.
+        const auto &[sequence, videoSequence, data, values, framing, pieces] = *in;
+        const auto &[cameraX, cameraY, cameraScale, cameraRotation, nodes] = frame;
+        const auto &[fit, focus, displays] = framing;
+        key.Add(cw, ch, layout.width, layout.height, layout.columns, layout.rows, begins);
+        key.Add(cameraX, cameraY, cameraScale, cameraRotation, fit, focus.x, focus.y, displays.size());
+        for (const sg::Area &a : displays) key.Add(a.left, a.top, a.right, a.bottom);
+        for (const auto &p : nodes) Key(p, &key);
+        return key;
     }
 
     // What drawing needs besides a scene: the shaders, states and timing queries.
@@ -1875,6 +1900,8 @@ bool Renderer::FillPicture(uint32_t number, const RECT &area, const uint8_t *byt
     s.Uploaded(size);
     d.stale = true;
     ++d.edition;
+    // Where the side of the display cuts a layer off, its picture says how what is attached to it lies there (Reaching).
+    if (sg::Attaches(s.d)) s.reached = false;
     return true;
 }
 
@@ -1952,7 +1979,7 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
         it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
     s.drawn.clear();
     s.masks.clear();
-    s.lastKey.clear();
+    s.lastKey.Clear();
     // A node growing under the pointer leaves a texture behind for each size its effects worked at.
     if (s.chain.Pooled() > 24) s.chain.Trim();
     s.d = std::move(next);
@@ -2024,14 +2051,6 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     const sg::Frame frame = sg::FrameOn(s.d, in.values, in.data, s.attachments, s.ownSize, stage);
     if (!s.rigs.empty()) s.Pose(frame.nodes);
     s.Reaching(in.values);
-    std::string key;
-    key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
-    key.append((const char *)&in.videoSequence, sizeof(in.videoSequence));
-    const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation, (float)in.framing.fit,
-                         in.framing.focus.x, in.framing.focus.y};
-    key.append((const char *)camera, sizeof(camera));
-    for (const sg::Area &a : in.framing.displays) key.append((const char *)&a, sizeof(a));
-    for (const auto &p : frame.nodes) s.Key(p, &key);
     D3D11_TEXTURE2D_DESC od{};
     output->GetDesc(&od);
     const PieceLayout layout = room ? PieceLayout(s.width, s.height, room) : PieceLayout((int)od.Width, (int)od.Height, 0);
@@ -2047,7 +2066,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         begins[i] = std::min(at, next);
     }
     const size_t inFrame = begins.empty() ? frame.nodes.size() : begins.front();
-    for (const size_t b : begins) key.append((const char *)&b, sizeof(b));
+    FrameKey key = s.FrameKeyOf(frame, cw, ch, layout, begins);
     const bool same = key == s.lastKey && (begins.empty() || s.drawnInto.Get() == output);
     const RECT whole{0, 0, layout.width, layout.height};
     const bool full = layout.width == cw && layout.height == ch;
@@ -2058,11 +2077,14 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         s.context->CopySubresourceRegion(output, 0, (UINT)(at.x + area.left), (UINT)(at.y + area.top), 0, from.texture.Get(), 0, &box);
         return true;
     };
+    // What drawing worked in is let go of once a scene has stood still for a while; not between two steps of one that
+    // moves a few times a second, which would make it anew for each.
+    s.still = same ? std::min(s.still + 1, State::kStandsStill) : 0;
+    if (!same || s.still == State::kStandsStill) s.chain.Frame();
     if (!same) {
-        s.chain.Frame();
         s.laid.erase(std::remove_if(s.laid.begin(), s.laid.end(), [](const State::Laid &l) { return !l.used; }), s.laid.end());
         for (State::Laid &l : s.laid) l.used = false;
-        s.lastKey.clear();
+        s.lastKey.Clear();
         s.drawnInto.Reset();
         s.drawnPieces = {};
         s.both = false;
@@ -2132,7 +2154,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
             s.drawnPieces.count = begins.size();
             s.drawnInto = output;
         }
-        s.lastKey = key;
+        s.lastKey = std::move(key);
     }
     if (begins.empty() && !give(0, s.canvas, whole, nullptr)) return false;
     if (pieces) *pieces = s.drawnPieces;
