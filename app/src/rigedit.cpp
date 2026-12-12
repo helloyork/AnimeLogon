@@ -8,6 +8,7 @@
 #include <future>
 #include <optional>
 #include <queue>
+#include <sstream>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -1684,8 +1685,17 @@ std::string Held(const std::string &document, const std::wstring &layer, double 
                 if (name == L"from" || name == L"to") scaled(&value, rest);
             }
             for (xml::Element &k : c.children)
-                for (auto &[name, value] : k.attributes)
+                for (auto &[name, value] : k.attributes) {
                     if (name == L"value") scaled(&value, rest);
+                    // Two parts of the way, and two amounts added to values.
+                    if (name == L"handles") {
+                        std::array<std::wstring, 4> n;
+                        std::wistringstream(value) >> n[0] >> n[1] >> n[2] >> n[3];
+                        scaled(&n[1], 0);
+                        scaled(&n[3], 0);
+                        value = n[0] + L' ' + n[1] + L' ' + n[2] + L' ' + n[3];
+                    }
+                }
         }
     };
     const std::function<void(xml::Element &)> walk = [&](xml::Element &e) {

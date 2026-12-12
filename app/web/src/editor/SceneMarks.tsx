@@ -42,11 +42,13 @@ export function SceneMarks({ width, height }: Size) {
     shape('.hov', over ? boxOf(over, size, true) : null);
     ids.forEach(id => shape(`[data-sel="${CSS.escape(id)}"]`, boxOf(id, size)));
     const q = single ? boxOf(ids[0], size) : null;
-    // Where a selected box goes on past what is seen of the stage, dashes along the view's edge close it.
+    // Where a selected box, or the one pointed at, goes on past what is seen of the stage, dashes along the view's edge
+    // close it.
     const well = el.closest('.well')?.getBoundingClientRect(), at = el.getBoundingClientRect();
     const seen = well && { left: well.left - at.left + 1, top: well.top - at.top + 1, right: well.right - at.left - 1, bottom: well.bottom - at.top - 1 };
-    const cut: Line[] = seen ? ids.flatMap(id => { const b = boxOf(id, size); return b ? cutEdges(b, seen) : []; }) : [];
-    el.querySelector<SVGGElement>('.cut')!.replaceChildren(...lines(cut));
+    const cut = (b: Quad | null): Line[] => (seen && b ? cutEdges(b, seen) : []);
+    el.querySelector<SVGGElement>('.cut.hov-cut')!.replaceChildren(...lines(over ? cut(boxOf(over, size, true)) : []));
+    el.querySelector<SVGGElement>('.cut.sel-cut')!.replaceChildren(...lines(ids.flatMap(id => cut(boxOf(id, size)))));
     const put = (e: HTMLElement, x: number, y: number) => { e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; };
     if (q) {
       const turn = (Math.atan2(q[1].y - q[0].y, q[1].x - q[0].x) * 180) / Math.PI;
@@ -90,9 +92,9 @@ export function SceneMarks({ width, height }: Size) {
   return (
     <div ref={root} className="scene-marks">
       <svg aria-hidden="true">
-        <polygon className="hov dark" /><polygon className="hov light" />
+        <polygon className="hov dark" /><polygon className="hov light" /><g className="cut hov-cut" />
         {ids.map(id => <g key={id}><polygon data-sel={id} className="dark" /><polygon data-sel={id} className="sel" /></g>)}
-        <g className="cut" />
+        <g className="cut sel-cut" />
         <g className="lines" />
       </svg>
       {single && HANDLES.map(h => <span key={h} data-layer-handle={h} className="handle" />)}

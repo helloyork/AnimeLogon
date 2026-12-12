@@ -13,14 +13,14 @@ import { boneTool, setBoneTool } from './bonetool';
 import { allBones, boneKey, boneLabelIn, isUnder, parentOf, sameBone, type BoneAt } from './bonetree';
 import { track } from './brush';
 import { headHeld, openNow, playHead } from './clipview';
-import { firstKey, keying, playheadIn, valueNow } from './keying';
+import { firstKey, keying, newEase, playheadIn, valueNow } from './keying';
 import { valueName } from './scenewords';
 import { liesOf, moving, turning, type Box, type Matrix } from './posemath';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, chainsOf, edit, liveEdits, scene, sceneLayer, type Edit } from './scene';
 import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
 import { within, type Point } from './scenesnap';
-import { keyNear, keySet, trackOf, type Ease } from './tracks';
+import { keyNear, keySet, trackOf } from './tracks';
 
 /* --- the bone that is posed --- */
 export const POSE = ['rotation', 'x', 'y', 'scale-x', 'scale-y'] as const;
@@ -50,7 +50,7 @@ export function setterOf(s: ProjectScene, id: string, bone: SceneBone | undefine
     const at = playheadIn(t, s);
     if (at === null) return 'bound';
     const there = keyNear(t.motion, at) >= 0;
-    return auto || there ? { now: +valueNow(t, s), keyed: true, set: value => [keySet(ref, { at, value, ...(there ? {} : { ease: 'auto' as Ease }) })] } : 'keys';
+    return auto || there ? { now: +valueNow(t, s), keyed: true, set: value => [keySet(ref, { at, value, ...(there ? {} : newEase(t, s, at)) })] } : 'keys';
   }
   if (raw?.startsWith('$') || bone?.motions.some(m => m.kind === 'drive' && m.property === property)) return 'bound';
   const now = raw === undefined ? REST[property] : +raw;

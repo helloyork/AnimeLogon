@@ -21,6 +21,7 @@ import {
   aligned, applied, curveAt, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf, stretchOf,
   type Applied, type CurveKeys, type CurveOp, type Picked, type Point,
 } from './curves';
+import { drawLater, LATER, sayLater, type Later } from './DopeSheet';
 import { edit, liveEdits, type Edit } from './scene';
 import { keysAt, numbers, timeOf, written, type Key, type Pass } from './sheet';
 import { KEY_APART, type Ease } from './tracks';
@@ -34,6 +35,10 @@ export interface Curve extends CurveKeys {
   passes: (from: number, to: number) => Pass[];
   hold: (t: number) => number;
   faint?: boolean;
+  // Its first run, and how long a run of its own is (0 on the main timeline, or on that of the clip open): keys of it
+  // past the time shown are marked at the right edge. Left out where all its time shows.
+  first?: Pass;
+  own?: number;
   like: string;  // a value as written, which numbers are written as
   low?: number;  // where its own time begins, where that is an input that does not begin at 0
   // What its values are shown in, and with how many places.
@@ -50,6 +55,10 @@ export interface CurveHost {
   // The moment a key taken lands on, unless Ctrl is held; and what the arrow keys move keys by.
   snap: (t: number) => number;
   step: number;
+  // Where the time shown begins, 0 unless it is an input's that does not; and how a point of an input is said, where the
+  // time is not seconds.
+  low?: number;
+  text?: (at: number) => string;
   // Told once a change is made, or a drag let go of.
   settled?: (op: CurveOp, ok: boolean) => void;
   // Keys of its own; true where it took the key.
@@ -114,7 +123,7 @@ function picks(p: Picked, keys: { id: string; at: number }[], how: 'only' | 'add
 }
 export const pickedCount = (p: Picked) => [...p.values()].reduce((n, v) => n + v.length, 0);
 
-export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', label, className, style, onDrag, children }: {
+export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', length = 0, label, className, style, onDrag, children }: {
   curves: Curve[];
   picked: Picked;
   onPick: (p: Picked) => void;
@@ -125,6 +134,8 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   host: CurveHost;
   // What the wheel does over it: zoom the values, or, where the page around it scrolls, nothing without Alt.
   wheel?: 'zoom' | 'page';
+  // How long the main timeline is, for what the marks of keys further on say.
+  length?: number;
   label: string;
   className?: string;
   style?: CSSProperties;
@@ -135,7 +146,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<Drag | null>(null), hits = useRef<(KeyHit | HandleHit)[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
+  const drag = useRef<Drag | null>(null), hits = useRef<(KeyHit | HandleHit)[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
   // The values shown, from `lo` to `hi`; fitted to every curve when the curves shown change.
   const values = useRef<{ lo: number; hi: number } | null>(null);
   const now = useRef({ curves, picked, view, size });
@@ -280,6 +291,23 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         });
       }
     }
+    // Where keys of a curve's first run lie past what shows, a point at the right edge, as high as the curve goes out
+    // there; those of several curves one under another where they would lie together.
+    later.current = [];
+    const ends: (Later & { colour: string })[] = [];
+    for (const cv of curves) {
+      const times = cv.first ? cv.keys.map(k => timeOf(cv.first!, k.at)).filter(t => t > T(w)) : [];
+      if (!times.length) continue;
+      const y = Math.min(h - EDGE, Math.max(EDGE, Y(curveAt(cv.keys, cv.hold(T(w))))));
+      ends.push({ y, count: times.length, last: Math.max(...times), run: cv.own ?? 0, colour: cv.colour });
+    }
+    ends.sort((a, b) => a.y - b.y);
+    ends.forEach((e, n) => { if (n) e.y = Math.max(e.y, ends[n - 1].y + 12); });
+    for (let n = ends.length - 1, low = h - EDGE; n >= 0; n--, low -= 12) ends[n].y = Math.min(ends[n].y, low);
+    for (const { colour, ...e } of ends) {
+      drawLater(g, w - LATER / 2 - 2, e.y, colour);
+      later.current.push(e);
+    }
     if (d?.kind === 'box' && d.moved) {
       g.fillStyle = 'rgba(74,138,244,.15)';
       g.strokeStyle = i.chosen;
@@ -292,7 +320,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   const repaint = () => { frame.current ||= requestAnimationFrame(paint); };
   useLayoutEffect(paint);
   // For test scripts driving the page through DevTools (compat.ts): where the keys and handles were drawn, in the
-  // page's coordinates, and the values shown.
+  // page's coordinates, the values shown and the marks of keys further on.
   useEffect(() => {
     const c = canvas.current;
     if (c) Object.assign(c, {
@@ -301,6 +329,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         return hits.current.map(h => ({ ...h, x: h.x + r.left, y: h.y + r.top }));
       },
       shown: () => values.current,
+      later: () => later.current,
     });
   }, []);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
@@ -319,6 +348,13 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     }
     return best;
   };
+  // The mark of keys further on that is nearest.
+  const laterAt = (x: number, y: number): Later | null => {
+    if (x < now.current.size.w - LATER - 4) return null;
+    let best: Later | null = null;
+    for (const l of later.current) if (Math.abs(l.y - y) <= 8 && (!best || Math.abs(l.y - y) < Math.abs(best.y - y))) best = l;
+    return best;
+  };
   const curveOf = (list: Curve[], id: string) => list.find(c => c.id === id)!;
 
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -333,6 +369,13 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       return;
     }
     if (e.button !== 0) return;
+    const further = onView && laterAt(x, y);
+    if (further) {
+      // Brought into view, from the start, as the dope sheet does.
+      const low = host.low ?? 0;
+      onView({ from: low, span: Math.min(most ?? Infinity, Math.max(now.current.view.span, (further.last - low) * 1.05)) });
+      return;
+    }
     const h = hitAt(x, y), sel = now.current.picked;
     if (h?.kind === 'handle') {
       const before = now.current.curves, keys = curveOf(before, h.id).keys;
@@ -355,8 +398,9 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   const move = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const d = drag.current, { x, y } = point(e);
     if (!d) {
-      const h = hitAt(x, y);
-      e.currentTarget.style.cursor = h?.kind === 'handle' ? 'grab' : h ? 'pointer' : '';
+      const l = laterAt(x, y), h = hitAt(x, y), c = e.currentTarget, said = l ? sayLater(l, length || 12, host.text) : '';
+      c.style.cursor = l ? 'pointer' : h?.kind === 'handle' ? 'grab' : h ? 'pointer' : '';
+      if (c.title !== said) c.title = said;
       return;
     }
     const geo = geometry();
@@ -394,7 +438,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       const cv = curveOf(d.before, d.hit.id), T = geo.T(x), p = d.hit.pass;
       const to: Point = { t: p.back ? p.end - T : T - p.start, v: geo.V(y) };
       const changes = handleMoved(cv.keys, d.hit.i, d.hit.side, to, d.hit.c, d.together && !e.altKey);
-      d.op = { kind: 'ease', changes: changes.map(c => ({ id: cv.id, at: cv.keys[c.i].at, ease: 'bezier' as Ease, bezier: c.bezier })) };
+      d.op = { kind: 'ease', changes: changes.map(({ i, ...shape }) => ({ id: cv.id, at: cv.keys[i].at, ease: 'bezier' as Ease, ...shape })) };
     }
     if (!d.live) onDrag?.(true);
     d.live ??= liveEdits();
@@ -556,7 +600,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         const i = cv.keys.findIndex(k => near(k.at, a));
         // Each in turn, from what the ones before made.
         const keys = applied([cv], { kind: 'ease', changes: changes.filter(c => c.id === id) }).after.get(id) ?? cv.keys;
-        for (const c of aligned(keys, i)) changes.push({ id, at: keys[c.i].at, ease: 'bezier', bezier: c.bezier });
+        for (const { i: from, ...shape } of aligned(keys, i)) changes.push({ id, at: keys[from].at, ease: 'bezier', ...shape });
       }
     }
     if (changes.length) void make({ kind: 'ease', changes });
@@ -677,7 +721,9 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
   const setSide = (s: 'in' | 'out', set: { influence?: number; speed?: number }) => {
     if (!cv) return;
     const c = sideSet(cv.keys, i, s, 0, set);
-    if (c) void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[c.i].at, ease: 'bezier', bezier: c.bezier }] });
+    if (!c) return;
+    const { i: from, ...shape } = c;
+    void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[from].at, ease: 'bezier', ...shape }] });
   };
   const sides = (['in', 'out'] as const).map(s => [s, side(s)] as const);
   const id = 'curve-key';

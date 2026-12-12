@@ -290,6 +290,30 @@ TEST(SceneKeysAreEased) {
     CHECK(TrackOf(Read(m), L"layer-1", L"x")->keys[0].bezier[0] == 0.4f);
     m = Done(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[0,4]},{"id":"layer-1","property":"y","at":4}],"ease":"linear"})");
     CHECK(m->scene.document.find("ease") == std::string::npos && m->scene.document.find("bezier") == std::string::npos);
+    // Control points as amounts take the place of the others, and stay where nothing else is asked for.
+    m = Done(m, LR"({"do":"keySet","id":"layer-1","property":"x","at":0,"ease":"bezier","bezier":"0.4 0 0.6 1"})");
+    m = Done(m, LR"({"do":"keySet","id":"layer-1","property":"x","at":0,"ease":"bezier","handles":"0.3 80 0.7 60"})");
+    CHECK(m->scene.document.find("handles=\"0.3 80 0.7 60\"") != std::string::npos && m->scene.document.find("bezier=\"") == std::string::npos);
+    m = Done(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[0]}],"ease":"bezier"})");
+    m = Done(m, LR"({"do":"keySet","id":"layer-1","property":"x","at":0,"value":"40"})");
+    d = Read(m);
+    CHECK((*TrackOf(d, L"layer-1", L"x")->keys[0].handles)[1] == 80 && std::abs(XOf(d, L"layer-1", 2) - (40 + 3 * (80 + 60) / 8.0)) < 1e-3);
+    // Keys moved in time and value keep them.
+    m = Done(m, LR"({"do":"keysMove","keys":[{"id":"layer-1","property":"x","at":[0,4]}],"shift":1,"scale":1.5,"value":7})", m);
+    d = Read(m);
+    CHECK(TrackOf(d, L"layer-1", L"x")->keys[0].value == L"47" && (*TrackOf(d, L"layer-1", L"x")->keys[0].handles)[3] == 60);
+    // A key put between them cuts them in two, the curve as it was; one with an ease of its own goes on as that says.
+    const double was[] = {XOf(d, L"layer-1", 1.5), XOf(d, L"layer-1", 2.2), XOf(d, L"layer-1", 4), XOf(d, L"layer-1", 6)};
+    const std::wstring put = Format(L"{\"do\":\"keySet\",\"id\":\"layer-1\",\"property\":\"x\",\"at\":3,\"value\":\"%.4f\"", XOf(d, L"layer-1", 3));
+    const sg::Document cut = Read(Done(m, put + L"}")), turned = Read(Done(m, put + L",\"ease\":\"step\"}"));
+    CHECK(TrackOf(cut, L"layer-1", L"x")->keys.size() == 3 && TrackOf(cut, L"layer-1", L"x")->keys[1].handles);
+    CHECK(std::abs(XOf(cut, L"layer-1", 1.5) - was[0]) < 2e-2 && std::abs(XOf(cut, L"layer-1", 2.2) - was[1]) < 2e-2 &&
+          std::abs(XOf(cut, L"layer-1", 4) - was[2]) < 2e-2 && std::abs(XOf(cut, L"layer-1", 6) - was[3]) < 2e-2);
+    CHECK(std::abs(XOf(turned, L"layer-1", 2.2) - was[1]) < 2e-2 && std::abs(XOf(turned, L"layer-1", 6) - XOf(turned, L"layer-1", 3)) < 1e-6);
+    Refused(m, LR"({"do":"keySet","id":"layer-1","property":"x","at":1,"ease":"bezier","handles":"0.3 80 1.7 60"})");
+    m = Done(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[1]}],"ease":"smooth"})");
+    CHECK(m->scene.document.find("handles") == std::string::npos);
+    m = Done(m, LR"({"do":"keysMove","keys":[{"id":"layer-1","property":"x","at":[1]}],"shift":-1})", m);
     Refused(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[0]}],"ease":"wobbly"})");
     Refused(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[2]}],"ease":"auto"})");
 }
@@ -334,6 +358,32 @@ TEST(SceneKeysAreSetByADragAtAMoment) {
     const sg::Motion *made = TrackOf(one, L"fill-1", L"x");
     CHECK(made && made->keys.size() == 3 && made->keys[1].ease == sg::Ease::Auto);
     CHECK(keys(dragged(m, L",\"at\":4"), {{0, 100}, {4, 500 + by}}));
+    // Into a stretch with handles, the key made cuts them in two, also where the step before made it already; moved
+    // together, the keys keep them.
+    {
+        const MomentRef bulging = Done(m, LR"({"do":"keySet","id":"fill-1","property":"x","at":0,"ease":"bezier","handles":"0.3333 80 0.6667 80"})");
+        const std::wstring at = L",\"at\":2";
+        const MomentRef once = dragged(bulging, at, bulging), twice = dragged(once, at, bulging);
+        CHECK(keys(once, {{0, 100}, {2, 360 + by}, {4, 500}}) && once->scene.document == twice->scene.document);
+        const sg::Document cut = Read(once);
+        const sg::Motion *x = TrackOf(cut, L"fill-1", L"x");
+        CHECK(x && x->keys[0].handles && x->keys[1].handles && std::abs((*x->keys[0].handles)[1] - 40) < 0.1 && std::abs((*x->keys[1].handles)[3] - 40) < 0.1);
+        CHECK(dragged(bulging, L"")->scene.document.find("handles=\"0.3333 80 0.6667 80\"") != std::string::npos);
+    }
+    // Sizes grow in proportion, and how far the handles of their keys reach with them.
+    {
+        MomentRef wide = Done(m, LR"({"do":"keySet","id":"fill-1","property":"width","at":0,"value":"400","ease":"bezier","handles":"0.3 100 0.7 -50"})");
+        wide = Done(wide, LR"({"do":"keySet","id":"fill-1","property":"width","at":4,"value":"400","ease":"linear"})");
+        json::Value v;
+        CHECK(json::Parse(LR"({"do":"size","id":"fill-1","handle":"e","from":[0.5,0.5],"to":[0.6,0.5],"free":true})", &v));
+        const edit::Result r = edit::Apply(*wide, v, {[](const scenedraft::Pixels &) { return Pixels(7); }, wide, canvas});
+        CHECK(r);
+        const sg::Document d = Read(r.moment);
+        const sg::Motion *w = TrackOf(d, L"fill-1", L"width");
+        const double grown = w ? std::stod(w->keys[0].value) / 400 : 0;
+        CHECK(grown > 1.1 && w->keys[0].handles && std::abs((*w->keys[0].handles)[1] - 100 * grown) < 0.01 && std::abs((*w->keys[0].handles)[3] + 50 * grown) < 0.01 &&
+              (*w->keys[0].handles)[0] == 0.3);
+    }
     // In a clip of 2 s that loops, its keys spread from the 12 s of the main timeline to 0 and 2/3 s: 7 s into the scene
     // is 1 s into the clip, past the last key, where the value is 500.
     m = Done(m, LR"({"do":"clipAdd","values":{"length":2}})");
@@ -369,6 +419,48 @@ TEST(SceneKeysAlongAnInputAreSetWhereItIsHeld) {
     CHECK(std::stod(x->keys[1].value) > 201 && std::stod(x->keys[0].value) == 100 && std::stod(x->keys[2].value) == 500);
     // Nothing held, or another input: all the keys along it move together.
     CHECK(counts(dragged(m, L"")) == (std::pair<size_t, size_t>(2, 2)) && counts(dragged(m, LR"(,"along":{"by":"wake","at":0.25})")) == (std::pair<size_t, size_t>(2, 2)));
+}
+
+// A stretch shaped by handles keeps its shape as its track goes into a clip and out of it, as the clip grows, follows the
+// time of day and is taken away, and where a key is put in it on the clip's own time or by a drag while that is held.
+TEST(SceneHandlesKeepTheirShapeThroughClips) {
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FF0000"})");
+    for (const wchar_t *e : {LR"({"do":"set","id":"fill-1","values":{"x":100,"y":100,"width":400,"height":300}})",
+                             LR"({"do":"keySet","id":"fill-1","property":"x","at":0,"value":"100","ease":"bezier","handles":"0.2 80 0.7 -40"})", LR"({"do":"keySet","id":"fill-1","property":"x","at":6,"value":"100"})"})
+        m = Done(m, e);
+    // The value at parts of the way between its first key and its last, which are to be at `first` and `last`.
+    const auto same = [&](const MomentRef &on, double first, double last) {
+        const sg::Document d = Read(on), was = Read(m);
+        const sg::Motion *x = TrackOf(d, L"fill-1", L"x"), *before = TrackOf(was, L"fill-1", L"x");
+        bool ok = x && x->keys.size() >= 2 && std::abs(x->keys.front().at - first) < 1e-4 && std::abs(x->keys.back().at - last) < 1e-4;
+        for (int i = 0; ok && i <= 50; ++i)
+            ok = std::abs(sg::KeysValue(d, {}, *x, first + (last - first) * i / 50, 1)[0] - sg::KeysValue(was, {}, *before, 6 * i / 50.0, 1)[0]) < 0.01;
+        if (!ok) std::printf("  keys: %ls\n", KeysText(on, L"fill-1", L"x").c_str());
+        return ok;
+    };
+    // It leaves its value and comes back between keys of the same one.
+    CHECK(std::abs(sg::KeysValue(Read(m), {}, *TrackOf(Read(m), L"fill-1", L"x"), 2, 1)[0] - 100) > 5);
+    const MomentRef clips = Done(m, LR"({"do":"clipAdd","values":{"length":8}})");
+    CHECK(same(Done(clips, LR"({"do":"trackClip","id":"fill-1","property":"x","clip":"clip-1"})"), 0, 6));
+    const MomentRef in = Done(clips, LR"({"do":"trackClip","id":"fill-1","property":"x","clip":"clip-1","fit":true})");
+    CHECK(same(in, 0, 4));
+    CHECK(same(Done(in, LR"({"do":"keysMove","keys":[{"id":"fill-1","property":"x","at":[0,4]}],"shift":1,"scale":0.5,"pivot":0})"), 1, 3));
+    const MomentRef longer = Done(in, LR"({"do":"clipSet","clip":"clip-1","values":{"length":20},"fit":true})");
+    CHECK(same(longer, 0, 10) && same(Done(longer, LR"({"do":"clipRemove","clip":"clip-1","fit":true})"), 0, 6));
+    const MomentRef day = Done(in, LR"({"do":"clipSet","clip":"clip-1","values":{"by":"clock.day"},"fit":true})");
+    CHECK(same(day, 0, 0.5));
+    for (const double at : {0.05, 0.2, 0.41}) {
+        const sg::Document d = Read(day);
+        const double value = sg::KeysValue(d, {}, *TrackOf(d, L"fill-1", L"x"), at, 1)[0];
+        const MomentRef cut = Done(day, Format(LR"({"do":"keySet","id":"fill-1","property":"x","at":%g,"value":"%.5f"})", at, value));
+        CHECK(same(cut, 0, 0.5) && TrackOf(Read(cut), L"fill-1", L"x")->keys.size() == 3);
+    }
+    // Dragged on the stage by next to nothing, with the time of day held.
+    const app::scenedrag::Canvas canvas{3840, 2160, {}, [](const sg::Placed &) { return sg::Size{3840, 2160}; }};
+    json::Value v;
+    CHECK(json::Parse(LR"({"do":"drag","ids":["fill-1"],"from":[0.5,0.5],"to":[0.5000001,0.5],"free":true,"at":2,"along":{"by":"clock.day","at":0.2}})", &v));
+    const edit::Result r = edit::Apply(*day, v, {[](const scenedraft::Pixels &) { return Pixels(7); }, nullptr, canvas});
+    CHECK(r && same(r.moment, 0, 0.5) && TrackOf(Read(r.moment), L"fill-1", L"x")->keys.size() == 3);
 }
 
 // The runs of clips are where clipruns.h says they are, which the timeline draws them by.
@@ -808,9 +900,14 @@ TEST(SceneKeyEditsInAnyOrder) {
         const wchar_t *eases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"auto", L"bezier"};
         std::wstring e;
         bool drag = false;
+        // How a key goes on, now and then through handles of some height, which a colour's refuse.
+        const auto ease = [&] {
+            const std::wstring said = Format(L",\"ease\":\"%s\"", eases[below(7)]);
+            return said.find(L"bezier") == std::wstring::npos || below(2) ? said : said + Format(L",\"handles\":\"%.2f %d %.2f %d\"", below(101) / 100.0, below(81) - 40, below(101) / 100.0, below(81) - 40);
+        };
         switch (below(22)) {
         case 0: case 1: case 2: case 3: case 4:
-            e = L"{\"do\":\"keySet\"," + head + L",\"at\":" + time() + L",\"value\":" + value(!add.empty()) + (below(2) ? Format(L",\"ease\":\"%s\"", eases[below(7)]) : L"") + L"}";
+            e = L"{\"do\":\"keySet\"," + head + L",\"at\":" + time() + L",\"value\":" + value(!add.empty()) + (below(2) ? ease() : std::wstring()) + L"}";
             break;
         case 5: case 6: e = L"{\"do\":\"keyRemove\"," + head + L",\"at\":" + ats() + L"}"; break;
         case 7: case 8: {
@@ -826,7 +923,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             drag = below(2) == 0;
             break;
         }
-        case 9: e = L"{\"do\":\"keysEase\",\"keys\":[{" + head + L",\"at\":" + ats() + L"}]" + Format(L",\"ease\":\"%s\"}", eases[below(7)]); break;
+        case 9: e = L"{\"do\":\"keysEase\",\"keys\":[{" + head + L",\"at\":" + ats() + L"}]" + ease() + L"}"; break;
         case 10: e = L"{\"do\":\"trackClip\"," + head + L",\"clip\":\"" + clip + L"\"" + (below(2) ? L",\"fit\":true}" : L"}"); break;
         case 11:
             e = L"{\"do\":\"trackAdd\",\"id\":\"" + on + L"\",\"property\":\"" + property + L"\"" + (below(2) ? Format(L",\"weight\":%.2f", below(101) / 100.0) : L"") +

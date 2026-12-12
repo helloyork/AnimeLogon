@@ -12,7 +12,7 @@ import { t as tr } from '../i18n';
 import { getState, select } from '../store';
 import type { CatalogAttribute, ProjectScene } from '../types';
 import { cx } from '../ui/controls';
-import { bezierText, type CurveOp, type Picked } from './curves';
+import { cutAt, scaled, shapeText, type Applied, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
 import { ClipItems, ClipTag, rowTracks } from './ClipBar';
@@ -79,10 +79,12 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
   useEffect(() => { if (!dragging.current) keepSheet(s); }, [s]);
 
   const host: CurveHost = {
-    edits: (op, before, a) => editsOf(op, refs, before as Curve[], a.beziers),
+    edits: (op, before, a) => editsOf(op, refs, before as Curve[], a.shapes),
     room: (p, list) => shiftRoom([...p].map(([id, at]) => ({ at, length: list.find(c => c.id === id)?.length ?? 0, low: open?.low }))),
     snap: snapHead,
     step: open?.step ?? 1 / FRAMES,
+    low: open?.low,
+    text: open?.input ? at => inputText(open.input, at) : undefined,
     settled: (op, ok) => {
       if (!ok) return;
       if (op.kind === 'move') {
@@ -163,7 +165,7 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
       </div>
       <div ref={area} className="time-keys time-curves" data-own-keys style={{ height: Math.max(rows.length * ROW, height) }}>
         <KeyFields curves={curves} picked={picked} host={host} time={!open?.input ? 'seconds' : isShare(open.input) ? 'part' : { text: at => inputText(open.input, at), read: text => readInput(open.input, text) }} className="time-fields" />
-        <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host}
+        <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
           label={tr('timeline.curves')} style={{ top: top + FIELDS, height: Math.max(0, height - FIELDS) }} onDrag={on => { dragging.current = on; }} />
         {children}
       </div>
@@ -186,10 +188,12 @@ function curveOf(t: Track, s: ProjectScene, open: Open | null, colour: string): 
   const shown = colours ? { factor: 1, digits: 3, unit: '' } : shownOf(t.ref, s);
   return {
     id: trackKey(t.ref), colour, colours, like, length: run.length, low: run.low, ...shown,
-    keys: keysOfMotion(t.motion, s).map(k => (shown.factor === 1 ? k : { ...k, v: k.v.map(x => x * shown.factor) })),
+    keys: keysOfMotion(t.motion, s).map(k => (shown.factor === 1 ? k : { ...k, v: k.v.map(x => x * shown.factor), ...(k.handles ? { handles: scaled(k.handles, shown.factor) } : {}) })),
     passes: (from, to) => passesIn(run, from, to),
     hold: time => localAt(run, time),
     faint: !!run.main,
+    first: passesIn(run, 0, Infinity, 1)[0],
+    own: run.main || run.open ? 0 : run.length,
   };
 }
 // How the properties panel shows a property of a layer, an effect, a bone or the camera.
@@ -234,7 +238,7 @@ function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digits: numb
 
 // The edits of a change of the curves (curves.ts CurveOp), as the native side takes them: keys moved together, their
 // handles kept as they lay with the control points it changed; eases and handles; a value; a key added; keys deleted.
-function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], beziers: { id: string; at: number; bezier: [number, number, number, number] }[]): Edit[] {
+function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], shapes: Applied['shapes']): Edit[] {
   const keysOf = (p: Picked): KeysOf[] => [...p].flatMap(([id, at]) => (refs.has(id) ? [{ ...refs.get(id)!, at }] : []));
   const curve = (id: string) => before.find(c => c.id === id);
   // Values as written: what is shown divided by what it is shown times.
@@ -248,7 +252,7 @@ function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], bezi
         : [...op.picked].map(([id, at]) => keysMove(keysOf(new Map([[id, at]])), { by: op.by, value: op.dv / factor(id) }));
       return [
         ...moves,
-        ...beziers.filter(b => refs.has(b.id)).map(b => keySet(refs.get(b.id)!, { at: +b.at.toFixed(4), ease: 'bezier', bezier: bezierText(b.bezier) })),
+        ...shapes.filter(b => refs.has(b.id)).map(b => keySet(refs.get(b.id)!, { at: +b.at.toFixed(4), ease: 'bezier', ...shapeText(b, 1 / factor(b.id)) })),
       ];
     }
     case 'ease': {
@@ -258,12 +262,15 @@ function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], bezi
         for (const c of op.changes) by.set(c.id, [...(by.get(c.id) ?? []), c.at]);
         return [keysEase(keysOf(by), op.changes[0].ease)];
       }
-      return op.changes.filter(c => refs.has(c.id)).map(c => keySet(refs.get(c.id)!, { at: c.at, ease: c.ease, ...(c.bezier ? { bezier: bezierText(c.bezier) } : {}) }));
+      return op.changes.filter(c => refs.has(c.id)).map(c => keySet(refs.get(c.id)!, { at: c.at, ease: c.ease, ...shapeText(c, 1 / factor(c.id)) }));
     }
     case 'value':
       return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: value(op.id, op.v) })] : [];
-    case 'add':
-      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: value(op.id, op.v), ease: op.ease })] : [];
+    case 'add': {
+      // In a stretch with handles the native side cuts them in two, as `applied` does, for a key that says no ease.
+      const cuts = cutAt(curve(op.id)?.keys ?? [], op.at) >= 0;
+      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: value(op.id, op.v), ...(cuts ? {} : { ease: op.ease }) })] : [];
+    }
     case 'remove':
       return keysOf(op.picked).map(k => keyRemove(k, k.at));
   }

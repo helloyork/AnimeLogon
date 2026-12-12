@@ -7,7 +7,8 @@ import { t as tr } from '../i18n';
 import { toast } from '../store';
 import type { ProjectScene } from '../types';
 import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview';
-import { alongOf, copyKeys, isInput, keepSelection, lieOf, localAt, mainRun, pasted, trackKey, valueAlong, valueAt, type Copied, type Selection } from './sheet';
+import { cutAt } from './curves';
+import { alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lieOf, localAt, mainRun, pasted, trackKey, valueAlong, valueAt, type Copied, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
 import { stageTime, useStageClock } from './stageclock';
 import { keyNear, keyRemove, keySet, trackClip, trackOf, type Ease, type Track, type TrackRef } from './tracks';
@@ -64,6 +65,9 @@ export function valueNow(t: Track, s: ProjectScene, time = stageTime()): string 
 }
 
 /* --- keys added and taken away --- */
+// How a key put at `at` of a track goes on to the next: automatically; but in a stretch shaped by handles (curves.ts)
+// nothing is said of it, and the native side cuts the stretch in two there, so that the curve keeps its shape.
+export const newEase = (t: Track, s: ProjectScene, at: number): { ease?: Ease } => (cutAt(keysOfMotion(t.motion, s), at) >= 0 ? {} : { ease: 'auto' });
 // The tracks the dope sheet shows (DopeSheet.tsx), for K where the focus is not on it.
 let shown: TrackRef[] = [];
 export const setShownTracks = (refs: TrackRef[]) => { shown = refs; };
@@ -87,7 +91,7 @@ export function keysHere(refs: TrackRef[], s: ProjectScene | null = scene()): Ed
   for (const ref of refs) {
     const t = trackOf(s, ref), at = t && playheadIn(t, s);
     if (!t || at === null) continue;
-    out.push(keySet(ref, { at, value: valueNow(t, s), ...(keyNear(t.motion, at) < 0 ? { ease: 'auto' as Ease } : {}) }));
+    out.push(keySet(ref, { at, value: valueNow(t, s), ...(keyNear(t.motion, at) < 0 ? newEase(t, s, at) : {}) }));
   }
   return out;
 }
@@ -111,7 +115,7 @@ export function toggleKey(ref: TrackRef, value: string | number) {
   if (at === null) return;
   const here = t ? keyNear(t.motion, at) : -1;
   if (t && here >= 0) void edit([keyRemove(ref, [+t.motion.keys![here].at])]);
-  else void edit(t ? [keySet(ref, { at, value, ease: 'auto' })] : firstKey(ref, s, value));
+  else void edit(t ? [keySet(ref, { at, value, ...newEase(t, s, at) })] : firstKey(ref, s, value));
 }
 // A value set in the panel or on the stage for a property that has keys: a key at the playhead, where automatic keying
 // is on or one is there already; null where it is neither, which is said once in a while.
@@ -120,7 +124,7 @@ export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null
   const s = scene(), t = s && trackOf(s, ref), at = t && s ? playheadIn(t, s) : null;
   if (!t || at === null) return null;
   const there = keyNear(t.motion, at) >= 0;
-  if (state.auto || there) return [keySet(ref, { at, value, ...(there ? {} : { ease: 'auto' as Ease }) })];
+  if (state.auto || there) return [keySet(ref, { at, value, ...(there ? {} : newEase(t, s, at)) })];
   if (performance.now() - toldAt > 3000) {
     toldAt = performance.now();
     toast(tr('keys.not_here'));

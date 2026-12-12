@@ -2661,6 +2661,8 @@
   "timeline.keys": "キーフレーム",
   "timeline.later": "この先にあと {n} 個のキーフレーム（最後は {at} 秒）。クリックで表示",
   "timeline.later.one": "この先にあと 1 個のキーフレーム（{at} 秒）。クリックで表示",
+  "timeline.later.input": "この先にあと {n} 個のキーフレーム（最後は {at}）。クリックで表示",
+  "timeline.later.input.one": "この先にあと 1 個のキーフレーム（{at}）。クリックで表示",
   "timeline.later.run": "この先にあと {n} 個のキーフレーム（最後は {at} 秒）。この区間は {run} 秒で、ロック画面では最後まで再生されます。ループ再生中の Editor は {length} 秒で先頭に戻ります。クリックで表示",
   "timeline.later.run.one": "この先にあと 1 個のキーフレーム（{at} 秒）。この区間は {run} 秒で、ロック画面では最後まで再生されます。ループ再生中の Editor は {length} 秒で先頭に戻ります。クリックで表示",
   "timeline.view": "表示",

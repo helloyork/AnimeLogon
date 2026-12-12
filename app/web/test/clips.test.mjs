@@ -24,7 +24,7 @@ const { setState } = await import('../src/store.ts');
 const { clipRun, passesIn, alongOf, isInput, valueAt } = await import('../src/editor/sheet.ts');
 const { clipFor, deleteClip, makeClip, moveInto, putInto, repeatOf, restsOf, restsText } = await import('../src/editor/clips.ts');
 const view = await import('../src/editor/clipview.ts');
-const { firstKey, keyedAt, keying, setAutoKey } = await import('../src/editor/keying.ts');
+const { firstKey, keyedAt, keyedValue, keying, keysHere, newEase, setAutoKey } = await import('../src/editor/keying.ts');
 const { playStage, seekStage, stageTime } = await import('../src/editor/stageclock.ts');
 const { tracksOf } = await import('../src/editor/tracks.ts');
 
@@ -87,6 +87,34 @@ test('tracks put in a clip and taken out keep the moments of its first run', () 
   assert.deepEqual(moveInto([at(s, 'b')], 'clip-1', s), []);
   // To and from an input, spread over it.
   assert.deepEqual(putInto([at(s, 'a')], 'day', clipRun({ id: 'day', name: '', by: 'clock.day' }), s).map(e => [e.do, e.fit]), [['trackClip', true]]);
+});
+
+// Keys of the same value with a stretch between them that rises and comes back, by its handles.
+const bulge = (at, more = {}) => ({ kind: 'keys', property: 'x', keys: [{ at: String(at[0]), value: '5', ease: 'bezier', handles: '0.2 80 0.7 40' }, { at: String(at[1]), value: '5' }], ...more });
+test('handles go into a clip and out of it as they are', () => {
+  const s = sceneOf([], layer('a', [bulge([3, 5])])), was = u => +valueAt(at(s, 'a'), s, u), t = after(s, makeClip(tracksOf(s), 'clip-9', s));
+  assert.equal(t.clips[0].length, '2');
+  assert.ok(was(4) > 40);
+  for (let u = 0; u < 30; u += 0.07) assert.ok(Math.abs(+valueAt(at(t, 'a'), t, u) - was(u)) < 0.05, `${u}`);
+  const back = after(t, deleteClip('clip-9', t));
+  for (let u = 0; u < 12; u += 0.07) assert.ok(Math.abs(+valueAt(at(back, 'a'), back, u) - was(u)) < 0.05, `${u}`);
+});
+test('a key put into a stretch with handles says no ease, so that it is cut where it is', () => {
+  const s = sceneOf([{ id: 'clip-1', name: '', length: '2' }, { id: 'clip-2', name: '', by: 'clock.day' }], layer('a', [bulge([0, 2], { clip: 'clip-1' })]), layer('b', [bulge([0, 1], { clip: 'clip-2' })]), layer('c', [keys('x', [0, 2], [0, 10], { clip: 'clip-1' })]));
+  const [a, b, c] = ['a', 'b', 'c'].map(id => at(s, id));
+  assert.deepEqual([newEase(a, s, 1), newEase(c, s, 1), newEase(a, s, 2.5)], [{}, { ease: 'auto' }, { ease: 'auto' }]);
+  show(s);
+  view.followScene(s);
+  view.openClip('clip-1');
+  view.seekHead(0.5);
+  const [k, l] = keysHere([a.ref, c.ref], s);
+  assert.ok(k.at === 0.5 && !('ease' in k) && +k.value > 30 && l.ease === 'auto');
+  view.openClip('clip-2');
+  view.seekHead(0.5);
+  setAutoKey(true);
+  assert.deepEqual(keyedValue(b.ref, 7), [{ do: 'keySet', id: 'b', property: 'x', at: 0.5, value: 7 }]);
+  setAutoKey(false);
+  view.leaveClip();
 });
 
 test('how a clip comes round, as it is written', () => {

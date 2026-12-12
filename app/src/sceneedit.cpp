@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cwchar>
 #include <set>
+#include <sstream>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -1069,12 +1070,42 @@ Result Refit(Scene &s, const std::vector<Element *> &tracks, const std::vector<S
 }
 
 // How the curve runs on from a key; nothing for an empty `ease`.
-void SetEase(Element *key, const std::wstring &ease, const std::wstring &bezier) {
+void SetEase(Element *key, const std::wstring &ease, const std::wstring &bezier, const std::wstring &handles = {}) {
     if (ease.empty()) return;
     Put(key, L"ease", ease == L"linear" ? std::nullopt : std::optional(ease));
-    // CSS's "ease" where a key is made a curve of its own without one.
-    const std::wstring curve = !bezier.empty() ? bezier : key->Find(L"bezier") ? Get(*key, L"bezier") : L"0.25 0.1 0.25 1";
-    Put(key, L"bezier", ease == L"bezier" ? std::optional(curve) : std::nullopt);
+    // Its control points in one form or the other: those given, else those it has, else CSS's "ease".
+    std::optional<std::wstring> parts, amounts;
+    if (ease == L"bezier") {
+        if (!handles.empty()) amounts = handles;
+        else if (!bezier.empty()) parts = bezier;
+        else if (key->Find(L"handles")) amounts = Get(*key, L"handles");
+        else parts = key->Find(L"bezier") ? Get(*key, L"bezier") : L"0.25 0.1 0.25 1";
+    }
+    Put(key, L"bezier", parts);
+    Put(key, L"handles", amounts);
+}
+// A key's `handles`, where it has them.
+std::optional<std::array<double, 4>> HandlesOf(const Element &key) {
+    const std::wstring *text = key.Find(L"handles");
+    if (!text) return std::nullopt;
+    std::array<double, 4> out{};
+    std::wistringstream words(*text);
+    for (double &n : out) {
+        std::wstring word;
+        if (!(words >> word) || !Number(word, &n)) return std::nullopt;
+    }
+    return out;
+}
+// To five places: two of the four are parts of the way to the next key.
+std::wstring HandlesText(const std::array<double, 4> &h) {
+    std::wstring out;
+    for (const double n : h) {
+        std::wstring s = Format(L"%.5f", n);
+        s.erase(s.find_last_not_of(L'0') + 1);
+        if (s.back() == L'.') s.pop_back();
+        out += (out.empty() ? L"" : L" ") + (s == L"-0" ? L"0" : s);
+    }
+    return out;
 }
 
 // Takes a track from what holds it, and with an additive one what moves its weight.
@@ -1292,11 +1323,26 @@ Result SetKey(const Moment &m, const Track &t, const KeyAt &key) {
         Element made{L"key", {{L"at", Text(at)}, {L"value", *key.value}}, {}, 0};
         // It runs on as the key before it does, or as the one after it where it is the first.
         if (const Element *like = i > 0 ? &keys[i - 1] : i < keys.size() ? &keys[i] : nullptr)
-            for (const wchar_t *name : {L"ease", L"bezier"})
+            for (const wchar_t *name : {L"ease", L"bezier", L"handles"})
                 if (const std::wstring *v = like->Find(name)) Put(&made, name, *v);
+        // Put into a stretch with handles, it cuts them in two, each part keeping the shape the curve has there.
+        if (const auto handles = i > 0 && i < keys.size() ? HandlesOf(keys[i - 1]) : std::nullopt) {
+            const double from = AtOf(keys[i - 1]), to = AtOf(keys[i]);
+            const auto value = [&](const Element &k) {
+                std::wstring text = Get(k, L"value");
+                sg::Document d;
+                if (!text.empty() && text[0] == L'$' && sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) text = sg::ValueOf(d, {}, text.substr(1));
+                double v = 0;
+                Number(text, &v);
+                return v;
+            };
+            const sg::HandleHalves halves = sg::CutHandles(*handles, value(keys[i]) - value(keys[i - 1]), (at - from) / (to - from));
+            Put(&keys[i - 1], L"handles", HandlesText(halves.before));
+            Put(&made, L"handles", HandlesText(halves.after));
+        }
         k = &*keys.insert(keys.begin() + i, std::move(made));
     }
-    SetEase(k, key.ease, key.bezier);
+    SetEase(k, key.ease, key.bezier, key.handles);
     return s.Done();
 }
 
@@ -1397,7 +1443,7 @@ Result MoveKeys(const Moment &m, const Moment &before, const std::vector<Keys> &
     return s.Done();
 }
 
-Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier) {
+Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier, const std::wstring &handles) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (ease.empty() || keys.empty()) return Refuse("project.refused.value");
@@ -1407,7 +1453,7 @@ Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstri
         for (const double a : k.at) {
             const int i = std::isfinite(a) ? KeyNear(*track, a) : -1;
             if (i < 0) return Refuse("project.refused.gone");
-            SetEase(&track->children[(size_t)i], ease, bezier);
+            SetEase(&track->children[(size_t)i], ease, bezier, handles);
         }
     }
     return s.Done();
@@ -1441,7 +1487,7 @@ Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, co
     const Span span = SpanOf(s, *track);
     std::vector<KeyAt> given = keys;
     // One that adds nothing, where the track starts.
-    if (given.empty()) given.push_back({span.input ? span.low : 0, Numbers(std::vector<double>(width, 0)), L"", L""});
+    if (given.empty()) given.push_back({span.input ? span.low : 0, Numbers(std::vector<double>(width, 0)), L"", L"", L""});
     std::stable_sort(given.begin(), given.end(), [](const KeyAt &a, const KeyAt &b) { return a.at < b.at; });
     for (const KeyAt &k : given) {
         if (!std::isfinite(k.at) || !k.value) return Refuse("project.refused.value");
@@ -1449,7 +1495,7 @@ Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, co
         const double at = span.input ? k.at : std::clamp(k.at, 0.0, span.high);
         if (!track->children.empty() && at - AtOf(track->children.back()) < kKeyApart) return Refuse("project.refused.value");
         track->children.push_back({L"key", {{L"at", Text(at)}, {L"value", *k.value}}, {}, 0});
-        SetEase(&track->children.back(), k.ease, k.bezier);
+        SetEase(&track->children.back(), k.ease, k.bezier, k.handles);
     }
     s.made.push_back(id);
     return s.Done();
@@ -2674,7 +2720,9 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
                 if (to.keys.size() == from.keys.size() + 1 && to.keys.size() == motion->children.size() + 1) {
                     size_t made = 0;
                     while (made < from.keys.size() && std::abs(to.keys[made].at - from.keys[made].at) < 1e-9) ++made;
-                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}, {L"ease", L"auto"}}, {}, 0};
+                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}}, {}, 0};
+                    const auto &handles = to.keys[made].handles;
+                    SetEase(&key, handles ? L"bezier" : L"auto", L"", handles ? HandlesText(*handles) : L"");
                     motion->children.insert(motion->children.begin() + made, std::move(key));
                 }
                 if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
@@ -2682,7 +2730,10 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
                 }
-                for (size_t k = 0; k < to.keys.size() && k < motion->children.size(); ++k) Put(&motion->children[k], L"value", to.keys[k].value);
+                for (size_t k = 0; k < to.keys.size() && k < motion->children.size(); ++k) {
+                    Put(&motion->children[k], L"value", to.keys[k].value);
+                    if (const auto &handles = to.keys[k].handles; handles && handles != HandlesOf(motion->children[k])) Put(&motion->children[k], L"handles", HandlesText(*handles));
+                }
             }
             if (!put(n.children)) return false;
         }
@@ -2759,7 +2810,7 @@ int IndexOf(const json::Value &v) { return v.IsNumber() && v.Num() >= 0 && v.Num
 double NumberOr(const json::Value &v, double otherwise) { return v.IsNumber() ? v.Num() : otherwise; }
 // A track as the page names it: {id, property, track}, `track` the id of an additive one.
 Track TrackOf(const json::Value &v) { return {v[L"id"].Str(), v[L"property"].Str(), v[L"track"].Str()}; }
-KeyAt KeyOf(const json::Value &v) { return {NumberOr(v[L"at"], std::nan("")), ValueOf(v[L"value"]), v[L"ease"].Str(), v[L"bezier"].Str()}; }
+KeyAt KeyOf(const json::Value &v) { return {NumberOr(v[L"at"], std::nan("")), ValueOf(v[L"value"]), v[L"ease"].Str(), v[L"bezier"].Str(), v[L"handles"].Str()}; }
 // Where keys are: a number, or several.
 std::vector<double> Ats(const json::Value &v) {
     if (v.IsNumber()) return {v.Num()};
@@ -3081,9 +3132,9 @@ bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out) {
 // it was pressed to where it is, each [x, y] in fractions of the picture (scenedrag::Drag has the rest).
 //
 // Keyframes. A track is {id, property, track}: `id` its layer's, "<layer>/<bone>" or "" for the camera, `track` an
-// additive one's own id. keySet {...track, at, value, ease, bezier}; keyRemove {...track, at: one or several};
+// additive one's own id. keySet {...track, at, value, ease, bezier, handles}; keyRemove {...track, at: one or several};
 // keysMove {keys: [{...track, at: [...]}], shift, scale, pivot, value}, reckoned from the scene when the gesture began
-// as a drag is; keysEase {keys, ease, bezier}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
+// as a drag is; keysEase {keys, ease, bezier, handles}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
 // clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
@@ -3125,7 +3176,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"keysMove")
         return MoveKeys(m, with.before ? *with.before : m, KeysOf(v[L"keys"]),
                         {NumberOr(v[L"shift"], 0), NumberOr(v[L"scale"], 1), NumberOr(v[L"pivot"], 0), NumberOr(v[L"value"], 0)});
-    if (what == L"keysEase") return EaseKeys(m, KeysOf(v[L"keys"]), v[L"ease"].Str(), v[L"bezier"].Str());
+    if (what == L"keysEase") return EaseKeys(m, KeysOf(v[L"keys"]), v[L"ease"].Str(), v[L"bezier"].Str(), v[L"handles"].Str());
     if (what == L"trackClip") return PutInClip(m, TrackOf(v), v[L"clip"].Str(), v[L"fit"].Bool());
     if (what == L"trackAdd") {
         std::vector<KeyAt> keys;

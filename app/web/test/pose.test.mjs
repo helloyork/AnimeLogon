@@ -147,6 +147,15 @@ test('with a clip open a pose is keyed in the clip, on its own time', () => {
   setState({ project: { id: 'p', name: 'p', scene }, open: null });
 });
 
+test('a key put in a stretch shaped by handles says nothing of how it goes on, so that the curve is cut there', () => {
+  const ref = { id: 'cut-1/bone-2-2', property: 'rotation' }, key = (at, value, more) => ({ at: String(at), value: String(value), ...more });
+  const bone = { id: 'bone-2-2', values: {}, motions: [{ kind: 'keys', property: 'rotation', keys: [key(0, 5, { ease: 'bezier', handles: '0.3 10 0.7 10' }), key(4, 5, { ease: 'smooth' }), key(8, 9, { ease: 'linear' })] }] };
+  const s = { ...scene, layers: [{ ...layer, bones: [...layer.bones.filter(b => b.id !== 'bone-2-2'), bone] }] };
+  const at = time => { seekStage(time); return setterOf(s, ref.id, bone, 'rotation', true).set(9); };
+  assert.deepEqual(at(2), [{ do: 'keySet', ...ref, at: 2, value: 9 }]);
+  assert.deepEqual(at(6), [{ do: 'keySet', ...ref, at: 6, value: 9, ease: 'auto' }]);
+});
+
 test('back to rest keeps the key frames there are, and leaves alone what rests or is bound', () => {
   const all = allBones(chains);
   seekStage(2);

@@ -361,7 +361,8 @@ The main timeline's length, clips and keys; how they fit together is in [scene-f
 | `at` | number | — | no | Seconds into what the keys follow, from 0 to its length; or with an input, a value of it. In order. |
 | `value` | a value of the property, or its `$id` | — | no | The property's value at `at`. |
 | `ease` | `linear` `smooth` `in` `out` `step` `bezier` `auto` | `linear` | no | How the value goes from this key to the next: `linear`, `smooth`, `in` (slow, then fast), `out` (fast, then slow), `step` (holds, then jumps), `bezier`, or `auto`, a smooth curve through the keys that never goes past any of them and is flat at the first and the last. |
-| `bezier` | four numbers, `x1 y1 x2 y2`; the x 0 to 1 | — | no | With `ease="bezier"`: the curve's two control points, as CSS's `cubic-bezier`. |
+| `bezier` | four numbers, `x1 y1 x2 y2`; the x 0 to 1 | — | no | With `ease="bezier"`: the curve's two control points, as CSS's `cubic-bezier`. Their heights are parts of the change to the next key's value, so between two keys of the same value the curve is flat. |
+| `handles` | four numbers, `x1 v1 x2 v2`; the x 0 to 1 | — | no | With `ease="bezier"`, in place of `bezier`: the curve's two control points with their heights in the property's own value. `x1` and `x2` are parts of the way to the next key, `v1` is added to this key's value and `v2` to the next key's, so the curve can rise and come back between two keys of the same value. For keys of one number each. |
 
 ## Particle presets
 

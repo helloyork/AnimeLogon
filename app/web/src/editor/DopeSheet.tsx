@@ -26,9 +26,9 @@ import {
   type Open, type Pass, type Run, type SheetRow, type View,
 } from './sheet';
 import { ClipTag, clipColour, ClipItems, rowTracks } from './ClipBar';
-import { headNow, openClip, snapHead } from './clipview';
+import { headNow, inputText, openClip, snapHead } from './clipview';
 import { clipName, inputName } from './keyframes';
-import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
+import { copySelected, hasCopied, keepSheet, keyTracks, keying, newEase, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
 import { pickBone } from './posing';
 import { CAMERA, edit, effectPart, findLayer, isGround, liveEdits, scene, selectedLayer, type Edit } from './scene';
 import { FRAMES, onFrame } from './stageclock';
@@ -54,9 +54,28 @@ interface Block { x0: number; x1: number; y: number; clip: string; n?: number; r
 const KEY_ROOM = 7, KEYS_ROOM = 26;
 // At a row's right end, where keys of its first run lie past what shows: how many, the last one's moment, and the
 // longest run they are in, which may be longer than the main timeline (keys on the main timeline lie within it).
-interface Later { y: number; count: number; last: number; run: number }
+export interface Later { y: number; count: number; last: number; run: number }
 // How wide the mark of keys further on is, and the room it takes hold of.
-const LATER = 14;
+export const LATER = 14;
+// What is said over it: where the keys are, and of a run longer than the main timeline, `length` long, that it plays
+// through on the lock screen though the Editor's loop comes round before.
+// Along an input the last is said as `text` says it: a time of day, a part of the way.
+export function sayLater(l: Later, length: number, text?: (at: number) => string) {
+  if (text) return tn('timeline.later.input', l.count, { at: text(l.last) });
+  const seconds = (t: number) => +t.toFixed(2);
+  return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
+    : tn('timeline.later', l.count, { at: seconds(l.last) });
+}
+// The mark: a point to the right about (x, y), in the colour of the keys it stands for.
+export function drawLater(g: CanvasRenderingContext2D, x: number, y: number, colour: string) {
+  g.fillStyle = colour;
+  g.beginPath();
+  g.moveTo(x - 4, y - 5);
+  g.lineTo(x + 4, y);
+  g.lineTo(x - 4, y + 5);
+  g.closePath();
+  g.fill();
+}
 
 interface KeyDrag {
   kind: 'keys';
@@ -268,15 +287,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         hits.current.push({ ...m, y: m.y + top });
       }
       if (further.count) {
-        // A point to the right at the row's end, in the colour of the keys it stands for.
-        const x = w - LATER / 2 - 2;
-        g.fillStyle = row.kind === 'track' ? i.key : i.summary;
-        g.beginPath();
-        g.moveTo(x - 4, mid - 5);
-        g.lineTo(x + 4, mid);
-        g.lineTo(x - 4, mid + 5);
-        g.closePath();
-        g.fill();
+        drawLater(g, w - LATER / 2 - 2, mid, row.kind === 'track' ? i.key : i.summary);
         later.current.push(further);
       }
     }
@@ -315,13 +326,10 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   };
   const blockAt = (x: number, y: number) => blocks.current.find(b => x >= b.x0 - 2 && x <= b.x1 + 2 && Math.abs(b.y - y) <= ROW / 2) ?? null;
   const laterAt = (x: number, y: number) => (x >= now.current.size.w - LATER - 4 ? later.current.find(l => Math.abs(l.y - y) <= ROW / 2) ?? null : null);
-  // What is said over a row's mark of keys further on: where they are, and of a run longer than the main timeline, that
-  // it plays through on the lock screen though the Editor's loop comes round before.
   const sayAt = (x: number, y: number) => {
-    const length = now.current.s.length || 12, l = laterAt(x, y), seconds = (t: number) => +t.toFixed(2);
-    if (!l) return '';
-    return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
-      : tn('timeline.later', l.count, { at: seconds(l.last) });
+    const l = laterAt(x, y);
+    const { s, open } = now.current;
+    return l ? sayLater(l, s.length || 12, open?.input ? at => inputText(open.input, at) : undefined) : '';
   };
   const endAt = (x: number, y: number) => ends.current.find(e => Math.abs(e.x - x) <= 4 && Math.abs(e.y + scroller.current!.scrollTop - y) <= ROW / 2) ?? null;
   const timeAtX = (x: number) => tOf(now.current.view, x - PAD);
@@ -335,7 +343,8 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     if (l) {
       // The keys further on brought into view, from the start: as far as the furthest, with the room past it the ruler
       // leaves, no further than the sheet goes.
-      onView({ ...now.current.view, from: 0, span: Math.min(most, Math.max(now.current.view.span, l.last * 1.05)) });
+      const low = now.current.open?.low ?? 0;
+      onView({ ...now.current.view, from: low, span: Math.min(most, Math.max(now.current.view.span, (l.last - low) * 1.05)) });
       return;
     }
     if (end) {
@@ -485,7 +494,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     if (!pass) return;
     const at = +(pass.back ? pass.end - time : time - pass.start).toFixed(4);
     const value = valueAlong(t, now.current.s, at);
-    void edit([keySet(t.ref, { at, value, ease: 'auto' })]).then(a => {
+    void edit([keySet(t.ref, { at, value, ...newEase(t, now.current.s, at) })]).then(a => {
       if (a.ok) selectSheet(selectKeys(new Map(), [{ ref: t.ref, at }], 'only'));
     });
   };

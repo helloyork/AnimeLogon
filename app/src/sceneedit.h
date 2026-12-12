@@ -134,7 +134,10 @@ constexpr double kKeyApart = 0.001;
 struct KeyAt {
     double at = 0;
     std::optional<std::wstring> value;  // a literal or $setting; none leaves the value of a key there is
-    std::wstring ease, bezier;          // empty: as it was, or for a new key as the key before it (after it, if first)
+    // How the curve runs on from it: an ease, and with "bezier" its control points as `bezier` or as `handles`
+    // (scenegraph::Key). All empty: as it was; or for a new key as the key before it (after it, if first), and where
+    // that one's stretch has handles, the stretch is cut in two there, so that the curve keeps its shape.
+    std::wstring ease, bezier, handles;
 };
 // Keys of one track, by where they are.
 struct Keys {
@@ -156,8 +159,9 @@ struct Shift {
 };
 Result MoveKeys(const Moment &m, const Moment &before, const std::vector<Keys> &keys, const Shift &shift);
 // How the curve runs from each of the keys to the next: "linear", "smooth", "in", "out", "step", "auto", or "bezier"
-// with `bezier` its four numbers.
-Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier);
+// with `bezier` or `handles` its four numbers.
+Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstring &ease, const std::wstring &bezier,
+                const std::wstring &handles = {});
 
 // What a track follows: a clip, or with an empty `clip` the scene's main timeline. With `fit` its keys are spread
 // over that as they were over what it followed (from start to end, or an input's lowest to highest); without, they stay
