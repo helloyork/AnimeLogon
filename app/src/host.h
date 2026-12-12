@@ -560,6 +560,16 @@ private:
     // Values of the project's settings the stage is drawn with (projectTry), by id; none for the defaults.
     void ProjectTry(const json::Value &m);
     animelogon::scenegraph::Values stageValues_;
+    // The additive tracks the stage is drawn with alone (projectSolo), by id; and the scene as that and the muted ones
+    // leave it, kept while nothing of it changes.
+    void ProjectSolo(const json::Value &m);
+    animelogon::scenedraft::StateRef HeardScene();
+    std::set<std::wstring> solo_;
+    struct {
+        std::shared_ptr<const project::Animation> of;
+        std::set<std::wstring> solo;
+        animelogon::scenedraft::StateRef scene;
+    } heard_;
     std::shared_ptr<const project::Animation> stageScene_;  // the scene `stageFrames_.hears` is of
     // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
     const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);

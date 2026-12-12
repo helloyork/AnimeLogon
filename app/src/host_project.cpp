@@ -94,7 +94,7 @@ std::wstring Stem(const std::wstring &path) {
 
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     // An area or a rig being made is a step of its own, before anything done after it.
-    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent", L"projectEyes", L"projectTry"};
+    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent", L"projectEyes", L"projectTry", L"projectSolo"};
     if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo" || op == L"cancel") {
         if (op != L"projectBrush") EndBrush();
         FinishArea();
@@ -178,6 +178,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectHit(m, seq);
     } else if (op == L"projectTry") {
         ProjectTry(m);
+    } else if (op == L"projectSolo") {
+        ProjectSolo(m);
     } else if (op == L"projectArea") {
         ProjectArea(m);
     } else if (op == L"projectBrush") {

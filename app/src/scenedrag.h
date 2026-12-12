@@ -55,6 +55,14 @@ struct Drag {
     // And where keys along the input `by` are set, which no moment places: where that is held on the stage. Empty for none.
     std::wstring by;
     double byAt = 0;
+    // The additive tracks that take what the drag changes of a layer's property, in place of what sets it: each is
+    // changed by as much as, times the `weight` it has at that moment, makes the difference. A drag that would change one
+    // without weight is refused.
+    struct Onto {
+        std::wstring id, property, track;
+        double weight = 1;
+    };
+    std::vector<Onto> onto;
 };
 
 enum class Refusal {

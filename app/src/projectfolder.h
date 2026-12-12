@@ -139,14 +139,16 @@ struct EyeParts {
 // scene format has only ids; they stay in the project.
 struct Animation {
     animelogon::scenedraft::State scene;
-    std::map<std::wstring, std::wstring> names;  // a layer's id -> what the person calls it
+    std::map<std::wstring, std::wstring> names;  // the id of a layer, a clip, an additive track ... -> what the person calls it
     Chosen chosen;
     Clicks clicks;
     std::map<std::wstring, MeshSetup> meshes;  // a rig's id among the scene's assets -> how its mesh is made; none as by itself
     std::map<std::wstring, std::vector<Eye>> eyes;  // a layer's id -> its eyes; none for a layer without
     std::map<std::wstring, EyeParts> lids;          // a layer's id -> what closes them, once made
+    std::set<std::wstring> muted;                   // the ids of additive tracks that are there and add nothing (sceneedit::Drawn)
     bool operator==(const Animation &o) const {
-        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes && lids == o.lids;
+        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes && lids == o.lids &&
+               muted == o.muted;
     }
 };
 using AnimationRef = std::shared_ptr<const Animation>;
