@@ -150,7 +150,7 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
       </div>
       <div ref={area} className="time-keys time-curves" data-own-keys style={{ height: Math.max(rows.length * ROW, height) }}>
         <KeyFields curves={curves} picked={picked} host={host} time="seconds" className="time-fields" />
-        <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host}
+        <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
           label={tr('timeline.curves')} style={{ top: top + FIELDS, height: Math.max(0, height - FIELDS) }} onDrag={on => { dragging.current = on; }} />
         {children}
       </div>
@@ -173,6 +173,8 @@ function curveOf(t: Track, s: ProjectScene, colour: string): Curve | null {
     passes: (from, to) => passesIn(run, from, to),
     hold: time => localAt(run, time),
     faint: !!run.main,
+    first: passesIn(run, 0, Infinity, 1)[0],
+    own: run.main ? 0 : run.length,
   };
 }
 // How the properties panel shows a property of a layer, an effect, a bone or the camera.

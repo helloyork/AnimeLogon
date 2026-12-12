@@ -2,7 +2,9 @@
 #include "check.h"
 #include "format1_builtins.h"
 
+#include <cmath>
 #include <string>
+#include <vector>
 
 #include "animelogon/components.h"
 #include "animelogon/settings.h"
@@ -10,6 +12,7 @@
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+#include "trial.h"
 
 using namespace animelogon;
 
@@ -610,6 +613,36 @@ TEST(ComponentAcceptsWhatItHas) {
     CHECK(!skin::Accepts(s, L"p1.l1.t1.value", L"{date}"));
 }
 
+// An import's trial: what it makes of the times it is given, in turn.
+TEST(SceneTrialTimesASlowRunAgainAndTakesTheShorter) {
+    struct Case { std::vector<float> times; float milliseconds, scale, fps; size_t runs, waits; };
+    for (const Case &c : std::vector<Case>{
+             {{0.7f}, 0.7f, 1, 60, 1, 0},                          // quick
+             {{11.77f, 0.7f}, 0.7f, 1, 60, 2, 1},                  // the PC busy for a moment
+             {{0.7f, 11.77f}, 0.7f, 1, 60, 1, 0},
+             {{40, 0.9f}, 0.9f, 1, 60, 2, 1},                      // busier still: neither the rate nor the scale comes down
+             {{12, 11}, 11, 1, 30, 2, 1},                          // slow both times: held at 30
+             {{9, 14}, 9, 1, 30, 2, 1},
+             {{25, 30, 12}, 12, .8f, 30, 3, 1},                    // too slow at full size, quick enough at a smaller one
+             {{25, 30, 40, 15}, 15, .8f, 30, 4, 2},                // the same, busy for a moment at that size
+             {{200, 200, 60, 60}, 60, .5f, 0, 4, 2}}) {            // too slow at half the size: the still picture
+        size_t runs = 0, waits = 0;
+        scene::Trial found;
+        const auto time = [&](float, int frames, float *milliseconds) {
+            CHECK(frames == (runs < 2 && found.scale == 1 ? 32 : 16));
+            *milliseconds = runs < c.times.size() ? c.times[runs] : 1000;
+            ++runs;
+            return true;
+        };
+        CHECK(scene::RunTrial(time, [&] { ++waits; }, &found));
+        const bool as = found.milliseconds == c.milliseconds && std::abs(found.scale - c.scale) < 1e-3f && found.fps == c.fps && runs == c.runs && waits == c.waits;
+        if (!as) std::printf("    %g ms first: %g ms, scale %g, %g fps after %zu runs\n", c.times[0], found.milliseconds, found.scale, found.fps, runs);
+        CHECK(as);
+    }
+    // Stopped, it finds nothing.
+    scene::Trial found;
+    CHECK(!scene::RunTrial([](float, int, float *) { return false; }, [] {}, &found));
+}
 TEST(SceneTrialProfileRejectsInvalidBudgetAndDimensions) {
     WallpaperInfo w; w.kind = WallpaperKind::Scene; w.width = 1920; w.height = 1080;
     w.sceneTrialWidth = 3840; w.sceneTrialHeight = 2160; w.sceneFps = 30; w.sceneScale = 50; w.sceneP95Us = 12345;

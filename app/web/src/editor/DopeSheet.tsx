@@ -43,9 +43,26 @@ interface Hit { x: number; y: number; time: number; keys: { ref: TrackRef; at: n
 interface End { x: number; y: number; clip: string; pass: Pass; run: Run }
 // At a row's right end, where keys of its first run lie past what shows: how many, the last one's moment, and the
 // longest run they are in, which may be longer than the main timeline (keys on the main timeline lie within it).
-interface Later { y: number; count: number; last: number; run: number }
+export interface Later { y: number; count: number; last: number; run: number }
 // How wide the mark of keys further on is, and the room it takes hold of.
-const LATER = 14;
+export const LATER = 14;
+// What is said over it: where the keys are, and of a run longer than the main timeline, `length` long, that it plays
+// through on the lock screen though the Editor's loop comes round before.
+export function sayLater(l: Later, length: number) {
+  const seconds = (t: number) => +t.toFixed(2);
+  return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
+    : tn('timeline.later', l.count, { at: seconds(l.last) });
+}
+// The mark: a point to the right about (x, y), in the colour of the keys it stands for.
+export function drawLater(g: CanvasRenderingContext2D, x: number, y: number, colour: string) {
+  g.fillStyle = colour;
+  g.beginPath();
+  g.moveTo(x - 4, y - 5);
+  g.lineTo(x + 4, y);
+  g.lineTo(x - 4, y + 5);
+  g.closePath();
+  g.fill();
+}
 
 interface KeyDrag {
   kind: 'keys';
@@ -252,15 +269,7 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
         hits.current.push({ ...m, y: m.y + top });
       }
       if (further.count) {
-        // A point to the right at the row's end, in the colour of the keys it stands for.
-        const x = w - LATER / 2 - 2;
-        g.fillStyle = row.kind === 'track' ? i.key : i.summary;
-        g.beginPath();
-        g.moveTo(x - 4, mid - 5);
-        g.lineTo(x + 4, mid);
-        g.lineTo(x - 4, mid + 5);
-        g.closePath();
-        g.fill();
+        drawLater(g, w - LATER / 2 - 2, mid, row.kind === 'track' ? i.key : i.summary);
         later.current.push(further);
       }
     }
@@ -298,13 +307,9 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     return best;
   };
   const laterAt = (x: number, y: number) => (x >= now.current.size.w - LATER - 4 ? later.current.find(l => Math.abs(l.y - y) <= ROW / 2) ?? null : null);
-  // What is said over a row's mark of keys further on: where they are, and of a run longer than the main timeline, that
-  // it plays through on the lock screen though the Editor's loop comes round before.
   const sayAt = (x: number, y: number) => {
-    const length = now.current.s.length || 12, l = laterAt(x, y), seconds = (t: number) => +t.toFixed(2);
-    if (!l) return '';
-    return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
-      : tn('timeline.later', l.count, { at: seconds(l.last) });
+    const l = laterAt(x, y);
+    return l ? sayLater(l, now.current.s.length || 12) : '';
   };
   const endAt = (x: number, y: number) => ends.current.find(e => Math.abs(e.x - x) <= 4 && Math.abs(e.y + scroller.current!.scrollTop - y) <= ROW / 2) ?? null;
   const timeAtX = (x: number) => tOf(now.current.view, x - PAD);
