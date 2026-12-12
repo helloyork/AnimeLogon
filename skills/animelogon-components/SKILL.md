@@ -1,6 +1,6 @@
 ---
 name: animelogon-components
-description: Write, fix and package AnimeLogon lock-screen components -- format 2 component.alc folders (HTML elements styled with CSS, with expressions, images, motion, buttons, data and scripts) and AnimeLogon 1.0's format 1 XML files -- that place clocks, dates, battery, now playing, countdowns, audio spectra, weather, tasks, images and shapes over a theme's wallpaper, and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component or theme, or build an .alcomp or .altheme to share.
+description: Write, fix and package AnimeLogon lock-screen components -- format 2 component.alc folders (written in ALC, an HTML/CSS-like syntax, with expressions, images, motion, buttons, data and scripts) and AnimeLogon 1.0's format 1 XML files -- that place clocks, dates, battery, now playing, countdowns, audio spectra, weather, tasks, images and shapes over a theme's wallpaper, and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component or theme, or build an .alcomp or .altheme to share.
 license: MIT. See LICENSE in this folder.
 ---
 
@@ -8,8 +8,8 @@ license: MIT. See LICENSE in this folder.
 
 A component is what a theme draws over its wallpaper on the lock screen: a clock, the date, the
 battery, what is playing, tasks, the weather. Write new components in **format 2**: a folder whose
-`component.alc` declares the component's settings and data and holds its markup, HTML elements
-styled with CSS. Expressions in braces read live data (`{Time.text}`, `{Battery.percent}`,
+`component.alc` declares the component's settings and data and holds its markup, written in ALC
+(HTML/CSS-like syntax). Expressions in braces read live data (`{Time.text}`, `{Battery.percent}`,
 `{Media.title}`) and settings (`{Settings.ink}`); `{#if}` and `{#each}` blocks, images, SVG, charts,
 transitions and keyframe animations, buttons, sliders, network sources and Lua scripts are all part
 of the format. The folder may also hold `assets/` (images, Lottie animations, sounds), `lib/` (Lua
