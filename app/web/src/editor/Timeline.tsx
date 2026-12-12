@@ -381,10 +381,10 @@ export function Timeline({ of }: { of: DockHeld }) {
       <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onClickCapture={giveBack.clicked}
         onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={headToStart} />
-        <IconButton size="sm" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepHead(-1)} />
+        <IconButton size="sm" className="time-step" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepHead(-1)} />
         <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
           onClick={() => playHead(!playing)} />
-        <IconButton size="sm" label={tr('canvas.time.forward')} tip={tr('canvas.time.forward.tip')} icon={<ChevronRight16Regular />} disabled={!timed} onClick={() => stepHead(1)} />
+        <IconButton size="sm" className="time-step" label={tr('canvas.time.forward')} tip={tr('canvas.time.forward.tip')} icon={<ChevronRight16Regular />} disabled={!timed} onClick={() => stepHead(1)} />
         {typing === null ? (
           <button ref={readout} type="button" className="time-now num" title={tr('canvas.time.type')} disabled={!timed}
             onClick={() => { typingRef.current = true; setTyping(headText(headNow())); }}>{timed ? undefined : headText(low)}</button>
@@ -420,7 +420,7 @@ export function Timeline({ of }: { of: DockHeld }) {
             }} />
         )}
         <Button size="sm" className={cx('time-auto', keys.auto && 'on')} aria-pressed={keys.auto} icon={<Record16Filled />} title={tr('timeline.auto.tip')}
-          onClick={() => setAutoKey(!keys.auto)}>{tr('timeline.auto')}</Button>
+          aria-label={tr('timeline.auto')} onClick={() => setAutoKey(!keys.auto)}><span className="said">{tr('timeline.auto')}</span></Button>
         {!folded && <SnapMenu />}
         {folded ? ruler : <span className="grow" />}
         {!folded && (

@@ -192,6 +192,24 @@
 .time-line .time-shows { min-width: 120px; margin-left: var(--s2); }
 .time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
 .time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
+/* Where there is no room for all of it in a line, what is said twice goes first: how long it is, which its button says,
+   and the word on the button for keys, which keeps its mark and its tip; then the steps of a frame, which have keys of
+   their own. The list of tracks and what holds the clock are cut short as far as that takes. */
+.time-line { container: time-line / inline-size; }
+.time-line .time-shows, .time-line .time-held { flex-shrink: 1; overflow: hidden; }
+@container time-line (max-width: 1050px) {
+  .time-line .time-total { display: none; }
+  .time-line .time-shows { min-width: 64px; }
+}
+@container time-line (max-width: 880px) {
+  .time-line .time-step { display: none; }
+  .time-line .time-shows > button { min-width: 0; }
+}
+@container time-line (max-width: 980px) {
+  .time-line .time-auto { min-width: 0; padding-inline: 7px; }
+  .time-line .time-auto > .said { display: none; }
+  .time-line .time-auto > span:has(> svg) { margin: 0; }
+}
 /* Room at either end for the first and last numbers, which are centred on their seconds. */
 .time-strip { position: relative; height: 32px; padding: 0 12px; touch-action: none; cursor: pointer; }
 .time-line > .time-strip { flex: 1; min-width: 96px; border-radius: var(--r-sm); background: var(--bg-stage); }
