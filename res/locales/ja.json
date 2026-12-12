@@ -2784,6 +2784,7 @@
   "step.hide": "「{name}」を非表示",
   "step.rename": "「{name}」の名前を変更",
   "step.change": "「{name}」を変更",
+  "step.bind": "「{name}」のバインドを変更",
   "step.area": "「{name}」のマスクを変更",
   "step.mesh": "「{name}」のメッシュを変更",
   "step.mesh_lock": "「{name}」のメッシュをロック",

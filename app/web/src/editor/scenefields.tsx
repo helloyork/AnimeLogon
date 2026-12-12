@@ -324,6 +324,11 @@ function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
   }
 }
 
+// A value by what it belongs to and its own name, "Glow · Range": the label it is shown to the theme's user by once it is
+// exposed, and what undo calls any change of how it is bound.
+const valueLabel = (o: Owner, name: string) => `${o.bone?.name ?? (o.effect ? effectLabel(o.layer, o.effect) : layerName(o.layer))} · ${name}`;
+const bindStep = (o: Owner, a: CatalogAttribute) => tr('step.bind', { name: valueLabel(o, valueName(o.of, a.name)) });
+
 // Takes away what binds a value now, so that it is fixed again at what it is written as.
 function unbound(o: Owner, a: CatalogAttribute): Edit[] {
   const s = settingOf(written(o)[a.name] ?? '');
@@ -373,11 +378,11 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
       const room = Math.min(base - low, high - base) / 2;
       edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'wave', property: property_, amplitude: Math.max(1 / c.factor / 10 ** c.digits, fine(Math.min(room > 0 ? room : span / 8, span / 4))), period: 6 } });
     } else if (to === 'user') {
-      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: `${o.bone?.name ?? (o.effect ? effectLabel(o.layer, o.effect) : layerName(o.layer))} · ${name}`, default: value, on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name,
+      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: valueLabel(o, name), default: value, on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name,
         // The whole of its slider, or where that runs unevenly, as theirs does not, what leaves it near the middle.
         ...(number ? { min: Math.min(low, base), max: Math.max(c.bend > 1 ? fine(low + (base - low) * 2.5) : high, base), step: +(1 / c.factor / 10 ** c.digits).toFixed(6) } : {}) });
     }
-    if (edits.length) edit(edits);
+    if (edits.length) edit(edits, { step: bindStep(o, a) });
   };
   const moves = number && a.moves;
   const ways: [Binding, Key, boolean][] = [
@@ -396,7 +401,7 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
           </button>
         ))}
         <span className="bind-line" aria-hidden="true" />
-        <button type="button" className="bind-way" disabled={b === 'none'} onClick={() => { const e = unbound(o, a); if (e.length) edit(e); }}>
+        <button type="button" className="bind-way" disabled={b === 'none'} onClick={() => { const e = unbound(o, a); if (e.length) edit(e, { step: bindStep(o, a) }); }}>
           <span className="ic"><Dismiss16Regular /></span>
           <span className="tx">{tr('moves.fixed')}</span>
         </button>

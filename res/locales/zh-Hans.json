@@ -2784,6 +2784,7 @@
   "step.hide": "隐藏「{name}」",
   "step.rename": "重命名「{name}」",
   "step.change": "更改「{name}」",
+  "step.bind": "更改「{name}」的绑定",
   "step.area": "更改「{name}」的遮罩",
   "step.mesh": "更改「{name}」的网格",
   "step.mesh_lock": "锁定「{name}」的网格",

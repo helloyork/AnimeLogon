@@ -2784,6 +2784,7 @@
   "step.hide": "Hide “{name}”",
   "step.rename": "Rename “{name}”",
   "step.change": "Change “{name}”",
+  "step.bind": "Change the binding of “{name}”",
   "step.area": "Change the mask of “{name}”",
   "step.mesh": "Change the mesh of “{name}”",
   "step.mesh_lock": "Lock the mesh of “{name}”",
