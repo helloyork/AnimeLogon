@@ -263,6 +263,37 @@
 .bone-marks .pen { width: 25px; height: 25px; margin: -12px 0 0 -12px; opacity: 0; }
 .bone-marks .pen:focus-visible { opacity: 1; outline: none; background: linear-gradient(var(--accent), var(--accent)) center / 1.5px 100% no-repeat, linear-gradient(var(--accent), var(--accent)) center / 100% 1.5px no-repeat; filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); }
 
+/* --- shapes --- */
+/* The bones stay at rest while a shape is edited, and are not in the way. */
+.bone-marks.shapes .chain, .bone-marks.shapes .joint { display: none; }
+.stage.bones.shapes { touch-action: none; }
+.stage.bones.shapes:has(.brush-pen) { cursor: none; }
+.bone-marks canvas.shape-vertices { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bone-marks svg.shape-frame { pointer-events: none; }
+.shape-frame .axis line { fill: none; }
+.shape-frame .axis line.dark { stroke: rgba(0, 0, 0, .55); stroke-width: 3; }
+.shape-frame .axis line.light { stroke: #fff; stroke-width: 1.25; stroke-dasharray: 6 4; }
+.shape-frame .axis circle { fill: var(--accent); stroke: #fff; stroke-width: 1.5; pointer-events: all; cursor: ew-resize; }
+.shape-frame .marquee { fill: color-mix(in srgb, var(--accent), transparent 86%); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.shape-frame .frame { fill: none; }
+.shape-frame .frame.dark { stroke: rgba(0, 0, 0, .5); stroke-width: 2.5; }
+.shape-frame .frame.light { stroke: #fff; stroke-width: 1; stroke-dasharray: 5 3; }
+.shape-frame .stem { stroke: #fff; stroke-width: 1; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); }
+.shape-frame .handle { fill: #fff; stroke: rgba(0, 0, 0, .65); stroke-width: 1; pointer-events: all; cursor: nwse-resize; }
+.shape-frame .handle[data-mark="handle ne"], .shape-frame .handle[data-mark="handle sw"] { cursor: nesw-resize; }
+.shape-frame .handle.turn { fill: var(--accent); stroke: #fff; cursor: grab; }
+.shape-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--s2); }
+.shape-row { display: flex; align-items: center; gap: 4px; padding-right: 2px; border-radius: var(--r-xs); }
+.shape-row:hover { background: var(--hover); }
+.shape-row.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.shape-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 13px/28px var(--font); text-align: left; cursor: pointer; }
+.shape-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shape-weight { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.shape-row .more { opacity: 0; }
+.shape-row:hover .more, .shape-row.on .more, .shape-row .more:focus-visible, .shape-row .more[aria-expanded="true"] { opacity: 1; }
+.shape-row > .name-box { flex: 1; min-width: 0; }
+.props[inert] { opacity: .5; }
+
 /* --- the brush, of areas and of weights --- */
 /* The pen: a ring as large as the brush, a thin one where it is full, and a cross at its middle. */
 .brush-pen { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; opacity: 0; will-change: transform; }

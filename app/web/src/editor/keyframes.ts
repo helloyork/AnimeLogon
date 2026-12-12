@@ -2,7 +2,7 @@
 // of keys one step however long it lasts. What tracks, keys and clips are called, for undo and for whatever shows them.
 import { t as tr, type Key } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
-import { CAMERA, edit, findLayer, liveEdits, scene } from './scene';
+import { CAMERA, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
 import * as make from './tracks';
 import type { Ease, KeysOf, KeyValue, Shift, TrackRef } from './tracks';
 import { effectLabel, layerName, valueName } from './scenewords';
@@ -58,7 +58,7 @@ export function propertyName(id: string, property: string, s: ProjectScene | nul
     if (effect) return `${effectLabel(layer!, effect)} · ${valueName(effect.type, name)}`;
     if (of === 'sway') return valueName('sway', name);
   }
-  if (slash > 0) return valueName('bone', property);
+  if (slash > 0) return valueName(id.startsWith(SHAPE, slash + 1) ? 'shape' : 'bone', property);
   const kind = layer?.kind === 'group' ? 'node' : layer?.kind ?? 'node', own = valueName(kind, property);
   return own !== property ? own : valueName('node', property);
 }
@@ -67,5 +67,5 @@ export function holderName(id: string, s: ProjectScene | null = scene()): string
   if (!id || id === CAMERA) return tr('layers.camera');
   const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
   if (!layer) return id;
-  return slash > 0 ? id.slice(slash + 1) : layerName(layer);
+  return slash > 0 ? shapeHolder(id, s)?.name ?? id.slice(slash + 1) : layerName(layer);
 }

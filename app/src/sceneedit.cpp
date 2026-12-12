@@ -100,18 +100,22 @@ public:
         const At at = Layer(id);
         return at && at->name == L"group" ? &*at : nullptr;
     }
-    // What a document says of a bone, "<layer>/<bone>"; made when `make` and it says nothing yet.
+    // What a document says of a bone, "<layer>/<bone>", or of a shape of its rig, "<layer>/shape:<shape>"; made when
+    // `make` and it says nothing yet.
     Element *Bone(const std::wstring &id, bool make) {
         const size_t slash = id.find(L'/');
         const At at = slash == std::wstring::npos ? At{} : Layer(id.substr(0, slash));
         if (!at || !at->Find(L"rig")) return nullptr;
-        const std::wstring bone = id.substr(slash + 1);
+        const bool shape = id.compare(slash + 1, kShape.size(), kShape) == 0;
+        const std::wstring element = shape ? L"shape" : L"bone", bone = id.substr(slash + 1 + (shape ? kShape.size() : 0));
         for (Element &c : at->children)
-            if (c.name == L"bone" && Get(c, L"id") == bone) return &c;
+            if (c.name == element && Get(c, L"id") == bone) return &c;
         if (!make) return nullptr;
-        at->children.push_back({L"bone", {{L"id", bone}}, {}, 0});
+        at->children.push_back({element, {{L"id", bone}}, {}, 0});
         return &at->children.back();
     }
+    // How a shape of a layer's rig is named after the layer, and after the rig among the person's names.
+    static constexpr std::wstring_view kShape = L"shape:";
     // The element a motion goes in: the camera for an empty id, made when `make`.
     Element *Mover(const std::wstring &id, bool make) {
         if (id.find(L'/') != std::wstring::npos) return Bone(id, make);
@@ -1032,6 +1036,7 @@ Bounds BoundsOf(Scene &s, const Track &t) {
     if (!holder) return b;
     if (weight) b = {0, 1};
     else if (t.on.empty()) { if (t.property == L"scale") b = {0.1, 10}; }
+    else if (holder->name == L"shape") from(L"shape", t.property);
     else if (t.on.find(L'/') != std::wstring::npos) from(owner.empty() ? L"bone" : owner, owner.empty() ? t.property : name);
     else if (!owner.empty()) {
         for (const Element &c : holder->children)
@@ -1637,9 +1642,15 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
         if (bone == bones.end()) bone = bones.insert(bones.end(), Element{L"bone", {{L"id", id}}, {}, 0});
         bone->children.insert(bone->children.begin(), Element{L"sway", sway, {}, 0});
     }
-    // The names of the chains, by the rig they are in.
+    // The names of the chains, by the rig they are in, and of the shapes it still has or has made.
     std::vector<std::pair<std::wstring, std::wstring>> names;
     for (const auto &[old, now] : made.chains) names.emplace_back(now, s.NameOf(was + L"/" + old));
+    if (made.rig)
+        for (const animelogon::rig::Shape &shape : made.rig->shapes) {
+            const std::wstring id = std::wstring(Scene::kShape) + shape.id;
+            const auto given = std::find_if(made.named.begin(), made.named.end(), [&](const auto &n) { return n.first == shape.id; });
+            names.emplace_back(id, given != made.named.end() ? given->second : s.NameOf(was + L"/" + id));
+        }
     if (users == 1) s.ForgetNames(was + L"/");
     // A layer that had its rig together with a copy of it gets one of its own.
     const std::wstring asset = !made.rig ? std::wstring() : users == 1 ? was : s.AddAsset(L"rig", L"rigs", rig);
@@ -1746,6 +1757,11 @@ Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values)
     if (rig.empty()) return Refuse("project.refused.gone");
     project::MeshSetup &setup = s.meshes[rig];
     for (const auto &[name, value] : values) {
+        if (name == L"locked") {
+            if (value && *value != L"true" && *value != L"false") return Refuse("project.refused.value");
+            setup.locked = value && *value == L"true";
+            continue;
+        }
         double v = 0;
         if (value && !Number(*value, &v)) return Refuse("project.refused.value");
         // To what a state keeps of them (projectfolder.cpp), so that one read back is the one written.
@@ -2275,6 +2291,16 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
                 WriteMotions(w, b);
                 w.EndObject();
             }
+            // What weighs a shape, as a bone "shape:<id>".
+            for (const Element &b : e.children) {
+                if (b.name != L"shape") continue;
+                w.BeginObject().Member(L"id", std::wstring(Scene::kShape) + Get(b, L"id")).Key(L"values").BeginObject();
+                for (const auto &[name, value] : b.attributes)
+                    if (name != L"id") w.Member(name, value);
+                w.EndObject().Member(L"sways", false);
+                WriteMotions(w, b);
+                w.EndObject();
+            }
             w.EndArray();
         }
         if (e.name == L"group") WriteLayers(w, e, m);
@@ -2464,6 +2490,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
             };
             walk(d.nodes);
             w.Key(L"mesh").BeginObject().Member(L"detail", mesh.detail).Member(L"margin", mesh.margin).Member(L"finer", mesh.finer).Member(L"still", mesh.still);
+            w.Member(L"locked", mesh.locked);
             w.Member(L"effects", effects).EndObject();
         }
         w.EndObject();

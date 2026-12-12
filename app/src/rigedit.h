@@ -69,6 +69,9 @@ struct From {
     // (rig::MeshOptions::finer), and what no bone that sways may move, each mask over the picture or null for none.
     double detail = 1, outward = 0;
     animelogon::scenedraft::PixelsRef finer, still;
+    // Whether the person locked the mesh: an edit of the bones binds them to the mesh the rig has, which only then is
+    // made anew, so that what was done to its vertices (the shapes) stays exactly as it was.
+    bool locked = false;
     // With `stillWas`, the rig there is was made with `rigStill` rather than `still`.
     bool stillWas = false;
     animelogon::scenedraft::PixelsRef rigStill;
@@ -90,6 +93,8 @@ struct Made {
     // The shapes of the rig there was that the new one does not have: a mesh made anew carries each over (CarryShapes)
     // unless it is too coarse or too far from where the shape moved points.
     std::vector<std::wstring> lost;
+    // The shapes made (rigpaint.h EditShapes), and what the person calls them.
+    std::vector<std::pair<std::wstring, std::wstring>> named;
 };
 
 // Edits as the page sends them, made together or not at all; none at all makes the same bones' mesh and
@@ -108,6 +113,8 @@ struct Made {
 //   unpaint {}                     the weights as they are made by themselves
 //   weigh {chain, kind, points, radius, strength, locked}   a stroke of the weights' brush (rigpaint.h), `kind`
 //                                  being raise, lower or smooth; only together with others of it
+//   shapeAdd, sculpt ...            edits of the rig's shapes (rigpaint.h EditShapes); only together with others of
+//                                  them and strokes of the weights' brush, and `drawn` names the shapes made
 // What was painted stays through all the others, where there still is something.
 // From any thread.
 Made Make(const From &from, const std::vector<json::Value> &edits);
@@ -139,11 +146,17 @@ double MarginOf(const animelogon::scenegraph::Document &document, const animelog
 // The chains for the page: an array of {id, name, named, stiff, on, bone, joints: [[x, y], ...]}, `on` empty for
 // none. The person's names for them are in `names` as "<asset>/<chain>".
 void Write(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names);
+// Its shapes for the page: an array of {id, name, named, moves}, `moves` how many vertices it moves. The person's names
+// for them are in `names` as "<asset>/shape:<shape>".
+void WriteShapes(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names);
 // Where the joints are in a pose, as JSON: by chain, the x and y of each joint one after the other.
 std::wstring JointsOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
 
 // The scene with the bones of `layer` only `part` as far from rest as they are: 0 for at rest, 1 for as it is.
 // For the stage, while joints are moved.
 std::string Held(const std::string &document, const std::wstring &layer, double part);
+// The scene with `layer` showing the shape `shape` of its rig at its whole weight, and none of the others, whatever
+// moves them: a shape is edited as it is at its whole weight (rigpaint.h).
+std::string Shown(const std::string &document, const std::wstring &layer, const std::wstring &shape);
 
 }  // namespace app::rigedit

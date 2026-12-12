@@ -5,7 +5,7 @@ import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
-import { CAMERA, chainsOf, findLayer, scene } from './scene';
+import { CAMERA, chainsOf, findLayer, scene, shapeHolder, shapeOf } from './scene';
 import { clipName, propertyName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
 import { keyNear, trackOf } from './tracks';
@@ -30,6 +30,8 @@ function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null
 function nameOf(id: string): string {
   if (!id || id === CAMERA) return tr('layers.camera');
   const slash = id.indexOf('/');
+  const shape = shapeHolder(id);
+  if (shape) return shape.name;
   if (slash > 0) {
     const layer = findLayer(id.slice(0, slash))?.layer, chain = id.slice(slash + 1).replace(/-\d+$/, '');
     return chainsOf(layer).find(c => c.id === chain)?.name ?? (layer ? layerName(layer) : id);
@@ -92,7 +94,10 @@ function editName(e: Args, all: Args[]): string {
       return said('step.change', nameOf(id));
     case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
     case 'maskAdd': return said('step.area', nameOf(id));
-    case 'meshSet': return said('step.mesh', nameOf(id));
+    case 'meshSet': {
+      const locked = (e.values as Args | undefined)?.locked;
+      return said(locked === undefined ? 'step.mesh' : locked ? 'step.mesh_lock' : 'step.mesh_unlock', nameOf(id));
+    }
     case 'drag': return many(e.ids, 'step.move', 'step.move');
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
@@ -117,10 +122,17 @@ function editName(e: Args, all: Args[]): string {
   return '';
 }
 
-// A change of a layer's bones (app/src/rigedit.cpp Make).
+// A change of a layer's bones (app/src/rigedit.cpp Make), or of the shapes of its rig (app/src/rigpaint.h EditShapes).
 function boneName(layer: string, e: Args): string {
   const chain = chainsOf(findLayer(layer)?.layer).find(c => c.id === str(e.chain));
+  const shape = shapeOf(findLayer(layer)?.layer, str(e.shape))?.name ?? '';
   switch (e.do) {
+    case 'shapeAdd': return tr('step.shape_add');
+    case 'shapeDuplicate': return said('step.duplicate', shape);
+    case 'shapeRemove': return said('step.remove', shape);
+    case 'shapeReset': return said('step.shape_reset', shape);
+    case 'shapeMirror': return said('step.shape_mirror', shape);
+    case 'sculpt': case 'shapeDrag': return said('step.shape', shape);
     case 'draw': return tr('step.bones');
     case 'remove': return said('step.remove', chainsOf(findLayer(layer)?.layer).find(c => c.id === str((e.chains as unknown[])?.[0]))?.name ?? '');
     case 'joint': return tr('step.joint');
