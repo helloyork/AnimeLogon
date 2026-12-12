@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-// The page without a browser.
+// The page without a browser; what it sends the native side is kept.
+const posted = [];
 const every = setInterval;
 globalThis.setInterval = (...a) => every(...a).unref();
 const media = { matches: false, addEventListener() {}, addListener() {} };
@@ -16,10 +17,10 @@ Object.assign(globalThis, {
   document: { addEventListener() {}, removeEventListener() {}, documentElement: { dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {} }, querySelector: () => null, hidden: false, createElement: () => ({ style: {} }) },
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   requestAnimationFrame: f => setTimeout(f, 0),
-  chrome: { webview: { postMessage() {}, addEventListener() {} } },
+  chrome: { webview: { postMessage: m => posted.push(m), addEventListener() {} } },
 });
 const { t } = await import('../src/i18n.ts');
-const { setState } = await import('../src/store.ts');
+const { addComponent, moveAddedUnder, setState } = await import('../src/store.ts');
 const { placing, stepOf } = await import('../src/editor/steps.ts');
 
 const layer = { id: 'cut-1', kind: 'layer', name: 'Figure', named: true, attributes: {}, mask: '', effects: [], motions: [] };
@@ -47,4 +48,24 @@ test('a component nudged or dragged is moved, as a layer is', () => {
   assert.equal(stepOf('setMany', { instance: 'clock', values: { 'p1.offset-x': '1', 'p1.size': '20' } }), t('step.change', { name: 'Clock' }));
   assert.equal(stepOf('set', { instance: 'clock', key: 'color', value: '#fff' }), t('step.change', { name: 'Clock' }));
   assert.equal(stepOf('clear', { instance: 'clock', keys: ['p1.offset-x'] }), t('step.change', { name: 'Clock' }));
+});
+
+test('a component added under every layer and then moved is one step with its adding', () => {
+  setState({ addUnder: true });
+  posted.length = 0;
+  addComponent('clock');
+  const add = posted.find(m => m.op === 'add');
+  assert.equal(add.to, 0);
+  assert.ok(add.gesture > 0);
+  moveAddedUnder('clock-2', { x: 0.3, y: 0.6 });
+  const move = posted.find(m => m.op === 'setMany');
+  // In the adding's gesture, set at once rather than as a drag still under way, which would be a step of its own.
+  assert.equal(move.gesture, add.gesture);
+  assert.ok(!move.live);
+  assert.deepEqual(move.values, { 'p1.anchor': 'center', 'p1.offset-x': '-20', 'p1.offset-y': '10' });
+  // Added on top, it is a gesture of no one's.
+  setState({ addUnder: false });
+  posted.length = 0;
+  addComponent('clock');
+  assert.equal(posted.find(m => m.op === 'add').gesture, undefined);
 });

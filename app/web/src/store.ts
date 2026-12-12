@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
 import { list, setLang, t, tn, type Key } from './i18n';
 import { componentLayerUrl, EDITOR, listen, send } from './native';
-import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview, setValues } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { thumbMade } from './editor/fxthumbs';
 import { flushDrafts } from './feed/drafts';
@@ -329,11 +329,14 @@ export function showPage(page: ThemePage) {
 /* --- adding components on a theme's page --- */
 // Where a component dropped on the stage is to go, in fractions of the stage, until the native side
 // says which instance it became.
-let dropAt: { x: number; y: number } | null = null, under = '';
+// One added under every layer of a project's picture: which component, and the gesture its adding is, which its
+// place set after is part of, so that they are one step to undo (placeUnder).
+let dropAt: { x: number; y: number } | null = null, under = '', underGesture = 0;
 export function addComponent(component: string, at?: { x: number; y: number }) {
   dropAt = at ?? null;
   under = state.addUnder && !at && state.project ? component : '';
-  send('add', { component, ...(state.addUnder ? { to: 0 } : {}), seq: ++pv.seq });
+  underGesture = under ? newGesture() : 0;
+  send('add', { component, ...(state.addUnder ? { to: 0 } : {}), ...(underGesture ? { gesture: underGesture } : {}), seq: ++pv.seq });
   setState({ adding: false, addHover: null });
 }
 // The list of components to add, for one on top of the others or with `under` one under every layer.
@@ -424,6 +427,12 @@ async function drawnBox(url: string): Promise<{ left: number; top: number; right
     return null;
   }
 }
+// The component just added under every layer goes to `to`, the middle of it in fractions of the stage, in the gesture it
+// was added in: one step with its adding, called that.
+export function moveAddedUnder(instance: string, to: { x: number; y: number }) {
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  setValues(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(to.x), 'p1.offset-y': pct(to.y) }, underGesture);
+}
 // The component just added there is placed so, and it is said whether it was moved and whether the layers cover it.
 async function placeUnder(instance: string) {
   const component = under;
@@ -435,11 +444,7 @@ async function placeUnder(instance: string) {
   for (let i = 0; i < 80 && !there(); i++) await new Promise(r => setTimeout(r, 50));
   if (!place || !there()) return;
   const moved = place.to !== place.from;
-  if (moved) {
-    const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
-    liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(place.to.x), 'p1.offset-y': pct(place.to.y) }, newGesture());
-    endGesture();
-  }
+  if (moved) moveAddedUnder(instance, place.to);
   toast(t(moved ? 'layers.added_under_moved' : place.covered ? 'layers.added_under_hidden' : 'layers.added_under'));
 }
 
