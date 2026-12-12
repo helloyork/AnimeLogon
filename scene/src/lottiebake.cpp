@@ -52,8 +52,7 @@ bool DrawLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, s
     for (size_t i = 0; i < plan.frames; ++i) {
         // The middle of the animation's own frame that shows i frames in, so rounding never picks the one before.
         const double own = std::floor((double)i * fps / plan.rate + 1e-6);
-        bool changed = false;
-        if (!lottie.Draw({}, (own + 0.5) / fps, plan.width, plan.height, &changed, why)) return false;
+        if (!lottie.Draw({}, (own + 0.5) / fps, plan.width, plan.height, why)) return false;
         image::Picture p;
         p.width = plan.width;
         p.height = plan.height;

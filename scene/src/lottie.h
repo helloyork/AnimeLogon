@@ -15,11 +15,11 @@ public:
     // Whether the file has a slot with this id that a value can be given to.
     bool HasSlot(const std::wstring &id) const;
     // Draws the frame at `time` seconds (looping) into width x height premultiplied BGRA pixels,
-    // with the slots given values. Returns false on failure; `changed` says whether the pixels differ
-    // from the last call's.
-    bool Draw(const std::map<std::wstring, std::array<float, 4>> &slots, double time, int width, int height,
-              bool *changed, std::wstring *why);
+    // with the slots given values and the others as the file has them. Returns false on failure.
+    bool Draw(const std::map<std::wstring, std::array<float, 4>> &slots, double time, int width, int height, std::wstring *why);
     const uint8_t *Pixels() const;
+    // How often the pixels have been drawn anew: whoever copies them has them as long as this stays the same.
+    uint64_t Drawings() const;
     float Width() const;
     float Height() const;
     float Duration() const;
