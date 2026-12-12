@@ -2186,7 +2186,8 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
     if (const Scene::At at = s.Layer(made.layer); !at || at->name != L"layer" || Get(*at, L"rig").empty()) return Refuse("project.refused.gone");
     const auto before = was.lids.find(made.layer);
     const bool again = before != was.lids.end();
-    project::EyeParts parts = again ? before->second : project::EyeParts{};
+    const project::EyeParts then = again ? before->second : project::EyeParts{};
+    project::EyeParts parts = then;
 
     // What moves each eye's shape, as it is now: of the lashes, which has the same as the skin unless the person said
     // otherwise, or of the layer itself. Each shape of the scene made anew gets it.
@@ -2194,17 +2195,17 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
         const Element *e = layer.empty() ? nullptr : old.Bone(layer + L"/" + std::wstring(Scene::kShape) + shape, false);
         return e ? std::optional(*e) : std::nullopt;
     };
-    const bool other = again && parts.whole() != made.whole;
+    const bool other = again && then.whole() != made.whole;
     std::wstring blink, twice;
     const auto closing = [&](Element *layer, size_t eye) {
         const std::wstring &id = made.shapes[eye];
         auto &list = layer->children;
         const auto mine = std::find_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"shape" && Get(c, L"id") == id; });
-        if (again && !other && (int)eye < parts.count) return;  // as it is, if only with nothing said of it
+        if (again && !other && (int)eye < then.count) return;  // as it is, if only with nothing said of it
         Element e{L"shape", {{L"id", id}}, {}, 0};
-        if (other && (int)eye < parts.count) {
-            const std::wstring then = made.whole ? std::wstring(eye ? L"right" : L"left") : eye ? L"blink-right" : L"blink-left";
-            if (const auto moved = weighs(made.whole ? parts.lashes : made.layer, then)) {
+        if (other && (int)eye < then.count) {
+            const std::wstring called = made.whole ? std::wstring(eye ? L"right" : L"left") : eye ? L"blink-right" : L"blink-left";
+            if (const auto moved = weighs(made.whole ? then.lashes : made.layer, called)) {
                 e = *moved;
                 Put(&e, L"id", id);
                 // An additive track is known by its id, which nothing else has.
@@ -2234,7 +2235,7 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
     };
     // The first eyes, and one more than there were, blink: in a clip of their own, or the one the others do in.
     if (again && !other) {
-        if (const auto first = weighs(parts.whole() ? made.layer : parts.lashes, parts.whole() ? L"blink-left" : L"left"))
+        if (const auto first = weighs(then.whole() ? made.layer : then.lashes, then.whole() ? L"blink-left" : L"left"))
             for (const Element &c : first->children)
                 if (IsMotion(c) && c.Find(L"clip") && s.Clip(Get(c, L"clip"))) (c.Find(L"add") ? twice : blink) = Get(c, L"clip");
     } else if (!again) {
@@ -2255,8 +2256,8 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
     };
 
     if (made.whole) {
-        if (again && !parts.whole())
-            if (const Scene::At group = s.Layer(parts.group)) group.parent->children.erase(group.parent->children.begin() + group.index);
+        if (again && !then.whole())
+            if (const Scene::At group = s.Layer(then.group)) group.parent->children.erase(group.parent->children.begin() + group.index);
         parts.group = parts.eye = parts.skin = parts.lashes = L"";
         for (size_t i = 0; i < made.shapes.size(); ++i) closing(&*s.Layer(made.layer), i);
         const std::wstring rig = Get(*s.Layer(made.layer), L"rig");

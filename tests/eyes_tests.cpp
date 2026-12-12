@@ -1,5 +1,6 @@
 // The eyes of a layer's picture (eyefinder.h): found in a box the person draws, and kept with the project
-// (projectfolder.h Eye) through edits, undo and a project opened again.
+// (projectfolder.h Eye) through edits, undo and a project opened again; and what closes them, made of the picture and the
+// lines (eyemaker.h) and put into the scene (sceneedit::PutEyes).
 #include "check.h"
 
 #include <windows.h>
@@ -7,11 +8,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <optional>
 
+#include "animelogon/rig.h"
 #include "animelogon/scenedraft.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/text.h"
+#include "animelogon/xml.h"
 #include "eyefinder.h"
+#include "eyemaker.h"
 #include "json.h"
 #include "project_box.h"
 #include "projectfolder.h"
@@ -220,5 +227,361 @@ TEST(ProjectStateRefusesEyesItDidNotWrite) {
     CHECK(!app::project::Parse(app::project::Serialize(m), &back));
     a->eyes[L"layer-2"] = {eye};
     a->eyes[L"layer-2"][0].box[0] = 1.5;
+    CHECK(!app::project::Parse(app::project::Serialize(m), &back));
+}
+
+// --- The eyes closed (eyemaker.h) ---
+
+namespace {
+
+// A layer over a picture as the renderer draws it, with one shape of its rig at a weight: its triangles in their order,
+// later ones over earlier, each pixel what the picture has where the mesh at rest is. Without a rig, the picture as it is.
+void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const rig::Rig *rig, const std::vector<float> &weights) {
+    const int w = area.right - area.left, h = area.bottom - area.top;
+    std::vector<std::array<float, 4>> layer((size_t)w * h);
+    const auto sample = [&](double u, double v) {
+        const double x = u * picture.width - 0.5, y = v * picture.height - 0.5;
+        const int x0 = (int)std::floor(x), y0 = (int)std::floor(y);
+        std::array<float, 4> c{};
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i) {
+                const uint8_t *p = &picture.bytes[((size_t)std::clamp(y0 + j, 0, picture.height - 1) * picture.width + std::clamp(x0 + i, 0, picture.width - 1)) * 4];
+                const double part = (i ? x - x0 : 1 - x + x0) * (j ? y - y0 : 1 - y + y0), alpha = p[3] / 255.0;
+                for (int k = 0; k < 3; ++k) c[k] += (float)(p[k] * alpha * part);
+                c[3] += (float)(alpha * part);
+            }
+        return c;
+    };
+    if (!rig) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) layer[(size_t)y * w + x] = sample((x + 0.5) / w, (y + 0.5) / h);
+    } else {
+        std::vector<rig::Place> at(rig->mesh.vertices.size());
+        rig::Deform(*rig, rig::Solve(*rig, std::vector<rig::BonePose>(rig->bones.size())), at.data(), weights);
+        for (size_t t = 0; t + 2 < rig->mesh.triangles.size(); t += 3) {
+            rig::Place p[3], q[3];
+            for (int i = 0; i < 3; ++i) {
+                const uint16_t v = rig->mesh.triangles[t + i];
+                p[i] = {at[v].x * w, at[v].y * h}, q[i] = rig::RestPlace(rig->mesh, rig->mesh.vertices[v]);
+            }
+            const double whole = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+            if (std::abs(whole) < 1e-9) continue;
+            const int x0 = std::max(0, (int)std::min({p[0].x, p[1].x, p[2].x})), x1 = std::min(w - 1, (int)std::max({p[0].x, p[1].x, p[2].x}));
+            const int y0 = std::max(0, (int)std::min({p[0].y, p[1].y, p[2].y})), y1 = std::min(h - 1, (int)std::max({p[0].y, p[1].y, p[2].y}));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const double X = x + 0.5, Y = y + 0.5;
+                    const double b = ((X - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (Y - p[0].y)) / whole, c = ((p[1].x - p[0].x) * (Y - p[0].y) - (X - p[0].x) * (p[1].y - p[0].y)) / whole;
+                    if (b < 0 || c < 0 || b + c > 1) continue;
+                    layer[(size_t)y * w + x] = sample(q[0].x + b * (q[1].x - q[0].x) + c * (q[2].x - q[0].x), q[0].y + b * (q[1].y - q[0].y) + c * (q[2].y - q[0].y));
+                }
+        }
+    }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t *to = &onto->bytes[((size_t)(y + area.top) * onto->width + x + area.left) * 4];
+            const std::array<float, 4> &c = layer[(size_t)y * w + x];
+            for (int k = 0; k < 3; ++k) to[k] = (uint8_t)std::lround(std::clamp(c[k] + to[k] * (1 - c[3]), 0.f, 255.f));
+        }
+}
+sd::Pixels Drawn(const app::eyemaker::Made &made, float left, float right) {
+    sd::Pixels all = *Face();
+    Lay(&all, made.area, made.eye, nullptr, {});
+    Lay(&all, made.area, made.skin, &made.skinRig, {left, right});
+    Lay(&all, made.area, made.lashes, &made.lashesRig, {left, right});
+    return all;
+}
+// How many pixels of an eye's box have the white's or the iris's colour.
+int Open(const sd::Pixels &p, const DrawnEye &e) {
+    int n = 0;
+    for (int y = (int)e.cy - 18; y < e.cy + 18; ++y)
+        for (int x = (int)e.cx - kEyeHalf - 3; x < e.cx + kEyeHalf + 3; ++x) {
+            const uint8_t *c = &p.bytes[((size_t)y * p.width + x) * 4];
+            n += c[0] > c[2] + 20 || (c[0] > 235 && c[1] > 235);
+        }
+    return n;
+}
+std::vector<Eye> Pair() {
+    const std::array<double, 4> both{60.0 / kFaceWidth, 85.0 / kFaceHeight, 360.0 / kFaceWidth, 165.0 / kFaceHeight};
+    return app::eyefinder::Find(*Face(), both);
+}
+
+}  // namespace
+
+// Open, the three pictures over the face give the face; closed, nothing of the eye is seen but its lashes, lower than
+// they were; each eye by itself; and the same again from the same.
+TEST(EyesCloseAndOpenAsTheyWere) {
+    using namespace app::eyemaker;
+    Made made, again;
+    std::wstring why;
+    const std::vector<Eye> eyes = Pair();
+    CHECK(Make(*Face(), eyes, {}, &made, &why) && made.skinRig.shapes.size() == 2 && made.lashesRig.shapes.size() == 2);
+    CHECK(made.skinRig.shapes[0].id == L"left" && made.skinRig.shapes[1].id == L"right");
+    const sd::Pixels open = Drawn(made, 0, 0), shut = Drawn(made, 1, 1), wink = Drawn(made, 1, 0), half = Drawn(made, .5f, .5f);
+    int most = 0, off = 0;
+    for (size_t i = 0; i < open.bytes.size(); ++i) {
+        const int d = std::abs(open.bytes[i] - Face()->bytes[i]);
+        most = std::max(most, d), off += d > 12;
+    }
+    std::printf("  open: %d of 255 at most from the face, %d values more than 12; of the left eye %d pixels open, half %d, shut %d\n", most, off, Open(open, kLeft), Open(half, kLeft), Open(shut, kLeft));
+    CHECK(off < 120);
+    CHECK(Open(open, kLeft) > 700 && Open(shut, kLeft) == 0 && Open(shut, kRight) == 0);
+    CHECK(Open(half, kLeft) > Open(open, kLeft) / 5 && Open(half, kLeft) < Open(open, kLeft) * 4 / 5);
+    CHECK(Open(wink, kLeft) == 0 && Open(wink, kRight) == Open(open, kRight));
+    // The lashes: dark, where the closed line is and no longer where they were.
+    const auto dark = [](const sd::Pixels &p, double x, double y) { return p.bytes[((size_t)(int)y * p.width + (int)x) * 4 + 2] < 110; };
+    CHECK(dark(open, kLeft.cx, kLeft.upper(kLeft.cx) + 3) && !dark(shut, kLeft.cx, kLeft.upper(kLeft.cx) + 3));
+    bool low = false;
+    for (double y = kLeft.cy; y < kLeft.lower(kLeft.cx) + 3; ++y) low = low || dark(shut, kLeft.cx, y);
+    CHECK(low);
+    // Their rigs are ones that can be kept, and all of it comes out the same once more.
+    for (const rig::Rig *r : {&made.skinRig, &made.lashesRig}) {
+        const std::vector<uint8_t> bytes = rig::Write(*r);
+        rig::Rig back;
+        CHECK(!bytes.empty() && rig::Read(bytes.data(), bytes.size(), &back, nullptr) && back.shapes.size() == 2);
+    }
+    CHECK(Make(*Face(), eyes, {}, &again, &why) && again.skin.bytes == made.skin.bytes && again.lashes.bytes == made.lashes.bytes &&
+          rig::Write(again.skinRig) == rig::Write(made.skinRig));
+    // One eye alone, and lines that make none.
+    CHECK(Make(*Face(), {eyes[1]}, {}, &again, &why) && again.skinRig.shapes.size() == 1 && again.skinRig.shapes[0].id == L"left");
+    Eye flat = eyes[0];
+    flat.corners[1] = flat.corners[0];
+    for (auto *line : {&flat.upper, &flat.lash, &flat.lower}) line->fill(flat.corners[0]);
+    CHECK(!Make(*Face(), {flat}, {}, &again, &why) && !why.empty());
+}
+
+// What is painted on the skin shows once the eye is closed and not before, whatever the eyes are made with afterwards;
+// a stroke by cloning carries what lies beside.
+TEST(EyeSkinKeepsWhatWasPaintedOnIt) {
+    using namespace app::eyemaker;
+    const std::vector<Eye> eyes = Pair();
+    Made made;
+    std::wstring why;
+    Repair repair;
+    // With the colour of the iris of the other eye, so that it cannot be missed, over the middle of the left lid.
+    Stroke stroke;
+    const double y = kLeft.upper(kLeft.cx) + 8;
+    stroke.points = {{kLeft.cx - 8, y}, {kLeft.cx + 8, y}};
+    stroke.radius = 4, stroke.softness = 0.2, stroke.from = {20, 20};
+    sd::Pixels face = *Face();
+    const auto green = [](const sd::Pixels &p, double x, double at) { const uint8_t *c = &p.bytes[((size_t)(int)at * p.width + (int)x) * 4]; return c[1] > c[2] + 40 && c[1] > c[0] + 40; };
+    for (int j = 110; j < 116; ++j)
+        for (int i = 205; i < 211; ++i) face.bytes[((size_t)j * face.width + i) * 4] = 40, face.bytes[((size_t)j * face.width + i) * 4 + 1] = 200, face.bytes[((size_t)j * face.width + i) * 4 + 2] = 40;
+    stroke.from = {208, 113};
+    CHECK(Make(face, eyes, {}, &made, &why, &repair, &stroke) && repair.Any());
+    const sd::Pixels shut = Drawn(made, 1, 1), open = Drawn(made, 0, 0);
+    CHECK(green(shut, kLeft.cx, y) && !green(open, kLeft.cx, y) && Open(open, kLeft) > 700);
+    app::project::EyeStyle other;
+    other.closed = 1, other.strands = false;
+    CHECK(Make(face, eyes, other, &made, &why, &repair) && green(Drawn(made, 1, 1), kLeft.cx, y));
+    Repair none;
+    CHECK(Make(face, eyes, {}, &made, &why, &none) && !green(Drawn(made, 1, 1), kLeft.cx, y));
+    // Cloned from where the first of its points is over that green: only there.
+    stroke.clone = true;
+    stroke.points = {{kLeft.cx, y}, {kLeft.cx + 14, y}};
+    CHECK(Make(face, eyes, {}, &made, &why, &none, &stroke) && green(Drawn(made, 1, 1), kLeft.cx, y) && !green(Drawn(made, 1, 1), kLeft.cx + 12, y));
+}
+
+namespace {
+
+// The face's own mesh, close round its eyes, held by one bone.
+std::shared_ptr<rig::Rig> FaceRig(const sd::Pixels *finer = nullptr) {
+    const std::vector<rig::Bone> bones{{L"head-1", -1, .5, .95, .5, .1, true}};
+    rig::MeshOptions options;
+    options.spacing = 1.0 / 32;
+    options.finer = finer;
+    rig::Mesh mesh;
+    auto r = std::make_shared<rig::Rig>();
+    CHECK(rig::BuildMesh(*Face(), nullptr, &bones, options, &mesh, nullptr) && rig::Bind(mesh, bones, r.get(), nullptr));
+    return r;
+}
+
+}  // namespace
+
+// Without layers of their own: shapes of the figure's mesh press each eye into a line.
+TEST(EyesCloseOnTheFiguresOwnMesh) {
+    using namespace app::eyemaker;
+    const std::vector<Eye> eyes = Pair();
+    const sd::Pixels finer = Round(*Face(), eyes);
+    CHECK(sd::Valid(finer));
+    const auto r = FaceRig(&finer);
+    r->shapes = Shapes(r->mesh, *Face(), eyes, {});
+    CHECK(r->shapes.size() == 2 && r->shapes[0].id == L"blink-left" && r->shapes[1].id == L"blink-right");
+    const auto drawn = [&](float left, float right) {
+        sd::Pixels all = *Face();
+        Lay(&all, {0, 0, kFaceWidth, kFaceHeight}, *Face(), r.get(), {left, right});
+        return all;
+    };
+    const int open = Open(drawn(0, 0), kLeft), shut = Open(drawn(1, 1), kLeft);
+    std::printf("  on the figure's mesh of %zu points: %d pixels open, %d shut\n", r->mesh.vertices.size(), open, shut);
+    CHECK(open > 700 && shut < open / 8 && Open(drawn(1, 0), kRight) == Open(drawn(0, 0), kRight));
+}
+
+// The closing eyes of a project's layer: a group just over it, attached to it, and a blink; one step; made again with
+// everything else kept; as shapes of the layer's own rig and back, the tracks going along; gone, hidden and moved with
+// the layer, and pushed by the effects that push it there. The state keeps what they were made with.
+TEST(ProjectKeepsTheClosingEyesOfALayer) {
+    namespace scene = app::sceneedit;
+    namespace maker = app::eyemaker;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.projects.Picture(page.library, *Face(), {L"", -1}, L"", &page.made, &page.why));
+    const auto now = [&]() -> const app::project::Animation & { return *page.projects.now().animation; };
+    const std::vector<Eye> eyes = Pair();
+    json::Writer lines;
+    lines.BeginObject().Member(L"do", L"eyesSet").Member(L"id", L"layer-2").Key(L"eyes").BeginArray();
+    for (const Eye &eye : eyes) scene::WriteEye(lines, eye);
+    lines.EndArray().EndObject();
+    CHECK(page.Edit(lines.text(), 1));
+
+    app::project::Folder &folder = *page.projects.folder();
+    app::scenedrag::Canvas canvas;
+    canvas.width = 640, canvas.height = 360;
+    canvas.own = [&](const scenegraph::Placed &p) {
+        const auto named = now().scene.pixels.find(p.source);
+        int w = 0, h = 0;
+        return named != now().scene.pixels.end() && folder.SizeOf(named->second, &w, &h) ? scenegraph::Size{(double)w, (double)h} : scenegraph::Size{};
+    };
+    const auto keep = [&](const rig::Rig &r) {
+        std::vector<uint8_t> bytes = rig::Write(r);
+        const int size = (int)bytes.size();
+        return folder.Put({sd::Format::Rig, size, 1, std::move(bytes)});
+    };
+    std::wstring file;
+    app::rigedit::Made bones;
+    bones.rig = FaceRig();
+    CHECK(page.projects.Bend(page.library, L"layer-2", bones, false, &file, &page.made, &page.why, L"", canvas));
+    canvas.rig = [rig = bones.rig](const std::wstring &asset) { return asset == L"rig-1" ? rig : nullptr; };
+
+    const auto made = [&](const app::project::EyeStyle &style, bool whole, std::vector<Eye> of, const std::wstring &repair = L"") {
+        scene::EyesMade m;
+        m.layer = L"layer-2", m.whole = whole, m.style = style, m.repair = repair;
+        app::rigedit::Made own;
+        std::wstring kept;
+        rig::Rig r = *bones.rig;
+        if (whole) {
+            r.shapes = maker::Shapes(r.mesh, *Face(), of, style);
+            for (const rig::Shape &s : r.shapes) m.shapes.push_back(s.id);
+        } else {
+            maker::Made all;
+            std::wstring why;
+            CHECK(maker::Make(*Face(), of, style, &all, &why));
+            for (const rig::Shape &s : all.skinRig.shapes) m.shapes.push_back(s.id);
+            m.eye = folder.Put(all.eye), m.skin = folder.Put(all.skin), m.lashes = folder.Put(all.lashes), m.skinRig = keep(all.skinRig), m.lashesRig = keep(all.lashesRig);
+            m.part = {all.area.left / (double)kFaceWidth, all.area.top / (double)kFaceHeight, all.area.right / (double)kFaceWidth, all.area.bottom / (double)kFaceHeight};
+        }
+        kept = keep(r);
+        own = app::rigedit::Same(std::move(r));
+        page.projects.Gesture(0);
+        return page.projects.PutEyes(page.library, m, &own, kept, canvas, &page.made, &page.why) && page.projects.Save();
+    };
+    const auto find = [&](const std::wstring &id) {
+        scenegraph::Document d;
+        CHECK(scenegraph::Parse(now().scene.document, scenegraph::Mode::Package, &d, nullptr));
+        const std::function<std::optional<xml::Element>(const xml::Element &)> in = [&](const xml::Element &e) -> std::optional<xml::Element> {
+            if (const std::wstring *is = e.Find(L"id"); is && *is == id && e.name != L"shape") return e;
+            for (const xml::Element &c : e.children)
+                if (const auto f = in(c)) return f;
+            return std::nullopt;
+        };
+        return in(d.xml);
+    };
+    const auto attribute = [&](const std::wstring &id, const wchar_t *name) {
+        const auto e = find(id);
+        const std::wstring *v = e ? e->Find(name) : nullptr;
+        return v ? *v : std::wstring();
+    };
+    const auto shape = [&](const std::wstring &layer, const std::wstring &id) {
+        const auto e = find(layer);
+        for (const xml::Element &c : e ? e->children : std::vector<xml::Element>{})
+            if (c.name == L"shape" && *c.Find(L"id") == id) return xml::Write(c);
+        return std::string();
+    };
+    const auto tracks = [](std::string text) { return text.substr(std::min(text.size(), text.find("<keys"))); };
+
+    const std::string open = page.Now();
+    CHECK(made({}, false, eyes) && page.made == std::vector<std::wstring>{L"eyes-1"});
+    const std::string shut = page.Now();
+    CHECK(attribute(L"eyes-1", L"attach") == L"layer-2" && find(L"clip-1") && find(L"clip-2") && now().lids.at(L"layer-2").group == L"eyes-1" && now().lids.at(L"layer-2").count == 2);
+    CHECK(shape(L"eyelid-1", L"left").find("clip-1") != std::string::npos && shape(L"lashes-1", L"right").find("clip-2") != std::string::npos);
+    // Over the part of the layer they were made of.
+    {
+        const auto tops = scene::Tops(now());
+        CHECK(tops.size() == 3 && tops[2].id == L"eyes-1");
+        const double layer = wcstod(attribute(L"layer-2", L"width").c_str(), nullptr), across = layer > 0 ? layer : now().lids.at(L"layer-2").width;
+        maker::Made all;
+        std::wstring why;
+        CHECK(maker::Make(*Face(), eyes, {}, &all, &why));
+        CHECK(std::abs(wcstod(attribute(L"eyeball-1", L"x").c_str(), nullptr) - across * all.area.left / kFaceWidth) < 0.01);
+        CHECK(std::abs(wcstod(attribute(L"eyelid-1", L"width").c_str(), nullptr) - across * (all.area.right - all.area.left) / kFaceWidth) < 0.01);
+    }
+    CHECK(page.Undo() && page.Now() == open && page.Redo() && page.Now() == shut);
+    {
+        app::project::Moment read;
+        CHECK(app::project::Parse(shut, &read) && read.animation && read.animation->lids == now().lids && app::project::Serialize(read) == shut);
+    }
+
+    // The person's own: a key, the clip, a name. Made again, it is as they left it, and only the pictures and the rigs are others.
+    CHECK(page.Edit(LR"({"do":"keySet","id":"lashes-1/shape:left","property":"weight","at":0.12,"value":"0.8"},{"do":"clipSet","clip":"clip-1","values":{"gap":"3-9"}},{"do":"rename","id":"eyelid-1","name":"Mine"})", 2));
+    const std::string theirs = now().scene.document, weight = shape(L"lashes-1", L"left");
+    const auto pixels = now().scene.pixels;
+    app::project::EyeStyle other;
+    other.closed = 0.5, other.curve = -0.25, other.strands = false;
+    CHECK(made(other, false, eyes) && now().scene.document == theirs && now().names.at(L"eyelid-1") == L"Mine" && now().lids.at(L"layer-2").style == other);
+    CHECK(now().scene.pixels != pixels && now().scene.pixels.size() == pixels.size());
+    // One eye fewer, and two again: the one that comes back blinks in the same clip.
+    CHECK(made(other, false, {eyes[0]}) && shape(L"lashes-1", L"right").empty() && shape(L"lashes-1", L"left") == weight);
+    CHECK(made(other, false, eyes) && shape(L"lashes-1", L"right").find("clip-1") != std::string::npos && shape(L"lashes-1", L"left") == weight);
+
+    // On the layer's own mesh, and back.
+    CHECK(made(other, true, eyes) && !find(L"eyes-1") && now().lids.at(L"layer-2").whole() && tracks(shape(L"layer-2", L"blink-left")).find("0.8") != std::string::npos);
+    CHECK(made(other, false, eyes) && shape(L"layer-2", L"blink-left").empty() && tracks(shape(L"lashes-1", L"left")).find("0.8") != std::string::npos);
+
+    // With the layer: hidden, moved, pushed, gone.
+    CHECK(page.Edit(LR"({"do":"set","id":"layer-2","values":{"hidden":"true"}})", 3) && attribute(L"eyes-1", L"hidden") == L"true");
+    CHECK(page.Edit(LR"({"do":"set","id":"layer-2","values":{"hidden":null,"opacity":"0.5"}})", 4) && attribute(L"eyes-1", L"hidden").empty() && attribute(L"eyes-1", L"opacity") == L"0.5");
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#FF0000","parent":"","at":0},{"do":"move","ids":["layer-2"],"parent":"","at":0})", 5));
+    {
+        const auto tops = scene::Tops(now());
+        CHECK(tops.size() == 4 && tops[0].id == L"layer-2" && tops[1].id == L"eyes-1");
+    }
+    CHECK(page.Edit(LR"({"do":"effectAdd","id":"layer-2","type":"breathe","at":0,"values":{"amount":"0.05"}},{"do":"effectAdd","id":"layer-2","type":"glow","at":1,"values":{}})", 6));
+    CHECK(attribute(L"breathe-1-eyes", L"amount") == L"0.05" && !find(L"glow-1-eyes") && attribute(L"bounds-1", L"opacity") == L"0");
+    CHECK(page.Edit(LR"({"do":"effectSet","effect":"breathe-1","values":{"amount":"0.02"}})", 7) && attribute(L"breathe-1-eyes", L"amount") == L"0.02");
+    // Only where it is let through: an area that leaves the eyes out needs nothing of them.
+    sd::Pixels below{sd::Format::Mask, 42, 26, std::vector<uint8_t>(42 * 26)};
+    std::fill(below.bytes.begin() + 42 * 20, below.bytes.end(), (uint8_t)255);
+    CHECK(page.projects.SetArea(page.library, {L"breathe-1", false}, &below, {}, &page.why) && !find(L"breathe-1-eyes") && !find(L"bounds-1"));
+    const std::string last = page.Now();
+    CHECK(page.Edit(LR"({"do":"remove","ids":["layer-2"]})", 8) && !find(L"eyes-1") && !find(L"clip-1") && now().lids.empty());
+    CHECK(page.Undo() && page.Now() == last);
+    const std::wstring dir = folder.dir();
+    page.Close();
+    CHECK(page.Open(dir) && page.Now() == last);
+}
+
+// A line of closing eyes that this program did not write makes the state none of its own.
+TEST(ProjectStateRefusesClosingEyesItDidNotWrite) {
+    app::project::Moment m, back;
+    m.theme = app::project::Text("");
+    m.edits = app::project::Text("");
+    auto a = std::make_shared<app::project::Animation>();
+    a->scene.document = "<scene/>";
+    app::project::EyeParts p;
+    p.group = L"eyes-1", p.eye = L"eyeball-1", p.skin = L"eyelid-1", p.lashes = L"lashes-1", p.from = L"0123456789abcdef";
+    p.count = 2, p.width = 811.5, p.height = 1080.1234, p.style = {0.6, 0.75, -0.2, false}, p.repairX = 12, p.repairY = 7;
+    p.repair = std::wstring(64, L'a');
+    a->lids[L"layer-2"] = p;
+    app::project::EyeParts whole;
+    whole.count = 1;
+    a->lids[L"layer-3"] = whole;
+    m.animation = a;
+    const std::string text = app::project::Serialize(m);
+    CHECK(app::project::Parse(text, &back) && back.animation && back.animation->lids == a->lids && app::project::Serialize(back) == text);
+    a->lids[L"layer-2"].count = 3;
+    CHECK(!app::project::Parse(app::project::Serialize(m), &back));
+    a->lids[L"layer-2"] = p;
+    a->lids[L"layer-2"].style.closed = 4;
     CHECK(!app::project::Parse(app::project::Serialize(m), &back));
 }

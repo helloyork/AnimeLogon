@@ -1107,7 +1107,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
             r->shapes.push_back(std::move(shape));
         }
         // One bone that nothing moves: a rig has at least one.
-        r->bones = {{L"still-1", -1, r->mesh.width / 2, r->mesh.height, r->mesh.width / 2, 0, true}};
+        r->bones = {{L"bone-1-1", -1, r->mesh.width / 2, r->mesh.height, r->mesh.width / 2, 0, true}};
         rig::Binding whole;
         whole.weight[0] = (uint16_t)rig::kWholeWeight;
         r->bindings.assign(r->mesh.vertices.size(), whole);
