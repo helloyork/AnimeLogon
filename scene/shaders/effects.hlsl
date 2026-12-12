@@ -8,7 +8,8 @@ cbuffer Effect : register(b0) {
     float4 p0, p1;    // the effect's parameters
     float4 tint;      // its colour, straight
     float4 maskRect;  // xy: the used part of the mask's texture; z: 1 when the effect has a mask, which
-                      // lies over the box, 2 when it lies over the whole picture
+                      // lies over the box, 2 when it lies over the whole picture; w: how much of the effect shows
+                      // (EffectMix and WaterMix)
     float4 lowSize;   // xy: the used size of the low-resolution picture being read; zw: 1 / its texture's size
     float4 level;     // x: picture pixels per low-resolution pixel; y: blur sigma; zw: blur direction
     float time, kind, extend, seed;
@@ -238,6 +239,13 @@ float4 Water(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Targ
     }
     return float4(color * own.a, own.a);
 }
+
+// The same effects with only a part of them showing, maskRect.w, over the picture as it was before. An effect shown whole
+// is drawn by the ones above, to the last bit as it was before there was a part to show.
+#pragma warning(disable : 4000)  // the compiler loses sight of their early returns when they are called
+float4 Part(float4 whole, float4 position) { return lerp(picture.Load(int3(position.xy, 0)), whole, maskRect.w); }
+float4 EffectMix(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target { return Part(Effect(unused, position), position); }
+float4 WaterMix(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target { return Part(Water(unused, position), position); }
 
 // The first low-resolution picture: the average of the picture's pixels under each one, keeping
 // only the bright parts for a glow (above its threshold) and for rays, where the mask lets them.

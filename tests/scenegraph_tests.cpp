@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include "animelogon/scenegraph.h"
+#include "animelogon/text.h"
 using namespace animelogon;
 namespace sg = animelogon::scenegraph;
 namespace {
@@ -174,6 +175,72 @@ TEST(SceneGraphKeepsItsLimits) {
 }
 
 // Particles take ranges, two numbers within what each allows, and a distance with its focus.
+// Every blend mode by its name, as a node's and as a setting's, and `mix` on every effect.
+TEST(SceneGraphReadsBlendModesAndAnEffectsMix) {
+    const std::pair<const char *, sg::Blend> modes[]{
+        {"normal", sg::Blend::Normal}, {"add", sg::Blend::Add}, {"screen", sg::Blend::Screen}, {"multiply", sg::Blend::Multiply},
+        {"darken", sg::Blend::Darken}, {"color-burn", sg::Blend::ColorBurn}, {"linear-burn", sg::Blend::LinearBurn}, {"lighten", sg::Blend::Lighten},
+        {"color-dodge", sg::Blend::ColorDodge}, {"overlay", sg::Blend::Overlay}, {"soft-light", sg::Blend::SoftLight}, {"hard-light", sg::Blend::HardLight},
+        {"vivid-light", sg::Blend::VividLight}, {"linear-light", sg::Blend::LinearLight}, {"difference", sg::Blend::Difference},
+        {"exclusion", sg::Blend::Exclusion}, {"hue", sg::Blend::Hue}, {"saturation", sg::Blend::Saturation}, {"color", sg::Blend::Color},
+        {"luminosity", sg::Blend::Luminosity}};
+    sg::Document d;
+    std::wstring why;
+    for (const auto &[name, blend] : modes) {
+        CHECK(sg::Parse(Scene("<fill color=\"#102030\" blend=\"" + std::string(name) + "\"/>"), sg::Mode::Package, &d, &why));
+        CHECK(sg::Evaluate(d, {}, {}).nodes[0].blend == blend && sg::Mixes(blend) == (blend > sg::Blend::Multiply));
+    }
+    CHECK(!sg::Parse(Scene("<fill color=\"#102030\" blend=\"dissolve\"/>"), sg::Mode::Package, &d, &why));
+    for (const sg::AttributeInfo &a : sg::AttributeTable())
+        if (a.element == L"node" && a.name == L"blend") CHECK(a.words.size() == std::size(modes));
+    CHECK(sg::Parse(Scene("<settings><choice id=\"how\" label=\"H\" default=\"overlay\"><option value=\"overlay\" label=\"O\"/><option value=\"hue\" label=\"U\"/>"
+                          "</choice></settings><fill color=\"#102030\" blend=\"$how\"/>"), sg::Mode::Package, &d, &why));
+    CHECK(sg::Evaluate(d, {{L"how", L"hue"}}, {}).nodes[0].blend == sg::Blend::Hue && sg::Evaluate(d, {}, {}).nodes[0].blend == sg::Blend::Overlay);
+
+    const std::string shader = "<assets><shader id=\"s\" kind=\"effect\" file=\"s.hlsl\"/></assets>";
+    std::vector<std::string> kinds{"source=\"s\""};
+    for (const std::wstring &type : sg::EffectTypes()) kinds.push_back("type=\"" + ToUtf8(type) + "\"");
+    const auto effects = [&](const std::string &inside, double time = 0) {
+        d = {};
+        if (!sg::Parse(Scene(shader + "<fill color=\"#102030\">" + inside + "</fill>"), sg::Mode::Package, &d, &why)) {
+            std::wprintf(L"    %s\n", why.c_str());
+            CHECK(false);
+            return std::vector<float>{};
+        }
+        sg::Inputs data;
+        data.time = time;
+        std::vector<float> out;
+        const sg::Frame f = sg::Evaluate(d, {}, data);
+        for (const auto &e : f.nodes[0].effects) out.push_back(e.mix);
+        return out;
+    };
+    for (const std::string &kind : kinds) {
+        CHECK(effects("<effect " + kind + "/>") == std::vector<float>{1});
+        CHECK(effects("<effect " + kind + " mix=\"0.25\"/><effect type=\"grade\"/>") == (std::vector<float>{.25f, 1}));
+        // One that shows nothing is not there, unless a motion can bring it in.
+        CHECK(effects("<effect " + kind + " mix=\"0\"/><effect type=\"grade\"/>") == std::vector<float>{1});
+        const std::string moved = "<effect id=\"e\" " + kind + " mix=\"0\"/><keys property=\"e.mix\" duration=\"4\"><key at=\"0\" value=\"0\"/><key at=\"4\" value=\"1\"/></keys>";
+        CHECK(effects(moved) == std::vector<float>{0} && effects(moved, 1) == std::vector<float>{.25f});
+    }
+    // Keys shape it as they shape any value: up and back between two of the same, through handles or in a clip.
+    const std::string bulge = "<key at=\"0\" value=\"0.2\" ease=\"bezier\" handles=\"0.3333 0.4 0.6667 0.4\"/><key at=\"2\" value=\"0.2\"/></keys>";
+    const std::vector<float> up = effects("<effect id=\"e\" type=\"blur\"/><keys property=\"e.mix\" duration=\"2\">" + bulge, 1);
+    CHECK(up.size() == 1 && Near(up[0], .5));
+    const std::string clip = "<clips><clip id=\"c\" length=\"2\"/></clips>";
+    CHECK(sg::Parse("<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\" length=\"8\">" + clip + "<fill color=\"#102030\"><effect id=\"e\" type=\"blur\" mix=\"0\"/>"
+                    "<keys property=\"e.mix\" clip=\"c\">" + bulge + "</fill></scene>", sg::Mode::Package, &d, &why));
+    for (const double time : {1., 3., 5.}) {
+        sg::Inputs in;
+        in.time = time;
+        const sg::Frame f = sg::Evaluate(d, {}, in);
+        CHECK(f.nodes[0].effects.size() == 1 && Near(f.nodes[0].effects[0].mix, .5));
+    }
+    // It stays between none and all, however far a motion takes it.
+    CHECK(effects("<effect id=\"e\" type=\"blur\"/><wave property=\"e.mix\" amplitude=\"1\" period=\"4\"/>", 1) == std::vector<float>{1});
+    for (const char *wrong : {"mix=\"1.5\"", "mix=\"-0.1\"", "mix=\"half\""})
+        CHECK(!sg::Parse(Scene("<fill color=\"#102030\"><effect type=\"blur\" " + std::string(wrong) + "/></fill>"), sg::Mode::Package, &d, &why));
+}
+
 TEST(SceneGraphReadsParticleRangesAndDistances) {
     CHECK(Parses(kAssets + "<particles size-random=\"0.4 1.6\" speed-random=\"1.5 0.5\" opacity-random=\"0 1\" rotation-random=\"-30 30\" "
                            "spin-random=\"0 2\" distance=\"0 1\" focus=\"0.5\" defocus=\"0.8\"/>"));

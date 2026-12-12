@@ -64,6 +64,8 @@
 .listbox .fui-Option.action { color: var(--accent); margin-bottom: 5px; }
 .listbox .fui-Option.action::before { content: ''; position: absolute; left: -4px; right: -4px; bottom: -3px; border-bottom: 1px solid var(--border); }
 .listbox .fui-Option.action .fui-Option__checkIcon { visibility: visible; color: var(--accent); }
+.listbox .fui-Option.apart { margin-top: 5px; }
+.listbox .fui-Option.apart::before { content: ''; position: absolute; left: -4px; right: -4px; top: -3px; border-top: 1px solid var(--border); }
 .listbox .fui-Option .hint { margin-left: 8px; color: var(--text-3); font-family: var(--font); font-size: 12px; }
 /* Where a place search's cities come from, at the foot of its list. */
 .listbox .fui-Option.credit { min-height: 24px; padding-top: 2px; padding-bottom: 2px; color: var(--text-3); font-size: 12px; }

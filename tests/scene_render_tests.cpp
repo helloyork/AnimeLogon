@@ -1,6 +1,7 @@
 // The scene importer and renderer that scene.exe runs, here in the test process on WARP: what a
 // node tree looks like, pixel by pixel. The sandbox around them is tested in scene_runtime_tests.
 #include "check.h"
+#include "blendref.h"
 #include <d3d11.h>
 #include <objbase.h>
 #include <wincodec.h>
@@ -17,6 +18,7 @@
 #include "texencode.h"
 using namespace animelogon;
 using Microsoft::WRL::ComPtr;
+using blendref::Blended, blendref::Rgb, blendref::kMixing;
 namespace sg = animelogon::scenegraph;
 namespace {
 ComPtr<ID3D11Device> Warp() {
@@ -1064,8 +1066,18 @@ TEST(SceneInPiecesIsTheSceneAgain) {
         {"group", "<group id=\"a\">" + over("a1", "blend=\"add\"", "") + over("a2", "", "") + "</group>",
                   "<group id=\"b\" opacity=\"0.5\">" + over("b1", "", "") + over("b2", "blend=\"add\"", "") + "</group>"},
     };
+    for (const char *mode : kMixing) {
+        const std::string blend = "blend=\"" + std::string(mode) + "\"";
+        cases.push_back({mode, over("a", blend, ""), over("b", "x=\"30\" " + blend + " opacity=\"0.5\"", "")});
+        cases.push_back({std::string(mode) + " between", over("a", "", "") + over("a2", "x=\"30\" " + blend, ""), over("b", "x=\"-30\" mask=\"half\"", "")});
+        cases.push_back({std::string(mode) + " in a group", "<group id=\"a\">" + over("a1", "blend=\"add\" opacity=\"0.4\"", "") + over("a2", blend, "") + "</group>",
+                         "<group id=\"b\" opacity=\"0.5\">" + over("b1", "", "") + over("b2", "x=\"30\" " + blend, "") + "</group>"});
+        cases.push_back({std::string(mode) + " particles", "<particles id=\"a\" preset=\"petals\" full=\"true\" size=\"9\" rate=\"60\" " + blend + "/>", over("b", "", "")});
+    }
     for (const std::wstring &type : sg::EffectTypes()) {
         const std::string e = "<effect type=\"" + ToUtf8(type) + "\"" + (type == L"grade" ? " brightness=\"0.3\" contrast=\"1.4\"/>" : "/>");
+        const std::string part = e.substr(0, e.size() - 2) + " mix=\"0.5\"/>";
+        cases.push_back({ToUtf8(type) + ", half of it", over("a", "", part), over("b", "blend=\"overlay\"", part)});
         cases.push_back({ToUtf8(type), over("a", "", e), over("b", "", "")});
         cases.push_back({ToUtf8(type) + ", adds", over("a", "", ""), over("b", "blend=\"add\"", e)});
     }
@@ -1087,9 +1099,20 @@ TEST(SceneInPiecesIsTheSceneAgain) {
             const Picture whole = one.Draw(.4, {}, scale);
             // Two cuts, then one, at each place; a cut that holds both layers must draw them as they are, too.
             for (const std::vector<std::wstring> &cuts : {std::vector<std::wstring>{L"a", L"b"}, {L"a"}, {L"b"}}) {
-                const int off = Furthest(whole, Laid(one.Pieces(.4, cuts, 2, scale)));
+                const Picture laid = Laid(one.Pieces(.4, cuts, 2, scale));
+                const int off = Furthest(whole, laid);
                 std::printf(" %d", off);
-                CHECK(off <= 2);
+                // A piece worked out from the scene with it and without is up to a step and a rounding away. Stretched, all are
+                // worked out so, and where two lie over each other that comes twice, at a few places.
+                const bool twice = scale < 1 && cuts.size() == 2;
+                CHECK(off <= (twice ? 4 : 2));
+                if (off > 2) {
+                    size_t beyond = 0;
+                    for (size_t i = 0; i < laid.bgra.size(); ++i) beyond += i % 4 != 3 && std::abs(laid.bgra[i] - whole.bgra[i]) > 2;
+                    const double share = beyond * 100.0 / (laid.bgra.size() / 4 * 3);
+                    std::printf(" (%.2f %% of it past 2)", share);
+                    CHECK(share < 4);
+                }
             }
         }
         std::printf("\n");
@@ -1119,6 +1142,145 @@ TEST(ScenePiecesCoverAndShineAsTheirLayersDo) {
     CHECK(Furthest(whole, Laid(s.Pieces(0, {L"nobody", L"light"}, 4))) <= 2);
     CHECK(Furthest(whole, Laid(s.Pieces(0, {L"light", L"solid"}, 4))) <= 2);
     CHECK(Furthest(whole, Laid(s.Pieces(0, {}, 4))) == 0);
+}
+
+namespace {
+// Pictures of many colours, one point to a pixel: `below` opaque, `above` of one cover.
+uint32_t Below(uint32_t x, uint32_t y) { return 0xFF000000u | (x * 4 << 16) | (y * 4 << 8) | ((x * 7 + y * 13) % 64 * 4 + 3); }
+uint32_t Above(uint32_t x, uint32_t y) { return (((x * 11 + y * 5) % 64 * 4 + 1) << 16) | ((x * 3 + y * 29) % 64 * 4 << 8) | ((63 - x) * 4 + 2); }
+}  // namespace
+
+// Every mode the card has no blending for, against its formula, with a layer that covers all and one that covers half.
+TEST(SceneBlendModesFollowTheirFormulas) {
+    Stage s;
+    const auto below = Painted(s.device.Get(), 64, 64, Below);
+    const auto solid = Painted(s.device.Get(), 64, 64, [](uint32_t x, uint32_t y) { return 0xFF000000u | Above(x, y); });
+    const auto half = Painted(s.device.Get(), 64, 64, [](uint32_t x, uint32_t y) { return 0x80000000u | Above(x, y); });
+    for (const char *mode : kMixing) {
+        for (const int covers : {255, 128}) {
+            Stage one;
+            one.device = s.device;
+            const std::string xml = Scene("<assets><image id=\"b\" file=\"b.tex\" exact=\"true\"/><image id=\"s\" file=\"s.tex\" exact=\"true\"/></assets>"
+                                          "<layer source=\"b\"/><layer source=\"s\" blend=\"" + std::string(mode) + "\"/>", 64, 64);
+            if (!one.Open({{L"scene.xml", Bytes(xml)}, {L"b.tex", below}, {L"s.tex", covers == 255 ? solid : half}}, 64, 64)) { CHECK(false); continue; }
+            const Picture p = one.Draw(0);
+            if (p.width != 64) { CHECK(false); continue; }
+            double worst = 0;
+            for (uint32_t y = 0; y < 64; ++y)
+                for (uint32_t x = 0; x < 64; ++x) {
+                    const uint32_t b = Below(x, y), c = Above(x, y);
+                    const double a = covers / 255.0;
+                    // The layer's colours are kept multiplied by its cover, to 8 bits.
+                    const auto kept = [&](uint32_t v) { return std::round((v & 255) * a) / 255 / a; };
+                    const Rgb want = Blended(mode, {(b >> 16 & 255) / 255.0, (b >> 8 & 255) / 255.0, (b & 255) / 255.0},
+                                             {kept(c >> 16), kept(c >> 8), kept(c)}, a);
+                    const auto got = p.At(x, y);
+                    for (int i = 0; i < 3; ++i) worst = std::max(worst, std::abs(got[2 - i] - want[i] * 255));
+                }
+            std::printf("    %s, %d of 255: %.2f\n", mode, covers, worst);
+            CHECK(worst <= 1.01);
+        }
+    }
+}
+
+// Opacity, a mask and what a group already holds, for the modes that read what is below.
+TEST(SceneBlendModesTakeOpacityMasksAndGroups) {
+    Stage s;
+    const std::string assets = "<assets><image id=\"b\" file=\"b.tex\" exact=\"true\"/><image id=\"s\" file=\"s.tex\" exact=\"true\"/><mask id=\"half\" file=\"half.tex\"/></assets>";
+    const auto open = [&](Stage *one, const std::string &body) {
+        one->device = s.device;
+        return one->Open({{L"scene.xml", Bytes(Scene(assets + body, 100, 50))}, {L"b.tex", Solid(s.device.Get(), 20, 20, 0xFF336699)},
+                          {L"s.tex", Solid(s.device.Get(), 20, 20, 0xFFCC8040)}, {L"half.tex", HalfMask(s.device.Get())}}, 100, 50);
+    };
+    const Rgb b{0x33 / 255.0, 0x66 / 255.0, 0x99 / 255.0}, c{0xCC / 255.0, 0x80 / 255.0, 0x40 / 255.0};
+    const auto alike = [](const std::array<int, 3> &got, const Rgb &want) {
+        return Near(got, (int)std::lround(want[2] * 255), (int)std::lround(want[1] * 255), (int)std::lround(want[0] * 255), 1);
+    };
+    for (const char *mode : kMixing) {
+        const std::string blend = " blend=\"" + std::string(mode) + "\"";
+        Stage one;
+        if (!open(&one, "<fill color=\"#336699\"/><layer source=\"s\" opacity=\"0.4\"" + blend + "/><layer source=\"s\" x=\"30\" mask=\"half\"" + blend +
+                            // In a group with a picture of its own: over what the group holds, and alone beside it.
+                            "/><group x=\"60\" opacity=\"0.5\"><layer source=\"b\" width=\"10\" height=\"20\" fit=\"stretch\"/><layer source=\"s\"" + blend + "/></group>"
+                            // Half off the stage: what is below is copied only where the layer shows.
+                            "<layer source=\"s\" x=\"90\" y=\"40\"" + blend + "/>")) {
+            CHECK(false);
+            continue;
+        }
+        const Picture p = one.Draw(0);
+        if (p.width != 100) { CHECK(false); continue; }
+        const Rgb full = Blended(mode, b, c, 1), faint = Blended(mode, b, c, .4);
+        const auto mean = [&](const Rgb &v) { return Rgb{(v[0] + b[0]) / 2, (v[1] + b[1]) / 2, (v[2] + b[2]) / 2}; };
+        const bool right = alike(p.At(10, 10), faint) && alike(p.At(33, 10), full) && alike(p.At(47, 10), b) && alike(p.At(64, 10), mean(full)) &&
+                           alike(p.At(76, 10), mean(c)) && alike(p.At(95, 45), full) && alike(p.At(85, 45), b);
+        if (!right) std::printf("    %s\n", mode);
+        CHECK(right);
+    }
+}
+
+// Particles in such a mode are blended as one picture: where two of them lie over each other, once.
+TEST(SceneParticlesBlendAsOnePictureWhereTheirModeReadsBelow) {
+    Stage s;
+    const auto draw = [&](const std::string &attributes) {
+        Stage one;
+        one.device = s.device;
+        const std::string xml = Scene("<assets><image id=\"s\" file=\"s.tex\" exact=\"true\"/></assets><fill color=\"#336699\"/>"
+                                      "<particles id=\"p\" source=\"s\" full=\"true\" emit=\"area\" size=\"12\" rate=\"30\" max=\"100\" lifetime=\"4\" fade=\"0\"" + attributes + "/>");
+        return one.Open({{L"scene.xml", Bytes(xml)}, {L"s.tex", Solid(s.device.Get(), 20, 20, 0xFFCC8040)}}, 100, 50) ? one.Draw(5) : Picture{};
+    };
+    const Rgb b{0x33 / 255.0, 0x66 / 255.0, 0x99 / 255.0}, c{0xCC / 255.0, 0x80 / 255.0, 0x40 / 255.0};
+    const Picture plain = draw(""), mixed = draw(" blend=\"difference\""), faint = draw(" blend=\"difference\" opacity=\"0.5\"");
+    if (plain.width != 100 || mixed.width != 100 || faint.width != 100) { CHECK(false); return; }
+    const Rgb once = Blended("difference", b, c, 1), half = Blended("difference", b, c, .5);
+    int covered = 0, bare = 0, wrong = 0;
+    for (int y = 0; y < 50; ++y)
+        for (int x = 0; x < 100; ++x) {
+            const auto is = [&](const Picture &p, const Rgb &want) {
+                const auto got = p.At(x, y);
+                return std::abs(got[0] - want[2] * 255) <= 2 && std::abs(got[1] - want[1] * 255) <= 2 && std::abs(got[2] - want[0] * 255) <= 2;
+            };
+            if (is(plain, c)) { ++covered; wrong += !is(mixed, once) || !is(faint, half); }
+            else if (is(plain, b)) { ++bare; wrong += !is(mixed, b) || !is(faint, b); }
+        }
+    std::printf("    %d covered, %d bare, %d wrong\n", covered, bare, wrong);
+    CHECK(covered > 500 && bare > 100 && !wrong);
+}
+
+// How much of an effect shows: all of it as without saying so, none as without it, and between them the two pictures mixed,
+// for the effects that colour, those that push, those that spread and an author's shader, with a mask and without.
+TEST(SceneEffectsShowAsMuchAsTheirMixSays) {
+    Stage s;
+    const std::string assets = "<assets><image id=\"sky\" file=\"sky.tex\" exact=\"true\"/><image id=\"her\" file=\"her.tex\" exact=\"true\"/>"
+                               "<mask id=\"half\" file=\"half.tex\"/><shader id=\"paint\" kind=\"effect\" file=\"paint.hlsl\"/></assets>";
+    const std::string hlsl = "float4 main(float2 uv : TEXCOORD0) : SV_Target {\n"
+                             "    float4 c = source.Sample(linearClamp, uv);\n"
+                             "    return lerp(c, float4(c.a * (1 - c.gbr), c.a), mask.Sample(linearClamp, uv).r);\n}\n";
+    const scene::Files pictures{{L"sky.tex", Sky(s.device.Get())}, {L"her.tex", Figure(s.device.Get())}, {L"half.tex", HalfMask(s.device.Get())}, {L"paint.hlsl", Bytes(hlsl)}};
+    const auto draw = [&](const std::string &inside) {
+        Stage one;
+        one.device = s.device;
+        scene::Files package{{L"scene.xml", Bytes(Scene(assets + "<fill color=\"#000000\"/><layer source=\"her\" x=\"10\" y=\"10\">" + inside + "</layer>", 180, 110))}};
+        package.insert(package.end(), pictures.begin(), pictures.end());
+        return one.Open(package, 180, 110) ? one.Draw(1.3) : Picture{};
+    };
+    std::vector<std::string> kinds{"source=\"paint\""};
+    for (const std::wstring &type : sg::EffectTypes()) kinds.push_back("type=\"" + ToUtf8(type) + "\"" + (type == L"grade" ? " brightness=\"0.3\" contrast=\"1.4\"" : type == L"bend" ? " strength=\"1\"" : ""));
+    for (const std::string &kind : kinds) {
+        for (const std::string &mask : {std::string(), std::string(" mask=\"half\"")}) {
+            const std::string e = "<effect id=\"e\" " + kind + mask;
+            // An effect that changes nothing here, so that the layer has a picture of its own with the same room round it.
+            const std::string still = "<effect id=\"e\" " + kind + mask + " mix=\"0\"/><wave property=\"e.mix\" amplitude=\"0\" period=\"1\"/>";
+            const Picture without = draw(still), whole = draw(e + "/>"), said = draw(e + " mix=\"1\"/>"), part = draw(e + " mix=\"0.3\"/>");
+            if (without.bgra.empty() || whole.bgra.empty() || said.bgra.empty() || part.bgra.empty()) { CHECK(false); continue; }
+            CHECK(whole.bgra == said.bgra);
+            int worst = 0;
+            for (size_t i = 0; i < part.bgra.size(); ++i)
+                if (i % 4 != 3) worst = std::max(worst, (int)std::lround(std::abs(part.bgra[i] - (without.bgra[i] * .7 + whole.bgra[i] * .3))));
+            std::printf("    %s%s: %d, the effect changes %d\n", kind.c_str(), mask.c_str(), worst, Furthest(without, whole));
+            CHECK(worst <= 2);
+            CHECK(Furthest(draw(e + " mix=\"0\"/>"), draw("")) == 0);
+        }
+    }
 }
 
 // What pushes the picture keeps it at the sides of the stage, where there is nothing beyond it to push into view.

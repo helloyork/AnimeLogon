@@ -15,7 +15,15 @@ const wchar_t *const kAnchors[] = {L"top-left", L"top", L"top-right", L"left", L
                                    L"bottom-left", L"bottom", L"bottom-right", nullptr};
 const wchar_t *const kSpaces[] = {L"stage", L"screen", nullptr};
 const wchar_t *const kFits[] = {L"cover", L"contain", L"stretch", nullptr};
-const wchar_t *const kBlends[] = {L"normal", L"add", L"screen", L"multiply", nullptr};
+// In the order image editors list them: those that darken, those that lighten, those that do both, then those that
+// compare and those that take a colour apart. kBlendOf has what each is.
+const wchar_t *const kBlends[] = {L"normal", L"darken", L"multiply", L"color-burn", L"linear-burn", L"lighten", L"screen", L"color-dodge", L"add",
+                                  L"overlay", L"soft-light", L"hard-light", L"vivid-light", L"linear-light", L"difference", L"exclusion",
+                                  L"hue", L"saturation", L"color", L"luminosity", nullptr};
+constexpr Blend kBlendOf[] = {Blend::Normal, Blend::Darken, Blend::Multiply, Blend::ColorBurn, Blend::LinearBurn, Blend::Lighten, Blend::Screen,
+                              Blend::ColorDodge, Blend::Add, Blend::Overlay, Blend::SoftLight, Blend::HardLight, Blend::VividLight,
+                              Blend::LinearLight, Blend::Difference, Blend::Exclusion, Blend::Hue, Blend::Saturation, Blend::Color, Blend::Luminosity};
+static_assert(std::size(kBlends) == std::size(kBlendOf) + 1);
 const wchar_t *const kRepeats[] = {L"once", L"loop", L"bounce", nullptr};
 const wchar_t *const kEases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"bezier", L"auto", nullptr};
 const wchar_t *const kGradients[] = {L"vertical", L"horizontal", nullptr};
@@ -220,6 +228,10 @@ const wchar_t *PresetDefault(const std::wstring &preset, const wchar_t *name) {
     return nullptr;
 }
 
+// What every effect takes, the built-in ones and authors' shaders: how much of it shows over the picture before it.
+const Prop kEffect[] = {
+    {L"mix", Type::Number, 0, 1, nullptr, true, L"1"},
+};
 struct EffectSpec {
     const wchar_t *type;
     std::vector<Prop> props;
@@ -755,6 +767,7 @@ public:
             }
             for (const auto &e : n.effects) {
                 if (e.id != owner) continue;
+                for (const Prop &p : kEffect) if (name == p.name) { *out = p; return true; }
                 if (!e.source.empty()) {
                     for (const auto &[k, v] : e.params) if (k == name) { *out = {L"value", Type::Vector, -kBig, kBig, nullptr, true, L""}; return true; }
                     return false;
@@ -1045,7 +1058,11 @@ public:
             else if (k == L"mask") { if (!Value(e.line, mask, v, {AssetKind::Mask})) return false; fx.mask = v; }
             else if (k == L"when") { if (!CheckCondition(e.line, v, false)) return false; fx.when = v; }
             else if (k == L"hidden") { if (v != L"true") return Fail(e, L"hidden is true or not written"); fx.hidden = true; }
-            else if (spec) {
+            else if (const Prop *every = std::find_if(std::begin(kEffect), std::end(kEffect), [&](const Prop &q) { return k == q.name; });
+                     every != std::end(kEffect)) {
+                if (!Value(e.line, *every, v)) return false;
+                fx.params.emplace_back(k, v);
+            } else if (spec) {
                 const Prop *p = nullptr;
                 for (const auto &q : spec->props) if (k == q.name) p = &q;
                 if (!p) return Fail(e, Format(L"%s does not take %s", spec->type, k.c_str()));
@@ -1786,7 +1803,7 @@ struct Evaluator {
         p.scaleX = f(L"scale") * f(L"scale-x"); p.scaleY = f(L"scale") * f(L"scale-y");
         p.anchor = std::max(0, IndexOf(kAnchors, p.text[L"anchor"]));
         p.space = p.text[L"space"] == L"screen" ? Space::Screen : Space::Stage;
-        p.blend = (Blend)std::max(0, IndexOf(kBlends, p.text[L"blend"]));
+        p.blend = kBlendOf[std::max(0, IndexOf(kBlends, p.text[L"blend"]))];
         p.fit = (Fit)std::max(0, IndexOf(kFits, p.text[L"fit"]));
         p.full = p.text[L"full"] == L"true";
         p.mask = p.text[L"mask"];
@@ -1823,6 +1840,17 @@ struct Evaluator {
             PlacedEffect pe;
             pe.effect = &fx;
             pe.mask = Resolve(d, values, fx.mask);
+            for (const Prop &prop : kEffect) {
+                std::wstring text = prop.fallback;
+                for (const auto &[k, v] : fx.params) if (k == prop.name) text = Resolve(d, values, v);
+                auto v = Vec(text);
+                if (!fx.id.empty()) Move(n.motions, salt, fx.id + L"." + prop.name, &v, 1);
+                v[0] = pe.mix = std::clamp(v[0], 0.f, 1.f);
+                pe.values[prop.name] = v;
+            }
+            // One that never shows is not there. Where a motion takes it to nothing it stays, so that the layer's picture
+            // keeps its size and its place between the pixels as the effect comes and goes.
+            if (pe.mix <= 0 && std::none_of(n.motions.begin(), n.motions.end(), [&](const Motion &m) { return m.property == fx.id + L".mix"; })) continue;
             if (const EffectSpec *spec = fx.type.empty() ? nullptr : FindEffect(fx.type)) {
                 for (const Prop &prop : spec->props) {
                     std::wstring text = prop.fallback;
@@ -1834,6 +1862,7 @@ struct Evaluator {
                 }
             } else {
                 for (const auto &[k, v] : fx.params) {
+                    if (pe.values.count(k)) continue;  // "mix", above
                     auto value = Vec(Resolve(d, values, v));
                     if (!fx.id.empty()) Move(n.motions, salt, fx.id + L"." + k, &value, 4);
                     pe.values[k] = value;
@@ -2683,6 +2712,7 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"bone", std::begin(kBone), std::end(kBone));
     add(L"sway", std::begin(kSway), std::end(kSway));
     add(L"shape", std::begin(kShape), std::end(kShape));
+    add(L"effect", std::begin(kEffect), std::end(kEffect));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
     add(L"scene", &kLength, &kLength + 1);
     add(L"clip", std::begin(kClip), std::end(kClip));

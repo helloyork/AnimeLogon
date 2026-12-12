@@ -15,6 +15,7 @@ cbuffer Draw : register(b0) {
     float gradient, premultiplied, whole;
     float inside;                     // 1 for a mesh to draw nothing where the quad would not
     float blend;                      // how it lands on what is below it (light.hlsli)
-    float3 unused;
+    float pieced;                     // 1 while a piece of the scene is drawn along with it (mix_ps.hlsl)
+    float2 unused;
     float4 room;                      // as in effects.hlsl, for a mesh: in parts of its box
 };

@@ -463,6 +463,27 @@ TEST(SceneHandlesKeepTheirShapeThroughClips) {
     CHECK(r && same(r.moment, 0, 0.5) && TrackOf(Read(r.moment), L"fill-1", L"x")->keys.size() == 3);
 }
 
+// How much of an effect shows is keyed as any value is: through handles, in a clip, cut by a key put between, and moved
+// up no farther than all of it.
+TEST(SceneMixIsKeyedLikeAnyValue) {
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FF0000"})");
+    for (const wchar_t *e : {LR"({"do":"effectAdd","id":"fill-1","type":"glow"})", LR"({"do":"clipAdd","values":{"length":4}})",
+                             LR"({"do":"keySet","id":"fill-1","property":"glow-1.mix","at":0,"value":"0.2","ease":"bezier","handles":"0.3333 0.4 0.6667 0.4"})",
+                             LR"({"do":"keySet","id":"fill-1","property":"glow-1.mix","at":4,"value":"0.2"})", LR"({"do":"trackClip","id":"fill-1","property":"glow-1.mix","clip":"clip-1"})"})
+        m = Done(m, e);
+    const auto shown = [](const MomentRef &on, double at) {
+        const sg::Document d = Read(on);
+        const sg::Motion *t = TrackOf(d, L"fill-1", L"glow-1.mix");
+        return t ? sg::KeysValue(d, {}, *t, at, 1)[0] : -1.;
+    };
+    CHECK(TrackOf(Read(m), L"fill-1", L"glow-1.mix")->clip == L"clip-1" && std::abs(shown(m, 2) - 0.5) < 1e-3);
+    const MomentRef cut = Done(m, Format(LR"({"do":"keySet","id":"fill-1","property":"glow-1.mix","at":1,"value":"%.6f"})", shown(m, 1)));
+    CHECK(TrackOf(Read(cut), L"fill-1", L"glow-1.mix")->keys.size() == 3);
+    for (int i = 0; i <= 40; ++i) CHECK(std::abs(shown(cut, i / 10.0) - shown(m, i / 10.0)) < 1e-3);
+    const MomentRef up = Done(m, LR"({"do":"keysMove","keys":[{"id":"fill-1","property":"glow-1.mix","at":[0]}],"value":3})");
+    CHECK(KeysText(up, L"fill-1", L"glow-1.mix") == L"0=1 4=0.2");
+}
+
 // The runs of clips are where clipruns.h says they are, which the timeline draws them by.
 TEST(SceneClipsRunWhenTheTimelineSaysTheyDo) {
     json::Value table;
@@ -862,7 +883,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             for (const sg::Effect &e : node->effects)
                 if (!e.id.empty())
                     for (const sg::AttributeInfo &a : table)
-                        if (a.animated && a.element == L"effect " + e.type && a.type == L"number") moving.push_back({e.id + L"." + a.name, &a});
+                        if (a.animated && (a.element == L"effect " + e.type || a.element == L"effect") && a.type == L"number") moving.push_back({e.id + L"." + a.name, &a});
             const auto &[name, info] = moving[below((int)moving.size())];
             property = name;
             color = info->type == L"color";

@@ -37,18 +37,23 @@ export function effectTitle(l: SceneLayer, e: SceneEffect): string {
   return name.startsWith(was) ? `${name} · ${e.type}` : `${name}\n${was} · ${e.type}`;
 }
 // `of` is an effect's type, a layer's kind, or `node` for what every layer has.
-export const valueName = (of: string, name: string) => named(`param.${of}.${name}`, name);
-export const valueDetail = (of: string, name: string) => named(`param.${of}.${name}.detail`, '') || undefined;
+// What every effect takes (`mix`) is named once, under `effect`.
+export const valueName = (of: string, name: string) => named(`param.${of}.${name}`, named(`param.effect.${name}`, name));
+export const valueDetail = (of: string, name: string) => named(`param.${of}.${name}.detail`, named(`param.effect.${name}.detail`, '')) || undefined;
 const FITS: Record<string, Key> = { cover: 'inspector.fit.fill', contain: 'inspector.fit.fit', stretch: 'inspector.fit.stretch' };
 export function wordName(a: CatalogAttribute, word: string) {
   if (a.name === 'space') return t(word === 'screen' ? 'word.on_screen' : 'word.on_stage');
   return a.name === 'fit' && FITS[word] ? t(FITS[word]) : named('word.' + word, word);
 }
+// The blend modes are many: a line apart where image editors have one, before those that lighten, and so on.
+const BLEND_GROUPS = ['darken', 'lighten', 'overlay', 'difference', 'hue'];
+export const wordChoices = (a: CatalogAttribute) =>
+  (a.words ?? []).map(w => ({ value: w, label: wordName(a, w), ...(a.name === 'blend' && BLEND_GROUPS.includes(w) && { apart: true }) }));
 
 /* --- numbers: units, and how a slider runs --- */
 type Unit = 'share' | 'part' | 'width' | 'height' | 'speed' | 'pull' | 'seconds' | 'degrees' | 'spin' | 'rate' | 'flow' | 'births' | 'pieces' | 'each' | 'pixels' | 'plain';
 const UNITS: Record<string, Unit> = {
-  strength: 'share', threshold: 'share', opacity: 'share', 'opacity-end': 'share', depth: 'share', contrast: 'share', saturation: 'share',
+  strength: 'share', mix: 'share', threshold: 'share', opacity: 'share', 'opacity-end': 'share', depth: 'share', contrast: 'share', saturation: 'share',
   brightness: 'share', temperature: 'share', scale: 'share', 'scale-x': 'share', 'scale-y': 'share', fade: 'share', twinkle: 'share', waves: 'share',
   'water.size': 'share', 'water.speed': 'share', glints: 'share', 'breathe.amount': 'share', 'flicker.amount': 'share', 'tint.amount': 'share', 'grain.amount': 'share', 'rays.length': 'share',
   amount: 'part', amplitude: 'part', length: 'part', radius: 'part', 'sheen.width': 'part', 'haze.scale': 'part',

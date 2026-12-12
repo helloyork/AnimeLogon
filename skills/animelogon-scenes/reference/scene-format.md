@@ -119,6 +119,9 @@ the screen's height from there. Its size still follows the stage's scale.
 
 **Masks.** `mask="id"` hides the node where the mask is black. The mask covers the node's box.
 
+**Blending.** `blend` says how the node's colours are combined with what is below it; see
+[Blend modes](#blend-modes).
+
 **Conditions.** `when` on a node or an effect shows it only while a condition holds: a data name
 (`media.state=playing`, `clock.period!=night`, `battery.level`) or a setting (`$snow`,
 `$style=night`, `!$stars`). One condition an element.
@@ -126,6 +129,34 @@ the screen's height from there. Its size still follows the stage's scale.
 **Hidden.** `hidden="true"` on a node or an effect leaves it out of the picture, whatever its `when` says,
 while it keeps its room in its group. It is for trying a scene without something: take out what a finished
 scene does not show.
+
+### Blend modes
+
+| `blend` | What it does |
+|---|---|
+| `normal` | Covers what is below. |
+| `darken` `multiply` `color-burn` `linear-burn` | Darken: shadows, stains, night. White changes nothing. |
+| `lighten` `screen` `color-dodge` `add` | Lighten: light, glow, sparks. Black changes nothing. `add` is Photoshop's Linear Dodge (Add). |
+| `overlay` `soft-light` `hard-light` `vivid-light` `linear-light` | Darken with dark colours and lighten with light ones, from gentle to strong. Middle grey changes nothing. |
+| `difference` `exclusion` | How far the colours are apart. Black changes nothing. |
+| `hue` `saturation` `color` `luminosity` | Take that part of the colour from the node and the rest from below. |
+
+The formulas are Photoshop's, worked out on the colours as they are stored (sRGB), as Photoshop does unless it
+is set to blend in linear light. Opacity has the outcome show less, except in `color-dodge`, `color-burn` and
+`difference`: there, as in Photoshop, a fainter node dodges, burns or differs by less. A `mask` counts as opacity in
+these three too, where Photoshop's layer masks fade the outcome.
+
+- **Inside a group** that is drawn as one picture (above), a child is blended with the children below it in the
+  group, not with what is under the group.
+- **Particles** in `normal`, `add`, `screen` and `multiply` are blended one by one. In the other modes all of an
+  emitter's are first drawn over one another, then blended as one picture.
+- **Components between the layers.** A theme can have components under a layer. What a mode makes of the layers below is
+  exact there too, but a component is drawn by another program and its colours are not known: the layer lets
+  through as much of it, in one amount for all colours, as makes a white one come out as bright as it should,
+  and no more than the darkened layers leave room for. A white clock under a `multiply`, `soft-light` or `hard-light`
+  layer is right, or nearly; a coloured one is tinted less than it would be; `difference` and `exclusion` do not invert it;
+  and where `color-burn`, `linear-burn`, `vivid-light` or `difference` makes the layers nearly black, it nearly goes. Put
+  such layers under the components.
 
 ## The camera
 
@@ -281,6 +312,14 @@ where they are at that moment.
 Effects sit inside a node, up to eight, and run in the order written on the node's own picture.
 Each can take a `mask` (only where it is white), a `when`, and an `id` so motions can move its
 attributes. The built-in effects and their attributes are in [attributes.md](attributes.md).
+
+**Part of an effect.** Every effect, an author's shader too, takes `mix`, from 0 to 1: how much of it shows
+over the picture as it was before that effect. 1, unwritten, is all of it; motions move it as any other
+attribute (`glow.mix`), to bring an effect in and take it out. For an effect that colours or lights, half is
+half as strong. One that pushes the picture is not pushed half as far: the picture where it was and the pushed one are
+blended, and what moved is seen twice, faintly. Use its own `strength` (or `amount`, `angle`) for a smaller
+movement. With a `mask`, only the masked part changes anyway, and `mix` is how much of that shows. At 0 the
+effect is not worked out, and one that stays at 0 costs nothing.
 
 How effects are drawn, which matters when you design with them:
 
@@ -461,7 +500,8 @@ flight at the scene's first moment.
 At most `max` particles are alive at once (`rate` x `lifetime` when that is fewer); raise `max` for
 dense rain. `preset` fills in what the element leaves out: `rain`, `snow`, `petals`, `fireflies`,
 `stars`, `dust` (values in [attributes.md](attributes.md)). Each particle is blended on its own by
-the emitter's `blend`, so `add` brightens where they overlap, and an emitter can carry effects (a
+the emitter's `blend`, so `add` brightens where they overlap (in the modes that read what is below, see
+[Blend modes](#blend-modes), all of them are blended as one picture), and an emitter can carry effects (a
 `glow` on fireflies). The user's particle density setting thins every emitter.
 
 **No two alike.** Each particle picks its own size, speed, opacity, starting angle and spin from a
@@ -627,6 +667,8 @@ Scenes often show on laptops' integrated graphics, at the lock screen, on batter
   video and Lottie make frames.
 - **Rigs** cost little to draw. A layer with a rig and effects keeps a picture of its own, as large as it
   is on the screen: 33 MB for one that fills a 4K screen, twice that with a `glow`, `rays` or `blur`.
+- **Blend modes** other than `normal`, `add`, `screen` and `multiply` copy what is below the node first: about
+  as much again as drawing it, by how much of the screen its box covers. Keep such layers to the size of what they show.
 - **Effects** each cost about one more pass over the node's area; `rays` costs the most. Large
   particles that overlap a lot cost more than many small ones.
 - The user chooses the quality, frame rates for mains, battery and energy saver, a video memory

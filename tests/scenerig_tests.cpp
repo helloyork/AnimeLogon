@@ -764,6 +764,17 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                 "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"smooth\"/><key at=\"1\" value=\"#FF804000\"/></over-life>"
                 "<over-life property=\"opacity\"><key at=\"0\" value=\"1\" ease=\"bezier\" handles=\"0.2 -0.9 0.7 -0.6\"/><key at=\"1\" value=\"1\"/></over-life></particles>" + camera,
          {L"w"}},
+        // Blend modes that read what is below, on a still layer, a swaying one, a group and particles, and effects that
+        // show in part: the copies of what is below, and an effect's two pictures, are made in pictures used before.
+        {L"blends that read what is below, and effects in part",
+         back + Layer(sway + "<effect id=\"m\" type=\"tint\" color=\"#40FF80\" mix=\"0.5\"/><wave property=\"m.mix\" amplitude=\"0.5\" period=\"1.7\"/>",
+                      " x=\"40\" y=\"20\" blend=\"overlay\"") +
+             "<group id=\"g\" x=\"30\" blend=\"color-dodge\" opacity=\"0.6\"><layer id=\"o\" source=\"hair\" rig=\"bones\" x=\"60\">" + sway + "</layer>"
+             "<layer source=\"other\" blend=\"difference\"/></group>"
+             "<particles id=\"d\" preset=\"petals\" source=\"other\" size=\"18\" rate=\"10\" max=\"60\" lifetime=\"6\" blend=\"soft-light\"/>"
+             "<layer id=\"v\" source=\"specks\" full=\"true\" blend=\"luminosity\" opacity=\"0.4\">"
+             "<effect type=\"bend\" strength=\"0.08\" period=\"3\" mix=\"0.6\"/><effect type=\"glow\" threshold=\"0.5\" radius=\"0.05\" mix=\"0.4\"/></layer>" + camera,
+         {L"g", L"v"}},
     };
     // The cases before do not weigh the shapes this rig has besides, which changes nothing in them.
     s.Put(L"rigs/hair.rig", ShapedRig());

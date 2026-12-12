@@ -28,6 +28,7 @@
 #include "scene_draw_vs.h"
 #include "scene_fullscreen_vs.h"
 #include "scene_mesh_vs.h"
+#include "scene_mix_ps.h"
 #include "scene_pieces_limited.h"
 #include "scene_pieces_plain.h"
 #include "scene_pieces_solved.h"
@@ -46,7 +47,7 @@ struct DrawConstants {
     float stopAt[8]{};
     float opacity = 1, mode = 0, useMask = 0, stopCount = 0;
     float gradient = 0, premultiplied = 1, whole = 0, inside = 0;
-    float blend = 0, unused[3]{};
+    float blend = 0, pieced = 0, unused[2]{};
     float room[4]{Room::kFree, Room::kFree, Room::kFree, Room::kFree};
 };
 // A point of a bent layer, both places in fractions of its box.
@@ -117,18 +118,18 @@ struct Renderer::State {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> drawVs, fullScreenVs;
-    ComPtr<ID3D11PixelShader> drawPs;
+    ComPtr<ID3D11PixelShader> drawPs, mixPs;
     ComPtr<ID3D11Buffer> drawConstants, shaderConstants;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11BlendState> blends[4];
-    ComPtr<ID3D11BlendState> opaque;
+    ComPtr<ID3D11BlendState> opaque;  // what mixPs writes as well, having blended it
     // The scene in pieces (scenepieces.h). While one is drawn its light and cover gather in `light`, as large
     // as the canvas: along with the canvas (`both`, by blends of their own), or in its place where the canvas
     // is needed no more. `under` is the canvas as it was before the piece, for one that has to be solved.
     Texture light, under;
     bool both = false;
     RECT landed{};  // the part of the canvas the piece has been drawn on
-    ComPtr<ID3D11BlendState> bothBlends[4];
+    ComPtr<ID3D11BlendState> bothBlends[4], bothMixed;
     ComPtr<ID3D11PixelShader> wholePs, plainPs, limitedPs, solvedPs;
     PiecesDrawn drawnPieces;             // in `drawnInto`, which still has them when nothing has changed
     ComPtr<ID3D11Texture2D> drawnInto;
@@ -530,6 +531,7 @@ struct Renderer::State {
         context->OMSetRenderTargets(OnBoth(target) ? 2 : 1, targets, stencil);
     }
     ID3D11BlendState *Blended(const Texture &target, sg::Blend blend) const {
+        if (sg::Mixes(blend)) return OnBoth(target) ? bothMixed.Get() : opaque.Get();
         return (OnBoth(target) ? bothBlends : blends)[(int)blend].Get();
     }
     // Only the canvas has parts nothing is to be drawn on.
@@ -546,14 +548,6 @@ struct Renderer::State {
         if (r.right <= r.left || r.bottom <= r.top) return;
         if (landed.right <= landed.left) landed = r;
         else landed = {std::min(landed.left, r.left), std::min(landed.top, r.top), std::max(landed.right, r.right), std::max(landed.bottom, r.bottom)};
-    }
-    void Reached(const Texture &target, const Affine &q) {
-        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
-        for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{1, 0}, sg::Point{0, 1}, sg::Point{1, 1}}) {
-            const sg::Point p = q(corner);
-            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
-        }
-        Reached(target, x0, y0, x1, y1);
     }
     // Fills part `i` of `output`, or with `area` that part of it, from pictures as large as the canvas.
     bool Compose(ID3D11Texture2D *output, const PieceLayout &layout, size_t i, const RECT &area, ID3D11PixelShader *ps, std::wstring *why) {
@@ -616,28 +610,56 @@ struct Renderer::State {
         }
         return true;
     }
-    void Quad(const Texture &target, DrawConstants c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask) {
-        if (c.whole > .5f) Reached(target, 0, 0, target.width, target.height);
-        else Reached(target, {c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]});
+    // The part of the target a quad can be seen on, nothing where it cannot.
+    RECT CoveredBy(const DrawConstants &c, const Texture &target) const {
+        RECT r{0, 0, target.width, target.height};
+        if (OnCanvas(target)) r = seen;
+        if (c.whole > .5f) return r;
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        const Affine q{c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]};
+        for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{1, 0}, sg::Point{0, 1}, sg::Point{1, 1}}) {
+            const sg::Point p = q(corner);
+            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+        }
+        const auto within = [](double v, LONG low, LONG high) { return (LONG)std::clamp(v, (double)low, (double)std::max(low, high)); };
+        return {within(std::floor(x0), r.left, r.right), within(std::floor(y0), r.top, r.bottom), within(std::ceil(x1), r.left, r.right),
+                within(std::ceil(y1), r.top, r.bottom)};
+    }
+    // Draws a quad. A blend the card has none for is worked out by the shader, from a copy of what is below the quad made
+    // now: that and no more, so that it costs only the layers that have one, by how much of the picture they cover.
+    bool Quad(const Texture &target, DrawConstants c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask, std::wstring *why) {
+        const RECT r = CoveredBy(c, target);
+        Surface *below = nullptr;
+        if (sg::Mixes(blend)) {
+            if (r.right <= r.left || r.bottom <= r.top) return true;
+            below = chain.Borrow(target.width, target.height);
+            if (!below) return Fail(why, L"cannot allocate what a blended layer lies on");
+            const D3D11_BOX box{(UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1};
+            context->CopySubresourceRegion(below->texture.Get(), 0, box.left, box.top, 0, target.texture.Get(), 0, &box);
+        }
+        Reached(target, r.left, r.top, r.right, r.bottom);
         c.blend = (float)blend;
+        c.pieced = OnBoth(target) ? 1.f : 0.f;
         context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
         Bind(target);
         context->IASetInputLayout(nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         context->VSSetShader(drawVs.Get(), nullptr, 0);
-        context->PSSetShader(drawPs.Get(), nullptr, 0);
+        context->PSSetShader(below ? mixPs.Get() : drawPs.Get(), nullptr, 0);
         ID3D11Buffer *cb = drawConstants.Get();
         context->VSSetConstantBuffers(0, 1, &cb);
         context->PSSetConstantBuffers(0, 1, &cb);
         ID3D11SamplerState *s = sampler.Get();
         context->PSSetSamplers(0, 1, &s);
-        ID3D11ShaderResourceView *views[2]{picture, mask};
-        context->PSSetShaderResources(0, 2, views);
+        ID3D11ShaderResourceView *views[3]{picture, mask, below ? below->view.Get() : nullptr};
+        context->PSSetShaderResources(0, 3, views);
         const float factor[4]{};
         context->OMSetBlendState(Blended(target, blend), factor, 0xFFFFFFFF);
         context->Draw(4, 0);
-        ID3D11ShaderResourceView *none[2]{};
-        context->PSSetShaderResources(0, 2, none);
+        ID3D11ShaderResourceView *none[3]{};
+        context->PSSetShaderResources(0, 3, none);
+        if (below) chain.Return(below);
+        return true;
     }
     static void Corners(DrawConstants *c, const Affine &q, const Texture &target) {
         const float t0[4]{(float)q.a, (float)q.c, (float)q.e, 0}, t1[4]{(float)q.b, (float)q.d, (float)q.f, 0};
@@ -981,13 +1003,31 @@ struct Renderer::State {
             c.sourceRect[0] = layer.u; c.sourceRect[1] = layer.v;
             ID3D11ShaderResourceView *mask = nullptr;
             Mask(&c, maskId, &mask);
-            Quad(target, c, look.blend, layer.view.Get(), mask);
+            if (!Quad(target, c, look.blend, layer.view.Get(), mask, why)) return false;
             // What is drawn from it is on its way to the card: it can be drawn into again after that.
             chain.Return(own);
             return true;
         }
         if (p.node->kind == sg::NodeKind::Particles) {
-            // Particles fly out of their box, so they are not culled by it; each is blended on its own.
+            // Particles fly out of their box, so they are not culled by it; each is blended on its own. With a blend that
+            // needs what is below, each would need it with the others on it: they are put together first, one over
+            // another, and blended as one.
+            if (sg::Mixes(look.blend)) {
+                if (depth >= kLayers) return Fail(why, L"groups are nested too deeply");
+                Surface *own = chain.Borrow(target.width, target.height);
+                if (!own) return Fail(why, L"cannot allocate a layer");
+                const Texture layer = View(*own, target.width, target.height);
+                const float clear[4]{};
+                context->ClearRenderTargetView(layer.target.Get(), clear);
+                if (!DrawContent(p, m, box, parentBox, depth + 1, layer, {1, sg::Blend::Normal, look.mask}, why)) return false;
+                DrawConstants over;
+                over.canvas[0] = (float)target.width; over.canvas[1] = (float)target.height;
+                over.whole = 1; over.mode = kLayer; over.opacity = look.opacity;
+                over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
+                if (!Quad(target, over, look.blend, layer.view.Get(), nullptr, why)) return false;
+                chain.Return(own);
+                return true;
+            }
             ParticleSources sources;
             auto wear = [&](const Texture &t) {
                 sources.back().push_back({t.view.Get(), t.u, t.v, t.premultiplied, {t.crop[0], t.crop[1], t.crop[2], t.crop[3]}});
@@ -1074,8 +1114,7 @@ struct Renderer::State {
                 std::copy(map, map + 4, c.maskMap);
             }
         }
-        Quad(target, c, look.blend, picture, mask);
-        return true;
+        return Quad(target, c, look.blend, picture, mask, why);
     }
 
     // A node with effects: its content drawn into its own picture at the size its box covers on the
@@ -1100,8 +1139,7 @@ struct Renderer::State {
         Show(&c, *e.picture, W, H, e.margin);
         ID3D11ShaderResourceView *mask = nullptr;
         Mask(&c, p.mask, &mask);
-        Quad(target, c, p.blend, e.picture->view.Get(), mask);
-        return true;
+        return Quad(target, c, p.blend, e.picture->view.Get(), mask, why);
     }
     // A box with a margin of mx and my of its size around it, as a unit square on what `m` maps onto.
     static Affine Padded(const Affine &m, Size box, double mx, double my) {
@@ -1247,7 +1285,7 @@ struct Renderer::State {
             Corners(&over, spans, target);
             over.mode = kLayer; over.opacity = p.opacity;
             over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
-            Quad(target, over, p.blend, layer.view.Get(), nullptr);
+            if (!Quad(target, over, p.blend, layer.view.Get(), nullptr, why)) return false;
             chain.Return(own);
             return true;
         }
@@ -1300,8 +1338,7 @@ struct Renderer::State {
         Corners(&out, Padded(m, box, (double)M / W, (double)M / H), target);
         out.opacity = p.opacity;
         Show(&out, *e->bent, W, H, M);
-        Quad(target, out, p.blend, e->bent->view.Get(), nullptr);
-        return true;
+        return Quad(target, out, p.blend, e->bent->view.Get(), nullptr, why);
     }
 
     // What a node's effected picture depends on: everything Key() covers except where the node is
@@ -1352,6 +1389,7 @@ struct Renderer::State {
         bool moves = false, reads = false;
         for (const auto &e : effects) {
             put(&e.effect, sizeof(e.effect));
+            if (e.mix <= 0) { key->push_back(0); continue; }  // nothing of it shows, so nothing it does changes anything
             key->append(ToUtf8(e.mask)); key->push_back(0);
             Edition(e.mask, key);
             for (const auto &[k, v] : e.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
@@ -1400,6 +1438,7 @@ struct Renderer::State {
         // Already compiled, so a scene's first frame never waits for the shader compiler.
         if (FAILED(device->CreateVertexShader(g_scene_draw_vs, sizeof(g_scene_draw_vs), nullptr, &drawVs)) ||
             FAILED(device->CreatePixelShader(g_scene_draw_ps, sizeof(g_scene_draw_ps), nullptr, &drawPs)) ||
+            FAILED(device->CreatePixelShader(g_scene_mix_ps, sizeof(g_scene_mix_ps), nullptr, &mixPs)) ||
             FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &fullScreenVs)) ||
             FAILED(device->CreatePixelShader(g_pieces_whole, sizeof(g_pieces_whole), nullptr, &wholePs)) ||
             FAILED(device->CreatePixelShader(g_pieces_plain, sizeof(g_pieces_plain), nullptr, &plainPs)) ||
@@ -1459,6 +1498,11 @@ struct Renderer::State {
         D3D11_BLEND_DESC bd{};
         bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         if (FAILED(device->CreateBlendState(&bd, &opaque))) return Fail(why, L"cannot create the scene blend states");
+        // What mixPs has blended, and over it on a piece's light what it leaves of a component below.
+        bd.IndependentBlendEnable = TRUE;
+        bd.RenderTarget[1] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA,
+                              D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+        if (FAILED(device->CreateBlendState(&bd, &bothMixed))) return Fail(why, L"cannot create the scene blend states");
         D3D11_RASTERIZER_DESC rd{};
         rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
         if (FAILED(device->CreateRasterizerState(&rd, &raster))) return Fail(why, L"cannot create the scene rasterizer state");
