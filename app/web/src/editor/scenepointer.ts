@@ -27,6 +27,12 @@ export function boxOf(id: string, size: Size, moving = false): Quad | null {
   const p = places[id], c = moving ? p?.now : p?.rest;
   return c ? quadOf(c, size.width, size.height) : null;
 }
+// Where a point of the stage is in the layer's box, in parts of it, as it is in the frame shown.
+const fine = (v: number) => +v.toFixed(5);
+export function inBox(layer: string, p: Point, size: Size): number[] | null {
+  const q = boxOf(layer, size, true), at = q && within(q, p);
+  return at ? [fine(at.x), fine(at.y)] : null;
+}
 // Where the joints of a layer's bones are in the frame shown (types.ts LayerPlace).
 export const jointsOf = (id: string) => places[id]?.joints;
 export const framesOf = (id: string) => places[id]?.frames;

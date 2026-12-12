@@ -4,6 +4,7 @@ import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
 import * as bonetool from './editor/bonetool';
 import * as shapepointer from './editor/shapepointer';
+import * as eyeslids from './editor/eyeslids';
 import * as eyespointer from './editor/eyespointer';
 import { boxOf } from './editor/scenepointer';
 import * as sheet from './editor/sheet';
@@ -74,10 +75,11 @@ export function exposeForTests() {
     keyframes,
     tracks,
     // The bone tool's state, the vertices of a shape that are picked and the eyes framed (editor/bonetool.ts,
-    // editor/shapepointer.ts, editor/eyespointer.ts), and where a layer's box is on a stage of a size (editor/scenepointer.ts).
+    // editor/shapepointer.ts, editor/eyespointer.ts, editor/eyeslids.ts), and where a layer's box is on a stage of a size (editor/scenepointer.ts).
     bonetool,
     shapepointer,
     eyespointer,
+    eyeslids,
     boxOf,
     sheet,
     keying,

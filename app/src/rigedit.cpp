@@ -1410,6 +1410,14 @@ std::vector<double> StillOf(const rig::Mesh &mesh, const sd::Pixels *still) {
     return out;
 }
 
+Made Same(rig::Rig rig) {
+    Made out;
+    for (const rig::BoundBone &b : rig.bones) out.bones.emplace_back(b.id, b.id);
+    for (const Chain &c : Of(rig).chains) out.chains.emplace_back(c.id, c.id);
+    out.rig = std::make_shared<const rig::Rig>(std::move(rig));
+    return out;
+}
+
 Made Make(const From &from, const std::vector<json::Value> &edits) {
     Editing e;
     const auto refuse = [](const char *key) {
@@ -1421,22 +1429,20 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     if (from.rig) e.s = Of(*from.rig);
     // Strokes of the weights' brush, and edits of the shapes, change no bone and no mesh.
     if (from.rig && !edits.empty() && std::all_of(edits.begin(), edits.end(), [](const json::Value &v) { return v[L"do"].Str() == L"weigh" || IsShapeEdit(v); })) {
-        auto made = std::make_shared<rig::Rig>(*from.rig);
-        Made out;
+        rig::Rig made = *from.rig;
         std::vector<json::Value> shaping;
         for (const json::Value &v : edits)
-            if (v[L"do"].Str() == L"weigh") Paint(made.get(), StrokeOf(v));
+            if (v[L"do"].Str() == L"weigh") Paint(&made, StrokeOf(v));
             else shaping.push_back(v);
         ShapesMade shapes;
-        if (!shaping.empty() && !EditShapes(made.get(), shaping, &shapes)) {
-            out.why = shapes.why;
-            return out;
+        if (!shaping.empty() && !EditShapes(&made, shaping, &shapes)) {
+            Made refused;
+            refused.why = shapes.why;
+            return refused;
         }
+        Made out = Same(std::move(made));
         out.drawn = std::move(shapes.made);
         out.named = std::move(shapes.named);
-        for (const rig::BoundBone &b : made->bones) out.bones.emplace_back(b.id, b.id);
-        for (const Chain &c : e.s.chains) out.chains.emplace_back(c.id, c.id);
-        out.rig = std::move(made);
         return out;
     }
     // The picture's shape may be another than that of the one the rig was made for.
@@ -1725,6 +1731,23 @@ std::string Shown(const std::string &document, const std::wstring &layer, const 
             for (xml::Element &c : e.children)
                 if (walk(c)) return true;
         return false;
+    };
+    walk(d.xml);
+    return xml::Write(d.xml);
+}
+
+std::string Weighed(const std::string &document, const std::vector<std::wstring> &layers, const std::vector<std::wstring> &ids, double weight) {
+    sg::Document d;
+    if (!sg::Parse(document, sg::Mode::Package, &d, nullptr)) return document;
+    const auto in = [](const std::vector<std::wstring> &list, const std::wstring *id) { return id && std::find(list.begin(), list.end(), *id) != list.end(); };
+    const std::function<void(xml::Element &)> walk = [&](xml::Element &e) {
+        if (e.name == L"layer" && in(layers, e.Find(L"id"))) {
+            auto &list = e.children;
+            for (const std::wstring &id : ids) list.erase(std::remove_if(list.begin(), list.end(), [&](const xml::Element &c) { return c.name == L"shape" && in({id}, c.Find(L"id")); }), list.end());
+            for (const std::wstring &id : ids) list.push_back({L"shape", {{L"id", id}, {L"weight", scenedrag::Text(weight)}}, {}, 0});
+        }
+        if (e.name == L"scene" || e.name == L"group")
+            for (xml::Element &c : e.children) walk(c);
     };
     walk(d.xml);
     return xml::Write(d.xml);

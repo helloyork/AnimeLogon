@@ -71,6 +71,11 @@ add_executable(eye_finder eye_finder.cpp ${PROJECT_SOURCE_DIR}/app/src/eyefinder
 target_include_directories(eye_finder PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(eye_finder PRIVATE animelogon_common ole32)
 
+# The eyes it makes to close, of a picture file and their lines.
+add_executable(eye_maker eye_maker.cpp ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp)
+target_include_directories(eye_maker PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(eye_maker PRIVATE animelogon_common ole32)
+
 # An area of a picture painted, picked and cut out (animelogon/paint.h) as a text says, written as PNG.
 add_executable(paint_preview paint_preview.cpp)
 target_link_libraries(paint_preview PRIVATE animelogon_common ole32)

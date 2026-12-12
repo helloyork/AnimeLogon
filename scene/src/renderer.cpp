@@ -689,11 +689,14 @@ struct Renderer::State {
                 within(std::ceil(y1), r.top, r.bottom)};
     }
     static Affine QuadOf(const DrawConstants &c) { return {c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]}; }
+    // A part of a quad, or of a box, in fractions of it.
+    struct Part { double left = 0, top = 0, right = 1, bottom = 1; };
     // A quad cut into a grid, across by down, whose corners are where `warps` takes them, in the target's pixels: so fine
     // that it lies on the mesh it goes with to a small part of a pixel. Between its corners it is flat, and the mesh has
     // creases where its triangles meet, the sharper the more it is bent.
-    std::vector<MeshPoint> Grid(const DrawConstants &c, int *across, int *down) {
-        const Affine q = QuadOf(c);
+    // With a part of the quad alone: nothing is outside that.
+    std::vector<MeshPoint> Grid(const DrawConstants &c, const Part &part, int *across, int *down) {
+        const Affine q = QuadOf(c) * Move(part.left, part.top) * Scale(part.right - part.left, part.bottom - part.top);
         const auto cells = [](double pixels) {
             int n = 8;
             while (n < 256 && n * 2.5 < pixels) n = n & (n - 1) ? n / 3 * 4 : n / 2 * 3;  // 8, 12, 16, 24, 32 and so on
@@ -708,7 +711,7 @@ struct Renderer::State {
         std::vector<int> last(others.size(), -1);
         for (int j = 0; j <= ny; ++j)
             for (int i = 0; i <= nx; ++i) {
-                const double u = (double)i / nx, v = (double)j / ny;
+                const double u = part.left + (part.right - part.left) * i / nx, v = part.top + (part.bottom - part.top) * j / ny;
                 const rig::Bending::At at = first.by->Where(spots[out.size()]);
                 const sg::Point p = sg::Through(others, first.box({at.x, at.y}), &last);
                 // mesh_vs.hlsl takes a place in the node's box, which maskMap has the quad's square in.
@@ -775,12 +778,13 @@ struct Renderer::State {
     }
     // Draws a quad. A blend the card has none for is worked out by the shader, from a copy of what is below the quad made
     // now: that and no more, so that it costs only the layers that have one, by how much of the picture they cover.
-    bool Quad(const Texture &target, DrawConstants c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask, std::wstring *why) {
+    bool Quad(const Texture &target, DrawConstants c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask, std::wstring *why,
+              const Part &part) {
         std::vector<MeshPoint> grid;
         int across = 0, down = 0;
         const bool bent = !warps.empty() && c.whole <= .5f;
         if (bent) {
-            grid = Grid(c, &across, &down);
+            grid = Grid(c, part, &across, &down);
             if (!meshVs || !GridTriangles(across, down)) return Fail(why, L"cannot create what bends layers");
             if (!Points(grid.size(), [&](MeshPoint *to) { std::copy(grid.begin(), grid.end(), to); }, why)) return false;
             Corners(&c, Affine{}, target);
@@ -1200,7 +1204,7 @@ struct Renderer::State {
             c.sourceRect[0] = layer.u; c.sourceRect[1] = layer.v;
             ID3D11ShaderResourceView *mask = nullptr;
             Mask(&c, maskId, &mask);
-            if (!Quad(target, c, look.blend, layer.view.Get(), mask, why)) return false;
+            if (!Quad(target, c, look.blend, layer.view.Get(), mask, why, Part{})) return false;
             // What is drawn from it is on its way to the card: it can be drawn into again after that.
             chain.Return(own);
             return true;
@@ -1221,7 +1225,7 @@ struct Renderer::State {
                 over.canvas[0] = (float)target.width; over.canvas[1] = (float)target.height;
                 over.whole = 1; over.mode = kLayer; over.opacity = look.opacity;
                 over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
-                if (!Quad(target, over, look.blend, layer.view.Get(), nullptr, why)) return false;
+                if (!Quad(target, over, look.blend, layer.view.Get(), nullptr, why, Part{})) return false;
                 chain.Return(own);
                 return true;
             }
@@ -1311,7 +1315,40 @@ struct Renderer::State {
                 std::copy(map, map + 4, c.maskMap);
             }
         }
-        return Quad(target, c, look.blend, picture, mask, why);
+        return Quad(target, c, look.blend, picture, mask, why, Part{});
+    }
+
+    // The part of a group's box, W x H pixels, that what is in it can be seen in after its effects: where its layers are,
+    // and as far round them as the effects push. All of it where that is not known. A group as large as a figure that
+    // holds only its eyes is bent where they are, which is a small part of the work. In steps, so that what hardly moves
+    // leaves it the same, and with it what is kept of where it lies on the mesh (Lay).
+    Part Filled(const sg::Placed &group, const sg::Ground &inside, int W, int H) const {
+        constexpr const wchar_t *kKnown[]{L"bend", L"breathe", L"wave", L"rings", L"flow", L"jitter", L"haze", L"sheen", L"flicker", L"grade", L"grain"};
+        constexpr double kStep = 1.0 / 32;
+        for (const auto &e : group.effects)
+            if (!e.effect || std::find(std::begin(kKnown), std::end(kKnown), e.effect->type) == std::end(kKnown)) return {};
+        Part part{1, 1, 0, 0};
+        for (const auto &c : group.children) {
+            if (c.opacity <= 0) continue;
+            if (c.ride || !c.effects.empty() || (c.node->kind != sg::NodeKind::Layer && c.node->kind != sg::NodeKind::Fill)) return {};
+            const Size box = sg::BoxOf(c, c.width, c.height, inside.box, ownSize);
+            if (box.w <= 0 || box.h <= 0) continue;
+            Span span{0, 0, 1, 1};
+            if (!c.rig.empty()) {
+                const auto at = posed.find(c.node);
+                if (at == posed.end()) return {};
+                span = at->second.span;
+            }
+            const Affine m = sg::PlaceIn(inside, c, box);
+            for (const float x : {span.left, span.right})
+                for (const float y : {span.top, span.bottom}) {
+                    const sg::Point p = m({x * box.w, y * box.h});
+                    part = {std::min(part.left, p.x), std::min(part.top, p.y), std::max(part.right, p.x), std::max(part.bottom, p.y)};
+                }
+        }
+        const double pushed = EffectChain::Margin(group.effects, W, H) + 2.0, x = pushed / W, y = pushed / H;
+        return {std::floor((part.left - x) / kStep) * kStep, std::floor((part.top - y) / kStep) * kStep, std::ceil((part.right + x) / kStep) * kStep,
+                std::ceil((part.bottom + y) / kStep) * kStep};
     }
 
     // A node with effects: its content drawn into its own picture at the size its box covers on the
@@ -1336,7 +1373,15 @@ struct Renderer::State {
         Show(&c, *e.picture, W, H, e.margin);
         ID3D11ShaderResourceView *mask = nullptr;
         Mask(&c, p.mask, &mask);
-        return Quad(target, c, p.blend, e.picture->view.Get(), mask, why);
+        Part part;
+        if (p.node->kind == sg::NodeKind::Group && !warps.empty()) {
+            const Part of = Filled(p, sg::Inside({Affine{}, parentBox, false}, p, Scale(1 / box.w, 1 / box.h), box, ownSize), W, H);
+            const auto in = [](double v, double margin) { return std::clamp((v + margin) / (1 + 2 * margin), 0.0, 1.0); };
+            part = {in(of.left, mx), in(of.top, my), in(of.right, mx), in(of.bottom, my)};
+            if (of.left <= 0 && of.top <= 0 && of.right >= 1 && of.bottom >= 1) part = {};
+            if (part.right <= part.left || part.bottom <= part.top) return true;
+        }
+        return Quad(target, c, p.blend, e.picture->view.Get(), mask, why, part);
     }
     // A box with a margin of mx and my of its size around it, as a unit square on what `m` maps onto.
     static Affine Padded(const Affine &m, Size box, double mx, double my) {
@@ -1485,7 +1530,7 @@ struct Renderer::State {
             over.whole = warps.empty() ? 0.f : 1.f;
             over.mode = kLayer; over.opacity = p.opacity;
             over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
-            if (!Quad(target, over, p.blend, layer.view.Get(), nullptr, why)) return false;
+            if (!Quad(target, over, p.blend, layer.view.Get(), nullptr, why, Part{})) return false;
             chain.Return(own);
             return true;
         }
@@ -1536,7 +1581,7 @@ struct Renderer::State {
         Corners(&out, Padded(m, box, (double)M / W, (double)M / H), target);
         out.opacity = p.opacity;
         Show(&out, *e->bent, W, H, M);
-        return Quad(target, out, p.blend, e->bent->view.Get(), nullptr, why);
+        return Quad(target, out, p.blend, e->bent->view.Get(), nullptr, why, Part{});
     }
 
     // --- What drawing depends on --------------------------------------------------------------------------------

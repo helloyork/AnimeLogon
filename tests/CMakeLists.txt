@@ -240,6 +240,7 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
 # layer's picture, and building one through the importer and the elevated commands into a sandbox's library.
 target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.cpp sceneedit_tests.cpp eyes_tests.cpp sceneexposed_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp

@@ -6,11 +6,11 @@ import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { SceneEye, SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { boneTool } from './bonetool';
 import { track } from './brush';
+import { repairBrush, setRepairBrush } from './eyeslids';
 import { askEyes, edit, scene } from './scene';
-import { tell, type Size } from './scenepointer';
+import { inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
 
 export type EyeLine = 'upper' | 'lash' | 'lower';
@@ -201,6 +201,11 @@ export function nudgeEyePoint(layer: SceneLayer, m: EyeMark, by: [number, number
 export function eyeKey(e: KeyboardEvent, layer: SceneLayer | undefined): boolean {
   const t = boneTool();
   if (!t.on || t.mode !== 'shapes' || t.shaping !== 'eyes' || !layer) return false;
+  if (e.key === 'Escape' && repairBrush().on) {
+    setRepairBrush({ on: false });
+    e.preventDefault();
+    return true;
+  }
   const eye = pickedEye(layer.id);
   if (eye === null) return false;
   if (e.key === 'Delete' || e.key === 'Backspace') void removeEye(layer.id, eye);

@@ -12,9 +12,10 @@
 // From the page:
 //   projectRig {layer, edits, gesture}   edits to a layer's bones (rigedit::Make), one step; answered by
 //                                        projectAnswer, `made` being the chains drawn
-//   projectBones {layer, rest, shape}    the layer whose joints each frame says the places of
+//   projectBones {layer, rest, shape, lids}   the layer whose joints each frame says the places of
 //                                        (LiveStage::Places), empty for none, whether it is at rest, and the shape of
-//                                        its rig it shows alone at its whole weight, empty for none
+//                                        its rig it shows alone at its whole weight, empty for none; `lids`, how far
+//                                        its eyes are shown closed, 0 to 1, left out for as the scene has them
 //   projectSculpt {layer, edits}         edits of the layer's shapes (rigpaint.h EditShapes) shown on the stage before
 //                                        they are made: a stroke while it is drawn. No step; without edits the stage
 //                                        shows the project again. Answered by projectOffsets {seq, why, shape, moves}:
@@ -26,16 +27,26 @@
 //   projectEyes {layer, box}             the eyes in a box over the layer's picture (eyefinder.h), the box [left, top,
 //                                        right, bottom] in parts of the picture. No step: answered by projectEyes
 //                                        {seq, why, eyes}, each eye as sceneedit::WriteEye writes it
+//   projectEyesMake {layer, style, whole, stroke, clear, gesture}   the closing eyes of a layer made of its picture and
+//                                        its eyes' lines (eyemaker.h), or made again, one step. style {closed,
+//                                        thickness, curve, strands}, as they were made last where left out; `whole`,
+//                                        as shapes of the layer's own rig; `stroke` {points, radius, softness, strength,
+//                                        from, clone} painted on the skin over them, places in parts of the picture,
+//                                        the radius in parts of its width, or `clear`, with what was painted gone.
+//                                        Answered by projectAnswer
 #include "host.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <optional>
+#include <set>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 
 #include "eyefinder.h"
+#include "eyemaker.h"
 #include "rigpaint.h"
 
 using namespace animelogon;
@@ -102,6 +113,15 @@ struct Host::RigJob {
     int gesture = 0, seq = 0;
     bool again = false;  // the bones as they are, for a picture that has changed
     bool warm = false;   // only reads the pictures, which takes a moment the first time
+    // The closing eyes to make instead, of these lines; with what was painted, by the name of its pixels.
+    struct Lids {
+        std::vector<project::Eye> eyes;
+        std::optional<eyemaker::Stroke> stroke;
+        sceneedit::EyesMade made;
+        std::wstring why;
+        bool rig = false;  // whether the layer's own rig is another for them
+    };
+    std::optional<Lids> lids;
     std::thread thread;
 };
 
@@ -111,6 +131,7 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
     j->thread = std::thread([window = hwnd_, number = ++rigNumber_, j, folder = projects_.folder()] {
         const double began = Now();
         j->from.picture = folder->Get(j->needs.picture);
+        if (j->lids && !j->from.picture) j->lids->why = i18n::Tr("project.refused.gone");
         if (!j->needs.mask.empty()) j->from.mask = folder->Get(j->needs.mask);
         if (const scenedraft::PixelsRef file = j->needs.rig.empty() ? nullptr : folder->Get(j->needs.rig)) {
             auto r = std::make_shared<rig::Rig>();
@@ -134,7 +155,11 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
             if (!j->was.mesh.still.empty()) j->from.rigStill = folder->Get(j->was.mesh.still);
         }
         const double read = Now();
-        if (!j->warm) {
+        if (j->lids) {
+            j->from.margin = j->needs.margin;
+            if (j->lids->why.empty()) MakeEyes(*j, *folder);
+            ALOG(L"project: closing eyes in %.0f ms, and %.0f ms to read the picture%s%s", Now() - read, read - began, j->lids->why.empty() ? L"" : L": ", j->lids->why.c_str());
+        } else if (!j->warm) {
             j->from.margin = j->needs.margin;
             j->made = rigedit::Make(j->from, j->edits);
             ALOG(L"project: a rig in %.0f ms, and %.0f ms to read its picture", Now() - read, read - began);
@@ -150,6 +175,143 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
         }
         PostMessageW(window, kRigDone, number, 0);
     });
+}
+
+void Host::MakeEyes(RigJob &job, project::Folder &folder) {
+    RigJob::Lids &lids = *job.lids;
+    const scenedraft::Pixels &picture = *job.from.picture;
+    const auto put = [&](scenedraft::Pixels pixels, std::wstring *name) {
+        *name = folder.Put(std::move(pixels));
+        if (name->empty()) lids.why = i18n::Tr("project.refused.disk");
+        return !name->empty();
+    };
+    const auto keep = [&](const rig::Rig &r, std::wstring *name) {
+        std::vector<uint8_t> bytes = rig::Write(r);
+        const int size = (int)bytes.size();
+        if (bytes.empty()) lids.why = i18n::Tr("project.refused.value");
+        return !bytes.empty() && put({scenedraft::Format::Rig, size, 1, std::move(bytes)}, name);
+    };
+    // The layer's own rig without the shapes made for its eyes before: they are made anew or are no longer needed.
+    if (!job.from.rig) {
+        lids.why = i18n::Tr("project.refused.gone");
+        return;
+    }
+    rig::Rig own = *job.from.rig;
+    const auto blinks = [](const rig::Shape &s) { return std::any_of(std::begin(eyemaker::kOnFigure), std::end(eyemaker::kOnFigure), [&](const wchar_t *id) { return s.id == id; }); };
+    const auto first = std::remove_if(own.shapes.begin(), own.shapes.end(), blinks);
+    lids.rig = first != own.shapes.end();
+    own.shapes.erase(first, own.shapes.end());
+
+    if (lids.made.whole) {
+        // Its points closer together round the eyes, unless the person locked the mesh.
+        if (!job.needs.mesh.locked) {
+            scenedraft::Pixels finer = eyemaker::Round(picture, lids.eyes);
+            const scenedraft::PixelsRef was = job.from.finer;
+            bool more = !was;
+            if (was) {
+                // Over what the person painted: as large as the larger of the two, closer wherever either says so.
+                scenedraft::Pixels both{scenedraft::Format::Mask, std::max(was->width, finer.width), std::max(was->height, finer.height), {}};
+                both.bytes.resize((size_t)both.width * both.height);
+                const auto at = [&](const scenedraft::Pixels &p, int x, int y) { return p.bytes[(size_t)((int64_t)y * p.height / both.height) * p.width + (size_t)((int64_t)x * p.width / both.width)]; };
+                for (int y = 0; y < both.height; ++y)
+                    for (int x = 0; x < both.width; ++x) {
+                        const uint8_t there = at(*was, x, y), wanted = at(finer, x, y);
+                        both.bytes[(size_t)y * both.width + x] = std::max(there, wanted);
+                        more = more || wanted > there + 2;
+                    }
+                finer = std::move(both);
+            }
+            if (more) {
+                if (!put(finer, &lids.made.finer)) return;
+                job.needs.mesh.finer = lids.made.finer;
+                job.from.finer = std::make_shared<const scenedraft::Pixels>(std::move(finer));
+                job.from.rig = std::make_shared<const rig::Rig>(std::move(own));
+                job.made = rigedit::Make(job.from, {});
+                if (!job.made.why.empty() || !job.made.rig) {
+                    lids.why = job.made.why.empty() ? i18n::Tr("project.refused.value") : job.made.why;
+                    return;
+                }
+                own = *job.made.rig;
+            }
+        }
+        const std::vector<rig::Shape> shapes = eyemaker::Shapes(own.mesh, picture, lids.eyes, lids.made.style);
+        if (shapes.empty()) lids.why = i18n::Tr("eyes.refused");
+        if (own.shapes.size() + shapes.size() > rig::kMaxShapes) lids.why = i18n::Tr("project.refused.value");
+        if (!lids.why.empty()) return;
+        for (const rig::Shape &s : shapes) {
+            own.shapes.push_back(s);
+            lids.made.shapes.push_back(s.id);
+        }
+        lids.rig = true;
+    } else {
+        eyemaker::Repair repair;
+        if (const scenedraft::PixelsRef painted = lids.made.repair.empty() ? nullptr : folder.Get(lids.made.repair)) repair = {lids.made.repairX, lids.made.repairY, *painted};
+        eyemaker::Made made;
+        std::wstring why;
+        if (!eyemaker::Make(picture, lids.eyes, lids.made.style, &made, &why, &repair, lids.stroke ? &*lids.stroke : nullptr)) {
+            ALOG(L"project: no closing eyes: %s", why.c_str());
+            lids.why = i18n::Tr("eyes.refused");
+            return;
+        }
+        for (const rig::Shape &s : made.skinRig.shapes) lids.made.shapes.push_back(s.id);
+        lids.made.part = {(double)made.area.left / picture.width, (double)made.area.top / picture.height, (double)made.area.right / picture.width, (double)made.area.bottom / picture.height};
+        if (!put(std::move(made.eye), &lids.made.eye) || !put(std::move(made.skin), &lids.made.skin) || !put(std::move(made.lashes), &lids.made.lashes) ||
+            !keep(made.skinRig, &lids.made.skinRig) || !keep(made.lashesRig, &lids.made.lashesRig))
+            return;
+        if (lids.stroke && repair.Any()) {
+            if (!put(std::move(repair.paint), &lids.made.repair)) return;
+            lids.made.repairX = repair.x, lids.made.repairY = repair.y;
+        }
+    }
+    if (!lids.rig || !keep(own, &job.kept)) return;
+    const std::vector<std::wstring> lost = std::move(job.made.lost);
+    job.made = rigedit::Same(std::move(own));
+    job.made.lost = lost;
+}
+
+void Host::ProjectEyesMake(const json::Value &m, int seq) {
+    const auto refuse = [&](const char *key) { AnswerProject(L"projectEyesMake", seq, false, i18n::Tr(key), {}); };
+    if (!projects_.open() || !projects_.now().animation) return refuse("project.refused.gone");
+    if (!projects_.EndStroke()) return refuse("project.refused.disk");
+    const project::Animation &a = *projects_.now().animation;
+    auto job = std::make_shared<RigJob>();
+    job->layer = m[L"layer"].Str();
+    sg::Document d;
+    const sg::Node *layer = sg::Parse(a.scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, job->layer) : nullptr;
+    const auto eyes = a.eyes.find(job->layer);
+    const scenedraft::PixelsRef picture = layer && NeedsOf(d, *layer, a, &job->needs) ? projects_.folder()->Get(job->needs.picture) : nullptr;
+    if (!picture || job->needs.rig.empty() || eyes == a.eyes.end()) return refuse("project.refused.gone");
+    RigJob::Lids &lids = job->lids.emplace();
+    lids.eyes = eyes->second;
+    lids.made.layer = job->layer;
+    const auto was = a.lids.find(job->layer);
+    if (was != a.lids.end()) {
+        lids.made.style = was->second.style;
+        lids.made.whole = was->second.whole();
+        lids.made.repair = was->second.repair, lids.made.repairX = was->second.repairX, lids.made.repairY = was->second.repairY;
+    }
+    const json::Value &style = m[L"style"];
+    const auto number = [&](const wchar_t *name, double *to) { if (style[name].IsNumber()) *to = std::round(style[name].Num() * 100) / 100; };
+    number(L"closed", &lids.made.style.closed), number(L"thickness", &lids.made.style.thickness), number(L"curve", &lids.made.style.curve);
+    if (!style[L"strands"].IsNull()) lids.made.style.strands = style[L"strands"].Bool();
+    if (!m[L"whole"].IsNull()) lids.made.whole = m[L"whole"].Bool();
+    if (!project::EyeStyle::Fits(lids.made.style)) return refuse("project.refused.value");
+    for (const project::Eye &eye : lids.eyes) lids.made.whole = lids.made.whole || eyemaker::HeightOf(*picture, eye) < eyemaker::kLeastHeight;
+    if (m[L"clear"].Bool()) lids.made.repair.clear(), lids.made.repairX = lids.made.repairY = 0;
+    if (const json::Value &stroke = m[L"stroke"]; stroke.IsObject()) {
+        if (lids.made.whole || stroke[L"points"].size() < 1 || stroke[L"points"].size() > 4096 || stroke[L"from"].size() != 2) return refuse("project.refused.value");
+        const auto place = [&](const json::Value &p) { return std::pair{std::clamp(p[0].Num(), -1.0, 2.0) * picture->width, std::clamp(p[1].Num(), -1.0, 2.0) * picture->height}; };
+        eyemaker::Stroke &to = lids.stroke.emplace();
+        for (const json::Value &p : stroke[L"points"].Items()) to.points.push_back(place(p));
+        to.from = place(stroke[L"from"]);
+        to.radius = std::clamp(stroke[L"radius"].Num(), 0.0, 0.5) * picture->width;
+        to.softness = std::clamp(stroke[L"softness"].Num(), 0.0, 1.0), to.strength = std::clamp(stroke[L"strength"].Num(), 0.0, 1.0);
+        to.clone = stroke[L"clone"].Bool();
+    }
+    job->gesture = (int)m[L"gesture"].Num();
+    job->seq = seq;
+    if (const auto madeFor = rigFor_.find(job->needs.rig); madeFor != rigFor_.end()) job->was = madeFor->second;
+    StartRig(std::move(job));
 }
 
 void Host::ProjectRig(const json::Value &m, int seq) {
@@ -179,7 +341,7 @@ void Host::FinishRig() {
     if (bonesOf_ == job->layer) rigPictures_ = {job->from.picture, job->from.mask};
     if (job->warm) return CheckRigs();  // what was asked for meanwhile
     std::vector<std::wstring> made;
-    std::wstring why = job->made.why, file;
+    std::wstring why = job->lids ? job->lids->why : job->made.why, file;
     // What the person calls the shapes the new mesh cannot carry, read before the step forgets their names.
     std::wstring lost;
     if (!job->made.lost.empty() && projects_.open() && projects_.now().animation) {
@@ -191,7 +353,9 @@ void Host::FinishRig() {
             lost += (lost.empty() ? L"" : i18n::Tr("list.separator")) + (rig ? rigedit::ShapeName(*rig, shape, a.names) : shape);
     }
     projects_.Gesture(job->gesture);
-    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept, StageCanvas());
+    const bool ok = why.empty() && (job->lids ? projects_.PutEyes(library_, job->lids->made, job->lids->rig ? &job->made : nullptr, job->kept, StageCanvas(), &made, &why)
+                                              : projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept, StageCanvas()));
+    if (job->lids && job->lids->rig) file = job->kept;
     const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
     // A shape that the new mesh cannot carry is gone with this step, which brings it back undone.
@@ -210,7 +374,7 @@ void Host::FinishRig() {
     }
     // The state is written on a thread of its own: on the disk too it took the window some milliseconds, and much
     // longer now and then.
-    ProjectEdited(L"projectRig", ok, false, job->seq, made, why, true);
+    ProjectEdited(job->lids ? L"projectEyesMake" : L"projectRig", ok, false, job->seq, made, why, true);
 }
 
 void Host::CheckRigs() {
@@ -221,7 +385,11 @@ void Host::CheckRigs() {
     if (!sg::Parse(scene.document, sg::Mode::Package, &d, nullptr)) return;
     std::vector<const sg::Node *> layers;
     Rigged(d.nodes, &layers);
+    // Those of closing eyes are made with their pictures (eyemaker.h), and never anew for them.
+    std::set<std::wstring> lids;
+    for (const auto &[layer, parts] : projects_.now().animation->lids) lids.insert({parts.skin, parts.lashes});
     for (const sg::Node *n : layers) {
+        if (lids.count(n->id)) continue;
         auto job = std::make_shared<RigJob>();
         if (!NeedsOf(d, *n, *projects_.now().animation, &job->needs) || job->needs.rig.empty()) continue;
         // One not seen before was saved with what it was made for.
@@ -286,6 +454,7 @@ void Host::ProjectBones(const json::Value &m) {
     }
     rest_ = m[L"rest"].Bool() && !layer.empty();
     shapeOf_ = layer.empty() ? std::wstring() : m[L"shape"].Str();
+    lidsAt_ = !layer.empty() && m[L"lids"].IsNumber() ? std::clamp(m[L"lids"].Num(), 0.0, 1.0) : -1;
     if (layer.empty()) rigPictures_ = {}, weighedRig_ = nullptr;
     if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
     sg::Document d;
@@ -316,12 +485,20 @@ scenedraft::StateRef Host::StageScene() {
     }
     // A stroke of a shape is shown with the rig it would make, until the project has that or another.
     if (sculpt_.of && sculpt_.of != projects_.now().animation) sculpt_ = {};
-    if (!held || (shapeOf_.empty() && !sculpt_.pixels)) {
+    const auto parts = held && lidsAt_ >= 0 ? projects_.now().animation->lids.find(bonesOf_) : std::map<std::wstring, project::EyeParts>::const_iterator{};
+    const bool lids = held && lidsAt_ >= 0 && parts != projects_.now().animation->lids.end();
+    if (!held || (shapeOf_.empty() && !sculpt_.pixels && !lids)) {
         shaped_ = {};
         return held;
     }
-    if (shaped_.of != held || shaped_.layer != bonesOf_ || shaped_.shape != shapeOf_ || shaped_.live != sculpt_.name) {
+    if (shaped_.of != held || shaped_.layer != bonesOf_ || shaped_.shape != shapeOf_ || shaped_.live != sculpt_.name || shaped_.lids != (lids ? lidsAt_ : -1)) {
         auto scene = std::make_shared<scenedraft::State>(*held);
+        if (lids) {
+            const project::EyeParts &p = parts->second;
+            const wchar_t *const *shapes = p.whole() ? eyemaker::kOnFigure : eyemaker::kShapes;
+            scene->document = rigedit::Weighed(scene->document, p.whole() ? std::vector<std::wstring>{bonesOf_} : std::vector<std::wstring>{p.skin, p.lashes},
+                                               std::vector<std::wstring>(shapes, shapes + p.count), lidsAt_);
+        }
         if (sculpt_.pixels) scene->pixels[sculpt_.asset] = sculpt_.name;
         // Only a shape the rig has: one just taken away may still be asked for.
         if (!shapeOf_.empty() && !bonesOf_.empty()) {
@@ -336,7 +513,7 @@ scenedraft::StateRef Host::StageScene() {
                                   rig::Read(sculpt_.pixels->bytes.data(), sculpt_.pixels->bytes.size(), &live, nullptr);
             if ((rig && has(*rig)) || (sculpted && has(live))) scene->document = rigedit::Shown(scene->document, bonesOf_, shapeOf_);
         }
-        shaped_ = {held, bonesOf_, shapeOf_, sculpt_.name, std::move(scene)};
+        shaped_ = {held, bonesOf_, shapeOf_, sculpt_.name, lids ? lidsAt_ : -1, std::move(scene)};
     }
     return shaped_.scene;
 }

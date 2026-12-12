@@ -150,6 +150,10 @@ public:
     // kept by already, on the thread that made it (project::Folder::Put); empty to keep it here.
     bool Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
               std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept = L"", const scenedrag::Canvas &canvas = {});
+    // The closing eyes made of a layer (sceneedit::PutEyes), as one step, with `rig`, what came of its own rig when that
+    // is another for them, kept by the name `kept`; null when it is as it was.
+    bool PutEyes(Library &library, const sceneedit::EyesMade &eyes, const rigedit::Made *rig, const std::wstring &kept, const scenedrag::Canvas &canvas,
+                 std::vector<std::wstring> *made, std::wstring *why);
     // Painting on an area, in the gesture asked: its pixels, for the caller to paint on until EndStroke, which
     // anything else done to the project calls first. Nothing is a step, or written, before that. What has no area
     // yet gets one of `width` x `height`, all of it or nothing. `mask` is the scene's that shows it, empty for one
@@ -219,12 +223,15 @@ private:
         std::vector<sceneedit::Top> layers;
         std::shared_ptr<const std::string> theme;
         std::unique_ptr<ProjectStore> store;
+        std::map<std::pair<std::wstring, std::array<double, 4>>, bool> reaches;  // what Reaches found: a mask of a name never changes
     };
     static std::vector<std::wstring> Known();
     bool Stand(bool anew = false) const;
     std::vector<std::wstring> Stack() const;
     sceneedit::Result Apart(sceneedit::Result result) const;
     bool TooMuch(const project::Animation &next) const;
+    // Whether a mask lets anything through in a part of the picture it is over (sceneedit::Reaching).
+    bool Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const;
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;

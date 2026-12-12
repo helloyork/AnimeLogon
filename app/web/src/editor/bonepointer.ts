@@ -10,10 +10,12 @@ import { countOf, endsAt } from './bonetree';
 import { track } from './brush';
 import { liesOf } from './posemath';
 import { pickBone, posedBone, pressPose } from './posing';
+import { onLids, shutAt } from './eyeslids';
 import { bend, boneLayer, holds, nextSway } from './rig';
 import { askHit, bonePart, chainPart, chainsOf, findLayer, sceneLayer } from './scene';
-import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
-import { pointAt, within, type Point } from './scenesnap';
+import { inBox, boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
+import { askStage } from './stageclock';
+import { pointAt, type Point } from './scenesnap';
 
 // The line being drawn: its points so far and where the next would be; `from`, the joint it was begun at.
 export interface Drawn { layer: string; points: number[][]; next: number[] | null; from?: { chain: string; at: number }; byHand: boolean; sent: boolean }
@@ -26,16 +28,21 @@ export const moved = () => joint;
 /* --- what the stage is told --- */
 // Pointed at, the bones stand still to be taken, and go on a little after.
 const ON_MS = 350;
-let on = '', said = '', pointed = false, later = 0;
+let on = '', said = '', pointed = false, later = 0, shownShut: number | null = null;
 function say() {
   // Weights, and the mesh, are shown where the picture is at rest; a shape that is edited alone at its whole weight; the
   // eyes on the picture at rest, as their lines are of it. Bones are posed as they are at the playhead.
   const t = boneTool(), eyes = !!on && t.mode === 'shapes' && t.shaping === 'eyes', shape = on && t.mode === 'shapes' && t.shaping !== 'view' && !eyes && t.shape ? t.shape : '';
-  const m = { layer: on, rest: t.mode !== 'pose' && (!!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh))), shape }, text = JSON.stringify(m);
+  const shown = eyes ? shutAt() : null;
+  const m = { layer: on, rest: t.mode !== 'pose' && (!!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh))), shape, ...(shown !== null ? { lids: shown } : {}) }, text = JSON.stringify(m);
   if (text !== said) send('projectBones', m);
+  // Held at one moment, the stage does not ask for another frame by itself.
+  if (shown !== shownShut) askStage();
+  shownShut = shown;
   said = text;
   tell();
 }
+onLids(say);
 export function bonesOn(layer: string) {
   on = layer;
   if (!layer) {
@@ -53,12 +60,6 @@ export function pointAtBones(now: boolean) {
 }
 
 /* --- places --- */
-// In the layer's box, as it is in the frame shown.
-const fine = (v: number) => +v.toFixed(5);
-export function inBox(layer: string, p: Point, size: Size): number[] | null {
-  const q = boxOf(layer, size, true), at = q && within(q, p);
-  return at ? [fine(at.x), fine(at.y)] : null;
-}
 // Where a chain's joints are marked: as the frame shown bends them, and the one that is held where it is held.
 export function shownJoints(layer: string, c: BoneChain): number[][] {
   const now = jointsOf(layer)?.[c.id], out = now?.length === c.joints.length * 2 ? c.joints.map((_, i) => [now[i * 2], now[i * 2 + 1]]) : c.joints.map(j => j);

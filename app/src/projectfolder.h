@@ -105,8 +105,35 @@ struct Eye {
         return box == o.box && corners == o.corners && upper == o.upper && lash == o.lash && lower == o.lower;
     }
 };
+// How the eyes of a layer close, as the person set it (eyemaker.h).
+struct EyeStyle {
+    double closed = 0.85;    // where the closed line lies, from the lashes' bottom edge (0) to the lower lid (1)
+    double thickness = 0.7;  // how thick the upper lashes are when closed, of what they are open
+    double curve = 0;        // how much more the closed line hangs than from corner to corner, -1 to 1; below 0 it rises
+    bool strands = true;     // what lies beside the eye goes on over the eyelid, strands of hair too; else its skin alone, smooth
+    // Within what a person can set, in whole hundredths, which is what a state keeps of it.
+    static bool Fits(const EyeStyle &s) { return s.closed >= 0 && s.closed <= 1.2 && s.thickness >= 0.2 && s.thickness <= 1.5 && s.curve >= -1 && s.curve <= 1; }
+    bool operator==(const EyeStyle &o) const { return closed == o.closed && thickness == o.thickness && curve == o.curve && strands == o.strands; }
+};
 // A layer has at most its two eyes, left to right on the picture.
 constexpr size_t kMostEyes = 2;
+
+// The closing eyes made of a layer's picture (eyemaker.h), beside the scene, which has only what came of it: the layers
+// they are, in a group attached to the layer, or shapes of the layer's own rig; and what they were made with.
+struct EyeParts {
+    std::wstring group, eye, skin, lashes;  // the layers; all empty for shapes of the layer's own rig
+    std::wstring from;                      // what picture and lines they were made of (sceneedit::EyesOfNow): others now, they are old
+    int count = 0;                          // how many eyes
+    double width = 0, height = 0;           // the layer's box in the units the group's layers are placed in
+    EyeStyle style;
+    std::wstring repair;                    // pixels of what was painted on the skin (eyemaker::Repair), empty for nothing
+    int repairX = 0, repairY = 0;           // and where on the picture they begin
+    bool whole() const { return group.empty(); }
+    bool operator==(const EyeParts &o) const {
+        return group == o.group && eye == o.eye && skin == o.skin && lashes == o.lashes && from == o.from && count == o.count && width == o.width && height == o.height && style == o.style &&
+               repair == o.repair && repairX == o.repairX && repairY == o.repairY;
+    }
+};
 
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
 // scene format has only ids; they stay in the project.
@@ -117,8 +144,9 @@ struct Animation {
     Clicks clicks;
     std::map<std::wstring, MeshSetup> meshes;  // a rig's id among the scene's assets -> how its mesh is made; none as by itself
     std::map<std::wstring, std::vector<Eye>> eyes;  // a layer's id -> its eyes; none for a layer without
+    std::map<std::wstring, EyeParts> lids;          // a layer's id -> what closes them, once made
     bool operator==(const Animation &o) const {
-        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes;
+        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes && lids == o.lids;
     }
 };
 using AnimationRef = std::shared_ptr<const Animation>;
