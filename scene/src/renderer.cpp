@@ -1502,7 +1502,7 @@ struct Renderer::State {
             for (const auto &effect : after) {
                 const auto from = effect.mask.empty() ? masks.end() : masks.find(effect.mask);
                 if (from == masks.end() || moved.count(effect.mask)) continue;
-                Surface *taken = chain.Borrow(w, h);
+                Surface *taken = chain.Borrow(w, h, true);
                 if (!taken) return giveBack(), Fail(why, L"cannot allocate an effect's mask");
                 borrowed.push_back(taken);
                 const Surface &s = *taken;

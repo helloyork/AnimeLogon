@@ -124,12 +124,12 @@ public:
              const std::map<std::wstring, MaskView> &masks, const std::map<std::wstring, Microsoft::WRL::ComPtr<ID3D11PixelShader>> &shaders,
              const scenegraph::Inputs &data, int soft, std::wstring *why);
     // An offscreen picture for w x h (Fit with room), the renderer's until it is given back with Return; null when
-    // the card has no room for it. Like those the effects work in, it is one of a few kept between frames by size.
-    Surface *Borrow(int w, int h);
+    // the card has no room for it. Like those the effects work in, it is one of a few kept between frames by size. A `mask` has a single channel.
+    Surface *Borrow(int w, int h, bool mask = false);
     void Return(Surface *surface);
     // A stencil for a target of exactly w x h, until the next call of anything here; null when the card has no room for it.
     ID3D11DepthStencilView *Stencil(int w, int h);
-    // How many bytes of pictures that are no longer drawn into may stay for a while when another is made.
+    // How many bytes of pictures of sizes that have gone by may stay for a while when another is made.
     void Spare(uint64_t bytes);
     // Makes `kept` a picture for w x h as Borrow would, keeping the one it has if that is already of the size.
     bool Keep(KeptSurface *kept, int w, int h);

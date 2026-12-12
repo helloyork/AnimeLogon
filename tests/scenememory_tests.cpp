@@ -128,7 +128,8 @@ TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
         if (!renderer.Open(device.Get(), files, width, height, 0, &why)) { CHECK(false); continue; }
         renderer.SetQuality(options.quality);
         const float scale = options.quality == RenderQuality::Medium ? .75f : options.quality == RenderQuality::Low ? .5f : 1.f;
-        std::vector<double> held, took;  // MB after each frame, and its milliseconds until the card had done it
+        // MB of pictures after each frame, MB the process holds, and the frame's milliseconds until the card had done it.
+        std::vector<double> held, all, took;
         LARGE_INTEGER every, from, to;
         QueryPerformanceFrequency(&every);
         for (int i = 0; i < frames; ++i) {
@@ -141,14 +142,16 @@ TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
             if (!drew) { std::wprintf(L"    %s\n", why.c_str()); break; }
             QueryPerformanceCounter(&to);
             held.push_back(HeldPictures::bytes / 1048576.0);
+            PROCESS_MEMORY_COUNTERS memory{};
+            if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) all.push_back(memory.PagefileUsage / 1048576.0);
             if (i > 10) took.push_back((to.QuadPart - from.QuadPart) * 1000.0 / every.QuadPart);
         }
         std::sort(took.begin(), took.end());
         if (!took.empty())
             std::wprintf(L"    %s: a frame %.2f ms, 99 in 100 within %.2f, the longest %.2f, %zu over 16.7\n", what.c_str(), took[took.size() / 2],
                          took[took.size() * 99 / 100], took.back(), (size_t)(took.end() - std::upper_bound(took.begin(), took.end(), 16.7)));
-        std::wprintf(L"    %s: textures %llu MB, pictures MB%s, peak %llu, %llu made; at the peak:", what.c_str(), renderer.TextureBytes() >> 20, Fifths(held).c_str(),
-                     HeldPictures::most >> 20, HeldPictures::made);
+        std::wprintf(L"    %s: textures %llu MB, pictures MB%s, peak %llu, %llu made, all this process holds MB%s; at the peak:", what.c_str(), renderer.TextureBytes() >> 20, Fifths(held).c_str(),
+                     HeldPictures::most >> 20, HeldPictures::made, Fifths(all).c_str());
         for (const auto &[kind, n] : HeldPictures::kindsAtMost) std::wprintf(L" %d of %s;", n, kind.c_str());
         std::wprintf(L"\n");
         std::fflush(stdout);
