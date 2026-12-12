@@ -177,8 +177,8 @@ struct EffectChain::State {
         while (context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE && GetTickCount64() - since < 1500) Sleep(0);
     }
     // Lets go of more, and has the driver give up the memory it keeps of what went before. Only for want of room: the
-    // driver leaves it to threads that run when all else rests, so that on a busy PC it can hold drawing up for seconds,
-    // whichever thread asks for it, and a lock screen gives a scene up that shows nothing new for two.
+    // driver leaves it to threads that run when all else rests, which on a busy PC can take seconds, and a lock screen
+    // gives a scene up that shows nothing new for two.
     void Clear(Reach reach) {
         Discard(reach);
         if (!released) return;
