@@ -115,6 +115,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, with the background selected in the list of layers, the **+** menu names it over its effects, as it names any other layer, and the timeline shows the background's tracks. Selecting one of a layer's effects or bones also shows that layer's tracks.
 - In the Editor, **Paint** under a particle layer's or a group's own **Mask** paints it with the mask brush. Before, it did nothing.
 - In the Editor, the comma, period and Home keys step the stage's time and go back to its start whenever the focus is not in a text field, also after choosing a speed in the timeline or with the focus on one of its lists.
+- In the Editor, the timeline's ruler keeps the length of the scene. With looping off, once the time passes the end it shows the stretch of that length the time is in, rather than growing to hundreds of seconds.
 
 ## 1.2.1
 

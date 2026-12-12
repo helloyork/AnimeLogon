@@ -10,8 +10,8 @@
 // was left is kept (columns.tsx useDock).
 //
 // The moment and the playhead follow the clock on every frame of the page without going through React, so
-// that playing re-renders nothing. The ruler shows the main timeline, and past its end where the clock plays
-// on beyond it; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
+// that playing re-renders nothing. The ruler shows the main timeline, and where the clock plays on past its end
+// the stretch of that length it is in; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
 import { ArrowRepeatAll16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
@@ -21,14 +21,14 @@ import type { ProjectScene } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
-import { animated, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
+import { animated, rulerView, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
 import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer } from './scene';
 import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
-import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageReach, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
 
 // The least room between two numbers on the ruler, in pixels.
 const LABEL_ROOM = 44;
@@ -68,13 +68,13 @@ export function Timeline({ of }: { of: DockHeld }) {
   const head = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null), endLine = useRef<HTMLDivElement>(null), past = useRef<HTMLDivElement>(null);
   const stillLine = useRef<HTMLDivElement>(null), stillFlag = useRef<HTMLDivElement>(null), endGrip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  // What part of the time shows: the whole of the main timeline (and as far past it as the clock has played, where
-  // it does not play round), unless zoomed.
+  // What part of the time shows: the whole of the main timeline, unless zoomed; where the clock plays on past its end,
+  // the stretch of that length the moment is in (sheet.ts rulerView). It never grows by itself.
   const [zoom, setZoom] = useState<{ from: number; span: number } | null>(null);
-  const [reached, setReached] = useState(length);
-  const fit = Math.max(length, loop ? length : reached) * (1 + BEYOND);
-  const most = Math.max(fit, length * 4);
-  const view: View = { from: zoom?.from ?? 0, span: Math.min(zoom?.span ?? fit, most), width: Math.max(1, width - 2 * PAD) };
+  const [page, setPage] = useState(0);
+  const fit = length * (1 + BEYOND);
+  const most = length * 4;
+  const view: View = { from: zoom?.from ?? page, span: Math.min(zoom?.span ?? fit, most), width: Math.max(1, width - 2 * PAD) };
   const viewRef = useRef(view);
   viewRef.current = view;
   // What is being typed in place of the moment, or of the length.
@@ -98,10 +98,8 @@ export function Timeline({ of }: { of: DockHeld }) {
     let frame = 0, said = '', saidIn: Element | null = null;
     const follow = () => {
       const t = stageTime(), v = viewRef.current;
-      if (!loop) {
-        const need = Math.max(length, Math.ceil(stageReach() / length - 1e-9) * length);
-        setReached(r => (need > r ? need : stageReach() === 0 ? length : r));
-      }
+      const from = rulerView(t, length, loop, BEYOND).from;
+      setPage(p => (p === from ? p : from));
       const text = timeText(t), left = `${((t - v.from) / v.span) * 100}%`, out = t < v.from || t > v.from + v.span;
       if (readout.current && (text !== said || readout.current !== saidIn)) {
         readout.current.textContent = said = text;
@@ -320,7 +318,7 @@ export function Timeline({ of }: { of: DockHeld }) {
           <div className="time-names-head">{tr('timeline.tracks')}</div>
           <div className="time-ruler" data-own-keys>{ruler}</div>
           <DopeSheet rows={rows} view={view} s={scene} most={most} top={RULER}
-            onView={v => setZoom(Math.abs(v.from) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span })}>
+            onView={v => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span })}>
             {/* Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead. */}
             <div className="time-lane" aria-hidden="true">
               <div ref={past} className="time-past" style={{ left: pct(length) }} />
