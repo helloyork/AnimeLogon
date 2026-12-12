@@ -1,4 +1,6 @@
 #include "effects.h"
+#include <windows.h>
+#include <psapi.h>
 #include <algorithm>
 #include <cmath>
 #include <dxgi1_3.h>
@@ -120,6 +122,7 @@ struct EffectChain::State {
     // on a 4K display are 70 MB each, and six of them: three sizes following one another within kKept frames would be
     // more than scene.exe may hold.
     uint64_t spare = 0;
+    uint64_t released = 0;  // how many bytes have been let go of since the driver was last asked to give up what it keeps
 
     // Lets go of pictures nothing holds, the longest unused first, until those this frame has not used yet take no more
     // than `most`; with `all`, of those it has used as well.
@@ -138,9 +141,23 @@ struct EffectChain::State {
         }
         return gone;
     }
+    // The most memory the job this process is in lets it hold, which its pictures count towards; 0 without a limit.
+    uint64_t limit = 0;
+    void ReadLimit() {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION job{};
+        if (QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &job, sizeof(job), nullptr) &&
+            (job.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY)) limit = job.ProcessMemoryLimit;
+    }
+    // Whether `bytes` more come near that limit. Where it is reached not only is a picture refused: the driver's own
+    // threads can end the process for want of a page.
+    bool Short(uint64_t bytes) const {
+        PROCESS_MEMORY_COUNTERS memory{};
+        return limit && K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) && memory.PagefileUsage + bytes > limit * 3 / 4;
+    }
     // What has been let go of takes its memory until the card is done with the frames that used it. Waits for that, so
-    // that what is made next does not come on top of it.
-    void Settle() {
+    // that what is made next does not come on top of it. With `driver`, has the driver give up what it goes on keeping of
+    // it for later too, which can take long on a busy PC: it leaves that to threads that run when all else rests.
+    void Settle(bool driver) {
         const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
         ComPtr<ID3D11Query> done;
         if (FAILED(device->CreateQuery(&event, &done))) { context->Flush(); return; }
@@ -149,7 +166,7 @@ struct EffectChain::State {
         const ULONGLONG since = GetTickCount64();
         while (context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE && GetTickCount64() - since < 1500) Sleep(0);
         ComPtr<IDXGIDevice3> dxgi;
-        if (SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
+        if (driver && SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
     }
     bool Make(Pooled *p, int w, int h, DXGI_FORMAT format) {
         if (format != kStencil) return p->surface.Fit(device.Get(), w, h, false, format);
@@ -169,7 +186,15 @@ struct EffectChain::State {
                 p.used = frames;
                 return &p;
             }
-        if (const uint64_t gone = Discard(spare); gone && gone >= spare / 4) Settle();
+        const uint64_t gone = Discard(spare);
+        released += gone;
+        if (released && Short((uint64_t)w * h * (format == kFine ? 8 : 4))) {
+            released += Discard(0);
+            Settle(true);
+            released = 0;
+        } else if (gone && gone >= spare / 4) {
+            Settle(false);
+        }
         pool.emplace_back();
         Pooled *p = &pool.back();
         p->used = frames;
@@ -177,7 +202,7 @@ struct EffectChain::State {
         bool made = Make(p, w, h, format);
         if (!made && Discard(0, true)) {
             // There is no room: without everything that could be made again there may be.
-            Settle();
+            Settle(true);
             made = Make(p, w, h, format);
         }
         p->busy = false;
@@ -405,6 +430,7 @@ EffectChain::~EffectChain() = default;
 bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
     auto s = std::make_unique<State>();
     s->device = device;
+    s->ReadLimit();
     device->GetImmediateContext(&s->context);
     if (FAILED(device->CreateVertexShader(g_effects_vs, sizeof(g_effects_vs), nullptr, &s->vertex)))
         return Fail(why, L"cannot create the scene effects");
@@ -599,7 +625,9 @@ void EffectChain::Frame() {
     ++s.frames;
     for (auto it = s.pool.begin(); it != s.pool.end();) {
         it->busy = it->borrowed = false;
-        it = !it->kept && it->used + State::kKept < s.frames ? s.pool.erase(it) : std::next(it);
+        const bool old = !it->kept && it->used + State::kKept < s.frames;
+        if (old) s.released += it->Bytes();
+        it = old ? s.pool.erase(it) : std::next(it);
     }
 }
 
