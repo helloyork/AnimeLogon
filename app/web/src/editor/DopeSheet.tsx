@@ -41,10 +41,9 @@ const EASES: [Ease, Key][] = [['auto', 'keys.ease.auto'], ['smooth', 'keys.ease.
 interface Hit { x: number; y: number; time: number; keys: { ref: TrackRef; at: number }[]; pass: Pass | null }
 // A clip's end, which is dragged.
 interface End { x: number; y: number; clip: string; pass: Pass; run: Run }
-// At a row's right end, where keys of it lie past what shows: how many, the last one's moment, and whether none of them
-// plays (on the main timeline after its length, where it comes round to the start first), or the length of their own
-// run, which may be longer than the main timeline's.
-interface Later { y: number; count: number; last: number; never: boolean; run: number }
+// At a row's right end, where keys of its first run lie past what shows: how many, the last one's moment, and the
+// longest run they are in, which may be longer than the main timeline (keys on the main timeline lie within it).
+interface Later { y: number; count: number; last: number; run: number }
 // How wide the mark of keys further on is, and the room it takes hold of.
 const LATER = 14;
 
@@ -180,7 +179,7 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
       g.fillRect(0, y + ROW - 1, w, 1);
       // Every key under it, one mark for each moment; and those of its first run that lie past what shows.
       const marks = new Map<number, Hit>();
-      const further: Later = { y: mid + top, count: 0, last: 0, never: true, run: 0 };
+      const further: Later = { y: mid + top, count: 0, last: 0, run: 0 };
       for (const ref of row.of) {
         const t = all.get(trackKey(ref));
         if (!t) continue;
@@ -190,15 +189,12 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
           continue;
         }
         const keys = keysOfMotion(t.motion, s), passes = passesIn(along, tFrom, tTo);
-        // A key on the main timeline after its length is never reached: the timeline comes round to the start first.
-        const never = (a: number) => !!along.main && a > along.length + 1e-6;
         const firstRun = passesIn(along, 0, Infinity, 1)[0];
         if (firstRun) for (const key of keys) {
           const time = timeOf(firstRun, key.at);
           if (time <= tTo) continue;
           further.count++;
           further.last = Math.max(further.last, time);
-          further.never &&= never(key.at);
           if (!along.main) further.run = Math.max(further.run, along.length);
         }
         if (row.kind === 'track' && !along.main) {
@@ -243,31 +239,28 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
             m.keys.push({ ref: t.ref, at: key.at });
             (m as Hit & { ease?: string; faint?: boolean }).ease ??= key.ease;
             (m as Hit & { faint?: boolean }).faint ??= faint;
-            (m as Hit & { never?: boolean }).never ??= never(key.at);
           }
         }
       }
       for (const m of marks.values()) {
         const chosen = m.keys.every(x => isChosen(x.ref, x.at));
-        const faint = (m as Hit & { faint?: boolean }).faint, never = (m as Hit & { never?: boolean }).never;
-        g.globalAlpha = faint || never ? 0.45 : 1;
-        if (row.kind === 'track') drawKey(g, m.x, m.y, (m as Hit & { ease?: string }).ease ?? 'linear', chosen ? i.chosen : never ? i.summary : i.key, chosen);
+        const faint = (m as Hit & { faint?: boolean }).faint;
+        g.globalAlpha = faint ? 0.45 : 1;
+        if (row.kind === 'track') drawKey(g, m.x, m.y, (m as Hit & { ease?: string }).ease ?? 'linear', chosen ? i.chosen : i.key, chosen);
         else drawKey(g, m.x, m.y, 'linear', chosen ? i.chosen : i.summary, chosen, 4);
         g.globalAlpha = 1;
         hits.current.push({ ...m, y: m.y + top });
       }
       if (further.count) {
-        // A point to the right at the row's end, grey where none of them plays.
+        // A point to the right at the row's end, in the colour of the keys it stands for.
         const x = w - LATER / 2 - 2;
-        g.fillStyle = further.never ? i.summary : row.kind === 'track' ? i.key : i.summary;
-        g.globalAlpha = further.never ? 0.7 : 1;
+        g.fillStyle = row.kind === 'track' ? i.key : i.summary;
         g.beginPath();
         g.moveTo(x - 4, mid - 5);
         g.lineTo(x + 4, mid);
         g.lineTo(x - 4, mid + 5);
         g.closePath();
         g.fill();
-        g.globalAlpha = 1;
         later.current.push(further);
       }
     }
@@ -305,15 +298,13 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     return best;
   };
   const laterAt = (x: number, y: number) => (x >= now.current.size.w - LATER - 4 ? later.current.find(l => Math.abs(l.y - y) <= ROW / 2) ?? null : null);
-  // What is said where the pointer is: why keys past the main timeline's length do not play, and what lies further on.
+  // What is said over a row's mark of keys further on: where they are, and of a run longer than the main timeline, that
+  // it plays through on the lock screen though the Editor's loop comes round before.
   const sayAt = (x: number, y: number) => {
-    const length = now.current.s.length || 12, l = laterAt(x, y), h = !l && hitAt(x, y);
-    const seconds = (t: number) => +t.toFixed(2);
-    if (l) return l.never ? tn('timeline.later.never', l.count, { length: seconds(length) })
-      : l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
+    const length = now.current.s.length || 12, l = laterAt(x, y), seconds = (t: number) => +t.toFixed(2);
+    if (!l) return '';
+    return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
       : tn('timeline.later', l.count, { at: seconds(l.last) });
-    if (h && (h as Hit & { never?: boolean }).never) return tr('timeline.after_length', { length: seconds(length) });
-    return '';
   };
   const endAt = (x: number, y: number) => ends.current.find(e => Math.abs(e.x - x) <= 4 && Math.abs(e.y + scroller.current!.scrollTop - y) <= ROW / 2) ?? null;
   const timeAtX = (x: number) => tOf(now.current.view, x - PAD);
