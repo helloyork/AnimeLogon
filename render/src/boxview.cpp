@@ -3192,16 +3192,26 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // the display: the display and around it as far as half its longer side and the panel's shadows,
     // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
     // apart move on their own. What it holds past that is never seen, and a ring many times the
-    // display does not take as many times its memory. A panel within that is drawn as it always was.
+    // display does not take as many times its memory. On a display so large that this is more than a
+    // bitmap can be (a little over half of it on an 8K one), it is cut as much nearer the display as it
+    // has to be: a bitmap that cannot be made is a panel not drawn. A panel within all that is drawn as
+    // it always was.
+    float border = pad;
     {
         const float around = (apart.empty() ? 0.5f : 1.0f) * std::max(w, h) + pad;
-        const D2D1_RECT_F seen = D2D1::RectF(-placed.x - around, -placed.y - around - 0.35f * u.em, w - placed.x + around, h - placed.y + around);
+        const float rise = 0.35f * u.em;
+        const float most = (float)dc_->GetMaximumBitmapSize();
+        auto room = [&](float side) { return std::max(0.0f, std::floor((most - side) / 2.0f) - 2.0f); };  // on each side of it
+        const float across = room(w), down = room(h + rise);
+        border = std::min(pad, std::floor(std::min(across, down) / 2.0f));
+        const float x = std::min(around, across - border), y = std::min(around, down - border);
+        const D2D1_RECT_F seen = D2D1::RectF(-placed.x - x, -placed.y - y - rise, w - placed.x + x, h - placed.y + y);
         const D2D1_RECT_F cut = D2D1::RectF(std::max(ink.left, seen.left), std::max(ink.top, seen.top), std::min(ink.right, seen.right),
                                             std::min(ink.bottom, seen.bottom));
         if (cut.right > cut.left && cut.bottom > cut.top) ink = cut;
     }
-    const float offsetX = std::round(pad - ink.left), offsetY = std::round(pad - ink.top);
-    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)std::ceil(ink.right - ink.left + 2 * pad), (UINT32)std::ceil(ink.bottom - ink.top + 2 * pad));
+    const float offsetX = std::round(border - ink.left), offsetY = std::round(border - ink.top);
+    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)std::ceil(ink.right - ink.left + 2 * border), (UINT32)std::ceil(ink.bottom - ink.top + 2 * border));
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     if (size.width == 0 || size.height == 0 || FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.text))) return false;
     const D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(offsetX, offsetY);

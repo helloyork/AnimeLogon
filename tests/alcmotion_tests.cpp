@@ -2262,6 +2262,17 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
         const size_t whole = (size_t)(12.0f * 0.5f * H) * (size_t)(0.5f * H) * 4;
         CHECK(canvas.view.PanelBytes() > 0 && canvas.view.PanelBytes() < whole * 3 / 4);
     }
+    // And no more than a bitmap can be: on a display so wide that the room round it is past that, the
+    // panel is still drawn; the picture holds that display's left end.
+    {
+        Canvas canvas;
+        const std::wstring band = L"<div anchor=\"center\" margin=\"0\" size=\"10\" style=\"width: 500em; height: 0.5em; background: #FF0000\"></div>";
+        CHECK(canvas.Show(band, 50, nullptr, {{L"p1.size", L"100"}}));
+        const Spot red = Where(canvas.Draw(9000, 60), Red);
+        const D2D1_RECT_F b = boundOf(canvas);
+        CHECK(Near(b.right - b.left, 30000.0f, 4.0f) && Near((b.left + b.right) / 2.0f, 4500.0f, 2.0f));
+        CHECK(red.left == 0 && red.right == (int)W - 1 && Near((float)red.Height(), 30.0f, 1.5f));
+    }
     // What does not fit at the component's own size is drawn smaller to fit, as it always was: a frame
     // made for a wider display, a long title. Made larger than that it grows from there as many times as
     // it was made larger, past the display's edges, without a jump; made smaller, it stays within them.
