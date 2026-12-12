@@ -307,6 +307,12 @@ TEST(SceneFrameFollowsWhereItsNodesAre) {
     CHECK(Followed(s, "the display or the stage", "<camera><wave property=\"x\" amplitude=\"30\" period=\"8\"/></camera>" + kBack + Picture("", "space=\"$c\""), Chosen("screen"), Either("stage", "screen")));
     CHECK(Followed(s, "a condition", kBack + "<layer source=\"one\" when=\"$c=on\"/>", [](Moment &m) { m.in.values[L"c"] = L"on"; },
                    "<toggle id=\"c\" label=\"c\" default=\"off\"/>"));
+    // What an effect pushes is held at a side of the display it comes to, in the node's own picture and in a group's.
+    const std::string held = "<fill id=\"n\" color=\"#E0A040\" x=\"35\" y=\"22\" width=\"72\" height=\"48\"><effect type=\"jitter\" amount=\"0.1\" rate=\"1\"/>";
+    const std::string down = "<drive property=\"y\" by=\"wake\" from=\"22\" to=\"52\"/>";
+    CHECK(Followed(s, "a pushed node that comes to the side of the display", kBack + held + down + "</fill>", kWake));
+    CHECK(Followed(s, "a group whose pushed node comes to the side of the display", kBack + "<group>" + std::string("<drive property=\"y\" by=\"wake\" from=\"0\" to=\"30\"/>") +
+                   "<effect type=\"grade\" brightness=\"0.1\"/>" + held + "</fill></group>", kWake));
     // A group in a group of a set size: what comes in beside it leaves less room for a point of it, while it goes on
     // covering the same pixels.
     CHECK(Followed(s, "how large the units in a group are",
@@ -325,6 +331,9 @@ TEST(SceneFrameFollowsTheCanvasAndTheCamera) {
     CHECK(Followed(s, "the quality", body, [](Moment &m) { m.quality = RenderQuality::Low; }, "", [](Moment &m) { m.quality = RenderQuality::Highest; }));
     CHECK(Followed(s, "which pieces", body + "<layer id=\"m\" source=\"two\"/>", [](Moment &m) { m.in.pieces = {L"m", L"m"}; }, "", {}, {L"n", L"m"}));
     CHECK(Followed(s, "the displays of a wall", kBack + "<layer source=\"one\" space=\"screen\" anchor=\"bottom-right\"/>",
+                   [](Moment &m) { m.in.framing.displays = {{0, 0, .5, 1}, {.5, 0, 1, .5}}; }));
+    CHECK(Followed(s, "how large the displays of a wall are", kBack + "<layer source=\"one\" space=\"screen\" anchor=\"bottom-right\"/>",
+                   [](Moment &m) { m.in.framing.displays = {{0, 0, .5, 1}, {.5, 0, 1, .8}}; }, "",
                    [](Moment &m) { m.in.framing.displays = {{0, 0, .5, 1}, {.5, 0, 1, .5}}; }));
     // An output that has nothing of the scene yet gets its pieces, though nothing has changed.
     scene::Files library;
@@ -489,6 +498,10 @@ TEST(SceneFrameFollowsItsParticles) {
         CHECK(Followed(s, what, kBack + Particles("", " source=\"one\""), change));
         CHECK(Followed(s, std::string(what) + " in a group", kBack + Grouped(Particles("", " source=\"one\"")), change));
     }
+    // Those blown in from beyond the display's sides come where the emitter's box reaches across all of it at rest, however
+    // wide it is now.
+    CHECK(Followed(s, "how far particles' box reaches at rest", kBack + Particles("<drive property=\"width\" by=\"wake\" from=\"$c\" to=\"160\"/>", " wind=\"60\" height=\"100\""),
+                   Chosen("160"), Either("60", "160"), kWake));
     CHECK(Followed(s, "the mask particles are born on", kBack + Particles("", " emit=\"mask\" emit-mask=\"$c\""), Chosen("top"), Either("left", "top")));
     CHECK(Followed(s, "the mask particles are born on, in a group", kBack + Grouped(Particles("", " emit=\"mask\" emit-mask=\"$c\"")), Chosen("top"), Either("left", "top")));
     const auto life = [](const std::string &property, const std::string &value) {
@@ -572,6 +585,8 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
         {"a bent layer's picture", L"one", Bent(bent + spread)},
         {"a layer's mask", L"left", Picture("", "mask=\"left\"")},
         {"a bent layer's mask", L"left", Bent(bent + spread, " rig=\"bones\" mask=\"left\"")},
+        {"the mask of a pushed node at the side of the display", L"left",
+         "<fill color=\"#E0A040\" x=\"35\" y=\"52\" width=\"72\" height=\"48\" mask=\"left\"><effect type=\"jitter\" amount=\"0.1\" rate=\"1\"/></fill>"},
         {"an effect's mask", L"left", Picture("<effect type=\"tint\" mask=\"left\"/>")},
         {"a spreading effect's mask on a bent layer", L"left", Bent(bent + "<effect type=\"blur\" radius=\"0.05\" mask=\"left\"/>")},
         {"a group's mask", L"left", "<group mask=\"left\">" + Picture("") + "</group>"},
