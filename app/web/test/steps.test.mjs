@@ -69,3 +69,15 @@ test('a component added under every layer and then moved is one step with its ad
   addComponent('clock');
   assert.equal(posted.find(m => m.op === 'add').gesture, undefined);
 });
+
+test("a change of how an effect's value is bound is the effect's, whether it is exposed or follows data", () => {
+  const glow = { id: 'glow-1', type: 'glow', name: 'Milky way', params: {}, mask: '' };
+  const ground = { ...layer, id: 'ground', name: 'Background', effects: [glow], motions: [{ kind: 'wave', property: 'glow-1.strength', amplitude: 0.1, period: 5 }] };
+  setState({ project: { id: 'p', name: 'p', scene: { name: 's', width: 1920, height: 1080, camera: { motions: [] }, assets: [], settings: [], clips: [], layers: [ground] } } });
+  const named = stepOf('projectEdit', { edits: [{ do: 'setting', kind: 'number', on: 'glow-1', name: 'range', label: 'x', default: '1' }] });
+  assert.equal(stepOf('projectEdit', { edits: [{ do: 'motionAdd', id: 'ground', motion: { kind: 'drive', property: 'glow-1.strength', by: 'clock.day' } }] }), named);
+  assert.equal(stepOf('projectEdit', { edits: [{ do: 'motionRemove', id: 'ground', at: 0 }] }), named);
+  assert.equal(stepOf('projectEdit', { edits: [{ do: 'motionSet', id: 'ground', at: 0, motion: { kind: 'wave', property: 'glow-1.strength', period: 6 } }] }), named);
+  // The layer's own value stays the layer's.
+  assert.equal(stepOf('projectEdit', { edits: [{ do: 'motionAdd', id: 'ground', motion: { kind: 'wave', property: 'opacity' } }] }), t('step.change', { name: 'Background' }));
+});

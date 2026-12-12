@@ -130,12 +130,15 @@ public:
     // A wallpaper divided at its layers (parts.h) is drawn in its parts with the components between them: a scene's
     // only with `themeId`, from what the lock screen drew for the theme or else what is drawn on a thread here, and
     // until that has come with all the components over it (Drawn). In a picture of the components alone nothing is cut
-    // out for it: with `level`, only those with so many pieces under them are drawn.
+    // out for it: with `level`, only those with so many pieces under them are drawn, counted in `levels`, where the
+    // caller divides the wallpaper otherwise than the theme alone does (the stage while components to add under every
+    // layer are listed), else in the theme's own division.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
                const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
-               std::vector<Glass> *glasses = nullptr, bool samples = false, const size_t *level = nullptr);
+               std::vector<Glass> *glasses = nullptr, bool samples = false, const size_t *level = nullptr,
+               const Division *levels = nullptr);
     // What Theme draws with Draw::WallpaperOnly, for the most part elsewhere: the picture it starts from is found
     // here, and the call returned -- which any thread may make, in the multithreaded apartment -- places it,
     // darkens and blurs it as Theme does. Empty while a scene is given in parts (Show), which Theme draws.
@@ -241,7 +244,7 @@ private:
     // Takes what Theme draws from. With `aside`, nothing that Compose can wait for or place is waited for or placed
     // here. `samples`: an empty <picture> shows the sample.
     void Gather(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, std::vector<Screen> wall, const std::wstring &only,
-                const std::wstring &themeId, bool samples, const size_t *level, bool aside, Sources *out);
+                const std::wstring &themeId, bool samples, const size_t *level, const Division *levels, bool aside, Sources *out);
     // What draws pictures elsewhere (ThemeAside): renderers each used by one thread at a time, kept for the next picture.
     struct Renderers;
     // Draws what Gather took with `preview`, as Theme says.
