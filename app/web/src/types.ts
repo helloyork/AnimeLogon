@@ -276,6 +276,17 @@ export interface ProjectScene {
   chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
+  eyes?: Record<string, SceneEye[]>;  // each layer's eyes, by its id, left to right
+}
+// An eye framed on a layer's picture (app/src/projectfolder.h Eye): the box it was framed by, left, top, right and
+// bottom, and its three lines -- the top edge of the upper lashes, their bottom edge, and the lower lid -- each from
+// the left corner through its own points to the right corner. Places are parts of the picture, [x, y].
+export interface SceneEye {
+  box: [number, number, number, number];
+  corners: [number, number][];
+  upper: [number, number][];
+  lash: [number, number][];
+  lower: [number, number][];
 }
 // How a rig's mesh is made (app/src/projectfolder.h MeshSetup): how much closer its points are than by themselves, how far
 // it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
@@ -770,6 +781,8 @@ export type FromNative =
   // Answers projectSculpt: what the shape the edits are of would move after them, as a shape of the mesh does above; why
   // they cannot be made, or ''.
   | { type: 'projectOffsets'; seq: number; why: string; shape?: string; moves?: number[] }
+  // Answers projectEyes: the eyes found in the box over a layer's picture; why there are none to be looked for, or ''.
+  | { type: 'projectEyes'; seq: number; why: string; eyes?: SceneEye[] }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
   | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }

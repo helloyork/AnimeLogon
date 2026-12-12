@@ -9,6 +9,7 @@ import type { BoneChain } from '../types';
 import { cx } from '../ui/controls';
 import { bonesOn, cancelLine, dropPoint, drawn, endLine, joinBones, nudgeJoint, pointAtBones, setPoint, shownJoints, splitBone } from './bonepointer';
 import { setBoneTool, useBoneTool } from './bonetool';
+import { EyeMarks } from './EyeMarks';
 import { MeshMarks } from './MeshMarks';
 import { ShapeMarks } from './ShapeMarks';
 import { WeightMarks } from './BoneWeights';
@@ -77,6 +78,7 @@ export function BoneMarks({ width, height }: Size) {
       {tool.mode === 'weights' && layer && <WeightMarks layer={layer} size={size} />}
       {tool.mesh && layer && <MeshMarks layer={layer} size={size} />}
       {tool.mode === 'shapes' && layer && <ShapeMarks layer={layer} size={size} />}
+      {tool.mode === 'shapes' && tool.shaping === 'eyes' && layer && <EyeMarks layer={layer} size={size} />}
       <svg aria-hidden="true">
         {order.map(c => (
           <g key={c.id} className={cx('chain', c.id === picked && 'on', c.id === hover && 'hover', holds(c) && 'holds')} onPointerEnter={() => pointAtBones(true)} onPointerLeave={() => pointAtBones(false)}>

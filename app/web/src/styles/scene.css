@@ -320,6 +320,37 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .shape-row > .name-box { flex: 1; min-width: 0; }
 .props[inert] { opacity: .5; }
 
+/* --- the eyes: three lines of each, in colours of their own, and their points --- */
+.eye-marks { position: absolute; inset: 0; pointer-events: none; --eye-upper: #ff6b6b; --eye-lash: #ffd43b; --eye-lower: #4dabf7; }
+.eye-marks.gone { display: none; }
+.eye-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.eye-marks .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.eye-marks .line.dark { stroke: rgba(0, 0, 0, .55); stroke-width: 3.5; }
+.eye-marks .line.light { stroke-width: 1.5; }
+.eye-marks .line.upper { stroke: var(--eye-upper); }
+.eye-marks .line.lash { stroke: var(--eye-lash); }
+.eye-marks .line.lower { stroke: var(--eye-lower); }
+.eye-marks .eye:not(.on) .line.light { opacity: .8; }
+.eye-marks .marquee { fill: color-mix(in srgb, var(--accent), transparent 86%); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.eye-marks .eye-point { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; padding: 0; border: 0; background: none; pointer-events: auto; touch-action: none; cursor: move; will-change: transform; }
+.eye-marks .eye-point::before { content: ''; position: absolute; inset: 3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .65); }
+.eye-marks .eye-point.upper::before { background: var(--eye-upper); }
+.eye-marks .eye-point.lash::before { background: var(--eye-lash); }
+.eye-marks .eye-point.lower::before { background: var(--eye-lower); }
+.eye-marks .eye-point.corner::before { inset: 3px; border-radius: 2px; }
+.eye-marks .eye-point.on::before { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
+.eye-marks .eye-point:hover::before { inset: 2px; }
+.eye-marks .eye-point:focus-visible { outline: none; }
+.eye-marks .eye-point:focus-visible::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
+.stage.bones.shapes:has(.eye-marks) { cursor: crosshair; }
+.stage.bones.shapes:has(.eye-marks.looking) { cursor: progress; }
+.eye-legend { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 8px; list-style: none; color: var(--text-1); font-size: 13px; }
+.eye-legend li { display: flex; align-items: center; gap: 8px; }
+.eye-legend .swatch { width: 16px; height: 3px; border-radius: 2px; }
+.eye-legend .swatch.upper { background: #ff6b6b; }
+.eye-legend .swatch.lash { background: #ffd43b; }
+.eye-legend .swatch.lower { background: #4dabf7; }
+
 /* --- the brush, of areas and of weights --- */
 /* The pen: a ring as large as the brush, a thin one where it is full, and a cross at its middle. */
 .brush-pen { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; opacity: 0; will-change: transform; }

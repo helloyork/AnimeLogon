@@ -114,10 +114,11 @@ function BoneOptions() {
               { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }, { value: 'shapes', label: tr('bones.shapes'), disabled: !layer?.attributes.rig }]} />
           {tool.mode === 'shapes' && (
             <>
-              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setBoneTool({ shaping: v as ShapeTool })}
+              {/* The eyes are framed with the mesh out of the way; it is shown again by its switch. */}
+              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setBoneTool({ shaping: v as ShapeTool, ...(v === 'eyes' && tool.shaping !== 'eyes' ? { mesh: false } : {}) })}
                 options={[{ value: 'view', label: tr('bones.shape.view') }, { value: 'push', label: tr('bones.shape.push') }, { value: 'smooth', label: tr('bones.shape.smooth') },
-                  { value: 'restore', label: tr('bones.shape.restore') }, { value: 'vertices', label: tr('bones.shape.vertices'), disabled: !locked }]} />
-              {tool.shaping !== 'view' && tool.shaping !== 'vertices' && (
+                  { value: 'restore', label: tr('bones.shape.restore') }, { value: 'vertices', label: tr('bones.shape.vertices'), disabled: !locked }, { value: 'eyes', label: tr('bones.shape.eyes') }]} />
+              {tool.shaping !== 'view' && tool.shaping !== 'vertices' && tool.shaping !== 'eyes' && (
                 <label className="tool-field"><span>{tr('bones.shape.symmetric')}</span>
                   <Switch label={tr('bones.shape.symmetric')} checked={tool.symmetric} onChange={symmetric => setBoneTool({ symmetric })} />
                 </label>

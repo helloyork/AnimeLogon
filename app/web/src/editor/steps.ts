@@ -102,6 +102,7 @@ function editName(e: Args, all: Args[]): string {
       return said('step.change', nameOf(id));
     case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
+    case 'eyesSet': return said('step.eyes', nameOf(id));
     case 'meshSet': {
       const locked = (e.values as Args | undefined)?.locked;
       return said(locked === undefined ? 'step.mesh' : locked ? 'step.mesh_lock' : 'step.mesh_unlock', nameOf(id));
