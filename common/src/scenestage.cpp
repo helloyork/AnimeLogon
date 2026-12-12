@@ -163,13 +163,13 @@ Ground Inside(const Ground &g, const Placed &group, const Affine &place, Size bo
     return {place * Affine::Scale(box.w / content.w, box.h / content.h), content, false};
 }
 
-Point Warp::operator()(Point p) const {
+Point Warp::operator()(Point p, int *last) const {
     const Point in = box.Inverse()(p);
-    const rig::Bending::At at = by->Where(in.x, in.y);
+    const rig::Bending::At at = by->Where(in.x, in.y, last);
     return box({at.x, at.y});
 }
-Point Through(const std::vector<Warp> &warps, Point p) {
-    for (const Warp &w : warps) p = w(p);
+Point Through(const std::vector<Warp> &warps, Point p, std::vector<int> *last) {
+    for (size_t i = 0; i < warps.size(); ++i) p = warps[i](p, last ? &(*last)[i] : nullptr);
     return p;
 }
 Affine Near(const std::vector<Warp> &warps, Point p) {

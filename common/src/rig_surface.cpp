@@ -60,12 +60,13 @@ int Surface::Split(int first, int last, std::vector<std::array<float, 2>> *middl
     return at;
 }
 
-Surface::Spot Surface::At(double bx, double by) const {
+Surface::Spot Surface::At(double bx, double by, int *last) const {
     const Mesh &mesh = rig_->mesh;
     const double x = bx * mesh.width, y = by * mesh.height;
     Spot best;
     if (boxes_.empty()) return best;
     double least = std::numeric_limits<double>::infinity();
+    int in = -1;
     const auto distance = [&](const Box &b) {
         const double dx = Away(x, b.left, b.right), dy = Away(y, b.top, b.bottom);
         return dx * dx + dy * dy;
@@ -87,6 +88,7 @@ Surface::Spot Surface::At(double bx, double by) const {
             s.part = {side[0] / sum, side[1] / sum, side[2] / sum};
             s.x = x, s.y = y;
             best = s;
+            in = t;
             return;
         }
         for (int i = 0; i < 3; ++i) {
@@ -100,8 +102,10 @@ Surface::Spot Surface::At(double bx, double by) const {
             s.part[a] = 1 - u, s.part[b] = u;
             s.x = cx, s.y = cy, s.offX = x - cx, s.offY = y - cy;
             best = s;
+            in = t;
         }
     };
+    if (last && *last >= 0) triangle(*last);
     // The nearer half first, and none that is further than what there is.
     int waiting[64], n = 0;
     waiting[n++] = 0;
@@ -117,6 +121,7 @@ Surface::Spot Surface::At(double bx, double by) const {
         waiting[n++] = other;
         waiting[n++] = first;
     }
+    if (last) *last = in;
     return best;
 }
 
@@ -125,7 +130,7 @@ Bending::Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> p
     const Rig &rig = surface_->rig();
     places_.resize(rig.mesh.vertices.size());
     Deform(rig, motions_, places_.data(), shapes_);
-    for (size_t i = 0; still_ && i < places_.size(); ++i) {
+    for (size_t i = 0; still_ && !rig.mesh.triangles.empty() && i < places_.size(); ++i) {
         const Place rest = RestPlace(rig.mesh, rig.mesh.vertices[i]);
         still_ = rest.x == places_[i].x && rest.y == places_[i].y;
     }
@@ -168,10 +173,12 @@ Bending::At Bending::Blend::operator()(double x, double y) const {
     return {c * ux - s * uy + 2 * (r * dx - z * dy), s * ux + c * uy + 2 * (r * dy + z * dx)};
 }
 
-Bending::At Bending::Where(double x, double y) const {
+Bending::At Bending::Where(double x, double y, int *last) const {
+    return surface_->rig().mesh.triangles.empty() ? At{x, y} : Where(surface_->At(x, y, last));
+}
+
+Bending::At Bending::Where(const Surface::Spot &spot) const {
     const Mesh &mesh = surface_->rig().mesh;
-    if (mesh.triangles.empty()) return {x, y};
-    const Surface::Spot spot = surface_->At(x, y);
     At out;
     for (int i = 0; i < 3; ++i) {
         out.x += spot.part[i] * places_[spot.vertex[i]].x;

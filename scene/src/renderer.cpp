@@ -262,6 +262,16 @@ struct Renderer::State {
         std::vector<sg::Warp> was;
     };
     std::map<std::pair<int, int>, ComPtr<ID3D11Buffer>> grids;  // the triangles of a quad cut into so many by so many
+    // Where the corners of such a grid lie on a mesh at rest, which is what takes the longest to find out and stays the same
+    // while only the mesh moves: kept from one frame to the next.
+    struct Laid {
+        const rig::Surface *on = nullptr;
+        Affine quad;  // the grid's square, in the mesh's box
+        int across = 0, down = 0;
+        std::vector<rig::Surface::Spot> spots;
+        bool used = false;  // since the last frame began
+    };
+    std::vector<Laid> laid;
     ComPtr<ID3D11DepthStencilState> marks, unmarked;  // says what the mesh covers; draws once where nothing is
     std::map<std::pair<UINT, UINT>, ComPtr<ID3D11DepthStencilView>> stencils;  // by the target's size
     // A scene being made (OpenDraft): its pictures and masks by the parent's numbers, and which of
@@ -648,37 +658,67 @@ struct Renderer::State {
     }
     static Affine QuadOf(const DrawConstants &c) { return {c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]}; }
     // A quad cut into a grid, across by down, whose corners are where `warps` takes them, in the target's pixels: so fine
-    // that it lies on the mesh it goes with to a small part of a pixel.
-    std::vector<MeshPoint> Grid(const DrawConstants &c, int *across, int *down) const {
+    // that it lies on the mesh it goes with to a small part of a pixel. Between its corners it is flat, and the mesh has
+    // creases where its triangles meet, the sharper the more it is bent.
+    std::vector<MeshPoint> Grid(const DrawConstants &c, int *across, int *down) {
         const Affine q = QuadOf(c);
         const auto cells = [](double pixels) {
             int n = 8;
-            while (n < 64 && n * 10 < pixels) n *= 2;
+            while (n < 256 && n * 2.5 < pixels) n = n & (n - 1) ? n / 3 * 4 : n / 2 * 3;  // 8, 12, 16, 24, 32 and so on
             return n;
         };
         const int nx = *across = cells(std::hypot(q.a, q.b)), ny = *down = cells(std::hypot(q.c, q.d));
         std::vector<MeshPoint> out;
         out.reserve((size_t)(nx + 1) * (ny + 1));
+        const sg::Warp &first = warps.front();
+        const std::vector<sg::Warp> others(warps.begin() + 1, warps.end());
+        const std::vector<rig::Surface::Spot> &spots = Lay(first.by->surface(), first.box.Inverse() * q, nx, ny);
+        std::vector<int> last(others.size(), -1);
         for (int j = 0; j <= ny; ++j)
             for (int i = 0; i <= nx; ++i) {
                 const double u = (double)i / nx, v = (double)j / ny;
-                const sg::Point p = sg::Through(warps, q({u, v}));
+                const rig::Bending::At at = first.by->Where(spots[out.size()]);
+                const sg::Point p = sg::Through(others, first.box({at.x, at.y}), &last);
                 // mesh_vs.hlsl takes a place in the node's box, which maskMap has the quad's square in.
                 out.push_back({{(float)p.x, (float)p.y}, {(float)(u * c.maskMap[0] + c.maskMap[2]), (float)(v * c.maskMap[1] + c.maskMap[3])}});
             }
         return out;
     }
+    // Where the corners of a square cut into so many by so many lie on a mesh, `quad` being where the square is in its box.
+    // That is rounded, to a ten-millionth of the box: the camera's moves leave it the same but for the last digits, and
+    // what is kept is then what would be worked out.
+    const std::vector<rig::Surface::Spot> &Lay(const rig::Surface &on, Affine quad, int across, int down) {
+        double *const numbers[]{&quad.a, &quad.b, &quad.c, &quad.d, &quad.e, &quad.f};
+        for (double *n : numbers) *n = std::round(*n * 1e7) / 1e7;
+        for (Laid &l : laid)
+            if (l.on == &on && l.across == across && l.down == down && l.quad.a == quad.a && l.quad.b == quad.b && l.quad.c == quad.c && l.quad.d == quad.d &&
+                l.quad.e == quad.e && l.quad.f == quad.f) {
+                l.used = true;
+                return l.spots;
+            }
+        Laid l{&on, quad, across, down, {}, true};
+        l.spots.reserve((size_t)(across + 1) * (down + 1));
+        int last = -1;
+        for (int j = 0; j <= down; ++j)
+            for (int i = 0; i <= across; ++i) {
+                const sg::Point p = quad({(double)i / across, (double)j / down});
+                l.spots.push_back(on.At(p.x, p.y, &last));
+            }
+        laid.push_back(std::move(l));
+        return laid.back().spots;
+    }
     ID3D11Buffer *GridTriangles(int across, int down) {
         ComPtr<ID3D11Buffer> &b = grids[{across, down}];
         if (b) return b.Get();
-        std::vector<uint16_t> all;
+        std::vector<uint32_t> all;
+        all.reserve((size_t)6 * across * down);
         for (int j = 0; j < down; ++j)
             for (int i = 0; i < across; ++i) {
-                const uint16_t at = (uint16_t)(j * (across + 1) + i), below = (uint16_t)(at + across + 1);
-                for (const int v : {at + 0, at + 1, below + 0, at + 1, below + 1, below + 0}) all.push_back((uint16_t)v);
+                const uint32_t at = (uint32_t)(j * (across + 1) + i), below = at + across + 1;
+                all.insert(all.end(), {at, at + 1, below, at + 1, below + 1, below});
             }
         D3D11_BUFFER_DESC desc{};
-        desc.ByteWidth = (UINT)(all.size() * sizeof(uint16_t));
+        desc.ByteWidth = (UINT)(all.size() * sizeof(uint32_t));
         desc.Usage = D3D11_USAGE_IMMUTABLE; desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
         const D3D11_SUBRESOURCE_DATA data{all.data(), 0, 0};
         device->CreateBuffer(&desc, &data, &b);
@@ -728,7 +768,7 @@ struct Renderer::State {
         context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
         Bind(target);
         if (bent) {
-            TakePoints(GridTriangles(across, down));
+            TakePoints(GridTriangles(across, down), DXGI_FORMAT_R32_UINT);
         } else {
             context->IASetInputLayout(nullptr);
             context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -756,13 +796,13 @@ struct Renderer::State {
         return true;
     }
     // Has triangles drawn from the points there are (Points), and no more.
-    void TakePoints(ID3D11Buffer *triangles) {
+    void TakePoints(ID3D11Buffer *triangles, DXGI_FORMAT index) {
         context->IASetInputLayout(meshLayout.Get());
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ID3D11Buffer *vertices = meshPoints.Get();
         const UINT stride = sizeof(MeshPoint), offset = 0;
         context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
-        context->IASetIndexBuffer(triangles, DXGI_FORMAT_R16_UINT, 0);
+        context->IASetIndexBuffer(triangles, index, 0);
     }
     void LeavePoints() {
         ID3D11Buffer *none = nullptr;
@@ -1046,7 +1086,7 @@ struct Renderer::State {
         }
         if (bent) x0 = onTarget.left, y0 = onTarget.top, x1 = onTarget.right, y1 = onTarget.bottom;
         Reached(target, x0 - beyond, y0 - beyond, x1 + beyond, y1 + beyond);
-        TakePoints(skin.indices.Get());
+        TakePoints(skin.indices.Get(), DXGI_FORMAT_R16_UINT);
         context->VSSetShader(meshVs.Get(), nullptr, 0);
         context->PSSetShader(drawPs.Get(), nullptr, 0);
         ID3D11Buffer *cb = drawConstants.Get();
@@ -1879,6 +1919,7 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     s.reaching.clear();
     s.reached = false;
     s.rigs = std::move(rigs);
+    s.laid.clear();
     s.attachments.Use(s.rigs);
     for (auto it = s.skins.begin(); it != s.skins.end();)
         it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
@@ -1992,6 +2033,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     };
     if (!same) {
         s.chain.Frame();
+        s.laid.erase(std::remove_if(s.laid.begin(), s.laid.end(), [](const State::Laid &l) { return !l.used; }), s.laid.end());
+        for (State::Laid &l : s.laid) l.used = false;
         s.lastKey.clear();
         s.drawnInto.Reset();
         s.drawnPieces = {};

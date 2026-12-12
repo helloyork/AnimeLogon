@@ -277,7 +277,9 @@ public:
         std::array<double, 3> part{1, 0, 0};
         double x = 0, y = 0, offX = 0, offY = 0;  // x, y: the place on the mesh, in units
     };
-    Spot At(double x, double y) const;  // in the box
+    // In the box. `last` is the triangle the place before was in or nearest to, from -1, and then the one of this: for
+    // places one after another, as a grid's are, it is mostly the same or near.
+    Spot At(double x, double y, int *last = nullptr) const;
     const Rig &rig() const { return *rig_; }
 private:
     struct Box {
@@ -299,7 +301,8 @@ public:
     struct At {
         double x = 0, y = 0;
     };
-    At Where(double x, double y) const;  // both in the box
+    At Where(double x, double y, int *last = nullptr) const;  // both in the box; `last` as for Surface::At
+    At Where(const Surface::Spot &spot) const;                // what Surface::At gave for a place
     // The turn there, in radians, and how much larger things are: what suits something that is not bent itself.
     void Turned(double x, double y, double *turn, double *scale) const;
     bool Still() const { return still_; }  // nothing is elsewhere than at rest

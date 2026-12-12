@@ -312,6 +312,13 @@ TEST(RigSurfaceTakesPlacesWhereTheMeshGoes) {
     }
     std::printf("  the mesh is followed to %.2g of its box\n", most);
     CHECK(most < 1e-5);
+    // The same for places one after another, whichever came before.
+    int before = -1;
+    for (int i = 0; i < 400; ++i) {
+        const double x = -.2 + 1.4 * (i * 37 % 400) / 400, y = -.2 + 1.4 * (i * 91 % 400) / 400;
+        const auto a = bent.Where(x, y), b = bent.Where(x, y, &before);
+        CHECK(std::hypot(a.x - b.x, a.y - b.y) < 1e-6);
+    }
     // In one go through the mesh's edge and on.
     double step = 0;
     auto last = bent.Where(-.5, .5);

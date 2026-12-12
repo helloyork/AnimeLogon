@@ -108,10 +108,11 @@ Ground Inside(const Ground &ground, const Placed &group, const Affine &place, Si
 struct Warp {
     std::shared_ptr<const rig::Bending> by;
     Affine box;  // the layer's box, as a unit square, onto what the points are on
-    Point operator()(Point p) const;
+    Point operator()(Point p, int *last = nullptr) const;  // `last` as for rig::Surface::At
 };
-// Where a point comes to through them all, the first one first.
-Point Through(const std::vector<Warp> &warps, Point p);
+// Where a point comes to through them all, the first one first. `last`, for points one after another: one for each warp,
+// from -1.
+Point Through(const std::vector<Warp> &warps, Point p, std::vector<int> *last = nullptr);
 // What they do at a point as one turn, size and move: for what is placed there but not bent.
 Affine Near(const std::vector<Warp> &warps, Point p);
 
