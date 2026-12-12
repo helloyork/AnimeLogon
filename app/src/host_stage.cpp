@@ -187,7 +187,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     if (entry.hears && motion) SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos, &inputs.data);
     stage_.Show(StageScene(), StagePixels());
     bool fresh = false;
-    const plugin::Layers *f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);
+    const std::shared_ptr<const plugin::Layers> f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);
     SayStage();
     // Until the first frame the page shows the theme's still, which is the picture the scene was made from;
     // after it, the last one there was.
@@ -196,7 +196,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         return true;
     }
     entry.sent = true;
-    if (!SharedFrame(projects_.id(), query, *f, false, &entry, bytes, headers)) {
+    if (!SharedFrame(projects_.id(), query, f, false, &entry, headers)) {
         *bytes = WholeBitmap(*f);
         *pictureBytes = bytes->size();
     }

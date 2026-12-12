@@ -6,14 +6,14 @@
 import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
 import type { SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { boneTool, setBoneTool } from './bonetool';
 import { endAt, endedAt, followPen, penRadius, pressSize, sized, track } from './brush';
+import { pressRepair, repairBrush } from './eyeslids';
 import { pressEyes } from './eyespointer';
 import { meshShown, placesOf, showSculpted } from './MeshMarks';
 import { bend, boneLayer } from './rig';
-import { askSculpt, scene, type Edit } from './scene';
-import { boxOf, tell, type Size } from './scenepointer';
+import { askSculpt, scene, sceneLayer, type Edit } from './scene';
+import { boxOf, inBox, tell, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 import { combine, dragEdit, dragOf, inRect, nearestVertex, onStage, spanOfPicked, type DragKind, type Picking } from './shapemath';
 
@@ -259,7 +259,10 @@ function pressAxis(layer: string, p: Point, size: Size, event: PointerEvent) {
 export function pressShapes(layer: string | undefined, mark: string | undefined, p: Point, size: Size, event: PointerEvent) {
   const t = boneTool(), shape = t.shape;
   // The eyes are the layer's picture's, whatever shape is selected.
-  if (layer && t.shaping === 'eyes') return pressEyes(layer, mark, p, size, event);
+  if (layer && t.shaping === 'eyes') {
+    const of = repairBrush().on ? sceneLayer(layer) : undefined;
+    return of ? pressRepair(of, p, size, event) : pressEyes(layer, mark, p, size, event);
+  }
   if (!layer || !shape || t.shaping === 'view' || event.button !== 0) return;
   if (mark === 'axis') return pressAxis(layer, p, size, event);
   if (t.shaping === 'vertices') return pressVertices(layer, shape, mark, p, size, event);

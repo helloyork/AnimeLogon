@@ -40,7 +40,7 @@ struct Preview::State {
     // Newest's: the frame given last, the one being read back, and one the host holds meanwhile, each
     // with the sequence it was drawn from; and the first sequence to show the newest values, moment
     // and video frame. What else moves by itself, as the time of day does, makes no frame stale.
-    plugin::Layers last;
+    std::shared_ptr<plugin::Layers> last = std::make_shared<plugin::Layers>();
     bool any = false, waiting = false;
     Readback readback;
     LONG reading = 0, held = 0, wanted = 0, reached = 0;
@@ -193,7 +193,7 @@ bool Preview::Frame(const Inputs &input, bool running, std::vector<uint8_t> *bit
 }
 bool Preview::Still() const { return s_ && !s_->still.empty(); }
 bool Preview::Arriving() const { return s_ && s_->arriving; }
-const plugin::Layers *Preview::Newest(const Inputs &input, bool running, bool *fresh, std::wstring *why) {
+std::shared_ptr<const plugin::Layers> Preview::Newest(const Inputs &input, bool running, bool *fresh, std::wstring *why) {
     *fresh=false;
     if (Still()) return nullptr;
     if (s_) s_->Arrive();
@@ -206,14 +206,17 @@ const plugin::Layers *Preview::Newest(const Inputs &input, bool running, bool *f
     // The one asked for before, and the next if the card has it already.
     for (int i=0;i<2;++i) {
         const LONG of=s.reading;
-        // Until the video's first frame has come, the still under the preview is better than the poster.
-        if (s.readback.Finish(s.context.Get(),&s.last.width,&s.last.height,&s.last.back,&s.last.pieces) && (!s.hasVideo || s.videoReady || s.any)) {
-            *fresh=s.any=true; drawn=of;
+        // Into the last one's memory, unless somebody still holds that one.
+        const auto into = s.last.use_count() == 1 ? s.last : std::make_shared<plugin::Layers>();
+        if (s.readback.Finish(s.context.Get(),&into->width,&into->height,&into->back,&into->pieces)) {
+            s.last=into;
+            // Until the video's first frame has come, the still under the preview is better than the poster.
+            if (!s.hasVideo || s.videoReady || s.any) { *fresh=s.any=true; drawn=of; }
         }
         s.Take();
     }
     if (*fresh) s.reached=drawn;
-    s.last.current=s.sent && s.reached >= s.wanted;
-    return s.any ? &s.last : nullptr;
+    s.last->current=s.sent && s.reached >= s.wanted;
+    return s.any ? s.last : nullptr;
 }
 }

@@ -240,6 +240,7 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
 # layer's picture, and building one through the importer and the elevated commands into a sandbox's library.
 target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.cpp sceneedit_tests.cpp eyes_tests.cpp sceneexposed_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
@@ -274,6 +275,7 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 # app lists of what a component coming in can do.
 target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/agentpictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/stagedcapabilities.cpp)
+target_sources(animelogon_tests PRIVATE framepixels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/framepixels.cpp)
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/parts.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livepanels.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)

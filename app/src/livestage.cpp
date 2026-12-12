@@ -310,9 +310,9 @@ void LiveStage::Hold(std::map<std::wstring, double> held) {
     }
 }
 
-const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Inputs &given, bool running, RenderQuality quality, bool *fresh) {
+std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, const scene::Inputs &given, bool running, RenderQuality quality, bool *fresh) {
     *fresh = false;
-    const plugin::Layers *last = any_ ? &last_ : nullptr;
+    const std::shared_ptr<const plugin::Layers> last = Last();
     if (!scene_) return last;
     const bool other = width != width_ || height != height_ || quality != quality_;
     // One being made at another size is of no more use; one of this size is shown once it is there.
@@ -332,21 +332,28 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
         own_ = true;
     }
     scene::LiveFrame frame;
-    frame.bgra.swap(last_.back);
-    frame.pieces.swap(last_.pieces);
+    // Into the last one's memory, unless somebody still holds that one (its count: here and `last`).
+    const bool ours = last_.use_count() <= (last ? 2 : 1);
+    if (ours) {
+        frame.bgra.swap(last_->back);
+        frame.pieces.swap(last_->pieces);
+    }
     const bool got = live_->Frame(inputs, running, &frame, &why);
-    last_.back.swap(frame.bgra);
-    last_.pieces.swap(frame.pieces);
+    if (!ours && got) last_ = std::make_shared<plugin::Layers>();
+    if (ours || got) {
+        last_->back.swap(frame.bgra);
+        last_->pieces.swap(frame.pieces);
+    }
     if (!got) {
-        last_.current = false;
+        last_->current = false;
         return last;
     }
-    last_.width = frame.width;
-    last_.height = frame.height;
+    last_->width = frame.width;
+    last_->height = frame.height;
     // Not Live's `current`: what moves by itself, as the time of day does, makes no frame stale, unless it is held, or
     // was and the frame is of then.
     const auto right = [&](const std::wstring &name, double value) { return sg::InputNumber(frame.inputs.data, name) == value; };
-    last_.current = frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
+    last_->current = frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
                     frame.inputs.values == inputs.values && frame.inputs.pieces == inputs.pieces &&
                     std::all_of(held_.begin(), held_.end(), [&](const auto &h) { return right(h.first, h.second); }) &&
                     std::none_of(loose_.begin(), loose_.end(), [&](const auto &l) { return right(l.first, l.second) && sg::InputNumber(inputs.data, l.first) != l.second; });
@@ -362,7 +369,7 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
         opened_ = 0;
     }
     if (!own_) problem_.clear();
-    return &last_;
+    return last_;
 }
 
 namespace {
@@ -379,7 +386,7 @@ std::wstring LiveStage::Places() const {
     if (!any_ || !lastShown_.document) return L"{}";
     const sg::Document &d = *lastShown_.document;
     const sg::OwnSize own = SizesOf(lastShown_);
-    const double w = last_.width, h = last_.height;
+    const double w = last_->width, h = last_->height;
     const sg::Stage stage = sg::StageOn(d, w, h, lastInputs_.framing);
     const sg::Attachments &attached = Attached();
     const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, attached, own, stage, true), rest = sg::RestOn(d, lastInputs_.values, attached, own, stage);
@@ -417,12 +424,12 @@ sg::Affine LiveStage::Still(const std::wstring &layer) const {
     if (!any_ || !lastShown_.document || !sg::Attaches(*lastShown_.document)) return {};
     const sg::Document &d = *lastShown_.document;
     const sg::OwnSize own = SizesOf(lastShown_);
-    const sg::Stage stage = sg::StageOn(d, last_.width, last_.height, lastInputs_.framing);
+    const sg::Stage stage = sg::StageOn(d, last_->width, last_->height, lastInputs_.framing);
     const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, Attached(), own, stage, true), rest = sg::RestOn(d, lastInputs_.values, attachments_, own, stage);
     const std::vector<sg::Place> drawn = sg::Places(now, own, stage), still = sg::Places(rest, own, stage);
     for (size_t i = 0; i < drawn.size() && i < still.size(); ++i) {
         if (drawn[i].placed->node->id != layer) continue;
-        const sg::Affine frame = sg::Affine::Scale(last_.width, last_.height);
+        const sg::Affine frame = sg::Affine::Scale(last_->width, last_->height);
         return frame.Inverse() * Carried(drawn, still, i).Inverse() * frame;
     }
     return {};
@@ -441,7 +448,7 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         const int down = (int)(c->values.size() / c->across);
         return c->values[(size_t)std::min(cy, down - 1) * c->across + std::min(cx, c->across - 1)] / 255.0;
     };
-    const sg::Stage stage = sg::StageOn(d, last_.width, last_.height, lastInputs_.framing);
+    const sg::Stage stage = sg::StageOn(d, last_->width, last_->height, lastInputs_.framing);
     const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, Attached(), SizesOf(lastShown_), stage);
     // A bent layer is picked where it was drawn in that frame.
     const auto unbend = [&](const sg::Placed &layer, sg::Point at) {
@@ -453,7 +460,7 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         return sg::PlacesAt(r->mesh, posed, at);
     };
     for (const sg::Node *n : sg::Under(now, SizesOf(lastShown_), stage,
-                                       {x * last_.width, y * last_.height}, covers, unbend))
+                                       {x * last_->width, y * last_->height}, covers, unbend))
         if (!n->id.empty()) ids.push_back(n->id);
     return ids;
 }

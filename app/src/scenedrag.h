@@ -88,6 +88,9 @@ Refusal Carry(animelogon::scenegraph::Document *document, const animelogon::scen
 Refusal Follow(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas,
                const animelogon::scenegraph::OwnSize &was);
 
+// How large a layer's box is at rest, in the units of what it is in; nothing for one that is not there or has no size.
+animelogon::scenegraph::Size Box(const animelogon::scenegraph::Document &document, const Canvas &canvas, const std::wstring &id);
+
 // Puts the layer `id`, which is new just after `over` and has the anchor, the turn and the scale of that, over the part
 // of its box from `from` to `to`, in fractions of it. `before` is the document without it: nothing else is elsewhere.
 Refusal Cover(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id,

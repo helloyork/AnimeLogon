@@ -2,12 +2,11 @@
 // painting (app/src/rigpaint.h); while a stroke is drawn it is asked what would come of it so far, one question
 // at a time, and let go the stroke becomes a step. The marks are drawn from here (BoneWeights.tsx).
 import type { SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { boneTool, setBoneTool, type Brush } from './bonetool';
 import { endAt, endedAt, followPen, penRadius, pressSize, sized } from './brush';
 import { bend } from './rig';
 import { askWeights, scene, sceneLayer, type Edit } from './scene';
-import { boxOf, tell, type Size } from './scenepointer';
+import { boxOf, inBox, tell, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 
 /* --- what the weights are --- */

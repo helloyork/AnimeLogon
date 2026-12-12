@@ -1,12 +1,16 @@
 // The eyes of the layer the bone tool works on, over the stage (eyespointer.ts): each eye's three lines, smooth curves
 // through their points, and the points themselves, which are buttons that a drag or the arrow keys move; and the box
-// being drawn to find eyes in. Drawn straight in the page, again with every frame, as the other marks are.
+// being drawn to find eyes in. While the skin over them is repaired (eyeslids.ts), instead of all this the brush, the
+// place it takes from and the stroke being drawn. Drawn straight in the page, again with every frame, as the other marks are.
 import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import type { SceneEye, SceneLayer } from '../types';
 import { cx } from '../ui/controls';
 import { curveThrough, EYE_LINES, eyeMarquee, eyesOf, eyeSide, lineOf, lookingForEyes, markName, nudgeEyePoint, pickedEye, pickEye, placeOf, useEyes, type EyeLine, type EyeMark } from './eyespointer';
+import { penRadius } from './brush';
+import { BrushPen } from './BrushPen';
+import { dabRepair, makingLids, repairBrush, repairStroke, useLids } from './eyeslids';
 import { boxOf, onPlaces, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 
@@ -27,7 +31,8 @@ export function eyePointName(eyes: SceneEye[], m: EyeMark): string {
 export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   useStore();
   useEyes();
-  const root = useRef<HTMLDivElement>(null), id = layer.id, eyes = eyesOf(id), picked = pickedEye(id);
+  useLids();
+  const root = useRef<HTMLDivElement>(null), id = layer.id, eyes = eyesOf(id), picked = pickedEye(id), brush = repairBrush();
 
   const draw = () => {
     const el = root.current, q = boxOf(id, size, true);
@@ -56,7 +61,17 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
         rect.setAttribute('height', Math.abs(m.to.y - m.from.y).toFixed(1));
       }
     }
-    el.classList.toggle('looking', lookingForEyes());
+    el.classList.toggle('looking', lookingForEyes() || makingLids());
+    const source = el.querySelector<SVGElement>('.repair-from'), from = repairBrush().from, s = repairStroke(id), path = el.querySelector<SVGPathElement>('.repair-stroke');
+    if (source) {
+      const p = from && pointAt(q, from[0], from[1]);
+      source.style.display = p ? '' : 'none';
+      if (p) source.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+    }
+    if (path) {
+      path.setAttribute('d', s ? 'M' + s.points.map(([x, y]) => at(pointAt(q, x, y))).join('L') + (s.points.length < 2 ? 'h0' : '') : '');
+      path.setAttribute('stroke-width', (2 * penRadius(id, size, repairBrush().size)).toFixed(1));
+    }
   };
   const latest = useRef(draw);
   latest.current = draw;
@@ -72,6 +87,17 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     e.stopPropagation();
   };
 
+  if (brush.on) {
+    return (
+      <div ref={root} className="eye-marks repairing">
+        <svg aria-hidden="true">
+          <path className="repair-stroke" />
+          <g className="repair-from"><path className="dark" d="M-7 0H7M0 -7V7" /><path className="light" d="M-7 0H7M0 -7V7" /></g>
+        </svg>
+        <BrushPen layer={id} stage={size} label={tr('eyes.repair')} size={brush.size} softness={brush.softness} less={() => false} press={(p, other) => dabRepair(layer, p, size, other)} />
+      </div>
+    );
+  }
   return (
     <div ref={root} className="eye-marks">
       <svg aria-hidden="true">

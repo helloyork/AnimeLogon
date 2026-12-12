@@ -92,6 +92,40 @@ bool EyeOf(std::wstring_view text, Eye *out) {
     return ok && read == kEyeNumbers && text.empty();
 }
 
+// "<group> <eye> <skin> <lashes> <made from> <eyes> <closed> <thickness> <curve> <strands> <repair> <x> <y> <width> <height>", "-" for an empty
+// word, the style's numbers in whole hundredths; then the box's two, in ten-thousandths.
+std::string PartsText(const EyeParts &p) {
+    const auto word = [](const std::wstring &s) { return (s.empty() ? std::string("-") : ToUtf8(s)) + " "; };
+    const auto number = [](double v) { return std::to_string(std::llround(v * 100)) + " "; };
+    return word(p.group) + word(p.eye) + word(p.skin) + word(p.lashes) + word(p.from) + std::to_string(p.count) + " " + number(p.style.closed) + number(p.style.thickness) +
+           number(p.style.curve) + (p.style.strands ? "1 " : "0 ") + word(p.repair) + std::to_string(p.repairX) + " " + std::to_string(p.repairY) + " " + std::to_string(std::llround(p.width * 10000)) + " " +
+           std::to_string(std::llround(p.height * 10000));
+}
+bool PartsOf(std::wstring_view text, EyeParts *out) {
+    std::vector<std::wstring> words;
+    while (!text.empty()) {
+        const size_t space = std::min(text.find(L' '), text.size());
+        words.emplace_back(text.substr(0, space));
+        text.remove_prefix(std::min(text.size(), space + 1));
+    }
+    if (words.size() != 15) return false;
+    std::wstring *const named[] = {&out->group, &out->eye, &out->skin, &out->lashes, &out->from};
+    for (size_t i = 0; i < std::size(named); ++i) {
+        if (!IsWord(words[i])) return false;
+        *named[i] = words[i] == L"-" ? L"" : words[i];
+    }
+    long long n[9] = {};
+    const size_t at[9] = {5, 6, 7, 8, 9, 11, 12, 13, 14};
+    for (size_t i = 0; i < 9; ++i)
+        if (!ParseInt(words[at[i]], &n[i]) || std::abs(n[i]) > 10000000000) return false;
+    out->count = (int)n[0];
+    out->style = {n[1] / 100.0, n[2] / 100.0, n[3] / 100.0, n[4] != 0};
+    out->repairX = (int)n[5], out->repairY = (int)n[6];
+    out->width = n[7] / 10000.0, out->height = n[8] / 10000.0;
+    out->repair = words[10] == L"-" ? L"" : words[10];
+    return out->count >= 0 && out->count <= (int)kMostEyes && EyeStyle::Fits(out->style) && (out->repair.empty() || IsPixelsName(out->repair));
+}
+
 // The next line of `text`, without its end; false when there is none.
 bool NextLine(std::string_view *text, std::string_view *line) {
     const size_t end = text->find('\n');
@@ -257,6 +291,7 @@ std::string Serialize(const Moment &m) {
                     (mesh.locked ? " locked\n" : "\n");
         for (const auto &[layer, eyes] : m.animation->eyes)
             for (const Eye &eye : eyes) rest += "eye " + ToUtf8(layer) + " " + EyeText(eye) + "\n";
+        for (const auto &[layer, parts] : m.animation->lids) rest += "lids " + ToUtf8(layer) + " " + PartsText(parts) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -286,6 +321,7 @@ bool Parse(std::string_view text, Moment *out) {
         else if (what == "chosen" && IsPixelsName(value)) a.chosen = {id, value};
         else if (what == "mesh" && MeshOf(value, &a.meshes[id])) continue;
         else if (Eye eye; what == "eye" && a.eyes[id].size() < kMostEyes && EyeOf(value, &eye)) a.eyes[id].push_back(eye);
+        else if (what == "lids" && PartsOf(value, &a.lids[id])) continue;
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }
@@ -686,6 +722,7 @@ void Folder::Tidy() {
             for (const auto &[id, name] : state_.animation->scene.pixels) named.insert(name);
             named.insert(state_.animation->chosen.pixels);
             for (const auto &[id, mesh] : state_.animation->meshes) named.insert({mesh.finer, mesh.still});
+            for (const auto &[id, parts] : state_.animation->lids) named.insert(parts.repair);
         }
         // Only what has a name of the project's making: anything else in the folder is the person's.
         for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"})

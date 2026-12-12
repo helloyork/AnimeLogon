@@ -50,6 +50,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/diagnostics.cpp
         src/diagnostics_text.cpp
         src/frame.cpp
+        src/framepixels.cpp
         src/greeting.cpp
         src/feedcards.cpp
         src/feeddata.cpp
@@ -79,6 +80,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/placesearch.cpp
         src/callcli.cpp
         src/eyefinder.cpp
+        src/eyemaker.cpp
         src/json.cpp
         src/projectfolder.cpp
         src/projectbuild.cpp

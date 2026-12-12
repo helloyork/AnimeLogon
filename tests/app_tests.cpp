@@ -20,6 +20,7 @@
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
+#include "answering.h"
 #include "feedcards.h"
 #include "format1_builtins.h"
 #include "importable.h"
@@ -415,6 +416,76 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     playing.data.media = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime).media;
     CHECK(live.Frame(L"lock", t, L"vinyl", 1, 960, 540, &playing, false, &first, &where, &same, &next));
     CHECK(!same && next == 1000 / app::kLivePreviewFps);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// Panels may be drawn on a thread of their own, where their views live: what asks for one only says what it shows,
+// and what comes is what drawing it at once gives.
+TEST(AppDrawsMovingPanelsAside) {
+    auto stores = Stores();
+    stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<component id=\"plain\" ref=\"text\"><set key=\"content.title\" value=\"Still\"/></component>"
+                                   "<component id=\"vinyl\" ref=\"vinyl\"/></theme>";
+    app::Library library(stores);
+    const theme::Theme t = library.Edited(kThemeU);
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    app::LivePanels here(library), live(library);
+    {
+        app::Answering aside(window, WM_APP + 1);
+        int letGo = 0;
+        live.DrawAside([&](std::function<void()> job) {
+            ++letGo;
+            aside.Run(0, [job = std::move(job)] {
+                job();
+                return std::vector<uint8_t>();
+            });
+        });
+        // What is drawn there, taken while it is still there: the next frame of the panel goes over it.
+        const auto draw = [&](const std::wstring &instance, bool fresh, Picture *out, bool *drawn) {
+            app::LivePanels::Drawn d;
+            const auto job = live.Ask(L"stage", t, instance, 1, 960, 540, nullptr, false, fresh);
+            *drawn = false;
+            if (!job) return d;
+            const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            aside.Run(0, [&] {
+                d = job();
+                if (d.drawn && !d.same) *out = *d.picture;
+                SetEvent(done);
+                return std::vector<uint8_t>();
+            });
+            CHECK(WaitForSingleObject(done, 30000) == WAIT_OBJECT_0);
+            CloseHandle(done);
+            *drawn = d.drawn;
+            return d;
+        };
+        Picture there, at;
+        RECT where{};
+        bool drawn = false;
+        int next = 0;
+        CHECK(here.Frame(L"stage", t, L"plain", 1, 960, 540, nullptr, false, &at, &where, nullptr, &next));
+        app::LivePanels::Drawn d = draw(L"plain", true, &there, &drawn);
+        CHECK(drawn && !d.same && d.next == app::kLiveIdleMs && EqualRect(&d.where, &where) && IsRectEmpty(&d.patch));
+        CHECK(there.width == at.width && there.height == at.height && there.bgra.size() == at.bgra.size());
+        int most = 0;
+        for (size_t i = 0; i < at.bgra.size() && i < there.bgra.size(); ++i) most = std::max(most, std::abs(at.bgra[i] - there.bgra[i]));
+        CHECK(most <= (PreviewsDrawOnTheProcessor() ? 1 : 0));
+        // Nothing in it changed, and it is said so; asked for afresh, it is the whole of it again.
+        CHECK(draw(L"plain", false, &there, &drawn).same && drawn);
+        CHECK(!draw(L"plain", true, &there, &drawn).same && drawn && there.bgra.size() == at.bgra.size());
+        d = draw(L"vinyl", true, &there, &drawn);
+        CHECK(drawn && !d.same && d.next == 1000 / app::kLivePreviewFps);
+        // Not one of the theme's: there is nothing to draw.
+        draw(L"gone", true, &there, &drawn);
+        CHECK(!drawn);
+        // The views go where they were drawn, and are made again when they are asked for again.
+        CHECK(letGo == 0);
+        live.Forget();
+        CHECK(letGo == 2);
+        CHECK(!draw(L"plain", false, &there, &drawn).same && drawn);
+        live.Forget();
+    }
+    DestroyWindow(window);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

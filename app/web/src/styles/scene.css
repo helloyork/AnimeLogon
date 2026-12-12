@@ -361,6 +361,11 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .eye-marks .eye-point:focus-visible::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
 .stage.bones.shapes:has(.eye-marks) { cursor: crosshair; }
 .stage.bones.shapes:has(.eye-marks.looking) { cursor: progress; }
+.eye-marks.repairing .repair-stroke { fill: none; stroke: rgba(255, 255, 255, .45); stroke-linecap: round; stroke-linejoin: round; }
+.eye-marks.repairing .repair-from path { fill: none; stroke-linecap: round; }
+.eye-marks.repairing .repair-from .dark { stroke: rgba(0, 0, 0, .7); stroke-width: 3.5; }
+.eye-marks.repairing .repair-from .light { stroke: #fff; stroke-width: 1.5; }
+.stage.bones.shapes:has(.eye-marks.repairing) { cursor: none; }
 .eye-legend { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 8px; list-style: none; color: var(--text-1); font-size: 13px; }
 .eye-legend li { display: flex; align-items: center; gap: 8px; }
 .eye-legend .swatch { width: 16px; height: 3px; border-radius: 2px; }

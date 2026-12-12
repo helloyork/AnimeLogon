@@ -7,6 +7,7 @@ import { areaTool, leaveArea, meshPainted, sizeArea } from './areatool';
 import { boneTool, escapeBones } from './bonetool';
 import { sizeBrush } from './weightbrush';
 import { shapeKey, sizeSculpt } from './shapepointer';
+import { repairBrush, sizeRepair } from './eyeslids';
 import { eyeKey } from './eyespointer';
 import { boneLayer } from './rig';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
@@ -61,7 +62,7 @@ export function useKeys() {
         const by = e.code === 'BracketRight' ? 1.15 : 1 / 1.15;
         if (areaTool().on || meshPainted()) sizeArea(by);
         else if (boneTool().on && boneTool().mode === 'weights') sizeBrush(by);
-        else if (boneTool().on && boneTool().mode === 'shapes') sizeSculpt(by);
+        else if (boneTool().on && boneTool().mode === 'shapes') (repairBrush().on ? sizeRepair : sizeSculpt)(by);
       }
       // Layers of a project's picture: these anywhere but in a text box, as undo is.
       const ids = chosen();
