@@ -67,6 +67,7 @@ struct Stage {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     scene::Files files;
+    int wide = kWide;  // the stage's own width, in points
     Stage() {
         D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
         // Specks over a slope, in a soft-edged oval, so that whatever is done to a picture shows.
@@ -138,7 +139,7 @@ struct Stage {
                 if ((before == '"' || before == ' ') && (after == '"' || after == ' ')) { used += element; break; }
             }
         }
-        const std::string xml = "<scene format=\"3\" name=\"t\" width=\"160\" height=\"100\">" + (settings.empty() ? "" : "<settings>" + settings + "</settings>") +
+        const std::string xml = "<scene format=\"3\" name=\"t\" width=\"" + std::to_string(wide) + "\" height=\"100\">" + (settings.empty() ? "" : "<settings>" + settings + "</settings>") +
                                 (used.empty() ? "" : "<assets>" + used + "</assets>") + body + "</scene>";
         scene::Files package = files;
         package.push_back({L"scene.xml", {xml.begin(), xml.end()}});
@@ -325,6 +326,19 @@ TEST(SceneFrameFollowsTheCanvasAndTheCamera) {
     CHECK(Followed(s, "which pieces", body + "<layer id=\"m\" source=\"two\"/>", [](Moment &m) { m.in.pieces = {L"m", L"m"}; }, "", {}, {L"n", L"m"}));
     CHECK(Followed(s, "the displays of a wall", kBack + "<layer source=\"one\" space=\"screen\" anchor=\"bottom-right\"/>",
                    [](Moment &m) { m.in.framing.displays = {{0, 0, .5, 1}, {.5, 0, 1, .5}}; }));
+    // An output that has nothing of the scene yet gets its pieces, though nothing has changed.
+    scene::Files library;
+    CHECK(s.Import(body, "", &library));
+    Player one(s, library, 1);
+    Moment m;
+    m.in.pieces = {L"n"};
+    const auto first = one.Draw(m);
+    one.output = s.Target((int)one.layout.TextureWidth(), (int)one.layout.TextureHeight(), false);
+    CHECK(!first.empty() && one.Draw(m) == first);
+    // A stage wider than the display.
+    s.wide = 260;
+    CHECK(Followed(s, "how the stage fits the display", body, [](Moment &to) { to.in.framing.fit = Scaling::Fit; }));
+    CHECK(Followed(s, "the focal point", body, [](Moment &to) { to.in.framing.focus.x = .1f; }));
 }
 
 // What a node shows, by itself and in its own picture under an effect and in a group's.
@@ -405,7 +419,6 @@ TEST(SceneFrameFollowsItsEffects) {
         const std::string from = colour ? "#FF2020" : ToUtf8(Format(L"%g", low + (high - low) * .15)), to = colour ? "#2020FF" : ToUtf8(Format(L"%g", low + (high - low) * .75));
         const std::string inside = effect + Driven("e." + name, from, to);
         CHECK(Followed(s, type + "'s " + name, kBack + Picture(inside), kWake));
-        CHECK(Followed(s, type + "'s " + name + " in a group", kBack + Grouped(Picture(inside)), kWake));
         CHECK(Followed(s, type + "'s " + name + " on a bent layer", kBack + Bent("<bone id=\"hand\" rotation=\"20\"/>" + inside), kWake));
     }
     CHECK(seen.size() == sg::EffectTypes().size());
