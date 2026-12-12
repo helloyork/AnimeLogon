@@ -769,17 +769,17 @@ TEST(SpectrumDrawsEveryStyleInARowAndARing) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
-TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSoundAndGlows) {
+TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSound) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (const wchar_t *own : {L"<spectrum waves=\"6\"/>", L"<spectrum glow=\"0.5\"/>", L"<spectrum drift=\"10\"/>"})
+    for (const wchar_t *own : {L"<spectrum waves=\"6\"/>", L"<spectrum drift=\"10\"/>"})
         CHECK(!ParsesWith(own));
     skin::Text t;
     skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}}, &t);
-    CHECK(t.audio.waves == 0 && t.audio.glow == 0.0f && t.audio.drift == 0.0f);
-    skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}, {L"waves", L"7"}, {L"glow", L"0.4"}, {L"drift", L"-12"}}, &t);
-    CHECK(t.audio.waves == 7 && t.audio.glow == 0.4f && t.audio.drift == -12.0f);
+    CHECK(t.audio.waves == 0 && t.audio.drift == 0.0f);
+    skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}, {L"waves", L"7"}, {L"drift", L"-12"}}, &t);
+    CHECK(t.audio.waves == 7 && t.audio.drift == -12.0f);
     CHECK(skin::IsAttributeValue(L"spectrum", L"waves", L"0") && !skin::IsAttributeValue(L"spectrum", L"waves", L"33") &&
-          !skin::IsAttributeValue(L"spectrum", L"waves", L"2.5") && !skin::IsAttributeValue(L"spectrum", L"glow", L"1.5") &&
+          !skin::IsAttributeValue(L"spectrum", L"waves", L"2.5") &&
           skin::IsAttributeValue(L"spectrum", L"drift", L"-7.5") && !skin::IsAttributeValue(L"spectrum", L"drift", L"601"));
 
     Picture background, out;
@@ -791,10 +791,10 @@ TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSoundAndGlows) {
     // A white spectrum in the middle of the screen: a ring 4 em (216 pixels) across, its inner circle
     // 54 pixels out, or a row 8 em by 1 em.
     const spectrum::Frame *heard = nullptr;
-    auto draw = [&](const std::wstring &attributes, const wchar_t *size) {
+    auto draw = [&](const std::wstring &attributes, const wchar_t *size, const std::wstring &settings = L"") {
         auto c = std::make_shared<alc::Component>();
         std::wstring error;
-        const std::wstring text = L"<meta format=\"2\" name=\"S\"/>\n<div anchor=\"center\" size=\"10\"><spectrum " + attributes +
+        const std::wstring text = L"<meta format=\"2\" name=\"S\"/>\n" + settings + L"<div anchor=\"center\" size=\"10\"><spectrum " + attributes +
                                   L" colors=\"#FFFFFF 0%\" style=\"display: block; " + size + L"\"/></div>";
         if (!alc::Parse(ToUtf8(text), c.get(), &error)) return false;
         alc::Moment m;
@@ -879,13 +879,14 @@ TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSoundAndGlows) {
     CHECK(onLeast > between + 20.0 && backLeast > behind + 20.0);
     heard = nullptr;
 
-    // The glow: faint light round the line, in a ring and in a row, that is not there without it.
+    // A glow the spectrum names (<glow/>): faint light round the line, in a ring and in a row, that is not
+    // there without it.
     for (const wchar_t *size : {L"width: 4em", L"width: 8em; height: 1em"}) {
         const std::wstring look = std::wstring(*size == L'w' && size[7] == L'4' ? L"shape=\"ring\" " : L"") +
                                   L"mode=\"line\" inner=\"0.5\" bands=\"16\" floor=\"0.5\" stroke=\"0.06\"";
         CHECK(draw(look, size));
         const size_t faint = count(30), bright = count(300);
-        CHECK(draw(look + L" glow=\"1\"", size));
+        CHECK(draw(look + L" extend=\"glow\"", size, L"<settings><glow/></settings>"));
         const size_t glowing = count(30);
         std::printf("    %ls: %zu faint without glow, %zu with; %zu bright\n", size, faint, glowing, bright);
         CHECK(glowing > faint * 3 / 2 && bright > 200);

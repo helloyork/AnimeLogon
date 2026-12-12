@@ -227,7 +227,7 @@ TEST(AlcGroupsRefuseWhatTheyCannotTake) {
     CHECK(extendFails(L"<div><p extend=\"shadow\">a</p></div>", L"is a panel's"));
     CHECK(extendFails(L"<div><p extend=\"title other\">a</p></div>", L"an element has one text style"));
     CHECK(extendFails(L"<div><p extend=\"title\" extend:title={true}>a</p></div>", L"names title twice"));
-    CHECK(extendFails(L"<div><img src=\"assets/a.png\" extend=\"title\"/></div>", L"extend works on an element that holds words"));
+    CHECK(extendFails(L"<div><img src=\"assets/a.png\" extend=\"title\"/></div>", L"is drawn with a <glow/> alone"));
     CHECK(extendFails(L"<div><p extend=\"titel\">a</p></div>", L"has no ready-made group titel"));
     CHECK(extendFails(L"<div><p extend={Settings.title}>a</p></div>", L"extend"));
     CHECK(extendFails(L"<div><p>{Settings.title.max2}</p></div>", L"max2"));
@@ -425,6 +425,173 @@ TEST(AlcGroupsABackdropShowsThePictureChosen) {
     std::printf("  with a picture %d blue, %d red, %d green; without %d blue, %d green\n", blues, reds, greens, d.Count(isBlue), d.Count(isGreen));
     CHECK(std::abs(blues - 144 * 72) < 1400 && reds > 400 && greens == 0);
     CHECK(d.Count(isBlue) == 0 && std::abs(d.Count(isGreen) - 144 * 72) < 1400);
+}
+
+// --- glows ----------------------------------------------------------------------------------------
+
+TEST(AlcGroupsAGlowIsSettingsAndWhoNamesIt) {
+    const auto c = Compile(LR"(<settings>
+  <color id="color" label="Colour" default="#3060FF"/>
+  <properties>
+    <glow/>
+    <glow id="neon" label="Neon" strength="3" radius="0.8" softness="0.7" spread="0.02" whiten="0.5" tint="color" color={Settings.color}/>
+    <glow id="off" label="Off" strength="0"/>
+  </properties>
+</settings>
+<div extend="glow off">
+  <p extend="neon">a</p>
+  <span extend="neon">b</span>
+  <p extend="off">c</p>
+  <spectrum extend="neon" style="width: 2rem; height: 1rem"/>
+</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Group *g = c->FindGroup(L"glow");
+    CHECK(g && g->preset == alc::Preset::Glow && g->properties && alc::IsReadyMade(L"glow") && alc::ForAnyElement(L"glow"));
+    CHECK(Fallback(*c, L"glow.strength") == L"1" && Fallback(*c, L"glow.radius") == L"0.3" && Fallback(*c, L"glow.softness") == L"0.5" &&
+          Fallback(*c, L"glow.spread") == L"0" && Fallback(*c, L"glow.whiten") == L"0" && Fallback(*c, L"glow.tint") == L"own");
+    // The colour is for the one colour alone.
+    const alc::Setting *colour = c->FindSetting(L"glow.color");
+    CHECK(colour && colour->parent == L"glow.tint" && colour->whileOption == L"color");
+    const skin::Resolved r = Render(c);
+    const std::vector<skin::Glow> &panel = r.panels[0].glows;
+    CHECK(panel.size() == 1 && panel[0] == skin::Glow{});
+    for (const wchar_t *tag : {L"p", L"span", L"spectrum"}) {
+        const std::vector<const skin::Box *> named = boxes::All(r, tag);
+        CHECK(!named.empty() && named[0]->glows.size() == 1);
+        if (named.empty() || named[0]->glows.empty()) continue;
+        const skin::Glow &n = named[0]->glows[0];
+        CHECK(n.strength == 3.0f && n.radius == 0.8f && n.softness == 0.7f && n.spread == 0.02f && n.whiten == 0.5f && !n.own && n.color == 0xFF3060FFu);
+    }
+    // At no strength it is nothing at all, on the panel and on an element.
+    CHECK(boxes::All(r, L"p")[1]->glows.empty());
+    CHECK(Render(c, {{L"glow.strength", L"0"}}).panels[0].glows.empty() && Render(c, {{L"off.strength", L"2"}}).panels[0].glows.size() == 2);
+
+    // Elements that draw something of their own take a glow and no other group; what holds neither words
+    // nor anything drawn takes none.
+    for (const wchar_t *element : {L"spectrum extend=\"texteffects\"", L"chart values={{1, 2}} extend=\"texteffects\"", L"img src=\"assets/a.png\" extend=\"texteffects\""})
+        CHECK(Fails(L"<settings><texteffects/></settings><div><" + std::wstring(element) + L"/></div>", L"is drawn with a <glow/> alone"));
+    CHECK(Fails(L"<settings><glow/></settings><div>a<br extend=\"glow\"/></div>", L"names a <glow/> on a <spectrum>"));
+    CHECK(SettingsFail(L"<glow strength=\"11\"/>", L"is not a value for strength"));
+    CHECK(SettingsFail(L"<glow tint=\"rainbow\"/>", L"is not a value for tint"));
+    CHECK(SettingsFail(L"<glow blur=\"0.2\"/>", L"has no attribute blur"));
+}
+
+TEST(AlcGroupsAGlowIsLightRoundWhatItIsOn) {
+    // A blue square one em (36 pixels) wide in the middle of a black picture, 302 to 338 across.
+    const auto c = Compile(LR"(<settings>
+  <glow strength="0" radius="1"/>
+  <shadow opacity="0" blur="0" x="0.3" color="#FF0000"/>
+</settings>
+<div anchor="center" size="10" extend="glow shadow" style="width: 1rem; height: 1rem; background: #2040FF"></div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    Drawn d;
+    auto light = [&](int x) { return (int)d.Px(x, 180)[0]; };  // blue, the square's own
+    CHECK(d.Of(c));
+    if (d.bgra.empty()) return;
+    CHECK(light(320) > 250 && light(342) == 0);
+    // It falls off away from the square, reaches some way towards the radius and not past it, and the
+    // square itself is as it was.
+    CHECK(d.Of(c, {{L"glow.strength", L"1"}}));
+    const int near1 = light(342), middle = light(350), far1 = light(362);
+    std::printf("  strength 1: %d 4 px out, %d 12 px, %d 24 px, %d 40 px\n", near1, middle, far1, light(378));
+    CHECK(near1 > 60 && middle > 15 && near1 > middle + 10 && middle > far1 && light(378) == 0 && light(320) > 250 && d.Px(320, 180)[2] < 40);
+    // Stronger it is denser and wider, in the same colour: red an eighth of blue, as the square's.
+    CHECK(d.Of(c, {{L"glow.strength", L"6"}}));
+    std::printf("  strength 6: %d, %d, %d; red %d\n", light(342), light(350), light(362), d.Px(342, 180)[2]);
+    CHECK(light(342) > near1 + 60 && light(342) > 220 && light(350) > middle + 60 && std::abs(d.Px(342, 180)[2] - light(342) / 8) < 6);
+    // No step where it fills up or fades out: from one pixel to the next it changes by little.
+    int step = 0;
+    for (int x = 341; x < 378; ++x) step = std::max(step, std::abs(light(x + 1) - light(x)));
+    std::printf("  the biggest step %d\n", step);
+    CHECK(step < 20);
+    // Softer, the light moves from the square out to the radius.
+    CHECK(d.Of(c, {{L"glow.strength", L"2"}, {L"glow.softness", L"0"}}));
+    const int nearHard = light(342), farHard = light(358);
+    CHECK(d.Of(c, {{L"glow.strength", L"2"}, {L"glow.softness", L"1"}}));
+    std::printf("  hard %d and %d, soft %d and %d\n", nearHard, farHard, light(342), light(358));
+    CHECK(light(358) > farHard + 10 && nearHard * light(358) > light(342) * farHard);
+    // Grown first, it is dense further out.
+    CHECK(d.Of(c, {{L"glow.strength", L"1"}, {L"glow.radius", L"0.1"}, {L"glow.spread", L"0.3"}}));
+    std::printf("  grown: %d 7 px out, %d 20 px\n", light(345), light(358));
+    CHECK(light(345) > 150 && light(358) == 0);
+    // Whitened, the square and the light at its edge are white, and further out the light has its colour;
+    // a black square stays black. In one colour, all of the light is that one.
+    CHECK(d.Of(c, {{L"glow.strength", L"6"}, {L"glow.whiten", L"1"}}));
+    std::printf("  whitened: the square %d %d %d, its edge %d %d %d, further out %d %d %d\n", d.Px(320, 180)[2], d.Px(320, 180)[1], light(320),
+                d.Px(340, 180)[2], d.Px(340, 180)[1], light(340), d.Px(350, 180)[2], d.Px(350, 180)[1], light(350));
+    CHECK(d.Px(320, 180)[2] > 190 && d.Px(320, 180)[1] > 190 && light(320) == 255);
+    CHECK(d.Px(340, 180)[2] > 190 && d.Px(340, 180)[1] > 190 && light(340) > 230);
+    CHECK(light(350) > 80 && d.Px(350, 180)[2] < light(350) / 2);
+    const auto black = Compile(L"<settings><glow strength=\"1\" whiten=\"1\" tint=\"color\" color=\"#FF0000\"/></settings>"
+                               L"<div anchor=\"center\" size=\"10\" extend=\"glow\" style=\"width: 1rem; height: 1rem; background: #000000\"></div>");
+    CHECK(black && d.Of(black));
+    std::printf("  a black square %d %d %d, 4 px out %d\n", d.Px(320, 180)[2], d.Px(320, 180)[1], light(320), d.Px(342, 180)[2]);
+    CHECK(d.Px(320, 180)[2] < 3 && d.Px(320, 180)[1] < 3 && d.Px(342, 180)[2] > 15);
+    CHECK(d.Of(c, {{L"glow.strength", L"4"}, {L"glow.tint", L"color"}, {L"glow.color", L"#00FF00"}}));
+    CHECK(d.Px(342, 180)[1] > 150 && light(342) < 5 && light(320) > 250);
+    // As faint as what it is on: half as bright round a square half as opaque.
+    const std::wstring round = L"<settings><glow strength=\"3\" radius=\"1\"/></settings><div anchor=\"center\" size=\"10\" extend=\"glow\" style=\"width: 1rem; height: 1rem; "
+                               L"background: #2040FF";
+    const auto opaque = Compile(round + L"\"></div>"), half = Compile(round + L"; opacity: 0.5\"></div>");
+    CHECK(opaque && half && d.Of(opaque));
+    const int full = light(344);
+    CHECK(d.Of(half) && full > 100 && std::abs(light(344) - full / 2) < 4);
+    // Light casts no shadow: the red one is the square's, 11 pixels to its right, and no further.
+    CHECK(d.Of(c, {{L"glow.strength", L"6"}, {L"glow.tint", L"color"}, {L"glow.color", L"#00FF00"}, {L"shadow.opacity", L"1"}}));
+    CHECK(d.Px(354, 180)[2] < 8 && d.Px(296, 180)[2] < 8 && d.Px(354, 180)[1] > 60);
+}
+
+// A bright glow turns what it is on white, but not a picture: with one in it, a panel or an element
+// keeps its colours.
+TEST(AlcGroupsAGlowLeavesAPictureItsColors) {
+    data::Picture blue;
+    blue.width = blue.height = 8;
+    std::vector<uint8_t> px(8 * 8 * 4);
+    for (size_t i = 0; i < px.size(); i += 4) px[i] = 255, px[i + 3] = 255;
+    blue.id = data::PictureId(8, 8, px.data(), px.size());
+    blue.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(px));
+    const std::wstring id(64, L'c');
+    auto pictures = std::make_shared<std::map<std::wstring, data::Picture>>();
+    (*pictures)[alc::PictureValue(id)] = blue;
+    Drawn d;
+    for (const wchar_t *held : {L" extend=\"glow\"><img src={Settings.pic} style=\"width: 2rem; height: 2rem\"/>",
+                                L"><img extend=\"glow\" src={Settings.pic} style=\"width: 2rem; height: 2rem\"/>",
+                                L" extend=\"glow\" style=\"width: 2rem; height: 2rem; background: #0000FF\">"}) {
+        const bool picture = std::wcsstr(held, L"<img") != nullptr;
+        const auto c = Compile(L"<settings><picture id=\"pic\" label=\"P\"/><glow strength=\"3\" whiten=\"1\"/></settings>"
+                               L"<div anchor=\"center\" size=\"10\"" + std::wstring(held) + L"</div>");
+        CHECK(c && d.Of(c, {{L"pic", id}}, pictures));
+        if (d.bgra.empty()) return;
+        std::printf("  %s: %d %d %d\n", picture ? "a picture" : "a colour", d.Px(320, 180)[2], d.Px(320, 180)[1], d.Px(320, 180)[0]);
+        CHECK(d.Px(320, 180)[0] > 250 && (picture ? d.Px(320, 180)[1] < 5 : d.Px(320, 180)[1] > 120));
+    }
+}
+
+TEST(AlcGroupsAGlowOnOneElementIsItsAlone) {
+    // Two squares side by side, the left one glowing: a <div>, then an <svg>.
+    for (const wchar_t *left : {L"<div extend=\"glow\" style=\"width: 1rem; height: 1rem; background: #FF0000\"></div>",
+                                L"<svg extend=\"glow\" viewBox=\"0 0 10 10\" style=\"width: 1rem; height: 1rem\"><rect width=\"10\" height=\"10\" fill=\"#FF0000\"/></svg>"}) {
+        const auto c = Compile(L"<settings><glow strength=\"4\" radius=\"0.5\"/></settings>"
+                               L"<div anchor=\"center\" size=\"10\" style=\"display: flex; gap: 3rem\">" +
+                               std::wstring(left) + L"<div style=\"width: 1rem; height: 1rem; background: #0000FF\"></div></div>");
+        CHECK(c != nullptr);
+        Drawn d;
+        if (!c || !d.Of(c)) {
+            CHECK(false);
+            continue;
+        }
+        // 230 to 266 and 374 to 410: light round the first, above it too, none round the second.
+        CHECK(d.Px(248, 180)[2] > 250 && d.Px(270, 180)[2] > 100 && d.Px(226, 180)[2] > 100 && d.Px(248, 158)[2] > 100);
+        CHECK(d.Px(392, 180)[0] > 250 && d.Px(414, 180)[0] == 0 && d.Px(370, 180)[0] == 0);
+    }
+    // Words in a <span>, which becomes a box of its own for it.
+    const auto words = Compile(L"<settings><glow strength=\"4\" radius=\"0.5\" tint=\"color\" color=\"#00FF00\"/></settings>"
+                               L"<div anchor=\"center\" size=\"10\" style=\"color: #FF0000\">onetwo <span extend=\"glow\">two</span></div>");
+    Drawn d;
+    auto green = [](int r, int g, int) { return g > 60 && r < 40; };
+    CHECK(words && d.Of(words) && d.Count(green, 0, 310) == 0 && d.Count(green, 320) > 400);
 }
 
 // --- blending -------------------------------------------------------------------------------------

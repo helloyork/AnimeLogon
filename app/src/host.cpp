@@ -1587,8 +1587,10 @@ void Host::RenderPreview(bool live) {
         previewBytes_.emplace_back();
         bool any = level == 0;
         for (size_t n = 0; n < t.components.size(); ++n) any = any || (t.components[n].visible && previewDivision_.LevelOf(n) == level);
+        // Each level has the components the page is told are there (WriteLevels), by the division drawn here.
         if (any && pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_, &screens_, L"", nullptr,
-                                   library_.open(), &previewMoving_, &glasses_, true, previewDivision_.any() ? &level : nullptr))
+                                   library_.open(), &previewMoving_, &glasses_, true, previewDivision_.any() ? &level : nullptr,
+                                   &previewDivision_))
             previewBytes_.back() = previewLayer_ ? Png(p) : Bmp(p);
     }
     // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
@@ -2729,7 +2731,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // With level=, those alone with so many of a divided wallpaper's pieces under them.
             const std::wstring said = Param(query, L"level");
             const size_t level = (size_t)wcstoul(said.c_str(), nullptr, 10);
-            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, id, &unseen, &glasses, false, said.empty() ? nullptr : &level)) {
+            const Division levels = Divided(id, t);
+            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, id, &unseen, &glasses, false, said.empty() ? nullptr : &level,
+                                &levels)) {
                 body = Png(p);
                 glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }

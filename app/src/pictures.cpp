@@ -1090,11 +1090,11 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
                      const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen,
-                     std::vector<Glass> *glasses, bool samples, const size_t *level) {
+                     std::vector<Glass> *glasses, bool samples, const size_t *level, const Division *levels) {
     if (!width || !height) return false;
     Sources s;
     // An empty <picture> shows the sample only on the stage, never as the lock screen shows the theme.
-    Gather(theme, width, height, draw, screens ? *screens : std::vector<Screen>(), only, themeId, samples && !lock, level, false, &s);
+    Gather(theme, width, height, draw, screens ? *screens : std::vector<Screen>(), only, themeId, samples && !lock, level, levels, false, &s);
     return Compose(s, preview_, out, bounds, lock, unseen, glasses);
 }
 
@@ -1104,7 +1104,7 @@ std::function<bool(Picture *)> Pictures::ThemeAside(const theme::Theme &theme, U
     if (!width || !height) return nullptr;
     auto s = std::make_shared<Sources>();
     s->own = theme;
-    Gather(s->own, width, height, draw, screens, L"", themeId, false, nullptr, true, s.get());
+    Gather(s->own, width, height, draw, screens, L"", themeId, false, nullptr, nullptr, true, s.get());
     return [s = std::shared_ptr<const Sources>(std::move(s)), unseen, renderers = renderers_](Picture *out) {
         std::unique_ptr<Renderers::One> one = renderers->Take();
         const bool drawn = Compose(*s, one->preview, out, nullptr, nullptr, &unseen, nullptr);
@@ -1119,7 +1119,7 @@ void Pictures::ForgetFonts() {
 }
 
 void Pictures::Gather(const theme::Theme &theme, UINT width, UINT height, Draw draw, std::vector<Screen> wall, const std::wstring &only,
-                      const std::wstring &themeId, bool samples, const size_t *level, bool aside, Sources *s) {
+                      const std::wstring &themeId, bool samples, const size_t *level, const Division *levels, bool aside, Sources *s) {
     s->theme = &theme;
     s->width = width;
     s->height = height;
@@ -1142,9 +1142,10 @@ void Pictures::Gather(const theme::Theme &theme, UINT width, UINT height, Draw d
     if (draw == Draw::WallpaperOnly) return;
     if (only.empty() && !s->whole.any()) s->shapes = Shapes(theme, width, height, s->wall, themeId, aside ? &s->cut : nullptr);
     const std::wstring onlyInstance = only.substr(0, only.find(L'.'));
+    const Division &counted = levels ? *levels : s->whole;
     for (size_t n = 0; n < theme.components.size(); ++n) {
         const theme::Instance &i = theme.components[n];
-        if (!i.visible || (level && s->whole.LevelOf(n) != *level)) continue;
+        if (!i.visible || (level && counted.LevelOf(n) != *level)) continue;
         s->shown.push_back(n);
         auto skin = std::make_shared<skin::Skin>();
         if ((!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, skin.get())) skin.reset();

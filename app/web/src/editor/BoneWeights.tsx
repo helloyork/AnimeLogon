@@ -100,6 +100,7 @@ export function WeightMarks({ layer, size }: { layer: SceneLayer; size: Size }) 
     <>
       <canvas ref={canvas} className="weights" width={Math.round(size.width * scale)} height={Math.round(size.height * scale)} aria-hidden="true" />
       <BrushPen layer={layer.id} stage={size} label={tr('bones.brush')} size={tool.size} less={() => tool.brush !== 'smooth' && (tool.brush === 'lower') !== turned()}
+        does={() => (tool.brush === 'smooth' ? 'smooth' : (tool.brush === 'lower') !== turned() ? 'lower' : 'raise')}
         press={(p, other) => { if (chain) dab(layer.id, chain, p, size, other); }} />
     </>
   );
