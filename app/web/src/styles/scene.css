@@ -196,6 +196,7 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .range2 > .slider::-webkit-slider-thumb { pointer-events: auto; }
 .range2 > .slider.over { z-index: 1; }
 .in-section { margin-top: var(--s3); }
+.props > .in-section { grid-column: 1 / -1; margin-top: var(--s1); }
 .ihead .top > .more { margin-left: auto; }
 .fx-list { margin-bottom: var(--s1); }
 .sec .add-row { width: 100%; }

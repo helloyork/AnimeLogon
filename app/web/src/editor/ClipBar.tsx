@@ -7,7 +7,7 @@ import { Add16Regular, ArrowLeft16Regular, ArrowMaximizeVerticalRegular, ArrowMi
 import { useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { t as tr, tn } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
-import { Button, IconButton, NumberInput, TextInput } from '../ui/controls';
+import { cx, Button, IconButton, NumberInput, TextInput } from '../ui/controls';
 import { deleteClip, makeClip, moveInto, repeatOf, restsOf, restsText, tracksIn, type Rests } from './clips';
 import { leaveClip, openClip, openedClip } from './clipview';
 import { ChoiceField, Prop, ToggleField } from './fields';
@@ -182,11 +182,12 @@ export function ClipBar({ s, open, query, onQuery, folded, onFold }: { s: Projec
 }
 
 // The clip a track is in, in its colour: pressed, it opens.
-export function ClipTag({ clip, s }: { clip: string; s: ProjectScene }) {
+// `small`: as its colour alone, beside a name that needs the room.
+export function ClipTag({ clip, s, small = false }: { clip: string; s: ProjectScene; small?: boolean }) {
   const name = clipName(clip, s);
   return (
-    <button type="button" tabIndex={-1} className="tag clip-tag" style={{ '--clip': clipColour(s, clip) } as CSSProperties} title={tr('clip.open', { name })}
-      onClick={e => { e.stopPropagation(); openClip(clip); }}>{name}</button>
+    <button type="button" tabIndex={-1} className={cx('tag clip-tag', small && 'small')} aria-label={tr('clip.open', { name })} style={{ '--clip': clipColour(s, clip) } as CSSProperties} title={tr('clip.open', { name })}
+      onClick={e => { e.stopPropagation(); openClip(clip); }}>{small ? null : name}</button>
   );
 }
 

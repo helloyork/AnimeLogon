@@ -3819,7 +3819,20 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
                     SetEase(&key, handles ? L"bezier" : L"auto", L"", handles ? HandlesText(*handles) : L"");
                     motion->children.insert(motion->children.begin() + made, std::move(key));
                 }
-                if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
+                // Where an earlier step of the gesture made one, it can have made the one that closes the loop with it
+                // (LoopsKept), which stays; any other that this step does not make goes back.
+                if (to.keys.size() < from.keys.size() && from.keys.size() == motion->children.size()) {
+                    const std::optional<Loop> loop = LoopOf(s, *motion);
+                    const bool closes = to.keys.size() > 1 && loop && Closed(*motion, *loop) && std::abs(to.keys.back().at - loop->length) > kKeyApart;
+                    auto &keys = motion->children;
+                    const auto last = keys.end() - (closes ? 1 : 0);
+                    if ((size_t)(last - keys.begin()) > to.keys.size())
+                        keys.erase(std::remove_if(keys.begin(), last, [&](const Element &k) {
+                            return std::none_of(to.keys.begin(), to.keys.end(), [&](const sg::Key &t) { return std::abs(t.at - AtOf(k)) < 1e-9; });
+                        }), last);
+                } else if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) {
+                    continue;
+                }
                 if (to.amplitude != from.amplitude) Put(&*motion, L"amplitude", to.amplitude);
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);

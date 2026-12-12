@@ -103,7 +103,7 @@ export function TrackNames({ rows, s, open, top, picked, colours, drawn, naming 
               </button>
             )}
             {row.added && naming === row.key ? <TrackNameInput track={row.ref!} s={s} onDone={() => onNaming('')} /> : <span className="ellipsis">{row.label}</span>}
-            {row.clip && !open && <ClipTag clip={row.clip} s={s} />}
+            {row.clip && !open && <ClipTag clip={row.clip} s={s} small={row.added} />}
             {row.added && <MuteSolo track={row.ref!} s={s} />}
           </div>
         );

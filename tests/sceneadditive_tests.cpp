@@ -258,6 +258,33 @@ TEST(SceneDragsGoIntoAnAdditiveTrack) {
     CHECK(*plain.nodes[0].Find(L"x") == L"684" && plain.nodes[0].motions[0].keys[1].value == L"10");
 }
 
+// A drag of several steps, each reckoned from the scene before the first: every step counts where the first one makes a
+// key, and with it the one that closes a loop; and one that ends where it began leaves no key. The same for a track that
+// sets the value and for one that is added.
+TEST(SceneDragsMakeTheirKeyOverManySteps) {
+    const std::vector<std::pair<std::wstring, std::wstring>> tracks = {
+        {LR"({"do":"trackAdd","id":"layer-1","property":"x","weight":0.5,"keys":[{"at":2,"value":"0"}]})", LR"(,"onto":[{"id":"layer-1","property":"x","track":"track-1","weight":0.5}])"},
+        {LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"keys","property":"x","keys":[{"at":2,"value":"300"}]}})", L""}};
+    for (const auto &[add, onto] : tracks)
+        for (const bool loops : {false, true})
+            for (const double at : {1.0, 5.0}) {
+                const MomentRef m = Done(Of(kPlain), add);
+                const double was = Of(Read(m), L"layer-1", L"x", at);
+                MomentRef now = m;
+                // A tenth, a quarter, two fifths of the width, the last one twice as at the end of a drag, and back.
+                for (const double part : {0.1, 0.25, 0.4, 0.4, 0.0}) {
+                    const std::wstring drag = Format(L"{\"do\":\"drag\",\"ids\":[\"layer-1\"],\"from\":[0.2,0.3],\"to\":[%g,0.3],\"at\":%g", 0.2 + part, at) + onto + L"}";
+                    const edit::Result r = Do(*(loops ? edit::LoopsOpened(now) : now), drag, loops ? edit::LoopsOpened(m) : m);
+                    CHECK(!!r);
+                    if (!r) break;
+                    now = loops ? edit::LoopsKept(r.moment, now, now) : r.moment;
+                    const double moved = Of(Read(now), L"layer-1", L"x", at) - was;
+                    if (std::abs(moved - part * 1920) > 1e-2) std::printf("  %s, loops %d, at %g: moved %g of %g\n", onto.empty() ? "set" : "added", loops, at, moved, part * 1920);
+                    CHECK(std::abs(moved - part * 1920) < 1e-2);
+                }
+            }
+}
+
 // The sway of a strand made into keys: every point of the mesh stays within a quarter of a point of the scene, through the
 // loop's end too, with a few keys for each swing; in a clip as long as the sway or fitted to the main timeline; added to
 // what turns the bones or turning them.

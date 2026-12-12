@@ -15,7 +15,7 @@ import { TrackItems } from './AddedTracks';
 import { ClipItems } from './ClipBar';
 import { inputText, isShare, readInput } from './clipview';
 import { alignSelected, keysMoving, onKeysMoving } from './keydrag';
-import { propertyName } from './keyframes';
+import { holderName, propertyName } from './keyframes';
 import { copySelected, hasCopied, heardNow, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { loopOf, plainKeys, smoothLoops, useSmoothLoops } from './loops';
 import { scene, selectedLayer, type Edit } from './scene';
@@ -187,14 +187,16 @@ function totalsOf(shown: TrackRef[], s: ProjectScene, view: View, solo: Readonly
   const values = new Map(shown.map(r => [`${r.id}|${r.property}`, r])), out: Total[] = [], heard = { ...heardNow(s), solo };
   for (const { id, property } of values.values()) {
     if (!addedTo(s, id, property).length && !motionsOf(s, id).some(m => m.property === property && (m.kind === 'wave' || m.kind === 'wander'))) continue;
+    // One that is nothing but a single track's curve says nothing more than that does.
+    const over = addedTo(s, id, property), rest = motionsOf(s, id).filter(m => (m.property === property && m.add !== 'true') || over.some(a => m.property === `${a.id}.weight`));
     const raw = writtenValue({ id, property }, s), { factor } = shownOf({ id, property }, s);
-    if (raw === null || /^#/.test(raw)) continue;
+    if (raw === null || /^#/.test(raw) || (over.length === 1 && !rest.length && +raw === 0 && +(over[0].weight ?? 1) === 1)) continue;
     const points: [number, number][] = [];
     for (let x = -2; x <= view.width + 2; x += 2) {
       const t = tOf(view, x), v = t < 0 ? null : resultAt(s, id, property, t, raw, heard);
       if (v) points.push([t, v[0] * factor]);
     }
-    if (points.length) out.push({ label: propertyName(id, property, s), points });
+    if (points.length) out.push({ label: `${holderName(id, s)} · ${propertyName(id, property, s)}`, points });
   }
   return out;
 }

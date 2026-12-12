@@ -85,7 +85,7 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
             </div>
             <div className="props scene-props">
               <Mark track={t} of={ref} name={trackLabel(ref, s)} time={time} value={value} />
-              <SceneNumber id={`added-${trackKey(ref)}`} label={tr('track.value')} value={+value} scale={room} change={v => keyedValue(ref, v) ?? []} />
+              <SceneNumber id={`added-${trackKey(ref)}`} label={tr('track.value')} value={+value} scale={room} bind={<span className="bind-gap" />} change={v => keyedValue(ref, v) ?? []} />
               {weight && <SceneField o={weight.o} a={weight.a} />}
             </div>
           </div>

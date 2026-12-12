@@ -242,7 +242,8 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       g.fillText(numberText(value, every), 3, y - 1);
     }
 
-    // What values come to, under the curves, each called what it is at its left end.
+    // What values come to, under the curves, each called what it is, one further on than the next.
+    let labelAt = pad + 28;
     now.current.totals.forEach(total => {
       g.strokeStyle = g.fillStyle = i.text;
       g.lineWidth = 1.5;
@@ -251,8 +252,9 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       total.points.forEach(([t, value], n) => (n ? g.lineTo(X(t), Y(value)) : g.moveTo(X(t), Y(value))));
       g.stroke();
       g.setLineDash([]);
-      const first = total.points.find(p => X(p[0]) >= pad) ?? total.points[0];
-      g.fillText(now.current.totals.length > 1 ? `${tr('track.total')} · ${total.label}` : tr('track.total'), X(first[0]) + 28, Y(first[1]) - 3);
+      const called = now.current.totals.length > 1 ? `${tr('track.total')} · ${total.label}` : tr('track.total'), at = total.points.find(p => X(p[0]) >= labelAt);
+      if (at) g.fillText(called, labelAt, Math.max(12, Y(at[1]) - 3));
+      labelAt += g.measureText(called).width + 24;
     });
 
     // The curves, the ones with keys selected last, over the others.

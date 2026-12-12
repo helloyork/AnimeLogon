@@ -120,17 +120,17 @@ export async function addAdditive(id: string, property: string) {
   const a = await edit([trackAdd(id, property, { ...(open ? { clip: open.clip } : {}), keys: [{ at: playheadIn(null, s) ?? 0, value: 0, ease: 'auto' }] })]);
   if (a.ok && a.made[0]) selectSheet(new Map(), [trackKey({ id, property, track: a.made[0] })]);
 }
-// What is kept of tracks that are gone is let go of; of another project (`all`), everything.
+// Of a track that is gone nothing is played alone any more; of another project (`all`) nothing is kept. Which track takes
+// what is done on the stage is kept, for one that undo and redo take away and bring back.
 export function keepTracks(s: ProjectScene | null, all = false) {
   if (all || !s) {
     if (state.solo.size) play(new Set());
     if (state.targets.size || state.selected.size || state.picked.length) set({ targets: new Map(), selected: new Map(), picked: [] });
     return;
   }
-  if (!state.solo.size && !state.targets.size) return;
-  const there = new Set(tracksByKey(s).keys()), ids = new Set([...tracksByKey(s).values()].map(t => t.ref.track).filter(Boolean));
+  if (!state.solo.size) return;
+  const ids = new Set([...tracksByKey(s).values()].map(t => t.ref.track));
   if ([...state.solo].some(id => !ids.has(id))) play(new Set([...state.solo].filter(id => ids.has(id))));
-  if ([...state.targets].some(([v, id]) => !there.has(`${v}|${id}`))) set({ targets: new Map([...state.targets].filter(([v, id]) => there.has(`${v}|${id}`))) });
 }
 
 /* --- the playhead in a track's own time --- */

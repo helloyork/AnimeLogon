@@ -271,10 +271,13 @@ test('a track that is muted or weighs nothing takes no pose; one played alone ta
   const none = { ...bone, motions: bone.motions.map(m => (m.id === 'track-1' ? { ...m, weight: '0' } : m)) }, still = { ...s, layers: [{ ...s.layers[0], bones: [none] }] };
   keying.setTarget(onto('track-1'));
   assert.equal(set({ s: still, bone: none }), 'weight');
-  // Gone, it is let go of.
+  // Gone, it takes nothing, and takes it again when it is brought back.
   const without = { ...s, layers: [{ ...s.layers[0], bones: [{ ...bone, motions: bone.motions.filter(m => m.id !== 'track-1') }] }] };
+  keying.setSolo('track-1', true);
   keying.keepTracks(without);
-  assert.equal(keying.keying().targets.size, 0);
+  assert.equal(keying.keying().solo.size, 0);
+  assert.equal(keying.targetOf(turned, without), null);
+  assert.equal(keying.targetOf(turned, s).ref.track, 'track-1');
 });
 
 test('whatever takes it, a bone is turned by as much as it is turned', () => {
