@@ -2800,6 +2800,8 @@
   "step.length": "變更時間軸長度",
   "step.still": "變更靜態圖時刻",
   "step.bake": "將「{name}」的「{what}」轉為關鍵影格",
+  "step.sway_beside": "將循環擺動套用到 {n} 個同層級骨骼",
+  "step.sway_beside.one": "將循環擺動套用到「{name}」",
   "clip.unnamed": "片段 {n}",
   "keys.ease.auto": "自動",
   "keys.ease.smooth": "平滑",

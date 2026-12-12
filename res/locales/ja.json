@@ -2800,6 +2800,8 @@
   "step.length": "タイムラインの長さを変更",
   "step.still": "静止画の時刻を変更",
   "step.bake": "「{name}」の「{what}」をキーフレームに変換",
+  "step.sway_beside": "揺れを同じ階層の {n} 個のボーンに適用",
+  "step.sway_beside.one": "揺れを「{name}」に適用",
   "clip.unnamed": "クリップ {n}",
   "keys.ease.auto": "自動",
   "keys.ease.smooth": "スムーズ",

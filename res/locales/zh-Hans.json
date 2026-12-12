@@ -2800,6 +2800,8 @@
   "step.length": "更改时间轴长度",
   "step.still": "更改静图时刻",
   "step.bake": "将「{name}」的「{what}」转为关键帧",
+  "step.sway_beside": "将循环摆动应用到 {n} 个同级骨骼",
+  "step.sway_beside.one": "将循环摆动应用到「{name}」",
   "clip.unnamed": "片段 {n}",
   "keys.ease.auto": "自动",
   "keys.ease.smooth": "平滑",

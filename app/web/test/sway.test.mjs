@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-// The page without a browser.
+// The page without a browser; what it sends the native side is kept.
+const posted = [];
 const every = setInterval;
 globalThis.setInterval = (...a) => every(...a).unref();
 const media = { matches: false, addEventListener() {}, addListener() {} };
@@ -16,10 +17,13 @@ Object.assign(globalThis, {
   document: { addEventListener() {}, removeEventListener() {}, documentElement: { dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {} }, querySelector: () => null, hidden: false, createElement: () => ({ style: {} }) },
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   requestAnimationFrame: f => setTimeout(f, 0),
-  chrome: { webview: { postMessage() {}, addEventListener() {} } },
+  chrome: { webview: { postMessage: m => posted.push(m), addEventListener() {} } },
 });
 const { setState } = await import('../src/store.ts');
-const { swayBesideEdits } = await import('../src/editor/rig.ts');
+const { swayBesideEdits, swayBesideStep } = await import('../src/editor/rig.ts');
+const { tn } = await import('../src/i18n.ts');
+const { send } = await import('../src/native.ts');
+await import('../src/editor/steps.ts');
 
 const chain = (id, x) => ({ id, name: id, named: false, stiff: false, on: 'rest', bone: 0, joints: [[x, 0.1], [x, 0.5], [x, 0.9]] });
 const sway = (values, more = {}) => ({ values: Object.fromEntries(Object.entries(values).map(([k, v]) => ['sway.' + k, String(v)])), sways: true, motions: [], ...more });
@@ -53,4 +57,17 @@ test('the siblings take the sway and what moves it, and keep their own phase and
   // Nothing of its own, nor of the torso's.
   assert.equal(of('bone-2').length, 0);
   assert.equal(of('rest').length, 0);
+});
+
+test('undo calls it what it did, to how many, rather than a change of the first sibling', () => {
+  const step = swayBesideStep(layer, chains[2]);
+  assert.equal(step, tn('step.sway_beside', 2, { name: 'bone-1' }));
+  assert.equal(swayBesideStep(layer, chains[1]), tn('step.sway_beside', 2, { name: 'bone-2' }));
+  // A message that says what it is called is called that; one that does not is named from what it asks.
+  posted.length = 0;
+  const edits = swayBesideEdits(layer, chains[2]);
+  send('projectEdit', { edits, step, seq: 1 });
+  send('projectEdit', { edits, seq: 2 });
+  assert.equal(posted[0].step, step);
+  assert.ok(posted[1].step && posted[1].step !== step);
 });

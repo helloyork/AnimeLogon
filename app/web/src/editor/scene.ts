@@ -171,8 +171,8 @@ export function ask(op: string, args: Record<string, unknown>): Promise<ProjectA
 
 // Edits made together, which is one step to undo; with a `gesture`, one step with every other edit of it, and
 // with `live` not written until one without it. A refusal is said and changes nothing.
-export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false } = {}): Promise<ProjectAnswer> {
-  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}) });
+export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '' } = {}): Promise<ProjectAnswer> {
+  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}) });
   // Once for all the steps of a gesture.
   if (!a.ok && a.why && !quiet && (!gesture || told !== gesture)) {
     told = gesture;

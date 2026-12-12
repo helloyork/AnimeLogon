@@ -62,9 +62,14 @@ export const beside = (layer: SceneLayer, chain: BoneChain) => chainsOf(layer).f
 export async function swayBeside(layer: SceneLayer, chain: BoneChain) {
   const others = beside(layer, chain), edits = swayBesideEdits(layer, chain);
   if (!edits.length) return null;
-  const a = await edit(edits);
+  const a = await edit(edits, { step: swayBesideStep(layer, chain) });
   if (a.ok) toast(tn('bones.sway.beside_done', others.length, { name: others[0]?.name ?? '' }));
   return a;
+}
+// What undo and redo call it: what it did, to how many.
+export function swayBesideStep(layer: SceneLayer, chain: BoneChain): string {
+  const others = beside(layer, chain);
+  return tn('step.sway_beside', others.length, { name: others[0]?.name ?? '' });
 }
 export function swayBesideEdits(layer: SceneLayer, chain: BoneChain): Edit[] {
   const of = boneOf(layer, chain.id), edits: Edit[] = [];

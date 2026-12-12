@@ -2800,6 +2800,8 @@
   "step.length": "Change the timeline’s length",
   "step.still": "Change the still moment",
   "step.bake": "Turn “{what}” of “{name}” into keyframes",
+  "step.sway_beside": "Apply sway to {n} sibling bones",
+  "step.sway_beside.one": "Apply sway to “{name}”",
   "clip.unnamed": "Clip {n}",
   "keys.ease.auto": "Auto",
   "keys.ease.smooth": "Smooth",
