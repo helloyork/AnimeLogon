@@ -94,8 +94,10 @@ TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
 }
 
 // Windows takes its time over scene.exe, as it may while it starts: whoever asked goes on meanwhile, also
-// when it no longer wants the scene, and the scene is drawn once scene.exe is there.
-TEST(SceneRendererStillBeingMadeHoldsNobody) {
+// when it no longer wants the scene, and the scene is drawn once scene.exe is there. It holds the build's
+// own scene.exe, which it cannot while another test runs it and which no other test can start while it
+// does, so it runs with nothing beside it.
+SERIAL_TEST(SceneRendererStillBeingMadeHoldsNobody) {
     std::wstring why;
     ComPtr<ID3D11Device> device;
     if (!scene::Device(&device, &why)) {
@@ -113,7 +115,9 @@ TEST(SceneRendererStillBeingMadeHoldsNobody) {
     ULONGLONG before = GetTickCount64();
     CHECK(kept.Start(device.Get(), files, 64, 64, options, &why));
     CHECK(dropped.Start(device.Get(), files, 64, 64, options, &why));
-    CHECK(GetTickCount64() - before < 5000);
+    // Had they waited for scene.exe, they would not be back before the holder lets go, after half a minute.
+    // Making their two sandboxes has itself taken more than five seconds on a busy machine.
+    CHECK(GetTickCount64() - before < 15000);
     CHECK(held.Wanted(10000));
     CHECK(kept.Arrive(&why) == scene::Host::Arrival::Waiting);
     CHECK(!kept.Failed(&why) && !kept.Ready() && !kept.Poll());

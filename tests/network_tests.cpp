@@ -565,7 +565,9 @@ TEST(NetworkProcessLogsReachOnlyComponentLogs) {
     net.Policy(escape, Str(L"not a list"));  // the network process logs that it was not taken, under that name
     net.Policy(known, Str(L"not a list"));
     std::vector<std::pair<std::wstring, Message>> got;
-    const ULONGLONG until = GetTickCount64() + 10000;
+    // The lines come as soon as the sandboxed process is there, which on a busy machine has taken more
+    // than the ten seconds this once waited.
+    const ULONGLONG until = GetTickCount64() + 60000;
     auto loggedFor = [&](const std::wstring &c) {
         for (const auto &[component, m] : got)
             if (component == c && m.kind == Kind::Log) return true;

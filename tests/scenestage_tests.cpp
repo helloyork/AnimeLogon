@@ -744,18 +744,19 @@ TEST(WornPicturesHaveNoRim) {
           page.Edit(LR"({"do":"add","kind":"fill","color":"#FFFFFF"},{"do":"add","kind":"particles","preset":"snow"},)"
                     LR"({"do":"set","id":"particles-1","values":{"size":60,"color":"#FFFFFF","opacity":1,"rate":80}},{"do":"wear","id":"particles-1","width":16,"height":16,"bytes":")" + text + L"\"}"));
     app::LiveStage stage;
-    // The least and the most of the green there is in a frame that shows everything.
+    // The least and the most of the green there is in the frame that shows everything. The scene does not run
+    // here, so the stage draws one such frame for each change, and none after it.
     const auto range = [&] {
         stage.Show(app::project::SceneOf(page.projects.now().animation), [&](const std::wstring &name) { return page.projects.folder()->Get(name); });
         bool fresh = false;
-        int least = 255, most = 0, frames = 0;
-        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end && frames < 60; Sleep(1)) {
+        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
             const plugin::Layers *f = stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
             if (!f || !fresh || !f->current || f->width != 320) continue;
-            ++frames;
+            int least = 255, most = 0;
             for (size_t i = 0; i < 320 * 180; ++i) least = std::min<int>(least, f->back[i * 4 + 1]), most = std::max<int>(most, f->back[i * 4 + 1]);
+            return std::pair(least, most);
         }
-        return std::pair(least, most);
+        return std::pair(255, 0);
     };
     const auto white = range();
     CHECK(page.Edit(LR"({"do":"set","id":"fill-1","values":{"color":"#000000"}})"));
