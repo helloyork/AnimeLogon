@@ -1,0 +1,52 @@
+# The Chinese counterpart of editor-bug-report.yml: the same fields in the same order, with the same ids.
+name: 报告 AnimeLogon Editor 问题
+description: 在 AnimeLogon Editor 中创作主题时出现错误，或未按预期工作。
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出现问题的部分
+      multiple: true
+      options:
+        - 新建、打开或保存工程
+        - 导入图片或 PSD
+        - 图层和画布
+        - 抠图
+        - 效果、遮罩或粒子
+        - 骨骼、网格或形状
+        - 时间轴、关键帧或曲线
+        - 组件
+        - 公开属性
+        - 生成主题、导出或发布
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AnimeLogon 版本
+      placeholder: 例如 1.2.1，见 AnimeLogon 的「设置 › 关于」
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows 版本
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      placeholder: 如何操作，出现了什么，预期应该是什么。可以附上截图、录像，或能重现问题的图片。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: 问题出现后，在 AnimeLogon 的「设置 › 关于 › 诊断信息」中选择「导出…」，将得到的 .zip 文件拖到此处。附件公开可见。

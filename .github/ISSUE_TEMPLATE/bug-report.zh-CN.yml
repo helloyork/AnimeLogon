@@ -1,6 +1,6 @@
 # The Chinese counterpart of bug-report.yml: the same fields in the same order, with the same ids.
-name: 报告问题
-description: AnimeLogon 或插件出现错误，或未按预期工作。
+name: 报告 AnimeLogon 问题
+description: 锁屏界面、登录界面、壁纸、插件、设置程序或安装程序出现错误，或未按预期工作。
 labels: [bug]
 body:
   - type: dropdown
@@ -12,7 +12,6 @@ body:
         - 锁屏界面
         - 登录界面（输入密码或 PIN）
         - 设置程序
-        - Editor
         - 安装、更新或卸载
         - 组件或插件开发
         - 其他

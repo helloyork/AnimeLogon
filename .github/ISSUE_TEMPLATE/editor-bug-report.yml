@@ -1,0 +1,52 @@
+# editor-bug-report.zh-CN.yml is this form in Chinese: the same fields in the same order, with the same ids.
+name: Report a problem with AnimeLogon Editor
+description: Something fails or does not work as expected while you make a theme in AnimeLogon Editor.
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: What the problem is with
+      multiple: true
+      options:
+        - Creating, opening or saving a project
+        - Importing a picture or PSD
+        - Layers and the canvas
+        - Cut out
+        - Effects, masks or particles
+        - Bones, meshes or shapes
+        - Timeline, keyframes or curves
+        - Components
+        - Exposed properties
+        - Building, exporting or publishing a theme
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AnimeLogon version
+      placeholder: 1.2.1, for example; see Settings › About in AnimeLogon
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens
+      placeholder: What you did, what happened and what you expected. Screenshots, recordings and a picture that shows the problem help.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic information
+      description: After the problem occurs, choose Export… under Settings › About › Diagnostic information in AnimeLogon, and drag the .zip file here. Attachments are public.
