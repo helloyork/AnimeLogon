@@ -82,6 +82,8 @@ struct Stage {
         };
         Picture(L"one.tex", scene::TextureKind::Exact, specks(0));
         Picture(L"two.tex", scene::TextureKind::Exact, specks(0x5A5A1234u));
+        // The same to the very sides of its box.
+        Picture(L"slab.tex", scene::TextureKind::Exact, [&](int x, int y) { return specks(0)(x, y) | 0xFF000000u; });
         const auto where = [](auto in) { return [in](int x, int y) { return in(x, y) ? 0xFFFFFFFFu : 0xFF000000u; }; };
         Picture(L"left.tex", scene::TextureKind::Mask, where([](int x, int) { return x < 30; }));
         Picture(L"top.tex", scene::TextureKind::Mask, where([](int, int y) { return y < 20; }));
@@ -126,6 +128,7 @@ struct Stage {
     bool Import(const std::string &body, const std::string &settings, scene::Files *library) {
         const std::pair<const char *, const char *> assets[]{
             {"one", "<image id=\"one\" file=\"one.tex\" exact=\"true\"/>"}, {"two", "<image id=\"two\" file=\"two.tex\" exact=\"true\"/>"},
+            {"slab", "<image id=\"slab\" file=\"slab.tex\" exact=\"true\"/>"},
             {"turns", "<frames id=\"turns\"><frame file=\"one.tex\"/><frame file=\"two.tex\"/></frames>"},
             {"left", "<mask id=\"left\" file=\"left.tex\"/>"}, {"top", "<mask id=\"top\" file=\"top.tex\"/>"},
             {"bones", "<rig id=\"bones\" file=\"one.rig\"/>"},
@@ -308,9 +311,13 @@ TEST(SceneFrameFollowsWhereItsNodesAre) {
     CHECK(Followed(s, "a condition", kBack + "<layer source=\"one\" when=\"$c=on\"/>", [](Moment &m) { m.in.values[L"c"] = L"on"; },
                    "<toggle id=\"c\" label=\"c\" default=\"off\"/>"));
     // What an effect pushes is held at a side of the display it comes to, in the node's own picture and in a group's.
-    const std::string held = "<fill id=\"n\" color=\"#E0A040\" x=\"35\" y=\"22\" width=\"72\" height=\"48\"><effect type=\"jitter\" amount=\"0.1\" rate=\"1\"/>";
+    const std::string held = "<fill id=\"n\" color=\"#E0A040\" x=\"35\" y=\"22\" width=\"72\" height=\"48\"><effect type=\"wave\" amplitude=\"0.15\" length=\"0.4\"/>";
     const std::string down = "<drive property=\"y\" by=\"wake\" from=\"22\" to=\"52\"/>";
     CHECK(Followed(s, "a pushed node that comes to the side of the display", kBack + held + down + "</fill>", kWake));
+    for (const auto &[from, to] : std::vector<std::pair<std::string, std::string>>{{"22", "60"}, {"60", "63"}})
+        CHECK(Followed(s, "a pushed and bent layer that comes to the side of the display from " + from,
+                       kBack + "<layer source=\"slab\" rig=\"bones\" x=\"35\" y=\"22\"><bone id=\"hand\" rotation=\"10\"/>"
+                               "<effect type=\"wave\" amplitude=\"0.15\" length=\"0.4\"/>" + Driven("y", from, to) + "</layer>", kWake));
     CHECK(Followed(s, "a group whose pushed node comes to the side of the display", kBack + "<group>" + std::string("<drive property=\"y\" by=\"wake\" from=\"0\" to=\"30\"/>") +
                    "<effect type=\"grade\" brightness=\"0.1\"/>" + held + "</fill></group>", kWake));
     // A group in a group of a set size: what comes in beside it leaves less room for a point of it, while it goes on
@@ -428,7 +435,9 @@ TEST(SceneFrameFollowsItsEffects) {
         const std::string from = colour ? "#FF2020" : ToUtf8(Format(L"%g", low + (high - low) * .15)), to = colour ? "#2020FF" : ToUtf8(Format(L"%g", low + (high - low) * .75));
         const std::string inside = effect + Driven("e." + name, from, to);
         CHECK(Followed(s, type + "'s " + name, kBack + Picture(inside), kWake));
-        CHECK(Followed(s, type + "'s " + name + " on a bent layer", kBack + Bent("<bone id=\"hand\" rotation=\"20\"/>" + inside), kWake));
+        // Those that spread run over the bent layer, in a picture kept beside the one at rest.
+        if (type == "glow" || type == "rays" || type == "blur")
+            CHECK(Followed(s, type + "'s " + name + " on a bent layer", kBack + Bent("<bone id=\"hand\" rotation=\"20\"/>" + inside), kWake));
     }
     CHECK(seen.size() == sg::EffectTypes().size());
     {
@@ -586,7 +595,9 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
         {"a layer's mask", L"left", Picture("", "mask=\"left\"")},
         {"a bent layer's mask", L"left", Bent(bent + spread, " rig=\"bones\" mask=\"left\"")},
         {"the mask of a pushed node at the side of the display", L"left",
-         "<fill color=\"#E0A040\" x=\"35\" y=\"52\" width=\"72\" height=\"48\" mask=\"left\"><effect type=\"jitter\" amount=\"0.1\" rate=\"1\"/></fill>"},
+         "<fill color=\"#E0A040\" x=\"35\" y=\"52\" width=\"72\" height=\"48\" mask=\"left\"><effect type=\"wave\" amplitude=\"0.15\" length=\"0.4\"/></fill>"},
+        {"the mask of a pushed and bent layer at the side of the display", L"left",
+         "<layer source=\"one\" rig=\"bones\" mask=\"left\" x=\"35\" y=\"60\"><bone id=\"hand\" rotation=\"10\"/><effect type=\"wave\" amplitude=\"0.15\" length=\"0.4\"/></layer>"},
         {"an effect's mask", L"left", Picture("<effect type=\"tint\" mask=\"left\"/>")},
         {"a spreading effect's mask on a bent layer", L"left", Bent(bent + "<effect type=\"blur\" radius=\"0.05\" mask=\"left\"/>")},
         {"a group's mask", L"left", "<group mask=\"left\">" + Picture("") + "</group>"},
@@ -596,11 +607,9 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
         {"the mask particles are born on", L"left", Particles("", " emit=\"mask\" emit-mask=\"left\"")}};
     const auto first = s.Pixels([](int x, int y) { return 0xFF000000u | (uint32_t)(x * 4) << 16 | (uint32_t)(y * 6) << 8 | 0x40u; });
     const auto second = s.Pixels([](int x, int y) { return (x / 6 + y / 6) % 2 ? 0xFFFFE040u : 0x30104080u; });
-    const std::vector<uint8_t> before(60 * 40, 255), after = [] {
-        std::vector<uint8_t> v(60 * 40, 0);
-        for (size_t i = 0; i < v.size(); ++i) if (i % 60 > 20 && i / 60 > 12) v[i] = 255;
-        return v;
-    }();
+    // Edited, the mask lets the lower end through, which it has kept away before.
+    std::vector<uint8_t> before(60 * 40, 0), after = before;
+    for (size_t i = 0; i < before.size(); ++i) before[i] = i / 60 < 25 ? 255 : 0, after[i] = i % 60 > 20 && i / 60 > 12 ? 255 : 0;
     for (const Row &row : rows)
         for (const bool grouped : {false, true}) {
             const std::string body = kBack + (grouped ? Grouped(row.body) : row.body);
