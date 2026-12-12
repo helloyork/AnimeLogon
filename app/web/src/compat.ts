@@ -8,6 +8,8 @@ import { boxOf } from './editor/scenepointer';
 import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
 import * as curves from './editor/curves';
+import * as stageclock from './editor/stageclock';
+import * as areatool from './editor/areatool';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -72,5 +74,8 @@ export function exposeForTests() {
     sheet,
     keying,
     curves,
+    // The stage's clock, and the tools that make an area (editor/stageclock.ts, editor/areatool.ts).
+    stageclock,
+    areatool,
   });
 }

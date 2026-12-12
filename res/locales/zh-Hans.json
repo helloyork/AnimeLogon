@@ -2573,6 +2573,7 @@
   "curves.out.speed": "离开速度",
   "curves.per_second": "/秒",
   "curves.per_percent": "/%",
+  "timeline.held": "已为「{tool}」暂停",
   "tools.area.tip": "绘制效果或图层的遮罩",
   "tools.cut": "抠图",
   "tools.cut.tip": "将画面的一部分抠出为图层",

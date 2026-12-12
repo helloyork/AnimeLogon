@@ -2573,6 +2573,7 @@
   "curves.out.speed": "アウト側の速度",
   "curves.per_second": "/秒",
   "curves.per_percent": "/%",
+  "timeline.held": "「{tool}」のため一時停止",
   "tools.area.tip": "エフェクトまたはレイヤーのマスクを描く",
   "tools.cut": "切り抜き",
   "tools.cut.tip": "画像の一部をレイヤーとして切り抜く",
