@@ -2552,7 +2552,7 @@
   "timeline.length.tip": "Change the timeline’s length, scaling its keyframes (Alt+Enter keeps them in place)",
   "timeline.end.tip": "Drag to change the timeline’s length; hold Alt to keep keyframes in place",
   "timeline.still": "Still",
-  "timeline.still.tip": "Still moment: the still picture and thumbnail show this moment. Drag to change",
+  "timeline.still.tip": "Still moment {at}: the still picture and thumbnail show this moment. Drag to change, click to type it",
   "timeline.auto": "Auto key",
   "timeline.auto.tip": "When on, changing a keyframed property at the playhead writes a keyframe",
   "timeline.shows": "Tracks shown",
