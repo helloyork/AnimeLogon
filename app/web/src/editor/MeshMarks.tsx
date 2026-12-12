@@ -1,24 +1,50 @@
 // The mesh of the layer the bone tool works on, over the stage: its triangles' edges as thin lines, and the vertices near
 // the pointer as dots, so that how close together they lie where a face is to move is seen before it is bent. The mesh
-// is the rig's (app/src/rigpaint.cpp WriteWeights), read again whenever the rig is another file.
+// is the rig's (app/src/rigpaint.cpp WriteWeights), read again whenever the rig is another file. While a shape is
+// edited it is drawn where that shape takes it at its whole weight, as the stage shows it then.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { SceneLayer } from '../types';
-import { useBoneTool } from './bonetool';
+import { useBoneTool, type BoneTool } from './bonetool';
 import { areaTool } from './areatool';
 import { penAt, penRadius } from './brush';
 import { rigFileOf } from './weightbrush';
 import { askWeights } from './scene';
-import { boxOf, onPlaces, type Size } from './scenepointer';
+import { boxOf, onPlaces, tell, type Size } from './scenepointer';
 import type { Quad } from './scenesnap';
 
 /* --- the mesh --- */
-// Places as parts of the layer's box, the triangles' corners, and each edge once.
-export interface MeshShape { layer: string; rig: string; points: Float32Array; triangles: number[]; edges: Uint32Array }
+// Places as parts of the layer's box, the triangles' corners, and each edge once; the box in the units the shapes' moves
+// are in, and what each shape moves: the vertex, then how far across and down, one after the other.
+export interface MeshShape {
+  layer: string; rig: string; points: Float32Array; triangles: number[]; edges: Uint32Array;
+  width: number; height: number; shapes: Record<string, number[]>;
+}
 let shown: MeshShape | null = null, wanted = '';
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach(f => f());
 export const meshShown = () => shown;
 export const useMeshShown = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, meshShown);
+
+// What a shape moves while a stroke of it is drawn, before the rig has it (shapepointer.ts): it is shown over what the
+// mesh came with until the mesh is read again.
+let sculpted: { layer: string; shape: string; moves: number[] } | null = null;
+export function showSculpted(layer: string, shape: string, moves: number[] | null) {
+  sculpted = moves ? { layer, shape, moves } : null;
+  tell();
+}
+// Where the vertices are with a shape at its whole weight, as parts of the box: at rest without one.
+export function placesOf(mesh: MeshShape, shape: string | null): Float32Array {
+  const moves = !shape ? null : sculpted?.layer === mesh.layer && sculpted.shape === shape ? sculpted.moves : mesh.shapes[shape];
+  if (!moves?.length) return mesh.points;
+  const out = Float32Array.from(mesh.points);
+  for (let i = 0; i + 2 < moves.length; i += 3) {
+    out[moves[i] * 2] += moves[i + 1] / mesh.width;
+    out[moves[i] * 2 + 1] += moves[i + 2] / mesh.height;
+  }
+  return out;
+}
+// The shape that is edited, which the mesh is shown as: none while the tool only views.
+export const shapeShown = (t: BoneTool) => (t.mode === 'shapes' && t.shaping !== 'view' ? t.shape : null);
 
 function edgesOf(triangles: number[]): Uint32Array {
   const seen = new Set<number>(), out: number[] = [];
@@ -41,7 +67,8 @@ export async function showMesh(layer: string, rig: string) {
   const a = await askWeights(layer, '', true);
   if (wanted !== key || !a.mesh) return;
   const { width, height, points, triangles } = a.mesh;
-  shown = { layer, rig, points: Float32Array.from(points, (v, i) => v / (i % 2 ? height : width)), triangles, edges: edgesOf(triangles) };
+  shown = { layer, rig, points: Float32Array.from(points, (v, i) => v / (i % 2 ? height : width)), triangles, edges: edgesOf(triangles), width, height, shapes: a.mesh.shapes ?? {} };
+  if (sculpted?.layer === layer) sculpted = null;
   changed();
 }
 
@@ -63,7 +90,7 @@ export function MeshMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     const q: Quad | null = boxOf(layer.id, size, true);
     if (!q || !mesh || mesh.layer !== layer.id) return;
     g.setTransform(scale, 0, 0, scale, 0, 0);
-    const ox = q[0].x, oy = q[0].y, ax = q[1].x - ox, ay = q[1].y - oy, dx = q[3].x - ox, dy = q[3].y - oy, p = mesh.points;
+    const ox = q[0].x, oy = q[0].y, ax = q[1].x - ox, ay = q[1].y - oy, dx = q[3].x - ox, dy = q[3].y - oy, p = placesOf(mesh, shapeShown(tool));
     const x = (v: number) => ox + ax * p[v * 2] + dx * p[v * 2 + 1], y = (v: number) => oy + ay * p[v * 2] + dy * p[v * 2 + 1];
     // An edge only a few pixels long is drawn fainter: where the mesh is fine its lines would hide the picture and the
     // area painted under them.
@@ -86,7 +113,8 @@ export function MeshMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     // The vertices under the brush, or near the pointer.
     const pen = penAt();
     if (!pen) return;
-    const near = tool.mode === 'mesh' ? Math.max(NEAR / 2, penRadius(layer.id, size, areaTool().size)) : NEAR, near2 = near * near;
+    const brush = tool.mode === 'mesh' ? areaTool().size : tool.mode === 'shapes' ? tool.sculpt.size : 0;
+    const near = brush ? Math.max(NEAR / 2, penRadius(layer.id, size, brush)) : NEAR, near2 = near * near;
     g.beginPath();
     for (let v = 0; v < p.length / 2; v++) {
       const vx = x(v), vy = y(v);

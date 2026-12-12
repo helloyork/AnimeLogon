@@ -61,7 +61,10 @@ void Host::ShowProject() {
 }
 
 scenedraft::Source Host::StagePixels() const {
-    return [folder = projects_.folder()](const std::wstring &name) { return folder->Get(name); };
+    // The rig a stroke or a drag of a shape would make, which only the stage has until it is made (host_rig.cpp).
+    return [folder = projects_.folder(), live = sculpt_.name, pixels = sculpt_.pixels](const std::wstring &name) {
+        return !live.empty() && name == live ? pixels : folder->Get(name);
+    };
 }
 
 void Host::StopStage() {

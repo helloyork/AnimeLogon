@@ -1374,3 +1374,127 @@ TEST(ProjectsKeepTheShapesTheirRigsStillHave) {
     const edit::Result gone = edit::RemoveAsset(m, L"bones");
     CHECK(gone && shapesOf(gone).empty() && gone.moment->scene.document.find("<bone") == std::string::npos);
 }
+
+// A shape made in a project by the deform brush, built into a theme: at any weight the library's scene draws what the
+// Editor's stage draws, the strand moved as far. The stage is drawn as the Editor draws it (scene::Live, from the
+// project's folder); the theme as the lock screen does, from the library's files.
+TEST(ThemeBuiltWithShapesLooksAsTheStage) {
+    ComPtr<ID3D11Device> card;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC desc{};
+    if (!scene::Device(&card, nullptr) || FAILED(card.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc)) ||
+        (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c)) {
+        std::printf("  skipped: no hardware adapter for the sandboxed renderer\n");
+        return;
+    }
+    namespace rigedit = app::rigedit;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const auto hair = std::make_shared<const sd::Pixels>(sd::Pixels{sd::Format::Color, kWidth * 2, kHeight * 2, HairPixels(2)});
+    CHECK(page.projects.Picture(page.library, *hair, {L"", -1}, L"", &page.made, &page.why) && page.projects.Save());
+    // Only the hair, on black.
+    CHECK(page.Edit(LR"({"do":"set","id":"layer-1","values":{"hidden":true}})"));
+    const auto scene = [&]() -> const sd::State & { return page.projects.now().animation->scene; };
+    const std::wstring layer = L"layer-2";
+    const auto rigOf = [&]() -> std::shared_ptr<const rig::Rig> {
+        sg::Document d;
+        if (!Parses(scene().document, &d)) return nullptr;
+        for (const sg::Node &n : d.nodes)
+            if (n.id == layer && n.Find(L"rig")) {
+                const sd::PixelsRef file = page.projects.folder()->Get(scene().pixels.at(*n.Find(L"rig")));
+                auto r = std::make_shared<rig::Rig>();
+                return file && rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr) ? r : nullptr;
+            }
+        return nullptr;
+    };
+    const auto bend = [&](const std::wstring &text) {
+        json::Value v;
+        CHECK(json::Parse(L"[" + text + L"]", &v));
+        const rigedit::Made made = rigedit::Make({rigOf(), hair, nullptr, 0}, v.Items());
+        std::wstring file;
+        page.projects.Gesture(0);
+        if (!made.why.empty()) std::printf("  %ls\n", made.why.c_str());
+        return made.why.empty() && page.projects.Bend(page.library, layer, made, false, &file, &page.made, &page.why) && page.projects.Save();
+    };
+    // A chain down the blue strand, which sways so that the theme is built as a scene, and a shape that pushes the
+    // strand's middle over to the right.
+    const auto at = [](double x, double y) { return Format(L"[%.5f,%.5f]", x / kWidth, y / kHeight); };
+    CHECK(bend(LR"({"do":"draw","points":[)" + at(82, 50) + L"," + at(82, 100) + L"," + at(82, 150) + LR"(],"parts":2,"sway":{"strength":6}})"));
+    CHECK(bend(LR"({"do":"shapeAdd"})") && page.made == std::vector<std::wstring>{L"shape-1"});
+    CHECK(bend(LR"({"do":"sculpt","shape":"shape-1","kind":"push","points":[)" + at(82, 100) + L"," + at(94, 100) + LR"(],"radius":0.3,"softness":0.6,"strength":1})"));
+    CHECK(page.Edit(LR"({"do":"boneSet","id":"layer-2/shape:shape-1","values":{"weight":0.5}})"));
+    std::wstring theme;
+    sg::Document built;
+    const app::projectbuild::Outcome outcome = page.Build(&theme);
+    if (outcome != app::projectbuild::Outcome::Done) std::printf("  not built (%d): %ls\n", (int)outcome, page.why.c_str());
+    CHECK(outcome == app::projectbuild::Outcome::Done && page.library.LoadScene(theme, &built));
+    theme::Theme t;
+    CHECK(LoadTheme(theme, &t, nullptr));
+    const std::string written = xml::Write(built.xml), weighed = "weight=\"0.5\"";
+    CHECK(written.find("<shape id=\"shape-1\" " + weighed) != std::string::npos && scene().document.find("<shape id=\"shape-1\" " + weighed) != std::string::npos);
+    const auto weigh = [&](std::string text, double w) {
+        const size_t where = text.find("<shape id=\"shape-1\" " + weighed);
+        char said[32];
+        std::snprintf(said, sizeof said, "weight=\"%g\"", w);
+        return text.replace(where + 20, weighed.size(), said);
+    };
+    constexpr int kW = 480, kH = 270;
+    Stage drawer;
+    scene::Live live;
+    std::wstring why;
+    const auto folder = page.projects.folder();
+    const sd::Source source = [&](const std::wstring &name) { return folder->Get(name); };
+    sd::State state = scene();
+    CHECK(live.Open(state, source, kW, kH, &why));
+    const auto stage = [&](double w) {
+        state.document = weigh(scene().document, w);
+        Shot p;
+        if (!live.Update(state, source, &why)) return p;
+        scene::LiveFrame f;
+        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1))
+            if (live.Frame({}, false, &f, &why) && f.current) {
+                p.width = f.width, p.height = f.height, p.bgra = f.bgra;
+                break;
+            }
+        return p;
+    };
+    const auto library = [&](double w) {
+        const std::string text = weigh(written, w);
+        scene::Files files{{L"scene.xml", {text.begin(), text.end()}}};
+        for (const std::wstring &name : sg::LibraryFiles(built)) {
+            std::wstring path = WallpaperDir(t.wallpaper) + L"\\" + name;
+            std::replace(path.begin(), path.end(), L'/', L'\\');
+            std::vector<uint8_t> bytes;
+            CHECK(secure::ReadFileBytes(path, &bytes, 1 << 28));
+            files.push_back({name, std::move(bytes)});
+        }
+        scene::Renderer renderer;
+        if (!renderer.Open(drawer.device.Get(), files, kW, kH, 0, &why)) return Shot{};
+        return drawer.Frame(renderer, kW, kH, 0);
+    };
+    // Where the blue strand is, by the middle of its pixels across each row, and how many there are.
+    struct Blue { double x = 0, y = 0; int n = 0; };
+    const auto blue = [](const Shot &p) {
+        Blue b;
+        for (int y = 0; y < p.height; ++y)
+            for (int x = 0; x < p.width; ++x) {
+                const auto c = p.At(x, y);
+                if (c[2] > 150 && c[0] < 90) b.x += x, b.y += y, ++b.n;
+            }
+        if (b.n) b.x /= b.n, b.y /= b.n;
+        return b;
+    };
+    double first = 0;
+    for (const double w : {0.0, 0.5, 1.0}) {
+        const Shot a = stage(w), b = library(w);
+        CHECK(!a.bgra.empty() && !b.bgra.empty() && a.width == b.width && a.height == b.height);
+        if (a.bgra.empty() || b.bgra.empty()) return;
+        const Blue sa = blue(a), sb = blue(b);
+        std::printf("  weight %.1f: the strand on the stage at %.2f, %.2f (%d), built at %.2f, %.2f (%d), furthest %d\n", w, sa.x, sa.y, sa.n, sb.x, sb.y, sb.n, Furthest(a, b));
+        CHECK(sa.n > 200 && std::abs(sa.n - sb.n) < sa.n / 20 && std::abs(sa.x - sb.x) < 0.25 && std::abs(sa.y - sb.y) < 0.25);
+        if (w == 0) first = sa.x;
+        else CHECK(sa.x - first > w * 1.5);
+    }
+}

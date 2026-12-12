@@ -38,15 +38,18 @@ bool IsWord(std::wstring_view s) {
 bool IsLine(std::wstring_view s) {
     return s.size() <= 512 && std::none_of(s.begin(), s.end(), [](wchar_t c) { return c < 32 || c == 127; });
 }
-// "<detail in hundredths> <margin in ten-thousandths> <finer> <still>", the masks' pixels or "-" for none (Serialize).
+// "<detail in hundredths> <margin in ten-thousandths> <finer> <still>", the masks' pixels or "-" for none, and " locked"
+// after them when it is (Serialize).
 bool MeshOf(std::wstring_view text, MeshSetup *out) {
     std::wstring_view part[4];
     for (int i = 0; i < 4; ++i) {
-        const size_t space = i < 3 ? text.find(L' ') : text.size();
+        const size_t space = i < 3 ? text.find(L' ') : std::min(text.find(L' '), text.size());
         if (space == std::wstring_view::npos) return false;
         part[i] = text.substr(0, space);
         text.remove_prefix(std::min(text.size(), space + 1));
     }
+    if (!text.empty() && text != L"locked") return false;
+    out->locked = !text.empty();
     long long detail = 0, margin = 0;
     if (!ParseInt(part[0], &detail) || !ParseInt(part[1], &margin)) return false;
     out->detail = detail / 100.0;
@@ -222,7 +225,8 @@ std::string Serialize(const Moment &m) {
         // In whole hundredths and ten-thousandths, which is all they are set to (sceneedit SetMesh).
         for (const auto &[id, mesh] : m.animation->meshes)
             rest += "mesh " + ToUtf8(id) + " " + std::to_string(std::llround(mesh.detail * 100)) + " " + std::to_string(std::llround(mesh.margin * 10000)) + " " +
-                    (mesh.finer.empty() ? std::string("-") : ToUtf8(mesh.finer)) + " " + (mesh.still.empty() ? std::string("-") : ToUtf8(mesh.still)) + "\n";
+                    (mesh.finer.empty() ? std::string("-") : ToUtf8(mesh.finer)) + " " + (mesh.still.empty() ? std::string("-") : ToUtf8(mesh.still)) +
+                    (mesh.locked ? " locked\n" : "\n");
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";

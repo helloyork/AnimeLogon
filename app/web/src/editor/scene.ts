@@ -4,7 +4,7 @@
 import { send } from '../native';
 import { cancelGesture, newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
-import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, RigShape, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { CAMERA, groundIn, layerOfSelection } from './selection';
 
 export type Edit = { do: string } & Record<string, unknown>;
@@ -53,6 +53,18 @@ export const chainsOf = (layer: SceneLayer | undefined, s: ProjectScene | null =
 export function chainOf(layer: SceneLayer | undefined, part: string | null, s: ProjectScene | null = scene()): BoneChain | undefined {
   const id = chainPart(part);
   return id === null ? undefined : chainsOf(layer, s).find(c => c.id === id);
+}
+// The shapes of a layer's rig (types.ts RigShape). What weighs one is said of it as of a bone of the layer, "shape:<id>",
+// and edits name it "<layer>/shape:<id>" (app/src/sceneedit.cpp Bone); the person's name for it is kept as
+// "<rig>/shape:<id>".
+export const SHAPE = 'shape:';
+export const shapesOf = (layer: SceneLayer | undefined, s: ProjectScene | null = scene()): RigShape[] => (layer && s?.shapes?.[layer.attributes.rig]) || [];
+export const shapeOf = (layer: SceneLayer | undefined, id: string | null, s: ProjectScene | null = scene()) => (id === null ? undefined : shapesOf(layer, s).find(x => x.id === id));
+// The shape a holder "<layer>/shape:<id>" names, or null for any other.
+export function shapeHolder(holder: string, s: ProjectScene | null = scene()): RigShape | null {
+  const slash = holder.indexOf('/');
+  if (slash < 0 || !holder.startsWith(SHAPE, slash + 1)) return null;
+  return shapeOf(findLayer(holder.slice(0, slash), s)?.layer, holder.slice(slash + 1 + SHAPE.length), s) ?? null;
 }
 // What an effect was added as: its type, or the ready-made one (ready.ts).
 export const addedAs = (effect: SceneEffect) => effect.id.replace(/-\d+$/, '');
@@ -123,6 +135,22 @@ export const motionsOf = (motions: SceneMotion[], property: string) =>
 
 // Whether the stage's frames are asked for with a made-up sound where none plays (app/src/host_stage.cpp).
 export const stageSound = { sample: false };
+
+/* --- a stroke of a shape, shown before it is made --- */
+type Offsets = Extract<FromNative, { type: 'projectOffsets' }>;
+const sculpting = new Map<number, (a: Offsets) => void>();
+export function setOffsets(a: Offsets) {
+  sculpting.get(a.seq)?.(a);
+  sculpting.delete(a.seq);
+}
+// Edits of a layer's shapes (app/src/rigpaint.h EditShapes) shown on the stage, no step; none for the project again.
+export function askSculpt(layer: string, edits: Edit[]): Promise<Offsets> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    sculpting.set(seq, done);
+    send('projectSculpt', { layer, edits, seq });
+  });
+}
 
 /* --- what can be seen at a point of the stage --- */
 const hits = new Map<number, (layers: string[]) => void>();

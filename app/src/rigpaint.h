@@ -4,6 +4,7 @@
 // bones and mesh get by themselves. So it is found again, and carried over to the mesh a later edit makes.
 #pragma once
 
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,5 +59,38 @@ void Carry(const Painted &painted, const std::vector<std::pair<std::wstring, std
 // than half of how far it moved them, because the new mesh is too coarse there or does not reach them, is left out and
 // named in `lost`. On the same mesh every shape is as it was.
 void CarryShapes(const animelogon::rig::Rig &was, animelogon::rig::Rig *now, std::vector<std::wstring> *lost);
+
+// --- shapes, as the person makes them ---
+// A shape is edited as it looks at its whole weight, with the bones at rest: a vertex is where it rests and its offset
+// put together, and a stroke or a drag moves what is seen under it there. Offsets are kept in units (rig.h), rounded
+// once an edit is done. Places come in the layer's box, 0 to 1 across and down; lengths as parts of its longer side.
+//
+// Edits as the page sends them (rigedit.h Make), made one after another:
+//   shapeAdd {name}                 a shape that moves nothing yet, `made` its id ("shape-<n>")
+//   shapeDuplicate {shape, name}    a copy of one, `made` its id
+//   shapeRemove {shape}
+//   shapeReset {shape}              it moves nothing any more
+//   shapeMirror {shape, axis}       left for right about the upright line through `axis` across the box, each vertex
+//                                   taking what the shape does at the place opposite; refused where the mesh is not there
+//                                   for most of what it moved
+//   sculpt {shape, kind, points, radius, softness, strength, axis}   a stroke of the deform brush. `kind`: push (what is
+//                                   under the brush goes with it from one point to the next), smooth (each offset towards
+//                                   those of the vertices beside it) or restore (towards none); `strength` of one point at
+//                                   the brush's middle, `softness` how much of the radius falls off towards its rim. With
+//                                   `axis`, every point is brushed at the place opposite too, mirrored.
+//   shapeDrag {shape, vertices, move: [x, y], scale: [x, y], turn, about: [x, y]}   the vertices taken where they are,
+//                                   scaled and turned about `about` (turn in degrees, clockwise as seen), then moved
+// A brush reaches only what hangs together, along the mesh's edges, with the vertex nearest its middle: not a strand
+// lying over a face.
+bool IsShapeEdit(const json::Value &edit);
+struct ShapesMade {
+    std::vector<std::wstring> made;                              // the ids of the shapes made, in order
+    std::vector<std::pair<std::wstring, std::wstring>> named;    // and what the person calls them
+    std::wstring why;                                            // a sentence for the person, where one cannot be made
+};
+// False, with `why`, when one of the edits cannot be made; the rig may be changed in part then.
+bool EditShapes(animelogon::rig::Rig *rig, const std::vector<json::Value> &edits, ShapesMade *out);
+// What a shape moves, by vertex, in units; all 0 for a shape there is not.
+std::vector<std::array<int, 2>> OffsetsOf(const animelogon::rig::Rig &rig, const std::wstring &shape);
 
 }  // namespace app::rigedit

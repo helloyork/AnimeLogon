@@ -22,6 +22,7 @@ import { PresetPick } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { effectLabel, effectTitle, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
+import { ShapeWeights } from './ShapeView';
 import { presetsOf } from './strengths';
 import { clipSet, runOf } from './tracks';
 
@@ -316,6 +317,7 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
           <Button size="sm" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>
         </Section>
       )}
+      {layer.kind === 'layer' && <ShapeWeights layer={layer} sections={sections} />}
       {layer.kind === 'fill' && <Section value="content" title={tr('scene.fill')} sections={sections}><Grid o={o('fill')} list={pick(own)} /></Section>}
       {layer.kind === 'particles' && <Particles layer={layer} sections={sections} />}
       <EffectStack layer={layer} />

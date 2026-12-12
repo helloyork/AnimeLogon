@@ -19,7 +19,7 @@ import { Section, useSections } from './sections';
 
 // How the mesh is made by itself (app/src/projectfolder.h MeshSetup), and the margin it has then, as a part of the
 // picture's longer side (common/src/rig_mesh.cpp kMargin).
-const PLAIN = { detail: 1, margin: 0, finer: '', still: '', effects: 0 }, MARGIN = 0.015;
+const PLAIN = { detail: 1, margin: 0, finer: '', still: '', effects: 0, locked: false }, MARGIN = 0.015;
 
 export function MeshView({ layer }: { layer: SceneLayer }) {
   useStore();
@@ -39,7 +39,8 @@ export function MeshView({ layer }: { layer: SceneLayer }) {
     <>
       <Head title={tr('bones.mesh')} path={[{ label: layerName(layer), go: () => select(id) }]} />
       <Section value="mesh" title={tr('bones.mesh')} sections={sections}>
-        <div className="props">
+        {/* A locked mesh is not made anew: how it would be made changes nothing until it is let go. */}
+        <div className="props" inert={!!setup.locked}>
           <SceneNumber id="mesh-detail" label={tr('bones.mesh.detail')} value={setup.detail} scale={range(0.5, 3, 100, 0, '%')}
             modified={setup.detail !== 1} onReset={() => void edit([{ do: 'meshSet', id, values: { detail: null } }])}
             change={detail => [{ do: 'meshSet', id, values: { detail } }]} />

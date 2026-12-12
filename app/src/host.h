@@ -658,6 +658,24 @@ private:
         double part = 1;
         animelogon::scenedraft::StateRef scene;
     } still_;
+    // A shape of the tool's layer shown alone at its whole weight while it is edited (projectBones `shape`), and a
+    // stroke of it shown before it is a step (projectSculpt): the rig that would make, by a name only the stage knows.
+    void ProjectSculpt(const json::Value &m, int seq);
+    // The rig file `name` read, the last one asked for kept.
+    std::shared_ptr<const animelogon::rig::Rig> RigOf(const std::wstring &name);
+    std::wstring shapeOf_;
+    struct {
+        project::AnimationRef of;  // what it was made from: once the project is another, it is done with
+        std::wstring asset, name;
+        animelogon::scenedraft::PixelsRef pixels;
+    } sculpt_;
+    int sculpts_ = 0;
+    std::pair<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigRead_;
+    struct {
+        animelogon::scenedraft::StateRef of;
+        std::wstring layer, shape, live;
+        animelogon::scenedraft::StateRef scene;
+    } shaped_;
 
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else

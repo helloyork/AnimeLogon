@@ -863,6 +863,7 @@ void Projects::Write(json::Writer &w, bool dragging) const {
         sceneedit::Write(w, *open_->now.animation, [this](const std::wstring &name, int *width, int *height) { return open_->folder->SizeOf(name, width, height); });
         const sceneedit::Moment &scene = *open_->now.animation;
         w.Key(L"rigs").BeginObject();
+        std::vector<std::pair<std::wstring, rig::Rig>> shaped;
         for (const auto &[id, name] : scene.scene.pixels) {
             int size = 0, rows = 0;
             if (!open_->folder->SizeOf(name, &size, &rows) || rows != 1) continue;
@@ -871,6 +872,14 @@ void Projects::Write(json::Writer &w, bool dragging) const {
             if (!file || file->format != scenedraft::Format::Rig || !rig::Read(file->bytes.data(), file->bytes.size(), &r, nullptr)) continue;
             w.Key(id);
             rigedit::Write(w, r, id, scene.names);
+            if (!r.shapes.empty()) shaped.emplace_back(id, std::move(r));
+        }
+        w.EndObject();
+        // And the shapes each has (rigedit::WriteShapes).
+        w.Key(L"shapes").BeginObject();
+        for (const auto &[id, r] : shaped) {
+            w.Key(id);
+            rigedit::WriteShapes(w, r, id, scene.names);
         }
         w.EndObject();
         w.EndObject();

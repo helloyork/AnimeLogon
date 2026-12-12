@@ -6,8 +6,12 @@ import { getState, select, subscribe } from '../store';
 import { boneLayer, holds, pictures } from './rig';
 import { ask, bonePart, canAnimate, chainPart, chainsOf, findLayer, groundOf, scene } from './scene';
 
-export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights';
+export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights' | 'shapes';
 export type Brush = 'raise' | 'lower' | 'smooth';
+// What a press does to the shape that is selected (shapepointer.ts): nothing, with the stage showing the scene as it
+// plays; a stroke of the deform brush; or the vertices of the locked mesh picked and moved, scaled and turned. While it
+// does anything the stage shows the shape alone at its whole weight, and the bones at rest.
+export type ShapeTool = 'view' | 'push' | 'smooth' | 'restore' | 'vertices';
 // The masks the mesh is made with (app/src/projectfolder.h MeshSetup): where its points lie closer together, and what the
 // bones that sway may not move. They are painted as an area is, with that tool's brush (areatool.ts).
 export type MeshMask = 'finer' | 'still';
@@ -26,10 +30,19 @@ export interface BoneTool {
   // The mesh: shown over the picture in every mode, and in its own the mask that is painted.
   mesh: boolean;
   mask: MeshMask;
+  // The shapes: the one selected, of the layer's rig; what a press does to it; the deform brush's radius as a part of
+  // the layer's longer side, its softness and strength; and whether it works on both sides of an upright line at once,
+  // `axis` across the layer's box from its left.
+  shape: string | null;
+  shaping: ShapeTool;
+  sculpt: { size: number; softness: number; strength: number };
+  symmetric: boolean;
+  axis: number;
 }
 let tool: BoneTool = {
   on: false, mode: 'adjust', parts: 0, stiff: false, joint: null, brush: 'raise', size: 0.05, strength: 0.5, locked: [],
   mesh: false, mask: 'finer',
+  shape: null, shaping: 'push', sculpt: { size: 0.03, softness: 0.6, strength: 0.6 }, symmetric: false, axis: 0.5,
 };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
@@ -63,9 +76,12 @@ export function setBoneMode(mode: BoneMode) {
     const first = chains.find(c => !holds(c)) ?? chains[0];
     if (first) select(layer.id, bonePart(first.id));
   }
-  if (mode === 'mesh' && layer && chainPart(getState().sel.part)) select(layer.id);
-  // Its own mode shows the mesh, which can be hidden there to see what is painted.
-  setBoneTool({ mode, joint: null, ...(mode === 'mesh' && tool.mode !== 'mesh' ? { mesh: true } : {}) });
+  if ((mode === 'mesh' || mode === 'shapes') && layer && chainPart(getState().sel.part)) select(layer.id);
+  // The shapes are of the layer's rig: with none picked, its first.
+  const shapes = layer?.attributes.rig ? scene()?.shapes?.[layer.attributes.rig] ?? [] : [];
+  const shape = mode === 'shapes' && !shapes.some(s => s.id === tool.shape) ? shapes[0]?.id ?? null : tool.shape;
+  // The mesh's mode and the shapes' show the mesh, which can be hidden there to see what is painted or shaped.
+  setBoneTool({ mode, joint: null, shape, ...((mode === 'mesh' || mode === 'shapes') && tool.mode !== mode ? { mesh: true } : {}) });
 }
 export const leaveBones = () => setBoneTool({ on: false, joint: null });
 
@@ -77,9 +93,11 @@ subscribe(() => {
   if (sel === was) return;
   const other = sel.inst !== was.inst || sel.part !== was.part;
   if (sel.inst !== was.inst && tool.locked.length) setBoneTool({ locked: [] });
+  // Another layer has other shapes.
+  if (sel.inst !== was.inst && tool.shape) setBoneTool({ shape: null });
   was = sel;
   if (!other) return;
-  if (chainPart(sel.part)) setBoneTool({ joint: null, ...(tool.on && tool.mode !== 'mesh' ? {} : { on: true, mode: 'adjust' }) });
+  if (chainPart(sel.part)) setBoneTool({ joint: null, ...(tool.on && tool.mode !== 'mesh' && tool.mode !== 'shapes' ? {} : { on: true, mode: 'adjust' }) });
   else if (tool.on) {
     if (sel.part || (sel.inst && findLayer(sel.inst)?.layer.kind !== 'layer')) leaveBones();
     // Without a chain there are no weights to paint.
