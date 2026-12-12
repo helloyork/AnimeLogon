@@ -96,8 +96,10 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - Every asset has a unique id and one `file` (a `<frames>` has 1 to 120 `<frame file>`). File paths
   are up to four parts of letters, digits, `.`, `_` and `-`. Pictures are PNG or JPEG; sounds are
   WAV, MP3, M4A or FLAC, at most 30 seconds.
-- A layer needs a `source`; a `mask` must name a `<mask>` asset; a particle `source` is an image or
-  frame sequence; an effect has a `type` or a `source` (a `kind="effect"` shader), not both.
+- A layer needs a `source`; a `mask` must name a `<mask>` asset; a particle `source` is one to eight
+  images or frame sequences apart by spaces; `emit="mask"` goes with an `emit-mask`, a `<mask>`; an
+  `<over-life>` curve (one each for size, opacity, colour, 1 to 32 keys at 0 to 1) replaces that
+  value's `-end` attribute; an effect has a `type` or a `source` (a `kind="effect"` shader), not both.
 - A value is either written out or a whole `$id`; `$id` must suit the attribute for every value the
   setting can take. `"$strength 14"` is refused: put the parts in separate slots.
 - A motion's `property` must be one that moves (`attributes.md`, **Moves**), and one `<keys>` or
@@ -143,7 +145,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - **Particles that look painted, not pasted:** give them a wide `size-random` and some
   `opacity-random`, and a `distance` such as `0 0.8` so that one emitter has near and far ones. A
   little `defocus` with `focus` on the far ones blurs the few large near ones. Keep them off faces:
-  put the emitter under the figure's layer, or give it a `mask`.
+  put the emitter under the figure's layer, or give it a `mask`. Let them grow and fade with
+  `<over-life>` curves, mix two or three pictures in `source`, pour them from a painted `emit-mask`
+  (petals off branches, sparks off a blade), and stir dust or smoke with a little `turbulence`.
 - **Give the user settings** for what they will want to change: weather on or off and how much,
   colours, how strongly things move. Group them, and hide dependent ones with `when`.
 - **Keep it fast:** keep textures under 300 MB and prefer a few effects on the parts that need them

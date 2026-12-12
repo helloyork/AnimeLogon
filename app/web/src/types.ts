@@ -300,7 +300,10 @@ export interface SceneLayer {
   motions: SceneMotion[];
   layers?: SceneLayer[];   // a group's
   bones?: SceneBone[];     // of one with a rig, those something is said of
+  life?: Record<string, SceneLifeKey[]>;  // particles': their curves over their lives, by what they multiply
 }
+// A key of a curve over particles' lives: how far through it (0 to 1), the multiple (a colour for the colour), how it eases.
+export interface SceneLifeKey { at: string; value: string; ease?: string }
 export interface SceneEffect {
   id: string;    // what it was added as, and a number
   name: string;  // the person's, or empty
@@ -375,7 +378,7 @@ export interface SceneCatalog {
   effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
   presets: Record<string, Record<string, string>>;
   data: { name: string; words: string[] }[];
-  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys' | 'allKeys' | 'clips', number>;
+  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys' | 'allKeys' | 'clips' | 'worn' | 'lifeKeys', number>;
 }
 // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when they
 // declined or picked nothing; `made` the ids of what the edits made.

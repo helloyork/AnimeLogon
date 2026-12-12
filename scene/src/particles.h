@@ -37,16 +37,24 @@ struct ParticleTarget {
     float maskU = 1, maskV = 1;
     // Whether the box's left and right sides, and its top and bottom, are out of sight (particles.hlsl).
     bool across = false, down = false;
+    // The mask particles are born on with emit="mask", over the box as a node's mask is, or null; and a number that
+    // changes whenever its pixels do, while the scene is being made.
+    ID3D11ShaderResourceView *emitMask = nullptr;
+    float emitU = 1, emitV = 1;
+    uint32_t emitEdition = 0;
 };
+// The pictures an emitter's particles wear: each particle one of them, by its number; a picture is one frame, a frame
+// sequence several.
+using ParticleSources = std::vector<std::vector<ParticlePicture>>;
 
 class ParticleDrawer {
 public:
     ParticleDrawer();
     ~ParticleDrawer();
     bool Open(ID3D11Device *device, std::wstring *why);
-    // Draws emitter `p` as it is at `time`. `frames` is its picture (one per frame of a sequence) or
-    // empty for a soft dot or streak; `density` (0..1) scales how many particles are born.
-    void Draw(const scenegraph::Placed &p, const std::vector<ParticlePicture> &frames, const ParticleTarget &target, double time, double density);
+    // Draws emitter `p` as it is at `time`. `sources` are its pictures, in the order the emitter names them, or none
+    // for a soft dot or streak; `density` (0..1) scales how many particles are born.
+    void Draw(const scenegraph::Placed &p, const ParticleSources &sources, const ParticleTarget &target, double time, double density);
 private:
     struct State;
     std::unique_ptr<State> s_;

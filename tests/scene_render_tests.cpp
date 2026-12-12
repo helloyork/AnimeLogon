@@ -763,15 +763,15 @@ TEST(SceneParticlesWearACutPictureAsTheWholeOne) {
 }
 
 namespace {
-// Sparse white dots, still or drifting down, all over a black stage of 400 x 200, with `attributes` added; drawn at
-// `time` (and the picture `later` seconds after it, when asked).
+// Sparse white dots, still or drifting down, all over a black stage of 400 x 200, with `attributes` added and `inside`
+// the emitter; drawn at `time` (and the picture `later` seconds after it, when asked).
 struct Dots {
     Picture at, after;
 };
-bool DrawDots(const std::string &attributes, double time, Dots *out, double later = 0) {
+bool DrawDots(const std::string &attributes, double time, Dots *out, double later = 0, const std::string &inside = "") {
     Stage s;
     const std::string xml = Scene("<fill color=\"#000000\"/><particles emit=\"area\" rate=\"40\" lifetime=\"10\" max=\"400\" spread=\"0\" fade=\"0\" seed=\"9\" " +
-                                  attributes + "/>", 400, 200);
+                                  attributes + ">" + inside + "</particles>", 400, 200);
     if (!s.Open({{L"scene.xml", Bytes(xml)}}, 400, 200)) return false;
     out->at = s.Draw(time);
     if (later > 0) out->after = s.Draw(time + later);
@@ -850,6 +850,146 @@ TEST(SceneParticlesAwayFromTheFocusAreSofter) {
     // Softened, as much light is there, spread out.
     const double light = Light(soft.at) / Light(sharp.at);
     CHECK(light > 0.8 && light < 1.25);
+}
+
+// A curve over a particle's life multiplies its size, its opacity or its colour; one that goes where the older -end
+// attributes would take it draws as they do. Written as nothing, the eddies and the whirl draw as when unwritten.
+TEST(SceneParticlesFollowTheirCurvesOverTheirLives) {
+    const auto curve = [](const char *property, const std::string &keys) { return std::string("<over-life property=\"") + property + "\">" + keys + "</over-life>"; };
+    Dots plain, twice, half, halved, red, ending, fading, none;
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\"", 5, &plain));
+    CHECK(DrawDots("speed=\"0\" size=\"8\" size-random=\"1 1\"", 5, &twice, 0, curve("size", "<key at=\"0\" value=\"2\"/>")));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\"", 5, &half, 0, curve("opacity", "<key at=\"0\" value=\"0.5\"/>")));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\" opacity-random=\"0.5 0.5\"", 5, &halved));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\"", 5, &red, 0, curve("color", "<key at=\"0\" value=\"#FF0000\"/>")));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\" opacity-end=\"0\" size-end=\"4\"", 5, &ending));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\"", 5, &fading, 0,
+                   curve("opacity", "<key at=\"0\" value=\"1\"/><key at=\"1\" value=\"0\"/>") + curve("size", "<key at=\"0\" value=\"1\"/><key at=\"1\" value=\"0.25\"/>")));
+    CHECK(DrawDots("speed=\"0\" size=\"16\" size-random=\"1 1\" turbulence=\"0\" vortex=\"0\" vortex-radius=\"20\"", 5, &none));
+    CHECK(Same(plain.at, twice.at, 2));
+    CHECK(Same(ending.at, fading.at, 2));
+    CHECK(plain.at.bgra == none.at.bgra);
+    // Half as opaque all its life is half as opaque.
+    CHECK(Same(half.at, halved.at, 2));
+    double reds = 0, others = 0;
+    for (size_t i = 0; i < red.at.bgra.size(); i += 4) reds += red.at.bgra[i + 2], others += red.at.bgra[i] + red.at.bgra[i + 1];
+    std::printf("  red gives %.2f of the red and %.0f of the rest\n", reds / Light(plain.at), others);
+    CHECK(reds / Light(plain.at) > 0.98 && reds / Light(plain.at) < 1.02 && others == 0);
+}
+
+namespace {
+// A mask of w x h, as bright as `paint` says (0 to 255) at each pixel.
+template <typename Paint> std::vector<uint8_t> MaskOf(ID3D11Device *device, uint32_t w, uint32_t h, Paint paint) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t *q = &bgra[((size_t)y * w + x) * 4];
+            q[0] = q[1] = q[2] = (uint8_t)paint(x, y); q[3] = 255;
+        }
+    std::vector<uint8_t> mask;
+    std::wstring why;
+    scene::EncodeTexture(device, bgra.data(), w, h, (size_t)w * 4, scene::TextureKind::Mask, &mask, &why);
+    return mask;
+}
+// The blue of every pixel in columns x0 to x1.
+double LightIn(const Picture &p, int x0, int x1) {
+    double sum = 0;
+    for (int y = 0; y < p.height; ++y)
+        for (int x = x0; x < x1; ++x) sum += p.At(x, y)[0];
+    return sum;
+}
+}  // namespace
+
+// Particles born on a mask are born where it is bright, as many in a place as it is bright there, and none where it is
+// black; the mask lies over their box as a node's mask does, whatever its own size.
+TEST(SceneParticlesAreBornWhereTheirMaskIsBright) {
+    Stage s;
+    // Over the left three quarters, from black to white; black over the last quarter.
+    const auto ramp = MaskOf(s.device.Get(), 200, 100, [](uint32_t x, uint32_t) { return x < 150 ? x * 255 / 150 : 0; });
+    const std::string xml = Scene("<assets><mask id=\"m\" file=\"m.tex\"/><mask id=\"black\" file=\"black.tex\"/></assets><fill color=\"#000000\"/>"
+                                  "<particles emit=\"mask\" emit-mask=\"m\" rate=\"400\" lifetime=\"10\" max=\"4000\" speed=\"0\" size=\"2\" size-random=\"1 1\" fade=\"0\" seed=\"4\"/>"
+                                  "<particles x=\"0\" y=\"0\" width=\"400\" height=\"100\" emit=\"mask\" emit-mask=\"black\" rate=\"400\" lifetime=\"10\" max=\"4000\" "
+                                  "speed=\"0\" size=\"20\" fade=\"0\"/>",
+                                  400, 200);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"m.tex", ramp}, {L"black.tex", MaskOf(s.device.Get(), 8, 8, [](uint32_t, uint32_t) { return 0; })}}, 400, 200));
+    const Picture p = s.Draw(30);
+    if (p.width != 400) { CHECK(false); return; }
+    // The ramp's mean brightness in each of its thirds is 1/6, 3/6 and 5/6.
+    const double a = LightIn(p, 0, 100), b = LightIn(p, 100, 200), c = LightIn(p, 200, 300), beyond = LightIn(p, 304, 400);
+    std::printf("  light in the thirds of the ramp %.0f, %.0f, %.0f; past it %.0f\n", a, b, c, beyond);
+    CHECK(a > 0 && b / a > 2.4 && b / a < 3.6 && c / b > 1.4 && c / b < 1.95 && beyond == 0);
+    // Drawn again at the same moment, with the mask's sums kept, it is the same.
+    s.Draw(12);
+    CHECK(s.Draw(30).bgra == p.bgra);
+}
+
+// A whirl turns particles about its centre as they age; eddies carry them about from where they were born.
+TEST(SceneParticlesTurnInAWhirlAndAreCarriedByEddies) {
+    const auto draw = [](const std::string &attributes, double time, Picture *out) {
+        Stage s;
+        const std::string xml = Scene("<fill color=\"#000000\"/><particles emit=\"point\" rate=\"200\" lifetime=\"2\" max=\"800\" spread=\"0\" angle=\"0\" "
+                                      "size=\"3\" size-random=\"1 1\" speed-random=\"1 1\" fade=\"0\" " + attributes + "/>", 400, 200);
+        if (!s.Open({{L"scene.xml", Bytes(xml)}}, 400, 200)) return false;
+        *out = s.Draw(time);
+        return out->width == 400 && s.Draw(time).bgra == out->bgra;
+    };
+    // Dots fly right from the middle at 60 points a second. Lit off their line, above it and below it.
+    const auto off = [](const Picture &p, double *above, double *below) {
+        *above = *below = 0;
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 400; ++x) {
+                if (y < 94) *above += p.At(x, y)[0];
+                else if (y > 106) *below += p.At(x, y)[0];
+            }
+    };
+    Picture straight, clockwise, back;
+    double above = 0, below = 0;
+    CHECK(draw("speed=\"60\"", 5, &straight));
+    off(straight, &above, &below);
+    CHECK(above == 0 && below == 0);
+    // Turning a quarter a second, wherever they are: one a second old is 60 points straight below the middle.
+    CHECK(draw("speed=\"60\" vortex=\"90\" vortex-radius=\"100000\"", 5, &clockwise));
+    off(clockwise, &above, &below);
+    CHECK(below > 0 && clockwise.At(200, 160)[0] + clockwise.At(201, 160)[0] + clockwise.At(200, 161)[0] + clockwise.At(199, 159)[0] > 0);
+    CHECK(draw("speed=\"60\" vortex=\"-90\" vortex-radius=\"100000\"", 5, &back));
+    double backAbove = 0, backBelow = 0;
+    off(back, &backAbove, &backBelow);
+    std::printf("  whirling: %.0f above and %.0f below; the other way %.0f and %.0f\n", above, below, backAbove, backBelow);
+    CHECK(backAbove > 0 && std::abs(backAbove - below) < below * 0.05 && std::abs(backBelow - above) < 0.05 * below + 1);
+    // Still dots in eddies 30 points strong drift about their birthplace, at most twice that far each way, and move on.
+    Picture eddies, later;
+    CHECK(draw("speed=\"0\" turbulence=\"30\" turbulence-scale=\"40\" turbulence-speed=\"1\"", 5, &eddies));
+    CHECK(draw("speed=\"0\" turbulence=\"30\" turbulence-scale=\"40\" turbulence-speed=\"1\"", 5.3, &later));
+    double inside = 0, outside = 0, middle = 0;
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 400; ++x) {
+            const int v = eddies.At(x, y)[0];
+            (std::abs(x - 200) <= 64 && std::abs(y - 100) <= 64 ? inside : outside) += v;
+            if (std::abs(x - 200) <= 4 && std::abs(y - 100) <= 4) middle += v;
+        }
+    std::printf("  in eddies: %.0f within reach, %.0f beyond, %.0f in the middle\n", inside, outside, middle);
+    CHECK(outside == 0 && inside > middle * 4 && eddies.bgra != later.bgra);
+}
+
+// Each particle wears one of the pictures the emitter names, about as many each.
+TEST(SceneParticlesWearSeveralPictures) {
+    Stage s;
+    const std::string xml = Scene("<assets><image id=\"red\" file=\"red.tex\" exact=\"true\"/><image id=\"green\" file=\"green.tex\" exact=\"true\"/>"
+                                  "<frames id=\"blue\"><frame file=\"blue.tex\"/><frame file=\"blue.tex\"/></frames></assets><fill color=\"#000000\"/>"
+                                  "<particles source=\"red green blue\" emit=\"area\" rate=\"60\" lifetime=\"10\" max=\"600\" speed=\"0\" spread=\"0\" size=\"6\" "
+                                  "size-random=\"1 1\" fade=\"0\" seed=\"2\"/>", 400, 200);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(s.device.Get(), 8, 8, 0xFFFF0000)}, {L"green.tex", Solid(s.device.Get(), 8, 8, 0xFF00FF00)},
+                  {L"blue.tex", Solid(s.device.Get(), 8, 8, 0xFF0000FF)}}, 400, 200));
+    const Picture p = s.Draw(20);
+    if (p.width != 400) { CHECK(false); return; }
+    int count[3]{};
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 400; ++x) {
+            const auto c = p.At(x, y);
+            for (int i = 0; i < 3; ++i) count[i] += c[i] > 120 && c[(i + 1) % 3] < 60 && c[(i + 2) % 3] < 60;
+        }
+    std::printf("  %d blue, %d green, %d red pixels\n", count[0], count[1], count[2]);
+    for (int i = 0; i < 3; ++i) CHECK(count[i] > (count[0] + count[1] + count[2]) / 5);
 }
 
 // Frames are timed without failing and, in the main loop, without waiting for the graphics card:
