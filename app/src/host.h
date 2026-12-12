@@ -784,6 +784,9 @@ private:
     // The size it was last drawn at: smaller than that while a live edit is under way.
     UINT drawnW_ = 0, drawnH_ = 0;
     bool previewMotion_ = false, previewLayer_ = false;
+    // The page lists components to add under every layer of the open theme's picture: the one pointed at is shown
+    // there, so the picture is divided under its lowest layer as it will be once one is (Divided).
+    bool addingUnder_ = false;
     // The picture of the components, or of everything; where the wallpaper is divided at its layers (parts.h), one
     // of the components on each level, how many of the wallpaper's pieces lie under them: empty where there are none.
     std::vector<std::vector<uint8_t>> previewBytes_;
@@ -886,7 +889,8 @@ private:
     // `looked`: the frame has the theme's brightness and blur already.
     bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
                      SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers, bool looked = false);
-    // Where theme `t`'s wallpaper is divided for its components (parts.h); nowhere while they are not shown.
+    // Where theme `t`'s wallpaper is divided for its components (parts.h); nowhere while they are not shown. Also under
+    // the lowest layer of the open theme while the page lists components to add there (addingUnder_).
     Division Divided(const std::wstring &id, const animelogon::theme::Theme &t) const;
     // A wallpaper that stands still, divided so, as a frame in pieces. False when it is not there.
     bool StillFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, SceneEntry *entry,

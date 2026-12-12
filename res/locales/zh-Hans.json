@@ -695,6 +695,7 @@
 
   "import.error.detail": "详细信息（供作者参考）：{why}",
   "inspector.add": "添加组件",
+  "inspector.add_under": "在所有图层下方添加组件",
   "inspector.blur": "模糊",
   "inspector.blur.detail": "壁纸的高斯模糊半径，以屏幕高度的百分比计；为 0 时不模糊，组件不受影响。登录界面的背景也随之调整。",
   "inspector.brightness": "亮度",
@@ -1221,7 +1222,7 @@
   "layers.name": "图层名称",
   "layers.options": "「{name}」的更多选项",
   "layers.added_under": "已放在所有图层下方",
-  "layers.added_under_moved": "已放在所有图层下方，并移到了图层挡住最少的地方",
+  "layers.added_under_moved": "已放在所有图层下方，并移到了能看到它的位置",
   "layers.added_under_hidden": "已放在所有图层下方，被图层挡住的部分不会显示",
 
   "library.away": "主题库所在的磁盘现在无法使用（{dir}），锁屏会显示默认壁纸。磁盘恢复后会自动恢复。",
