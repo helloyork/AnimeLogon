@@ -2914,7 +2914,7 @@
   "step.keys_move.one": "移動 1 個關鍵影格",
   "step.keys_ease": "變更 {n} 個關鍵影格的插值",
   "step.keys_ease.one": "變更 1 個關鍵影格的插值",
-  "step.track_clip": "將「{name}」的「{what}」放入片段「{clip}」",
+  "step.track_clip": "將「{name}」的「{what}」移入片段「{clip}」",
   "step.track_main": "將「{name}」的「{what}」移回主時間軸",
   "step.tracks_clip": "將 {n} 條軌道移入片段「{clip}」",
   "step.tracks_clip.one": "將 1 條軌道移入片段「{clip}」",

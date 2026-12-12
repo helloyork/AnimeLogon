@@ -381,7 +381,7 @@ TEST(SceneClipsRunWhenTheTimelineSaysTheyDo) {
         for (const wchar_t *name : {L"id", L"length", L"repeat", L"delay", L"gap", L"seed"})
             if (!c[name].Str().empty()) clip += " " + ToUtf8(name) + "=\"" + ToUtf8(c[name].Str()) + "\"";
         const sg::Document d = Read(R"(<?xml version="1.0" encoding="utf-8"?><scene format="3" name="Runs" width="100" height="100" length="12"><clips>)" + clip +
-                                    R"(/></clips><assets><image id="a" file="a.webp"/></assets><layer id="l" source="a"><keys property="x" clip=")" + ToUtf8(c[L"id"].Str()) +
+                                    R"(/></clips><assets><image id="a" file="a.png"/></assets><layer id="l" source="a"><keys property="x" clip=")" + ToUtf8(c[L"id"].Str()) +
                                     R"("><key at="0" value="0"/></keys></layer></scene>)");
         if (d.nodes.empty()) continue;
         const double length = std::stod(c[L"length"].Str());

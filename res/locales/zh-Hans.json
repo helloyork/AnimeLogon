@@ -2914,7 +2914,7 @@
   "step.keys_move.one": "移动 1 个关键帧",
   "step.keys_ease": "更改 {n} 个关键帧的插值",
   "step.keys_ease.one": "更改 1 个关键帧的插值",
-  "step.track_clip": "将「{name}」的「{what}」放入片段「{clip}」",
+  "step.track_clip": "将「{name}」的「{what}」移入片段「{clip}」",
   "step.track_main": "将「{name}」的「{what}」移回主时间轴",
   "step.tracks_clip": "将 {n} 条轨道移入片段「{clip}」",
   "step.tracks_clip.one": "将 1 条轨道移入片段「{clip}」",

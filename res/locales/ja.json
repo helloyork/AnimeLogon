@@ -2914,7 +2914,7 @@
   "step.keys_move.one": "1 個のキーフレームを移動",
   "step.keys_ease": "{n} 個のキーフレームの補間を変更",
   "step.keys_ease.one": "1 個のキーフレームの補間を変更",
-  "step.track_clip": "「{name}」の「{what}」をクリップ「{clip}」に入れる",
+  "step.track_clip": "「{name}」の「{what}」をクリップ「{clip}」に移動",
   "step.track_main": "「{name}」の「{what}」をメインのタイムラインに戻す",
   "step.tracks_clip": "{n} 個のトラックをクリップ「{clip}」に移動",
   "step.tracks_clip.one": "1 個のトラックをクリップ「{clip}」に移動",

@@ -2914,7 +2914,7 @@
   "step.keys_move.one": "Move a keyframe",
   "step.keys_ease": "Change the interpolation of {n} keyframes",
   "step.keys_ease.one": "Change the interpolation of a keyframe",
-  "step.track_clip": "Put “{what}” of “{name}” in the clip “{clip}”",
+  "step.track_clip": "Move “{what}” of “{name}” to the clip “{clip}”",
   "step.track_main": "Put “{what}” of “{name}” back on the main timeline",
   "step.tracks_clip": "Move {n} tracks to the clip “{clip}”",
   "step.tracks_clip.one": "Move a track to the clip “{clip}”",
