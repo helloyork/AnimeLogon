@@ -914,6 +914,43 @@ void Closed(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
 }
 
+// The points of the curve Through draws, `steps` to each of its pieces, along it.
+std::vector<D2D1_POINT_2F> Along(const std::vector<D2D1_POINT_2F> &points, float top, float bottom, int steps) {
+    std::vector<D2D1_POINT_2F> out;
+    const ptrdiff_t n = (ptrdiff_t)points.size();
+    auto at = [&](ptrdiff_t i) { return points[(size_t)std::clamp<ptrdiff_t>(i, 0, n - 1)]; };
+    for (ptrdiff_t i = 0; i + 1 < n; ++i) {
+        const D2D1_POINT_2F p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        const D2D1_POINT_2F c1 = D2D1::Point2F(p1.x + (p2.x - p0.x) / 6.0f, std::clamp(p1.y + (p2.y - p0.y) / 6.0f, top, bottom));
+        const D2D1_POINT_2F c2 = D2D1::Point2F(p2.x - (p3.x - p1.x) / 6.0f, std::clamp(p2.y - (p3.y - p1.y) / 6.0f, top, bottom));
+        for (int k = i ? 1 : 0; k <= steps; ++k) {
+            const float t = (float)k / (float)steps, u = 1.0f - t;
+            const float a = u * u * u, b = 3.0f * u * u * t, c = 3.0f * u * t * t, d = t * t * t;
+            out.push_back(D2D1::Point2F(a * p1.x + b * c1.x + c * c2.x + d * p2.x, a * p1.y + b * c1.y + c * c2.y + d * p2.y));
+        }
+    }
+    return out;
+}
+
+// How many standard deviations from the edge of a filled half a Gaussian blur of it is each of 1024
+// shares, 0 to 1: below a half outside it, above it inside.
+const std::vector<float> &FromEdge() {
+    static const std::vector<float> table = [] {
+        std::vector<float> out(1024);
+        for (size_t i = 0; i < out.size(); ++i) {
+            const double share = (double)i / (double)(out.size() - 1);
+            double low = -6.0, high = 6.0;
+            for (int k = 0; k < 40; ++k) {
+                const double mid = (low + high) / 2.0;
+                (0.5 * std::erfc(-mid / std::sqrt(2.0)) < share ? low : high) = mid;
+            }
+            out[i] = (float)low;
+        }
+        return out;
+    }();
+    return table;
+}
+
 // A circle as a figure of its own, filled.
 void Circle(ID2D1GeometrySink *sink, D2D1_POINT_2F centre, float r) {
     if (r < 0.5f) return;
@@ -3118,13 +3155,16 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     // Bars, cells and dots, each of which can take the one colour its height reads off the gradient.
     const bool pieces = a.mode == skin::Mode::Bars || a.mode == skin::Mode::Blocks || a.mode == skin::Mode::Dots;
     // A ring's line or area has no bars to lay a gradient along: its colours lie round the ring's
-    // centre, from where the bands start to where they reach (RadialBrush).
-    place.radial = a.ring && !pieces && a.gradient != skin::Gradient::Horizontal && a.stops.size() > 1;
+    // centre, from where the bands start to where they reach (RadialBrush). An area under its own
+    // gradient is drawn in slices that each have theirs (DrawSpectrum).
+    const bool slices = a.gradient == skin::Gradient::Own && a.mode == skin::Mode::Area;
+    place.radial = a.ring && !pieces && !slices && a.gradient != skin::Gradient::Horizontal && a.stops.size() > 1;
     // Along the gradient: left to right, or from where the bands start toward where they reach --
     // up from the bottom, down from the top, or out from the middle. Beyond its ends the gradient
     // comes back mirrored: both ways from the middle then look alike, and colours that flow along
     // it never jump. A line or an area in a row has no bars to colour by their height, so is
-    // coloured as vertical.
+    // coloured as vertical. Where each thing drawn has the whole gradient, its ends are moved to that
+    // thing's own as it is drawn.
     if (a.gradient == skin::Gradient::Horizontal) {
         place.start = D2D1::Point2F(box.left, middle);
         place.end = D2D1::Point2F(box.right, middle);
@@ -3171,6 +3211,70 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     return !stops.empty() && make(&place.fill) && make(&place.peak);
 }
 
+// `line` drawn `width` wide with the gradient across it, from its foot's side to the other, at `alpha`.
+// `side` is all of one side of the line, the one its foot is on when `footSide`, reaching far past it
+// everywhere but at the line itself. Blurred, it thins evenly from one edge of the line to the other,
+// so that how much of it is left says how far across a pixel is, however the line bends; a table turns
+// that into the gradient's colours, and the line as it is drawn plainly cuts them out.
+bool SkinView::DrawAcross(ID2D1Geometry *line, ID2D1Geometry *side, bool footSide, float width, const std::vector<skin::Stop> &stops,
+                          float phase, float alpha) {
+    D2D1_MATRIX_3X2_F world;
+    dc_->GetTransform(&world);
+    // In the target's own pixels, so that the blur is as fine as they are.
+    const float scale = std::sqrt(std::abs(world._11 * world._22 - world._12 * world._21));
+    const float across = width * scale, deviation = std::max(0.4f, across / 4.0f);
+    ComPtr<ID2D1Image> target;
+    ComPtr<ID2D1SolidColorBrush> white;
+    ComPtr<ID2D1CommandList> cut, filled;
+    dc_->GetTarget(&target);
+    if (!target || scale <= 0.0f || FAILED(dc_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &white)) ||
+        FAILED(dc_->CreateCommandList(&cut)) || FAILED(dc_->CreateCommandList(&filled)))
+        return false;
+    dc_->SetTarget(cut.Get());
+    dc_->DrawGeometry(line, white.Get(), width, round_.Get());
+    dc_->SetTarget(filled.Get());
+    dc_->FillGeometry(side, white.Get());
+    dc_->SetTarget(target.Get());
+    D2D1_RECT_F bounds{};
+    if (FAILED(cut->Close()) || FAILED(filled->Close()) || FAILED(line->GetWidenedBounds(width, round_.Get(), world, &bounds))) return false;
+    ComPtr<ID2D1Effect> blur, share, table, crop, inside;
+    if (FAILED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur)) || FAILED(dc_->CreateEffect(CLSID_D2D1ColorMatrix, &share)) ||
+        FAILED(dc_->CreateEffect(CLSID_D2D1TableTransfer, &table)) || FAILED(dc_->CreateEffect(CLSID_D2D1Crop, &crop)) ||
+        FAILED(dc_->CreateEffect(CLSID_D2D1Composite, &inside)))
+        return false;
+    // In half floats: across a wide line eight bits would show as steps.
+    for (ID2D1Effect *e : {blur.Get(), share.Get(), table.Get()}) e->SetValue(D2D1_PROPERTY_PRECISION, D2D1_BUFFER_PRECISION_16BPC_FLOAT);
+    blur->SetInput(0, filled.Get());
+    blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, deviation);
+    // What is left of it as every channel, each then looked up in a table of its own.
+    share->SetInputEffect(0, blur.Get());
+    share->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1::Matrix5x4F(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0));
+    const std::vector<float> &from = FromEdge();
+    std::vector<float> channels[4];
+    for (std::vector<float> &c : channels) c.resize(from.size());
+    for (size_t i = 0; i < from.size(); ++i) {
+        const float toFoot = from[i] * deviation * (footSide ? 1.0f : -1.0f);
+        const D2D1_COLOR_F c = ColorAt(stops, Mirrored(std::clamp(0.5f - toFoot / across, 0.0f, 1.0f) + 2.0f * phase));
+        channels[0][i] = c.r, channels[1][i] = c.g, channels[2][i] = c.b, channels[3][i] = c.a * alpha;
+    }
+    table->SetInputEffect(0, share.Get());
+    const D2D1_TABLETRANSFER_PROP tables[] = {D2D1_TABLETRANSFER_PROP_RED_TABLE, D2D1_TABLETRANSFER_PROP_GREEN_TABLE,
+                                              D2D1_TABLETRANSFER_PROP_BLUE_TABLE, D2D1_TABLETRANSFER_PROP_ALPHA_TABLE};
+    for (size_t i = 0; i < 4; ++i)
+        table->SetValue(tables[i], (const BYTE *)channels[i].data(), (UINT32)(channels[i].size() * sizeof(float)));
+    // Nothing at all has a colour of the gradient too, so it goes on for ever: no further than the line.
+    crop->SetInputEffect(0, table.Get());
+    crop->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(std::floor(bounds.left) - 2.0f, std::floor(bounds.top) - 2.0f,
+                                                       std::ceil(bounds.right) + 2.0f, std::ceil(bounds.bottom) + 2.0f));
+    inside->SetInput(0, cut.Get());
+    inside->SetInputEffect(1, crop.Get());
+    inside->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_SOURCE_IN);
+    dc_->SetTransform(D2D1::Matrix3x2F::Identity());
+    dc_->DrawImage(inside.Get());
+    dc_->SetTransform(world);
+    return true;
+}
+
 // The opacity a spectrum is drawn at: while nothing is heard it fades to its idle opacity.
 static float OpacityOf(const skin::Text &text, const spectrum::Bands &bands) {
     const float idle = std::clamp(text.audio.idleOpacity, 0.0f, 1.0f);
@@ -3212,6 +3316,38 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             linear->SetStartPoint(D2D1::Point2F(place.start.x + dx, place.start.y + dy));
             linear->SetEndPoint(D2D1::Point2F(place.end.x + dx, place.end.y + dy));
         }
+    // Where each thing drawn has the whole gradient: its ends, moved by the flow, put from `from` to `to`.
+    const bool own = a.gradient == skin::Gradient::Own && a.stops.size() > 1;
+    auto over = [&](ID2D1Brush *brush, D2D1_POINT_2F from, D2D1_POINT_2F to) {
+        ComPtr<ID2D1LinearGradientBrush> linear;
+        if (!own || !brush || FAILED(brush->QueryInterface(IID_PPV_ARGS(&linear)))) return;
+        if (std::hypot(to.x - from.x, to.y - from.y) < 1.0f) to.y = from.y - (to.y > from.y ? -1.0f : 1.0f);
+        const float dx = (to.x - from.x) * 2.0f * phase, dy = (to.y - from.y) * 2.0f * phase;
+        linear->SetStartPoint(D2D1::Point2F(from.x + dx, from.y + dy));
+        linear->SetEndPoint(D2D1::Point2F(to.x + dx, to.y + dy));
+    };
+    // The gradient over a slice of an area, about `x`: from its foot at `foot` to its top at `top`, which
+    // slopes by `slope` there. Its colours lie sloping as they do halfway up, so that they meet those of
+    // the slices beside it without steps.
+    auto leaning = [&](float x, float foot, float top, float slope) {
+        const float m = slope * 0.5f, up = (std::abs(top - foot) < 1.0f ? (top < foot ? -1.0f : 1.0f) : top - foot) / (1.0f + m * m);
+        over(fill, D2D1::Point2F(x, foot), D2D1::Point2F(x - m * up, foot + up));
+    };
+    // An area filled in slices, each of rectangles that `slice` fills with the gradient over it, cut to the
+    // area. The slices' edges are not softened and one replaces what it covers of another, so that no
+    // seam shows between them.
+    auto sliced = [&](ID2D1Geometry *shape, size_t count, const std::function<void(size_t)> &slice) {
+        D2D1_MATRIX_3X2_F before;
+        dc_->GetTransform(&before);
+        dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape), nullptr);
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        for (size_t i = 0; i < count; ++i) slice(i);
+        dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc_->SetTransform(before);
+        dc_->PopLayer();
+    };
     // Pieces coloured by their height: the colour the gradient has that far along (moved by the flow).
     const bool byHeight = a.gradient == skin::Gradient::Level && a.stops.size() > 1;
     auto paint = [&](ID2D1Brush *brush, float share) {
@@ -3310,8 +3446,44 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
                 brush = flowing.Get();
             }
             const float width = std::max(1.0f, a.stroke * px);
-            if (area) {
+            if (area && own) {
+                D2D1_MATRIX_3X2_F before;
+                dc_->GetTransform(&before);
+                // A slice for every two pixels round the outer circle or so, each in a frame of its own as a
+                // band's lane is, and both ways one out from the circle between the two and one in from it.
+                const size_t slices = (size_t)std::clamp((int)std::ceil(outer * 3.14159265f), 240, 720);
+                const float half = outer * std::tan(3.14159265f / (float)slices) + 1.0f, start = down ? outer : both ? between : inner;
+                auto high = [&](float at) {
+                    const float x = (at - std::floor(at)) * (float)count;
+                    const size_t i = (size_t)x % (size_t)count;
+                    const float f = x - std::floor(x);
+                    return (outline[i] * (1.0f - f) + outline[(i + 1) % (size_t)count] * f) * length;
+                };
+                sliced(path.Get(), slices, [&](size_t i) {
+                    const float at = (float)i / (float)slices, step = 0.5f / (float)slices, h = high(at);
+                    const float steep = (high(at + step) - high(at - step)) / (2.0f * 3.14159265f * 2.0f * step);  // a radian
+                    dc_->SetTransform(D2D1::Matrix3x2F::Rotation(spin + 360.0f * at) * D2D1::Matrix3x2F::Translation(centre.x, centre.y) * before);
+                    for (const float s : {down ? -1.0f : 1.0f, -1.0f}) {
+                        const float top = start + s * h;
+                        leaning(0.0f, -start, -top, -s * steep / std::max(1.0f, top));
+                        dc_->FillRectangle(D2D1::RectF(-half, s > 0.0f ? -outer - 1.0f : -start, half, s > 0.0f ? 1.0f - start : std::min(0.0f, 1.0f - inner)), fill);
+                        if (!both) break;
+                    }
+                });
+            } else if (area) {
                 dc_->FillGeometry(path.Get(), brush);
+            } else if (own) {
+                // Each line by itself: from the circle its bands start from outward, or from it inward.
+                for (const std::vector<D2D1_POINT_2F> *edge : {&tips, &feet}) {
+                    if (edge == &feet && !both) break;
+                    ComPtr<ID2D1PathGeometry> one;
+                    ComPtr<ID2D1GeometrySink> to;
+                    if (FAILED(factory_->CreatePathGeometry(&one)) || FAILED(one->Open(&to))) return;
+                    Closed(to.Get(), *edge, D2D1_FIGURE_BEGIN_FILLED);
+                    if (FAILED(to->Close())) return;
+                    if (!DrawAcross(one.Get(), one.Get(), edge == &tips && !down, width, a.stops, phase, alpha))
+                        dc_->DrawGeometry(one.Get(), brush, width, round_.Get());
+                }
             } else {
                 dc_->DrawGeometry(path.Get(), brush, width, round_.Get());
             }
@@ -3365,10 +3537,46 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             }
         }
         if (FAILED(sink->Close())) return;
-        if (area) {
+        if (area && own) {
+            // A slice for every two pixels or so; both ways, one up from the middle and one down from it.
+            const std::vector<D2D1_POINT_2F> edge = Along(upper, box.top, box.bottom, std::clamp((int)std::ceil(slotWidth / 2.0f), 2, 16));
+            const float base = down ? box.top : both ? middle : box.bottom;
+            sliced(path.Get(), edge.size() - 1, [&](size_t i) {
+                const D2D1_POINT_2F a0 = edge[i], a1 = edge[i + 1];
+                const float x = (a0.x + a1.x) / 2.0f, y = (a0.y + a1.y) / 2.0f, slope = (a1.y - a0.y) / std::max(0.01f, a1.x - a0.x);
+                leaning(x, base, y, slope);
+                dc_->FillRectangle(D2D1::RectF(a0.x, box.top - 1.0f, a1.x + 1.0f, both ? middle : box.bottom + 1.0f), fill);
+                if (!both) return;
+                leaning(x, base, 2.0f * middle - y, -slope);
+                dc_->FillRectangle(D2D1::RectF(a0.x, middle, a1.x + 1.0f, box.bottom + 1.0f), fill);
+            });
+        } else if (area) {
             dc_->FillGeometry(path.Get(), fill);
+        } else if (const float width = std::max(1.0f, a.stroke * px); own) {
+            // Each line by itself, with all that is below it: the side its bands start from, or the other.
+            const float beyond = 2.0f * width + 2.0f;
+            for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+                if (edge == &lower && !both) break;
+                ComPtr<ID2D1PathGeometry> one, below;
+                ComPtr<ID2D1GeometrySink> to, under;
+                if (FAILED(factory_->CreatePathGeometry(&one)) || FAILED(one->Open(&to)) || FAILED(factory_->CreatePathGeometry(&below)) ||
+                    FAILED(below->Open(&under)))
+                    return;
+                to->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
+                Through(to.Get(), *edge, false, box.top, box.bottom);
+                to->EndFigure(D2D1_FIGURE_END_OPEN);
+                under->BeginFigure(D2D1::Point2F(box.left - beyond, box.bottom + beyond), D2D1_FIGURE_BEGIN_FILLED);
+                under->AddLine(D2D1::Point2F(box.left - beyond, edge->front().y));
+                under->AddLine(edge->front());
+                Through(under.Get(), *edge, false, box.top, box.bottom);
+                under->AddLine(D2D1::Point2F(box.right + beyond, edge->back().y));
+                under->AddLine(D2D1::Point2F(box.right + beyond, box.bottom + beyond));
+                under->EndFigure(D2D1_FIGURE_END_CLOSED);
+                if (FAILED(to->Close()) || FAILED(under->Close())) return;
+                if (!DrawAcross(one.Get(), below.Get(), edge == &upper && !down, width, a.stops, phase, alpha))
+                    dc_->DrawGeometry(one.Get(), fill, width, round_.Get());
+            }
         } else {
-            const float width = std::max(1.0f, a.stroke * px);
             dc_->DrawGeometry(path.Get(), fill, width, round_.Get());
         }
         return;
@@ -3392,9 +3600,11 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     };
     // The part of the lane whose left edge is `x` from `from` to `to` pixels along it, `width` across
     // its middle, its corners rounded up to `corner`; both ways, the same part on the other side of its
-    // foot too, as one piece where it starts at it.
-    auto piece = [&](float x, float width, float from, float to, float corner, ID2D1Brush *brush) {
+    // foot too, as one piece where it starts at it. With the gradient over each band, its ends go from the
+    // foot to `top` along the lane.
+    auto piece = [&](float x, float width, float from, float to, float corner, ID2D1Brush *brush, float top) {
         if (to <= from) return;
+        over(brush, D2D1::Point2F(0.0f, foot), D2D1::Point2F(0.0f, foot + sign * top));
         const float left = x + (wide - width) / 2.0f, right = left + width;
         if (both && from <= 0.0f) {
             const float r = std::min(corner, to);
@@ -3413,10 +3623,12 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     auto dot = [&](float x, float to, float size, ID2D1Brush *brush) {
         const float along = std::max(size / 2.0f, to - size / 2.0f), mid = x + wide / 2.0f;
         if (both && along <= size / 2.0f) {
+            over(brush, D2D1::Point2F(0.0f, foot), D2D1::Point2F(0.0f, foot + sign * size / 2.0f));
             dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot), size / 2.0f, size / 2.0f), brush);
             return;
         }
         for (const float s : {sign, -sign}) {
+            over(brush, D2D1::Point2F(0.0f, foot + s * (along - size / 2.0f)), D2D1::Point2F(0.0f, foot + s * (along + size / 2.0f)));
             dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot + s * along), size / 2.0f, size / 2.0f), brush);
             if (!both) break;
         }
@@ -3447,7 +3659,7 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             for (int i = track > 0.0f ? cells - 1 : on - 1; i >= 0; --i) {
                 fill->SetOpacity(i < on ? alpha : alpha * track);
                 const float from = (float)i * pitch + apart / 2.0f;
-                piece(x, wide, from, from + cell, cellCorner, paint(fill, ((float)i + 0.5f) / (float)cells));
+                piece(x, wide, from, from + cell, cellCorner, paint(fill, ((float)i + 0.5f) / (float)cells), i < on ? (float)on * pitch : length);
             }
         }
         fill->SetOpacity(alpha);
@@ -3458,8 +3670,8 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             for (int j = 0; j < n; ++j) {
                 const float share = reach(levels, bandAt(j));
                 const float x = lane(j, fill);
-                if (a.mode == skin::Mode::Dots) piece(x, size, 0.0f, length, size / 2.0f, paint(fill, share));
-                else piece(x, wide, 0.0f, length, corner, paint(fill, share));
+                if (a.mode == skin::Mode::Dots) piece(x, size, 0.0f, length, size / 2.0f, paint(fill, share), length);
+                else piece(x, wide, 0.0f, length, corner, paint(fill, share), length);
             }
             fill->SetOpacity(alpha);
         }
@@ -3467,7 +3679,7 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             const float share = reach(levels, bandAt(j));
             const float x = lane(j, fill);
             if (a.mode == skin::Mode::Dots) dot(x, share * length, size, paint(fill, share));
-            else piece(x, wide, 0.0f, share * length, corner, paint(fill, share));
+            else piece(x, wide, 0.0f, share * length, corner, paint(fill, share), share * length);
         }
     }
     if (a.peak > 0.0f && peak) {
@@ -3483,13 +3695,13 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
                 const int at = lit(share) - 1;
                 if (at >= lit(reach(levels, bandAt(j)))) {
                     const float from = (float)at * pitch + apart / 2.0f;
-                    piece(x, wide, from, from + cell, cellCorner, paint(peak, ((float)at + 0.5f) / (float)cells));
+                    piece(x, wide, from, from + cell, cellCorner, paint(peak, ((float)at + 0.5f) / (float)cells), (float)(at + 1) * pitch);
                 }
             } else if (a.mode == skin::Mode::Dots) {
                 if (share > reach(levels, bandAt(j))) dot(x, share * length, size, brush);
             } else {
                 const float from = std::clamp(share * length + lift, 0.0f, std::max(0.0f, length - mark));
-                piece(x, wide, from, from + mark, std::min(corner, mark / 2.0f), brush);
+                piece(x, wide, from, from + mark, std::min(corner, mark / 2.0f), brush, from + mark);
             }
         }
     }
