@@ -129,7 +129,8 @@ public:
     void Return(Surface *surface);
     // Makes `kept` a picture for w x h as Borrow would, keeping the one it has if that is already of the size.
     bool Keep(KeptSurface *kept, int w, int h);
-    // Says that a frame is being drawn: what has been borrowed is back, and pictures not used for a while go.
+    // Says that another frame begins, or goes by without anything to draw: what has been borrowed is back, and pictures
+    // not used for a while go.
     void Frame();
     // Lets go of the pictures that are not kept, as when the canvas changes size.
     void Trim();
