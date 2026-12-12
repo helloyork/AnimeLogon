@@ -135,7 +135,12 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"key.ease", L"How the value goes from this key to the next: `linear`, `smooth`, `in` (slow, then fast), `out` (fast, "
                   L"then slow), `step` (holds, then jumps), `bezier`, or `auto`, a smooth curve through the keys that never "
                   L"goes past any of them and is flat at the first and the last."},
-    {L"key.bezier", L"With `ease=\"bezier\"`: the curve's two control points, as CSS's `cubic-bezier`."},
+    {L"key.bezier", L"With `ease=\"bezier\"`: the curve's two control points, as CSS's `cubic-bezier`. Their heights are parts "
+                    L"of the change to the next key's value, so between two keys of the same value the curve is flat."},
+    {L"key.handles", L"With `ease=\"bezier\"`, in place of `bezier`: the curve's two control points with their heights in the "
+                     L"property's own value. `x1` and `x2` are parts of the way to the next key, `v1` is added to this key's value "
+                     L"and `v2` to the next key's, so the curve can rise and come back between two keys of the same value. For keys "
+                     L"of one number each."},
     {L"fill.color", L"The fill's colour."},
     {L"fill.colors", L"A gradient instead of one colour."},
     {L"fill.gradient", L"Which way the gradient runs: top to bottom, or left to right."},

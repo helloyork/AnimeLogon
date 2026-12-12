@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  aligned, applied, bezierOf, bezierText, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, movedKeys, sideSet, spanOf, speedOf, stretchOf,
+  aligned, applied, bezierOf, bezierText, cutAt, fitted, flatOn, gridStep, handleMoved, handlesOf, handlesText, influenceOf, isAligned, movedKeys, shapeOf, shapeText,
+  sideSet, spanOf, speedOf, stretchOf,
 } from '../src/editor/curves.ts';
-import { keysAt } from '../src/editor/sheet.ts';
+import { keyOf, keysAt } from '../src/editor/sheet.ts';
 
 const key = (at, v, ease = 'linear', bezier = []) => ({ at, v: Array.isArray(v) ? v : [v], ease, bezier });
+const held = (at, v, handles) => ({ at, v: [v], ease: 'bezier', bezier: [], handles });
 const close = (a, b, within = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= within, `${what} ${a} is not ${b}`);
 // A stretch's cubic at time t, found as the reader finds it: x(s) = t solved, then y(s).
 function along(p, t) {
@@ -34,6 +36,40 @@ test('every ease but a step is the cubic its control points draw, the automatic 
   assert.equal(bezierOf([key(0, 0)], 0), null);
 });
 
+test('handles say heights as amounts of the value, so that a curve bulges between two keys of the same value', () => {
+  // Up and back between two fives: the cubic's middle is three quarters of the way to handles of the same height.
+  const flat = [held(0, 5, [1 / 3, 8, 2 / 3, 8]), key(2, 5)];
+  close(keysAt(flat, 1)[0], 11);
+  close(keysAt(flat, 0)[0], 5);
+  close(keysAt(flat, 2)[0], 5);
+  assert.deepEqual(keysAt([held(0, 5, [1 / 3, 8, 2 / 3, 8])], 1), [5]);
+  for (const keys of [flat, [held(0, 5, [0.1, -3, 0.2, 12]), held(1, 5, [0, 40, 1, 0]), key(3, 7)]])
+    for (let i = 0; i + 1 < keys.length; i++)
+      for (let u = 0; u <= 1; u += 0.0625) {
+        const t = keys[i].at + u * (keys[i + 1].at - keys[i].at);
+        close(along(stretchOf(keys, i), t), keysAt(keys, t)[0], 1e-6);
+      }
+  // The same curve said both ways where the value changes.
+  const parts = [key(0, 10, 'bezier', [0.2, 1.4, 0.7, -0.3]), key(1, 60)], amounts = [held(0, 10, [0.2, 70, 0.7, -65]), key(1, 60)];
+  shapeOf(parts, 0).forEach((n, k) => close(n, shapeOf(amounts, 0)[k]));
+  for (let t = 0; t <= 1; t += 0.1) close(keysAt(parts, t)[0], keysAt(amounts, t)[0], 1e-9);
+  // As written and read back; what is shown times a hundred is written as it is.
+  assert.equal(handlesText([1 / 3, 8.1234567, 0.5, -0]), '0.33333 8.12346 0.5 0');
+  assert.deepEqual(shapeText({ handles: [0.5, 25, 0.5, -10] }, 0.01), { handles: '0.5 0.25 0.5 -0.1' });
+  assert.deepEqual(shapeText({ bezier: [0.5, 2, 0.5, 1] }, 0.01), { bezier: '0.5 2 0.5 1' });
+  assert.deepEqual(keyOf({ at: '1', value: '3', ease: 'bezier', handles: '0.2 4 0.8 -1' }), { at: 1, v: [3], ease: 'bezier', bezier: [], handles: [0.2, 4, 0.8, -1] });
+});
+
+// What the renderer's evaluator makes of the same keys (tests/scenetimeline_tests.cpp has this table too).
+test('curves are the ones the renderer draws', () => {
+  const keys = [held(0, 100, [0.25, 60, 0.6, -20]), held(2, 100, [0, 40, 0.9, 80]), key(3, 160, 'bezier', [0.3, -0.5, 0.2, 1.6]), key(5, 40)];
+  const table = [
+    [0, 100.0000], [0.4, 122.3986], [0.8, 117.4840], [1.2, 105.4898], [1.6, 97.3017], [2, 100.0000], [2.4, 169.3694],
+    [2.8, 190.0192], [3.2, 168.9584], [3.6, 100.7759], [4, 43.4915], [4.4, 27.2561], [4.8, 32.3535],
+  ];
+  for (const [t, v] of table) close(keysAt(keys, t)[0], v, 1e-3, `at ${t}`);
+});
+
 test('handles: none before the first key or after the last, none on a step', () => {
   const keys = [key(0, 0, 'auto'), key(1, 10, 'step'), key(2, 0, 'linear'), key(3, 5)];
   assert.equal(handlesOf(keys, 0).in, null);
@@ -52,7 +88,8 @@ test('a handle dragged moves its control point; with its partner, the two stay o
   const keys = [key(0, 0, 'auto'), key(2, 10, 'auto'), key(4, 4, 'auto')];
   const out = handleMoved(keys, 1, 'out', { t: 2.5, v: 14 }, 0, true);
   assert.equal(out.length, 2);
-  const after = applied([{ id: 'a', keys, length: 4 }], { kind: 'ease', changes: out.map(e => ({ id: 'a', at: keys[e.i].at, ease: 'bezier', bezier: e.bezier })) }).after.get('a');
+  const made = (list, changes) => applied([{ id: 'a', keys: list, length: 4 }], { kind: 'ease', changes: changes.map(({ i, ...shape }) => ({ id: 'a', at: list[i].at, ease: 'bezier', ...shape })) }).after.get('a');
+  const after = made(keys, out);
   const h = handlesOf(after, 1);
   close(h.out.t, 2.5);
   close(h.out.v, 14);
@@ -65,28 +102,58 @@ test('a handle dragged moves its control point; with its partner, the two stay o
   const alone = handleMoved(keys, 1, 'in', { t: 1.5, v: 2 }, 0, false);
   assert.equal(alone.length, 1);
   assert.equal(alone[0].i, 0);
-  // No farther across than the stretch, no higher than the format takes.
-  const far = handleMoved(keys, 1, 'out', { t: 9, v: 1e6 }, 0, false)[0].bezier;
-  assert.equal(far[0], 1);
-  assert.equal(far[1], -10);  // the stretch goes down, so up is below nothing
+  // No farther across than the stretch, as high as it is put; no higher than the format takes once written.
+  assert.deepEqual(handleMoved(keys, 1, 'out', { t: 9, v: 1e6 }, 0, false)[0].handles.slice(0, 2), [1, 1e6 - 10]);
+  assert.equal(handlesText([1, 1e6, 0, -1e6]), '1 100000 0 -100000');
+  // Nearly or quite upright, the partner is made shorter rather than out of all height, and stays on the line.
+  for (const t of [2.001, 2]) {
+    const up = made(keys, handleMoved(keys, 1, 'out', { t, v: 14 }, 0, true));
+    assert.ok(isAligned(up, 1));
+    close(handlesOf(up, 1).in.v, 10 - 100, 1e-6);
+  }
 });
 
-test('on a flat stretch a handle keeps its height, and its partner does too', () => {
+test('on a stretch between two keys of the same value a handle goes where it is put, and its partner with it', () => {
   const keys = [key(0, 5, 'bezier', [0.3, 0, 0.7, 1]), key(1, 5, 'bezier', [0.3, 0.2, 0.6, 1]), key(2, 9)];
-  assert.ok(flatOn(keys, 1, 'in'));
+  assert.ok(!flatOn(keys, 1, 'in'));
   const [e] = handleMoved(keys, 0, 'out', { t: 0.5, v: 50 }, 0, false);
-  assert.deepEqual(e.bezier, [0.5, 0, 0.7, 1]);
-  for (const x of handleMoved(keys, 1, 'out', { t: 1.2, v: 7 }, 0, true)) for (const n of x.bezier) assert.ok(Number.isFinite(n));
+  assert.deepEqual(e, { i: 0, handles: [0.5, 45, 0.7, 0] });
+  const [out, partner] = handleMoved(keys, 1, 'out', { t: 1.2, v: 7 }, 0, true);
+  [0.2, 2, 0.6, 0].forEach((n, k) => close(out.handles[k], n));
+  // 2 up over 0.2 s is 10 a second; the partner reaches 0.3 s back, so 3 down.
+  assert.equal(partner.i, 0);
+  [0.3, 0, 0.7, -3].forEach((n, k) => close(partner.handles[k], n));
+  // Typed, too.
+  const typed = sideSet(keys, 0, 'out', 0, { influence: 0.5, speed: 6 });
+  assert.deepEqual(typed, { i: 0, handles: [0.5, 3, 0.7, 0] });
+});
+
+test('keys of several numbers keep one shape, in parts of the change', () => {
+  const keys = [key(0, [5, 0], 'linear'), key(1, [5, 10])];
+  assert.ok(flatOn(keys, 0, 'out', 0) && !flatOn(keys, 0, 'out', 1));
+  assert.deepEqual(handleMoved(keys, 0, 'out', { t: 0.5, v: 1e6 }, 1, false), [{ i: 0, bezier: [0.5, 10, 2 / 3, 2 / 3] }]);
+  assert.deepEqual(handleMoved(keys, 0, 'out', { t: 0.5, v: 50 }, 0, false), [{ i: 0, bezier: [0.5, 1 / 3, 2 / 3, 2 / 3] }]);
+});
+
+test('a key put into a stretch with handles leaves the curve as it was', () => {
+  const keys = [held(0, 5, [0.2, 12, 0.6, -4]), held(2, 5, [0.3, 1, 0.7, 2]), key(3, 9)];
+  assert.equal(cutAt(keys, 0.7), 0);
+  assert.equal(cutAt(keys, 2), -1);
+  assert.equal(cutAt(keys, 3.5), -1);
+  const at = 0.7, v = keysAt(keys, at);
+  const after = applied([{ id: 'a', keys, length: 4 }], { kind: 'add', id: 'a', at, v, ease: 'auto' }).after.get('a');
+  assert.deepEqual(after.map(k => [k.at, k.ease]), [[0, 'bezier'], [0.7, 'bezier'], [2, 'bezier'], [3, 'linear']]);
+  for (let t = 0; t <= 3; t += 0.05) close(keysAt(after, t)[0], keysAt(keys, t)[0], 1e-6, `at ${t}`);
 });
 
 test('influence and speed typed in', () => {
   const keys = [key(0, 0, 'linear'), key(2, 10, 'linear'), key(4, 0)];
   const e = sideSet(keys, 1, 'out', 0, { influence: 0.5, speed: -2 });
-  const after = applied([{ id: 'a', keys, length: 4 }], { kind: 'ease', changes: [{ id: 'a', at: 2, ease: 'bezier', bezier: e.bezier }] }).after.get('a');
+  const after = applied([{ id: 'a', keys, length: 4 }], { kind: 'ease', changes: [{ id: 'a', at: 2, ease: 'bezier', handles: e.handles }] }).after.get('a');
   close(influenceOf(after, 1, 'out'), 0.5);
   close(speedOf(after, 1, 'out'), -2);
   const i = sideSet(keys, 1, 'in', 0, { speed: 0 });
-  assert.deepEqual(i.bezier.map(n => +n.toFixed(6)), [0.333333, 0.333333, 0.666667, 1]);
+  assert.deepEqual(i.handles.map(n => +n.toFixed(6) || 0), [0.333333, 3.333333, 0.666667, 0]);
   assert.equal(bezierText([1 / 3, 0, 0.123456789, 1]), '0.33333 0 0.12346 1');
   // The last key's in-handle turned onto nothing: there is no out-handle to line up with.
   assert.deepEqual(aligned(keys, 2), []);
@@ -100,7 +167,7 @@ test('keys moved keep their handles as long and as high as they were', () => {
   const before = [handlesOf(keys, 0).out, handlesOf(keys, 1).in, handlesOf(keys, 1).out, handlesOf(keys, 2).in];
   const m = movedKeys(keys, [2], 0.5, 6, 4);
   assert.deepEqual(m.keys.map(k => [k.at, k.v[0]]), [[0, 0], [2.5, 16], [4, 0]]);
-  assert.equal(m.beziers.length, 2);
+  assert.equal(m.shapes.length, 2);
   const h = [handlesOf(m.keys, 0).out, handlesOf(m.keys, 1).in, handlesOf(m.keys, 1).out, handlesOf(m.keys, 2).in];
   // From their own keys: the first key's out-handle and the last's in-handle stay where they were...
   close(h[0].t - 0, before[0].t - 0, 1e-9);
@@ -113,7 +180,11 @@ test('keys moved keep their handles as long and as high as they were', () => {
   close(h[2].t - 2.5, before[2].t - 2, 1e-9);
   close(h[2].v - 16, before[2].v - 10, 1e-9);
   // Two keys of a stretch moved together leave it as it was; the next one, whose end stays, changes.
-  assert.deepEqual(movedKeys(keys, [0, 2], 0.5, 1, 4).beziers.map(b => b.at), [2.5]);
+  assert.deepEqual(movedKeys(keys, [0, 2], 0.5, 1, 4).shapes.map(b => b.at), [2.5]);
+  // Handles stay as high by themselves: only a stretch that changes length is written again.
+  const tall = [held(0, 0, [0.25, 5, 0.75, 0]), held(2, 10, [0.5, 0, 0.5, 0]), key(4, 0)];
+  assert.deepEqual(movedKeys(tall, [2], 0, 6, 4).shapes, []);
+  assert.deepEqual(movedKeys(tall, [2], 0.5, 6, 4).shapes.map(s => s.at), [0, 2.5]);
   // Kept within the run; one landing on one that stays takes its place; a colour's value is not moved.
   assert.deepEqual(movedKeys(keys, [4], 3, 0, 4).keys.map(k => k.at), [0, 2, 4]);
   assert.deepEqual(movedKeys(keys, [0], 2, 0, 4).keys.map(k => [k.at, k.v[0]]), [[2, 0], [4, 0]]);

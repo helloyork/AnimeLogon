@@ -393,7 +393,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       const cv = curveOf(d.before, d.hit.id), T = geo.T(x), p = d.hit.pass;
       const to: Point = { t: p.back ? p.end - T : T - p.start, v: geo.V(y) };
       const changes = handleMoved(cv.keys, d.hit.i, d.hit.side, to, d.hit.c, d.together && !e.altKey);
-      d.op = { kind: 'ease', changes: changes.map(c => ({ id: cv.id, at: cv.keys[c.i].at, ease: 'bezier' as Ease, bezier: c.bezier })) };
+      d.op = { kind: 'ease', changes: changes.map(({ i, ...shape }) => ({ id: cv.id, at: cv.keys[i].at, ease: 'bezier' as Ease, ...shape })) };
     }
     if (!d.live) onDrag?.(true);
     d.live ??= liveEdits();
@@ -555,7 +555,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         const i = cv.keys.findIndex(k => near(k.at, a));
         // Each in turn, from what the ones before made.
         const keys = applied([cv], { kind: 'ease', changes: changes.filter(c => c.id === id) }).after.get(id) ?? cv.keys;
-        for (const c of aligned(keys, i)) changes.push({ id, at: keys[c.i].at, ease: 'bezier', bezier: c.bezier });
+        for (const { i: from, ...shape } of aligned(keys, i)) changes.push({ id, at: keys[from].at, ease: 'bezier', ...shape });
       }
     }
     if (changes.length) void make({ kind: 'ease', changes });
@@ -669,7 +669,9 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
   const setSide = (s: 'in' | 'out', set: { influence?: number; speed?: number }) => {
     if (!cv) return;
     const c = sideSet(cv.keys, i, s, 0, set);
-    if (c) void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[c.i].at, ease: 'bezier', bezier: c.bezier }] });
+    if (!c) return;
+    const { i: from, ...shape } = c;
+    void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[from].at, ease: 'bezier', ...shape }] });
   };
   const sides = (['in', 'out'] as const).map(s => [s, side(s)] as const);
   const id = 'curve-key';

@@ -68,7 +68,12 @@ struct Key {
     double at = 0;
     std::wstring value;  // a literal, or $setting
     Ease ease = Ease::Linear;
+    // With Ease::Bezier, the two control points of the way to the next key, in one of two forms. `bezier`: x and y as
+    // parts of the way across and of the change of value, so between two keys of the same value it is flat. `handles`:
+    // x as a part of the way across too, and then an amount of the property's own, the first control point's above
+    // this key's value and the second's above the next key's, whatever the change between the two.
     std::array<float, 4> bezier{};
+    std::optional<std::array<double, 4>> handles;
 };
 
 // <clip>: a run of time that <keys> anywhere in the scene can follow together, so that what they move stays
@@ -312,6 +317,13 @@ Frame AtRest(const Document &document, const Values &values = {});
 bool KeysAlong(const Document &document, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along);
 // A <keys>' value at a point along it (KeysAlong), as Evaluate works it out between its keys.
 std::array<float, 4> KeysValue(const Document &document, const Values &values, const Motion &keys, double along, size_t width);
+// A stretch with `handles` (Key) cut in two at the part `u` of its way across, so that a key put there leaves the curve
+// as it was: the handles of the stretch up to it and of the one from it, each from its own keys' values. The stretch
+// changes by `change` from its first key to its last.
+struct HandleHalves {
+    std::array<double, 4> before{}, after{};
+};
+HandleHalves CutHandles(const std::array<double, 4> &handles, double change, double u);
 
 // --- Rigs ------------------------------------------------------------------------------------
 // The document's rigs by asset id, as rig::Read gave them.
