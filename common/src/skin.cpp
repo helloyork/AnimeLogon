@@ -37,6 +37,7 @@ const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
 const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line", L"path"};
 // Format 2's own.
+const wchar_t *const kGradients2[] = {L"horizontal", L"vertical", L"level", L"own"};
 const wchar_t *const kOverflows[] = {L"ellipsis", L"scroll"};
 const wchar_t *const kFits[] = {L"contain", L"cover", L"fill"};
 const wchar_t *const kMasks[] = {L"rect", L"ellipse"};
@@ -51,7 +52,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment, RingMode, SpectrumShape
+    Segment, RingMode, SpectrumShape, Gradient2
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -178,6 +179,7 @@ WordList WordsOf(Type type) {
     case Type::Easing: return Words(kEasings);
     case Type::RingMode: return Words(kRingModes);
     case Type::SpectrumShape: return Words(kSpectrumShapes);
+    case Type::Gradient2: return Words(kGradients2);
     default: return {nullptr, 0};
     }
 }
@@ -352,6 +354,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Plot:
     case Type::RingMode:
     case Type::SpectrumShape:
+    case Type::Gradient2:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
@@ -1101,7 +1104,10 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
-    s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
+    s.gradient = gradient == L"vertical" ? Gradient::Vertical
+                 : gradient == L"level"  ? Gradient::Level
+                 : gradient == L"own"    ? Gradient::Own
+                                         : Gradient::Horizontal;
     if (!ParseStops(a.String(L"colors", L"#FFFFFF 0%"), &s.stops)) s.stops = {{0.0f, 0xFFFFFFFF}};
     s.flow = a.Number(L"flow", s.flow);
     s.height = a.Number(L"height", s.height);
@@ -1360,11 +1366,12 @@ const AttributeSpec kChart[] = {
     {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
     {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
 // A <spectrum>'s own in format 2: its further modes, a row or a ring, the ring's inner circle and
-// turning, the cells of `blocks`, and the track under the bands.
+// turning, the cells of `blocks`, the track under the bands, and one more way for its gradient.
 const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
                                     {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
                                     {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
-                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600}};
+                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600},
+                                    {L"gradient", Type::Gradient2}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1995,9 +2002,12 @@ bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
         double at = 0;
         const std::wstring place = item.substr(item.find_first_not_of(L' ', space), std::wstring::npos);
         if (!ParseRgba(item.substr(0, space), &s.color) || !ParseNumber(place.substr(0, place.size() - 1), &at) || at < 0 ||
-            at > 100 || (!stops.empty() && at / 100.0 < stops.back().at))
+            at > 100)
             return false;
+        // Compared as they are kept: a place given twice, where one colour ends and the next begins, is
+        // the same place both times.
         s.at = (float)(at / 100.0);
+        if (!stops.empty() && s.at < stops.back().at) return false;
         stops.push_back(s);
         if (stops.size() > 8) return false;
         if (end == text.size()) break;

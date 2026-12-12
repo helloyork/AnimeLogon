@@ -724,6 +724,9 @@ private:
     static spectrum::Shape ShapeOf(const skin::Text &text);
     bool Brushes(Built::Spectrum &place, const skin::Text &text);
     void DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px);
+    // A spectrum's line, its gradient across its own width, moved `phase` along (below).
+    bool DrawAcross(ID2D1Geometry *line, ID2D1Geometry *side, bool footSide, float width, const std::vector<skin::Stop> &stops, float phase,
+                    float alpha);
 
     skin::Resolved skin_;
     // skin_ as its motion draws it at the moment: what panels are built from and drawn by. The same
