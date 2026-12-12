@@ -1386,8 +1386,10 @@ struct Renderer::State {
         if (lotties.count(p.source) || shaders.count(p.source) || p.source == videoId) put(&p.localTime, sizeof(p.localTime));
         ParticlesKey(p, key);
         EffectsKey(p.effects, key);
-        if (const auto at = p.rig.empty() ? posed.end() : posed.find(p.node); at != posed.end())
+        if (const auto at = p.rig.empty() ? posed.end() : posed.find(p.node); at != posed.end()) {
             put(at->second.pose.data(), at->second.pose.size() * sizeof(rig::BonePose));
+            put(at->second.shapes.data(), at->second.shapes.size() * sizeof(float));
+        }
         for (const auto &c : p.children) Key(c, key);
         key->push_back(1);
     }
