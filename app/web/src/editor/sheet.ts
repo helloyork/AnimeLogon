@@ -102,11 +102,11 @@ export function spanOfInput(by: string, s: Pick<ProjectScene, 'settings'>): [num
   const set = by.startsWith('$') ? s.settings?.find(x => x.id === by.slice(1)) : undefined;
   return set && set.min !== undefined && set.max !== undefined && set.min < set.max ? [set.min, set.max] : [0, 1];
 }
-// The time of day goes by five minutes, other inputs by a hundredth of their range, seconds by the frame.
-export function openOf(s: Pick<ProjectScene, 'clips' | 'settings'>, clip: string): Open | null {
+// The time of day goes by five minutes, other inputs by a hundredth of their range, seconds by the frame, `rate` of them a second.
+export function openOf(s: Pick<ProjectScene, 'clips' | 'settings'>, clip: string, rate = 30): Open | null {
   const c = s.clips.find(x => x.id === clip);
   if (!c) return null;
-  if (!c.by) return { clip, low: 0, high: +(c.length ?? 1) || 1, input: '', step: 1 / 30 };
+  if (!c.by) return { clip, low: 0, high: +(c.length ?? 1) || 1, input: '', step: 1 / rate };
   const [low, high] = spanOfInput(c.by, s);
   return { clip, low, high, input: c.by, step: c.by === 'clock.day' ? 1 / 288 : (high - low) / 100 };
 }
@@ -254,9 +254,52 @@ export const localOf = (t: Track, s: ProjectScene, time: number): number | null 
   return isInput(along) ? null : localAt(along, time);
 };
 
+/* --- what moves without keys --- */
+// A motion worked out rather than keyed: a wave, a wander, a value that follows the sound or data, a chain's sway
+// (`motion` then has the sway's period). It is read here and changed where the value's binding is.
+export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'sway'; motion: SceneMotion }
+// What moves one value, on a row of its own: its track of keys, if it has one, and what is worked out. An additive track
+// is apart from the one that sets the value, which the others are with. The sway of a bone is the property `sway`.
+export interface Lane { ref: TrackRef; track: Track | null; autos: Auto[] }
+export const SWAY = 'sway';
+export function lanesOf(s: ProjectScene): Lane[] {
+  const out: Lane[] = [];
+  const take = (id: string, motions: SceneMotion[], sway?: SceneMotion) => {
+    const mine = new Map<string, Lane>();
+    const lane = (ref: TrackRef) => {
+      const key = `${ref.property}|${ref.track ?? ''}`, l = mine.get(key) ?? { ref, track: null, autos: [] };
+      if (!mine.has(key)) {
+        mine.set(key, l);
+        out.push(l);
+      }
+      return l;
+    };
+    if (sway) lane({ id, property: SWAY }).autos.push({ kind: 'sway', motion: sway });
+    motions.forEach((motion, at) => {
+      if (motion.kind === 'keys') {
+        const l = lane({ id, property: motion.property, ...(motion.add === 'true' && motion.id ? { track: motion.id } : {}) });
+        l.track = { ref: l.ref, motion, at };
+      } else if (motion.kind !== 'drive' || !motion.by?.startsWith('$')) {
+        // One that follows a setting moves only as whoever uses the theme changes it.
+        lane({ id, property: motion.property }).autos.push({ kind: motion.kind, motion });
+      }
+    });
+  };
+  const walk = (layers: SceneLayer[]) => {
+    for (const l of layers) {
+      take(l.id, l.motions);
+      for (const b of l.bones ?? []) take(`${l.id}/${b.id}`, b.motions, b.sways ? { kind: 'wave', property: SWAY, period: b.values['sway.period'] ?? '6' } : undefined);
+      if (l.layers) walk(l.layers);
+    }
+  };
+  walk(s.layers);
+  take('#camera', s.camera.motions);
+  return out;
+}
+
 /* --- the rows --- */
 // A row of the sheet: a layer's, the camera's, an effect's or a bone's (`holder`, `part`), which show the keys of all
-// the tracks under them in one line, or a track's. Each says the tracks whose keys it shows.
+// the tracks under them in one line, or a value's (`track`). Each says the tracks whose keys it shows.
 export interface SheetRow {
   key: string;
   kind: 'holder' | 'part' | 'track';
@@ -264,6 +307,9 @@ export interface SheetRow {
   label: string;
   holder: string;     // the layer, '#camera'
   of: TrackRef[];
+  auto?: boolean;     // of a layer's, an effect's or a bone's row: something under it moves without keys
+  ref?: TrackRef;     // of a value's row, what it is: its track, whether or not it has keys (then `of` has it too)
+  autos?: Auto[];     // and what moves it without keys
   open?: boolean;     // a holder's or a part's: whether the rows under it show
   added?: boolean;    // a track that adds to what sets its property
   bone?: BoneAt;      // a bone's part, or a chain's with its first
@@ -277,10 +323,10 @@ export interface Names {
 }
 export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
 
-// The layers that have tracks, as the list of layers shows them (the topmost first, a group before what it holds),
-// and the camera last; with `clip`, those that have tracks in it.
+// The layers that have something moving, as the list of layers shows them (the topmost first, a group before what it
+// holds), and the camera last; with `clip`, those that have tracks in it.
 export function animated(s: ProjectScene, clip = ''): string[] {
-  const has = new Set(tracksOf(s).filter(t => !clip || t.motion.clip === clip).map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id)));
+  const has = new Set(lanesOf(s).filter(t => !clip || t.track?.motion.clip === clip).map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id)));
   const out: string[] = [];
   const walk = (layers: SceneLayer[]) => {
     for (const l of [...layers].reverse()) {
@@ -312,41 +358,50 @@ export function shownFor(s: ProjectScene, selected: string[]): string[] {
 // The rows for these holders, in that order; what is in `closed` (by row key) shows its own row only. With `clip`, of
 // the tracks in it alone.
 export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names, clip = ''): SheetRow[] {
-  const all = tracksOf(s).filter(t => !clip || t.motion.clip === clip), rows: SheetRow[] = [];
+  const byLayer = new Map<string, Lane[]>(), rows: SheetRow[] = [];
+  for (const l of lanesOf(s)) {
+    if (clip && l.track?.motion.clip !== clip) continue;
+    const slash = l.ref.id.indexOf('/'), layer = slash > 0 ? l.ref.id.slice(0, slash) : l.ref.id, list = byLayer.get(layer);
+    if (list) list.push(l);
+    else byLayer.set(layer, [l]);
+  }
+  const keyed = (lanes: Lane[]) => lanes.filter(l => l.track).map(l => l.ref), moved = (lanes: Lane[]) => lanes.some(l => l.autos.length > 0);
   for (const holder of holders) {
     const camera = holder === '#camera', layer = camera ? undefined : findIn(s.layers, holder);
     if (!camera && !layer) continue;
-    const mine = all.filter(t => t.ref.id === holder || (!camera && t.ref.id.startsWith(holder + '/')));
+    const mine = byLayer.get(holder) ?? [];
     const key = 'h:' + holder, open = !closed.has(key);
-    rows.push({ key, kind: 'holder', depth: 0, label: names.holder(holder), holder, of: mine.map(t => t.ref), open });
+    rows.push({ key, kind: 'holder', depth: 0, label: names.holder(holder), holder, of: keyed(mine), auto: moved(mine), open });
     if (!open) continue;
-    const track = (t: Track, depth: number): SheetRow => ({
-      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, of: [t.ref], added: !!t.ref.track, ...(t.motion.clip ? { clip: t.motion.clip } : {}),
+    const track = (t: Lane, depth: number): SheetRow => ({
+      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, ref: t.ref, of: t.track ? [t.ref] : [], added: !!t.ref.track,
+      ...(t.autos.length ? { autos: t.autos } : {}), ...(t.track?.motion.clip ? { clip: t.track.motion.clip } : {}),
       label: names.property(t.ref.id, t.ref.property),
     });
     const effects = layer?.effects ?? [];
-    const effectOf = (t: Track) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
+    const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
     // Its own properties, then each effect's, then the bones', then each shape's.
     for (const t of mine) if (t.ref.id === holder && !effectOf(t)) rows.push(track(t, 1));
     for (const e of effects) {
       const its = mine.filter(t => effectOf(t) === e);
       if (!its.length) continue;
       const k = `p:${holder}|${e.id}`, o = !closed.has(k), label = names.effect(holder, e.id);
-      rows.push({ key: k, kind: 'part', depth: 1, label, holder, of: its.map(t => t.ref), open: o });
+      rows.push({ key: k, kind: 'part', depth: 1, label, holder, of: keyed(its), auto: moved(its), open: o });
       // Under the effect's own row, its values go by their names alone.
       if (o) its.forEach(t => { const r = track(t, 2); if (r.label.startsWith(label + ' · ')) r.label = r.label.slice(label.length + 3); rows.push(r); });
     }
     // Its bones as they hang from one another: a chain, then what sways the whole of it, each of its bones, and the
     // chains that hang from them. One that has no track nor leads to any is left out.
     const chains = layer ? s.rigs?.[layer.attributes.rig] ?? [] : [], placed = new Set<string>();
-    const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && t.ref.property.startsWith('sway.')));
-    const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && t.ref.property.startsWith('sway.'));
-    const part = (label: string, k: string, depth: number, its: Track[], bone: BoneAt): boolean => {
+    const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && ofSway(t)));
+    const ofSway = (t: Lane) => t.ref.property === SWAY || t.ref.property.startsWith('sway.');
+    const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && ofSway(t));
+    const part = (label: string, k: string, depth: number, its: Lane[], bone: BoneAt): boolean => {
       const o = !closed.has(k);
-      rows.push({ key: k, kind: 'part', depth, label, holder, of: its.map(t => t.ref), open: o, bone });
+      rows.push({ key: k, kind: 'part', depth, label, holder, of: keyed(its), auto: moved(its), open: o, bone });
       return o;
     };
-    const under = (c: BoneChain): Track[] => [...swayOf(c), ...bonesIn(c).flatMap(at => ofBone(c, at)), ...hanging(c.id).flatMap(under)];
+    const under = (c: BoneChain): Lane[] => [...swayOf(c), ...bonesIn(c).flatMap(at => ofBone(c, at)), ...hanging(c.id).flatMap(under)];
     const bonesIn = (c: BoneChain) => Array.from({ length: countOf(c) }, (_, at) => at), hanging = (on: string) => chains.filter(c => c.on === on);
     const chainRows = (c: BoneChain, depth: number) => {
       const its = under(c);
@@ -368,11 +423,26 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     const bones = [...new Set(mine.filter(t => t.ref.id !== holder && !placed.has(t.ref.id)).map(t => t.ref.id))];
     for (const b of bones) {
       const its = mine.filter(t => t.ref.id === b), k = `p:${b}`, o = !closed.has(k);
-      rows.push({ key: k, kind: 'part', depth: 1, label: names.bone(holder, b.slice(holder.length + 1)), holder, of: its.map(t => t.ref), open: o });
+      rows.push({ key: k, kind: 'part', depth: 1, label: names.bone(holder, b.slice(holder.length + 1)), holder, of: keyed(its), auto: moved(its), open: o });
       if (o) its.forEach(t => rows.push(track(t, 2)));
     }
   }
   return rows;
+}
+
+// Of rows with nothing folded, those that are called by every word of `query`, each with the rows it is under and those
+// under it; a value's is also found by what it is of ("glow strength").
+export function foundRows(rows: SheetRow[], query: string): SheetRow[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return rows;
+  const keep = new Set<number>(), over: number[] = [];
+  rows.forEach((row, i) => {
+    over.length = row.depth;
+    over[row.depth] = i;
+    const path = over.map(n => rows[n].label).join(' ').toLowerCase();
+    if (words.every(w => path.includes(w))) over.forEach(n => keep.add(n));
+  });
+  return rows.filter((_, i) => keep.has(i));
 }
 
 /* --- keys selected --- */
@@ -399,9 +469,9 @@ export const keysOfSelection = (sel: Selection): KeysOf[] => [...sel.values()].m
 // What is left of a selection once the scene has changed: the keys still there, each matched to the nearest one
 // within `near` seconds of where it was expected (`moved` says where).
 export function keepSelection(sel: Selection, s: ProjectScene, moved: (ref: TrackRef, at: number) => number = (_, a) => a, near = KEY_APART): Selection {
-  const out: Selection = new Map(), tracks = tracksOf(s);
+  const out: Selection = new Map(), tracks = tracksByKey(s);
   for (const [k, v] of sel) {
-    const t = tracks.find(x => trackKey(x.ref) === k);
+    const t = tracks.get(k);
     if (!t) continue;
     const ats = (t.motion.keys ?? []).map(x => +x.at), kept: number[] = [];
     for (const a of v.at) {
@@ -443,18 +513,53 @@ export function scaleRoom(tracks: { at: number[]; length: number; pivot: number;
   return Math.max(1, most);
 }
 
+// The least they may be scaled by, so that no two come nearer than keys may be.
+export function scaleLeast(tracks: { at: number[] }[]): number {
+  let least = 0;
+  for (const { at } of tracks) {
+    const list = [...at].sort((a, b) => a - b);
+    for (let i = 1; i < list.length; i++) if (list[i] > list[i - 1]) least = Math.max(least, KEY_APART / (list[i] - list[i - 1]));
+  }
+  return Math.min(1, least);
+}
+// A scene's tracks by what they are called, worked out once for each scene there is.
+const byKey = new WeakMap<ProjectScene, Map<string, Track>>();
+export function tracksByKey(s: ProjectScene): ReadonlyMap<string, Track> {
+  let m = byKey.get(s);
+  if (!m) byKey.set(s, m = new Map(tracksOf(s).map(t => [trackKey(t.ref), t])));
+  return m;
+}
+
+/* --- where something dragged lands --- */
+// The moment `t` of what the timeline shows taken to the nearest of `marks` (other keys, the playhead) within `near`
+// of it, else to `frame(t)` where dragging goes by frames. `on`: the mark it landed on.
+export function landed(t: number, near: number, marks: readonly number[], frame?: (t: number) => number): { t: number; on: number | null } {
+  // Sorted: the nearest is one of the two around it.
+  let lo = 0, hi = marks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (marks[mid] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: number | null = null;
+  for (const m of [marks[lo - 1], marks[lo]]) if (m !== undefined && Math.abs(m - t) <= near && (best === null || Math.abs(m - t) < Math.abs(best - t))) best = m;
+  return best !== null ? { t: best, on: best } : { t: frame ? frame(t) : t, on: null };
+}
+
 /* --- copied keys --- */
 // Keys copied: each track's, with times from the earliest of them all, their values and eases as written.
 export interface Copied { holder: string; tracks: { ref: TrackRef; keys: CopiedKey[] }[] }
 type CopiedKey = { at: number; value: string; ease?: Ease; bezier?: string; handles?: string };
-export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
-  const tracks = tracksOf(s), out: Copied['tracks'] = [];
+// `automatic`: the keys of a track that run on by themselves though they have handles written (loops.ts).
+export function copyKeys(sel: Selection, s: ProjectScene, automatic: (t: Track) => ReadonlySet<number> = () => new Set()): Copied | null {
+  const tracks = tracksByKey(s), out: Copied['tracks'] = [];
   let first = Infinity;
   for (const v of sel.values()) {
-    const t = tracks.find(x => trackKey(x.ref) === trackKey(v.ref));
+    const t = tracks.get(trackKey(v.ref));
     if (!t) continue;
-    const keys = (t.motion.keys ?? []).filter(k => v.at.some(a => Math.abs(a - +k.at) < KEY_APART))
-      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}), ...(k.handles ? { handles: k.handles } : {}) }));
+    const auto = automatic(t);
+    const keys: CopiedKey[] = (t.motion.keys ?? []).filter(k => v.at.some(a => Math.abs(a - +k.at) < KEY_APART))
+      .map(k => (auto.has(+k.at) ? { at: +k.at, value: k.value, ease: 'auto' } : { at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}), ...(k.handles ? { handles: k.handles } : {}) }));
     if (!keys.length) continue;
     first = Math.min(first, keys[0].at);
     out.push({ ref: v.ref, keys });

@@ -182,6 +182,9 @@
 }
 .time-line .time-held svg { width: 12px; height: 12px; }
 .time-line .time-loop[aria-pressed="true"] { color: var(--accent); }
+/* What is dragged lands on, and what of that: one button beside the other. */
+.time-snap { display: inline-flex; align-items: center; margin-left: var(--s2); }
+.time-snap > .time-more { width: 16px; min-width: 16px; margin-left: -2px; color: var(--text-3); }
 .time-line .time-length { margin-left: var(--s1); }
 .time-line .time-auto { margin-left: var(--s1); }
 .time-line .time-auto svg { color: var(--text-3); }
@@ -190,6 +193,24 @@
 .time-line .time-shows { min-width: 120px; margin-left: var(--s2); }
 .time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
 .time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
+/* Where there is no room for all of it in a line, what is said twice goes first: how long it is, which its button says,
+   and the word on the button for keys, which keeps its mark and its tip; then the steps of a frame, which have keys of
+   their own. The list of tracks and what holds the clock are cut short as far as that takes. */
+.time-line { container: time-line / inline-size; }
+.time-line .time-shows, .time-line .time-held { flex-shrink: 1; overflow: hidden; }
+@container time-line (max-width: 1050px) {
+  .time-line .time-total { display: none; }
+  .time-line .time-shows { min-width: 64px; }
+}
+@container time-line (max-width: 880px) {
+  .time-line .time-step { display: none; }
+  .time-line .time-shows > button { min-width: 0; }
+}
+@container time-line (max-width: 980px) {
+  .time-line .time-auto { min-width: 0; padding-inline: 7px; }
+  .time-line .time-auto > .said { display: none; }
+  .time-line .time-auto > span:has(> svg) { margin: 0; }
+}
 /* Room at either end for the first and last numbers, which are centred on their seconds. */
 .time-strip { position: relative; height: 32px; padding: 0 12px; touch-action: none; cursor: pointer; }
 .time-line > .time-strip { flex: 1; min-width: 96px; border-radius: var(--r-sm); background: var(--bg-stage); }
@@ -214,6 +235,15 @@
 .time-end-grip { position: absolute; top: 0; bottom: 0; z-index: 1; width: 9px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
 .time-end-grip::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 3px; border-radius: 2px; background: var(--text-2); }
 .time-end-grip:hover::after { background: var(--accent); }
+/* The keys selected, from the first of them to the last (KeyRange.tsx): along the ruler's lower edge, over its ticks. */
+.key-range { position: absolute; bottom: 0; z-index: 2; height: 9px; min-width: 2px; border-radius: 3px; background: color-mix(in srgb, var(--accent), transparent 62%); cursor: grab; touch-action: none; }
+.key-range:hover, .key-range.held { background: color-mix(in srgb, var(--accent), transparent 45%); }
+.key-range.held { cursor: grabbing; }
+/* Taken hold of a little outside the range too, where it is short. */
+.key-range > .grip { position: absolute; top: 0; bottom: 0; left: -7px; width: 12px; cursor: ew-resize; touch-action: none; }
+.key-range > .grip.end { left: auto; right: -7px; }
+.key-range > .grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 4px; border-radius: 2px; background: var(--accent); }
+.key-range > .grip.end::after { left: auto; right: 6px; }
 /* The names and the ruler stay at the top while the tracks go under them. */
 .time-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template: 28px 1fr / var(--names) minmax(0, 1fr); overflow-x: hidden; overflow-y: auto; }
 .time-names-head { position: sticky; top: 0; z-index: 4; height: 28px; padding: 2px var(--s3) 0; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text-3); font-size: 12px; line-height: 24px; }
