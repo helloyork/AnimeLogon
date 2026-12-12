@@ -24,6 +24,7 @@ import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
 import { animated, rulerView, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
 import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
+import { CurveView } from './CurveView';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
@@ -50,6 +51,8 @@ export function stageTimed() {
 // Which tracks show: the selected layers', or every one that has keys. Kept while the window lasts, as is whether the
 // clock plays round.
 let showAll = localStorage.getItem('editor.tracks') === 'all';
+// Whether the curves show in the dope sheet's place.
+let curvesShown = localStorage.getItem('editor.timeline.view') === 'curves';
 let looping = localStorage.getItem('editor.loop') !== 'off';
 
 export function Timeline({ of }: { of: DockHeld }) {
@@ -65,6 +68,19 @@ export function Timeline({ of }: { of: DockHeld }) {
   const [loop, setLoop] = useState(looping);
   useEffect(() => { loopStage(loop ? length : 0); }, [loop, length]);
   const [all, setAll] = useState(showAll);
+  const [curves, setCurves] = useState(curvesShown);
+  const section = useRef<HTMLElement>(null), refocus = useRef(false);
+  const showCurves = (on: boolean) => {
+    curvesShown = on;
+    localStorage.setItem('editor.timeline.view', on ? 'curves' : 'sheet');
+    setCurves(on);
+  };
+  // Switched by its key, the keys of the view switched to have the focus, as the other's had.
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    section.current?.querySelector<HTMLElement>('.time-keys canvas')?.focus();
+  }, [curves]);
 
   const track = useRef<HTMLDivElement>(null), readout = useRef<HTMLButtonElement>(null), strip = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null), endLine = useRef<HTMLDivElement>(null), past = useRef<HTMLDivElement>(null);
@@ -262,7 +278,14 @@ export function Timeline({ of }: { of: DockHeld }) {
     </div>
   );
   return (
-    <section className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}>
+    <section ref={section} className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}
+      onKeyDown={e => {
+        // Ctrl+Tab switches between the dope sheet and the curves.
+        if (folded || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
+        e.preventDefault();
+        refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
+        showCurves(!curves);
+      }}>
       {!folded && <DockEdge of={of} />}
       <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={stageToStart} />
@@ -307,6 +330,12 @@ export function Timeline({ of }: { of: DockHeld }) {
           onClick={() => setAutoKey(!keys.auto)}>{tr('timeline.auto')}</Button>
         {folded ? ruler : <span className="grow" />}
         {!folded && (
+          <div className="time-views" role="group" aria-label={tr('timeline.view')}>
+            <Button size="sm" className={cx(!curves && 'on')} aria-pressed={!curves} title={tr('timeline.view.tip')} onClick={() => showCurves(false)}>{tr('timeline.view.sheet')}</Button>
+            <Button size="sm" className={cx(curves && 'on')} aria-pressed={curves} title={tr('timeline.view.tip')} onClick={() => showCurves(true)}>{tr('timeline.view.curves')}</Button>
+          </div>
+        )}
+        {!folded && (
           <Select size="sm" className="time-shows" label={tr('timeline.shows')} value={all ? 'all' : 'selected'}
             onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); giveBack.chosen(); }}
             options={[{ value: 'selected', label: tr('timeline.shows.selected') }, { value: 'all', label: tr('timeline.shows.all') }]} />
@@ -320,16 +349,21 @@ export function Timeline({ of }: { of: DockHeld }) {
         <div className="time-body">
           <div className="time-names-head">{tr('timeline.tracks')}</div>
           <div className="time-ruler" data-own-keys>{ruler}</div>
-          <DopeSheet rows={rows} view={view} s={scene} most={most} top={RULER}
-            onView={v => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span })}>
-            {/* Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead. */}
-            <div className="time-lane" aria-hidden="true">
-              <div ref={past} className="time-past" style={{ left: pct(length) }} />
-              <div ref={endLine} className="time-end" style={{ left: pct(length) }} />
-              <div ref={stillLine} className="time-still" style={{ left: pct(scene.still) }} />
-              {timed && <div ref={line} className="time-head" />}
-            </div>
-          </DopeSheet>
+          {(() => {
+            const onView = (v: View) => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span });
+            // Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead.
+            const lane = (
+              <div className="time-lane" aria-hidden="true">
+                <div ref={past} className="time-past" style={{ left: pct(length) }} />
+                <div ref={endLine} className="time-end" style={{ left: pct(length) }} />
+                <div ref={stillLine} className="time-still" style={{ left: pct(scene.still) }} />
+                {timed && <div ref={line} className="time-head" />}
+              </div>
+            );
+            return curves
+              ? <CurveView rows={rows} view={view} s={scene} most={most} top={RULER} pad={PAD} onView={onView}>{lane}</CurveView>
+              : <DopeSheet rows={rows} view={view} s={scene} most={most} top={RULER} onView={onView}>{lane}</DopeSheet>;
+          })()}
         </div>
       )}
     </section>

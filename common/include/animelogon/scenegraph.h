@@ -26,7 +26,7 @@ namespace animelogon::scenegraph {
 constexpr int kFormat = 3;
 constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEffects = 32;
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
-constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
+constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 64;
 // Motions of one node, one bone or the camera; keys in one <keys>, and in the whole scene. A key takes some 40 to
 // 60 bytes as Write() lays it out, so the text can hold every key a scene may have.
 constexpr size_t kMaxMotionsPerNode = 64, kMaxKeys = 256, kMaxAllKeys = 8192, kMaxClips = 64;
@@ -152,12 +152,29 @@ struct Node {
     const std::wstring *Find(std::wstring_view name) const;
 };
 
+// The words of a setting, its group or one of its options in another language, from a <tr lang label [detail]/>
+// in it: by language tag (zh-Hans, zh-Hant, en, ja, as the settings app's languages are named).
+struct Wording {
+    std::wstring label, detail;  // empty where the one written stands
+};
+using Translations = std::map<std::wstring, Wording>;
+
 struct Setting {
     skin::Setting base;    // for <image>: id, label, detail and the default asset id in `fallback`
     bool image = false;
     std::wstring group;    // the label of the <group> it is in, empty when in none
     std::wstring when;     // shown in the settings only while this holds ("$id", "$id=value", "!$id")
+    Translations words;                                // its own label and detail
+    Translations groupWords;                           // its group's label
+    std::map<std::wstring, Translations> optionWords;  // a choice's options' labels, by option value
 };
+// What the settings app shows of a setting in a language (an i18n tag): the words given for it, else those written.
+std::wstring LabelIn(const Setting &setting, std::wstring_view language);
+std::wstring DetailIn(const Setting &setting, std::wstring_view language);
+std::wstring GroupIn(const Setting &setting, std::wstring_view language);
+std::wstring OptionIn(const Setting &setting, const skin::Option &option, std::wstring_view language);
+// The languages a <tr> may name.
+bool IsLanguage(std::wstring_view tag);
 
 // <greeting sounds volume>: what the scene suggests for its theme's greeting, which AnimeLogon plays
 // once the person reaches their desktop after signing in or unlocking (animelogon/greeting.h). Only
@@ -204,7 +221,8 @@ bool Accepts(const Document &document, const std::wstring &id, const std::wstrin
 // SceneStillPath). `rejected` receives the ids of those it does not take.
 Values Changed(const Document &document, const Values &values, std::vector<std::wstring> *rejected = nullptr);
 std::wstring ValueOf(const Document &document, const Values &values, const std::wstring &id);
-// Whether the settings window shows this setting, given the other values.
+// Whether the settings window shows this setting, given the other values: while its `when` holds and the
+// setting that names is shown itself.
 bool Shown(const Document &document, const Values &values, const Setting &setting);
 // The document with each setting's default replaced by the user's value, as a theme exports it.
 // An <image> setting keeps its default: the picture the user chose is not part of the scene.

@@ -15,12 +15,13 @@ export const isSound = (by: string | undefined) => !!by && SOUND_INPUTS.includes
 export const dataInputs = (data: { name: string; words: string[] }[]) =>
   data.filter(d => !d.words.length && d.name !== 'time' && !isSound(d.name)).map(d => d.name);
 
-// What the value is bound to. `motions` are those that move it; `setting` whether it is written as a setting.
+// What the value is bound to. `motions` are those that move it; `setting` whether it is written as a setting. A drive
+// by a setting ("$id") is that setting's too, over a range of its own.
 export function bindingOf(motions: SceneMotion[], setting: boolean): Binding {
   if (setting) return 'user';
   const sets = motions.find(m => m.kind === 'drive' || m.kind === 'keys');
   if (sets?.kind === 'keys') return 'keys';
-  if (sets) return isSound(sets.by) ? 'sound' : 'data';
+  if (sets) return isSound(sets.by) ? 'sound' : sets.by?.startsWith('$') ? 'user' : 'data';
   return motions.length ? 'wave' : 'none';
 }
 

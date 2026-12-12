@@ -418,7 +418,7 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | Shaders | 8, 64 KB of source each |
 | Sounds | 16, 30 seconds and 32 MB each |
 | Rigs | 8, 64 bones, 8192 vertices and 16 shapes each, 32768 vertices together |
-| Settings | 32 |
+| Settings | 64 |
 | Motions on one node, on one bone, on one shape, or on the camera | 64 |
 | Keys in one `<keys>` | 256 |
 | Keys in the scene, `<over-life>` keys among them | 8192 |

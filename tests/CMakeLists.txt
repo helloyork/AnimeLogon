@@ -238,7 +238,7 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
 # An author's projects: their folders, the edits to a scene, one undo for all of a project, the eyes found on a
 # layer's picture, and building one through the importer and the elevated commands into a sandbox's library.
-target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.cpp sceneedit_tests.cpp eyes_tests.cpp
+target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.cpp sceneedit_tests.cpp eyes_tests.cpp sceneexposed_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp

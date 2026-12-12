@@ -17,7 +17,7 @@
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectPublish                           the publish dialog for it (host_publish.cpp); not answered
 //   projectCatalog, projectRecent            answered by messages of those names
-//   projectHit                               on the stage: host_stage.cpp
+//   projectHit, projectTry                   on the stage: host_stage.cpp
 //   projectArea, projectBrush, projectPick, projectShape, projectCut
 //                                            areas of its picture: host_area.cpp
 //   projectRig, projectBones, projectWeights, projectSculpt, projectEyes
@@ -93,7 +93,7 @@ std::wstring Stem(const std::wstring &path) {
 
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     // An area or a rig being made is a step of its own, before anything done after it.
-    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent", L"projectEyes"};
+    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent", L"projectEyes", L"projectTry"};
     if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo" || op == L"cancel") {
         if (op != L"projectBrush") EndBrush();
         FinishArea();
@@ -175,6 +175,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectHit") {
         ProjectHit(m, seq);
+    } else if (op == L"projectTry") {
+        ProjectTry(m);
     } else if (op == L"projectArea") {
         ProjectArea(m);
     } else if (op == L"projectBrush") {

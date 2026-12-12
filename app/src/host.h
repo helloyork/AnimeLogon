@@ -557,6 +557,9 @@ private:
     bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
                       std::wstring *headers, size_t *pictureBytes);
     void ProjectHit(const json::Value &m, int seq);
+    // Values of the project's settings the stage is drawn with (projectTry), by id; none for the defaults.
+    void ProjectTry(const json::Value &m);
+    animelogon::scenegraph::Values stageValues_;
     std::shared_ptr<const project::Animation> stageScene_;  // the scene `stageFrames_.hears` is of
     // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
     const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);

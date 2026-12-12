@@ -552,63 +552,101 @@ public:
         return true;
     }
 
+    // <tr lang label [detail]/> into `into`: the words of what holds it in another language.
+    bool Translation(const xml::Element &e, Translations *into, bool detail) {
+        Wording w;
+        std::wstring lang;
+        for (const auto &[k, v] : e.attributes) {
+            if (k == L"lang") lang = v;
+            else if (k == L"label") w.label = v;
+            else if (k == L"detail" && detail) w.detail = v;
+            else return Fail(e, L"unknown attribute " + k);
+        }
+        if (!IsLanguage(lang)) return Fail(e, L"a <tr> is in zh-Hans, zh-Hant, en or ja");
+        if (!Label(w.label, skin::kMaxLabel)) return Fail(e, L"a <tr> needs a label");
+        if (!w.detail.empty() && !Label(w.detail, skin::kMaxDetail)) return Fail(e, L"invalid detail");
+        if (!e.children.empty()) return Fail(e, L"a <tr> holds nothing");
+        if (!into->emplace(lang, w).second) return Fail(e, L"a second <tr> in " + lang);
+        return true;
+    }
+
     bool Settings(const xml::Element &e) {
-        xml::Element component{L"component", {{L"format", L"1"}, {L"name", d.name}}, {}, e.line};
-        xml::Element flat{L"settings", {}, {}, e.line};
         std::vector<Setting> found;
-        auto take = [&](const xml::Element &s, const std::wstring &group) -> bool {
-            Setting st; st.group = group;
+        auto take = [&](const xml::Element &s, const std::wstring &group, const Translations &groupWords) -> bool {
+            Setting st;
+            st.group = group;
+            st.groupWords = groupWords;
             const auto *id = s.Find(L"id");
             if (!id || !IsId(*id)) return Fail(s, L"a setting needs an id");
+            // Its words in other languages, which the reader of components knows nothing of; and its options'.
+            xml::Element copy = s;
+            copy.children.clear();
+            for (const auto &c : s.children) {
+                if (c.name == L"tr") {
+                    if (!Translation(c, &st.words, true)) return false;
+                    continue;
+                }
+                xml::Element option = c;
+                option.children.clear();
+                for (const auto &t : c.children) {
+                    const auto *value = c.Find(L"value");
+                    if (t.name != L"tr" || c.name != L"option" || !value) return Fail(t, L"an option holds only <tr>");
+                    if (!Translation(t, &st.optionWords[*value], false)) return false;
+                }
+                copy.children.push_back(std::move(option));
+            }
             if (s.name == L"image") {
                 const auto *label = s.Find(L"label"), *def = s.Find(L"default");
                 for (const auto &[k, v] : s.attributes)
                     if (k != L"id" && k != L"label" && k != L"detail" && k != L"default" && k != L"when") return Fail(s, L"unknown attribute " + k);
-                if (!label || !Label(*label, 40) || !def || !s.children.empty()) return Fail(s, L"an image setting needs a label and a default image");
+                if (!label || !Label(*label, skin::kMaxLabel) || !def || !copy.children.empty()) return Fail(s, L"an image setting needs a label and a default image");
                 st.image = true; st.base.id = *id; st.base.label = *label; st.base.fallback = *def;
-                if (const auto *detail = s.Find(L"detail")) { if (!Label(*detail, 80)) return Fail(s, L"invalid detail"); st.base.detail = *detail; }
+                if (const auto *detail = s.Find(L"detail")) { if (!Label(*detail, skin::kMaxDetail)) return Fail(s, L"invalid detail"); st.base.detail = *detail; }
             } else {
-                xml::Element copy = s;
                 copy.attributes.erase(std::remove_if(copy.attributes.begin(), copy.attributes.end(), [](const auto &a) { return a.first == L"when"; }), copy.attributes.end());
                 // In a scene a toggle is mostly a condition, so its bound values default to true and false.
                 if (copy.name == L"toggle") {
                     if (!copy.Find(L"on")) copy.attributes.emplace_back(L"on", L"true");
                     if (!copy.Find(L"off")) copy.attributes.emplace_back(L"off", L"false");
                 }
-                flat.children.push_back(std::move(copy));
-                st.base.id = *id;
+                // Read as a component's one setting: a component has fewer than a scene may.
+                xml::Element component{L"component", {{L"format", L"1"}, {L"name", d.name}}, {}, s.line};
+                component.children.push_back({L"settings", {}, {std::move(copy)}, s.line});
+                component.children.push_back({L"panel", {}, {{L"line", {}, {{L"text", {{L"value", L"x"}}, {}, s.line}}, s.line}}, s.line});
+                skin::Skin parsed;
+                std::wstring why;
+                if (!skin::Parse(xml::Write(component), &parsed, &why)) return Fail(s, why);
+                const skin::Setting *ps = parsed.Find(*id);
+                if (!ps || ps->kind == skin::SettingKind::Font || ps->kind == skin::SettingKind::Date || ps->kind == skin::SettingKind::Picture)
+                    return Fail(s, L"scenes take toggle, number, choice, color, colors and image settings: " + *id);
+                st.base = *ps;
+                for (const auto &[value, words] : st.optionWords)
+                    if (std::none_of(st.base.options.begin(), st.base.options.end(), [&](const skin::Option &o) { return o.value == value; }))
+                        return Fail(s, L"not an option: " + value);
             }
             if (const auto *w = s.Find(L"when")) st.when = *w;
             found.push_back(std::move(st));
-            return true;
+            return found.size() <= kMaxSettings || Fail(s, L"too many settings");
         };
         for (const auto &s : e.children) {
             if (s.name == L"group") {
                 const auto *label = s.Find(L"label");
-                if (s.attributes.size() != 1 || !label || !Label(*label, 40)) return Fail(s, L"a group has only a label");
+                if (s.attributes.size() != 1 || !label || !Label(*label, skin::kMaxLabel)) return Fail(s, L"a group has only a label");
+                Translations words;
+                for (const auto &c : s.children)
+                    if (c.name == L"tr" && !Translation(c, &words, false)) return false;
                 for (const auto &c : s.children) {
+                    if (c.name == L"tr") continue;
                     if (c.name == L"group") return Fail(c, L"groups do not nest");
-                    if (!take(c, *label)) return false;
+                    if (!take(c, *label, words)) return false;
                 }
-            } else if (!take(s, L"")) return false;
+            } else if (s.name == L"tr") {
+                return Fail(s, L"a <tr> is in a setting, a group or an option");
+            } else if (!take(s, L"", {})) return false;
         }
-        if (found.size() > kMaxSettings) return Fail(e, L"too many settings");
-        component.children.push_back(std::move(flat));
-        component.children.push_back({L"panel", {}, {{L"line", {}, {{L"text", {{L"value", L"x"}}, {}, e.line}}, e.line}}, e.line});
-        skin::Skin parsed;
-        std::wstring why;
-        if (!skin::Parse(xml::Write(component), &parsed, &why)) { error = why; return false; }
         std::set<std::wstring> seen;
-        for (auto &st : found) {
+        for (auto &st : found)
             if (!seen.insert(st.base.id).second) return Fail(e, L"repeated setting " + st.base.id);
-            if (!st.image) {
-                const skin::Setting *ps = parsed.Find(st.base.id);
-                if (!ps || ps->kind == skin::SettingKind::Font || ps->kind == skin::SettingKind::Date ||
-                    ps->kind == skin::SettingKind::Picture)
-                    return Fail(e, L"scenes take toggle, number, choice, color, colors and image settings: " + st.base.id);
-                st.base = *ps;
-            }
-        }
         d.settings = std::move(found);
         for (const auto &st : d.settings)
             if (!st.when.empty()) {
@@ -617,6 +655,16 @@ public:
                 SplitCondition(st.when, &c);
                 if (c.name == st.base.id) return Fail(e, L"a setting cannot depend on itself: " + st.base.id);
             }
+        // Nor on one that depends on it, however far round: each is shown only while the one it names is.
+        for (const auto &st : d.settings) {
+            const Setting *at = &st;
+            for (size_t steps = 0; at && !at->when.empty(); ++steps) {
+                Condition c;
+                SplitCondition(at->when, &c);
+                at = FindSetting(c.name);
+                if (at == &st || steps > d.settings.size()) return Fail(e, L"settings depend on each other: " + st.base.id);
+            }
+        }
         return true;
     }
 
@@ -1878,7 +1926,39 @@ std::wstring ValueOf(const Document &d, const Values &values, const std::wstring
 }
 bool Shown(const Document &d, const Values &values, const Setting &s) {
     static const Inputs none;
-    return Holds(d, values, none, s.when);
+    // The reader lets no setting depend on itself however far round, so this ends.
+    for (const Setting *at = &s; at && !at->when.empty();) {
+        if (!Holds(d, values, none, at->when)) return false;
+        Condition c;
+        SplitCondition(at->when, &c);
+        at = d.FindSetting(c.name);
+    }
+    return true;
+}
+
+bool IsLanguage(std::wstring_view tag) { return tag == L"zh-Hans" || tag == L"zh-Hant" || tag == L"en" || tag == L"ja"; }
+namespace {
+const Wording *WordingIn(const Translations &t, std::wstring_view language) {
+    const auto it = t.find(std::wstring(language));
+    return it == t.end() ? nullptr : &it->second;
+}
+}  // namespace
+std::wstring LabelIn(const Setting &s, std::wstring_view language) {
+    const Wording *w = WordingIn(s.words, language);
+    return w && !w->label.empty() ? w->label : s.base.label;
+}
+std::wstring DetailIn(const Setting &s, std::wstring_view language) {
+    const Wording *w = WordingIn(s.words, language);
+    return w && !w->detail.empty() ? w->detail : s.base.detail;
+}
+std::wstring GroupIn(const Setting &s, std::wstring_view language) {
+    const Wording *w = WordingIn(s.groupWords, language);
+    return w && !w->label.empty() ? w->label : s.group;
+}
+std::wstring OptionIn(const Setting &s, const skin::Option &o, std::wstring_view language) {
+    const auto it = s.optionWords.find(o.value);
+    const Wording *w = it == s.optionWords.end() ? nullptr : WordingIn(it->second, language);
+    return w && !w->label.empty() ? w->label : o.label;
 }
 bool Bake(const Document &d, const Values &values, Document *out, std::wstring *why) {
     xml::Element root = d.xml;
