@@ -404,6 +404,8 @@ target_link_libraries(animelogon_tests PRIVATE d3d12)
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.
 target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# What scene.exe holds while it draws imported scenes for long on this machine, when told which.
+target_sources(animelogon_tests PRIVATE scenememory_tests.cpp)
 # Layers attached to a bone or the mesh of another: read, placed, drawn, and kept by the edits of a project's scene.
 target_sources(animelogon_tests PRIVATE sceneattach_tests.cpp)
 # Scene format 3's timeline: the main timeline, clips, keys by an input, automatic eases and additive keys, read,
