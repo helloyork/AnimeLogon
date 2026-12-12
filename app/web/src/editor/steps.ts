@@ -5,6 +5,7 @@ import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
+import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { CAMERA, chainsOf, EMIT, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
 import { clipName, propertyName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
@@ -29,7 +30,8 @@ function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null
 }
 // A mask is changed; where particles are born is a change of them.
 const areaStep = (on: string): Key => (on.endsWith(EMIT) ? 'step.change' : 'step.area');
-function nameOf(id: string): string {
+// `property` is what is changed of a bone, where that is said: how it sways is its whole chain's.
+function nameOf(id: string, property = ''): string {
   if (!id || id === CAMERA) return tr('layers.camera');
   // Where a particles layer's particles are born is that layer's (areatool.ts EMIT).
   if (id.endsWith(EMIT)) return nameOf(id.slice(0, -EMIT.length));
@@ -41,8 +43,10 @@ function nameOf(id: string): string {
   const ofRig = part.startsWith(SHAPE) ? s?.shapes?.[rig]?.find(x => x.id === part.slice(SHAPE.length)) : s?.rigs?.[rig]?.find(c => c.id === part);
   if (ofRig) return ofRig.name;
   if (slash > 0) {
-    const layer = findLayer(id.slice(0, slash))?.layer, chain = id.slice(slash + 1).replace(/-\d+$/, '');
-    return chainsOf(layer).find(c => c.id === chain)?.name ?? (layer ? layerName(layer) : id);
+    // A bone of a rig as a rename names it, "<rig>/bone:<bone>", or one of a layer's.
+    const ofRig = s?.rigs?.[rig], layer = findLayer(rig)?.layer, chains = ofRig ?? chainsOf(layer), bone = boneNamed(chains, part.replace(/^bone:/, ''));
+    if (bone) return property.startsWith('sway') ? chains.find(c => c.id === bone.chain)!.name : boneLabelIn(chains, bone);
+    return layer ? layerName(layer) : id;
   }
   const layer = findLayer(id)?.layer;
   if (layer) return layerName(layer);
@@ -51,9 +55,10 @@ function nameOf(id: string): string {
   if (fx) return effectLabel(fx.layer, fx.effect);
   return getState().open?.instances.find(i => i.id === id)?.label ?? id;
 }
+const movedBy = (e: Args) => str((e.motion as Args | undefined)?.property);
 const settingName = (id: string) => scene()?.settings?.find(x => x.id === id)?.label || id;
 // Keys: of a track, "the X of Sea"; several, counted.
-const what = (e: Args) => ({ name: nameOf(str(e.id)), what: propertyName(str(e.id), str(e.property)) });
+const what = (e: Args) => ({ name: nameOf(str(e.id), str(e.property)), what: propertyName(str(e.id), str(e.property)) });
 const ats = (v: unknown) => (Array.isArray(v) ? v.length : v === undefined ? 0 : 1);
 const counted = (keys: unknown) => (Array.isArray(keys) ? keys.reduce((n: number, k) => n + ats((k as Args)?.at), 0) : 0);
 function keysSet(all: Args[]): string {
@@ -87,6 +92,7 @@ function editName(e: Args, all: Args[]): string {
     case 'rename': return said('step.rename', nameOf(id));
     case 'set': case 'effectSet': case 'boneSet': {
       const of = e.do === 'effectSet' ? str(e.effect) : id;
+      if (e.do === 'boneSet' && keys.some(k => k.startsWith('sway'))) return said('step.change', nameOf(of, 'sway'));
       if (keys.length === 1 && keys[0] === 'hidden') return said(values.hidden ? 'step.hide' : 'step.show', nameOf(of));
       if (keys.length && keys.every(k => k === 'x' || k === 'y')) return said('step.move', nameOf(of));
       if (keys.length && keys.every(k => k === 'width' || k === 'height')) return said('step.size', nameOf(of));
@@ -100,8 +106,8 @@ function editName(e: Args, all: Args[]): string {
     case 'motionAdd':
       // The camera's slow moves are added as several of them at once.
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
-      return said('step.change', nameOf(id));
-    case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
+      return said('step.change', nameOf(id, movedBy(e)));
+    case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id, movedBy(e)));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
     case 'eyesSet': return said('step.eyes', nameOf(id));
     case 'meshSet': {
@@ -142,7 +148,8 @@ function editName(e: Args, all: Args[]): string {
 
 // A change of a layer's bones (app/src/rigedit.cpp Make), or of the shapes of its rig (app/src/rigpaint.h EditShapes).
 function boneName(layer: string, e: Args): string {
-  const chain = chainsOf(findLayer(layer)?.layer).find(c => c.id === str(e.chain));
+  const chains = chainsOf(findLayer(layer)?.layer), chain = chains.find(c => c.id === str(e.chain));
+  const bone = () => (chain ? boneLabel(chain, Math.min(+(e.at ?? 0), countOf(chain) - 1)) : nameOf(layer));
   const shape = shapeOf(findLayer(layer)?.layer, str(e.shape))?.name ?? '';
   switch (e.do) {
     case 'shapeAdd': return tr('step.shape_add');
@@ -153,6 +160,8 @@ function boneName(layer: string, e: Args): string {
     case 'sculpt': case 'shapeDrag': return said('step.shape', shape);
     case 'draw': return tr('step.bones');
     case 'remove': return said('step.remove', chainsOf(findLayer(layer)?.layer).find(c => c.id === str((e.chains as unknown[])?.[0]))?.name ?? '');
+    case 'drop': return said('step.remove', bone());
+    case 'parent': return said('step.change', e.at ? bone() : chain?.name ?? nameOf(layer));
     case 'joint': return tr('step.joint');
     case 'split': return tr('bones.split');
     case 'join': return tr('bones.join');

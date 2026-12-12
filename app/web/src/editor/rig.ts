@@ -3,10 +3,10 @@
 // Places are in the layer's box, 0 to 1 across and down.
 import { tn } from '../i18n';
 import { newGesture } from '../preview';
-import { getState, select, toast } from '../store';
+import { toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
 import { strengthsOf } from './strengths';
-import { ask, chainPart, chainsOf, edit, scene, selectedLayer, type Edit, type Values } from './scene';
+import { ask, chainsOf, edit, scene, selectedLayer, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
 // What the person's name for a chain is kept under.
@@ -128,28 +128,3 @@ export async function bend(layer: string, edits: Edit[], gesture = newGesture())
   if (!a.ok && a.why) toast(a.why);
   return a;
 }
-export async function removeChain(layer: SceneLayer, chain: string) {
-  const a = await bend(layer.id, [{ do: 'remove', chains: [chain] }]);
-  if (a.ok && chainPart(getState().sel.part) === chain) select(layer.id);
-}
-
-// Of a chain's bones, the one nearest to a place.
-export function nearestBone(c: BoneChain, [x, y]: number[]): number {
-  let best = 0, least = Infinity;
-  for (let i = 0; i + 1 < c.joints.length; i++) {
-    const [ax, ay] = c.joints[i], [bx, by] = c.joints[i + 1], dx = bx - ax, dy = by - ay;
-    const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))), off = Math.hypot(ax + dx * t - x, ay + dy * t - y);
-    if (off < least) [best, least] = [i, off];
-  }
-  return best;
-}
-// What a chain can hang from: any other that does not hang from it.
-export function parentsFor(layer: SceneLayer, chain: BoneChain): BoneChain[] {
-  const all = chainsOf(layer);
-  const under = (c: BoneChain | undefined): boolean => !!c && (c.id === chain.id || under(all.find(x => x.id === c.on)));
-  return all.filter(c => !under(c));
-}
-export const hang = (layer: SceneLayer, chain: BoneChain, on: string) => {
-  const parent = chainsOf(layer).find(c => c.id === on);
-  return bend(layer.id, [{ do: 'parent', chain: chain.id, on, bone: parent ? nearestBone(parent, chain.joints[0]) : 0 }]);
-};

@@ -2,7 +2,8 @@
 // of keys one step however long it lasts. What tracks, keys and clips are called, for undo and for whatever shows them.
 import { t as tr, type Key } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
-import { CAMERA, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
+import { boneLabelIn, boneNamed } from './bonetree';
+import { CAMERA, chainsOf, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
 import * as make from './tracks';
 import type { Ease, KeysOf, KeyValue, Shift, TrackRef } from './tracks';
 import { effectLabel, layerName, valueName } from './scenewords';
@@ -72,5 +73,7 @@ export function holderName(id: string, s: ProjectScene | null = scene()): string
   if (!id || id === CAMERA) return tr('layers.camera');
   const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
   if (!layer) return id;
-  return slash > 0 ? shapeHolder(id, s)?.name ?? id.slice(slash + 1) : layerName(layer);
+  if (slash < 0) return layerName(layer);
+  const shape = shapeHolder(id, s), chains = chainsOf(layer, s), bone = boneNamed(chains, id.slice(slash + 1));
+  return shape?.name ?? (bone ? boneLabelIn(chains, bone) : id.slice(slash + 1));
 }

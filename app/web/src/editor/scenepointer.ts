@@ -29,6 +29,7 @@ export function boxOf(id: string, size: Size, moving = false): Quad | null {
 }
 // Where the joints of a layer's bones are in the frame shown (types.ts LayerPlace).
 export const jointsOf = (id: string) => places[id]?.joints;
+export const framesOf = (id: string) => places[id]?.frames;
 export function pivotOf(id: string, size: Size): Point | null {
   const p = places[id]?.pivot;
   return p ? { x: p[0] * size.width, y: p[1] * size.height } : null;

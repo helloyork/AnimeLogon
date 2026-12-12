@@ -5,6 +5,8 @@ import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover } from '@fluentui/re
 import { t as tr } from '../i18n';
 import { useStore, type Restack } from '../store';
 import { ChainItems } from './BoneView';
+import { boneNameKey } from './bonehand';
+import { countOf } from './bonetree';
 import { chainName } from './rig';
 import { chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, removeEffect, removeLayers, restackLayer, setEffect, showLayers, ungroupLayer } from './scene';
 import { OrderItems } from './stacking';
@@ -15,6 +17,7 @@ export interface ItemAt {
   id: string;
   effect?: string;
   bone?: string;  // a chain of its bones
+  at?: number;    // and one of those
 }
 
 const ORDER: [Restack, 'inspector.order.front' | 'inspector.order.forward' | 'inspector.order.backward' | 'inspector.order.back', string][] = [
@@ -50,7 +53,9 @@ function EffectItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => 
 
 function BoneItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => void }) {
   const layer = findLayer(at.id)?.layer, chain = chainsOf(layer).find(c => c.id === at.bone);
-  return layer && chain ? <ChainItems layer={layer} chain={chain} onRename={onRename && (() => onRename(chainName(layer, chain.id)))} /> : null;
+  if (!layer || !chain) return null;
+  const one = at.at !== undefined && countOf(chain) > 1 ? { chain: chain.id, at: at.at } : null;
+  return <ChainItems layer={layer} chain={chain} bone={one} onRename={onRename && (() => onRename(one ? boneNameKey(layer, one) : chainName(layer, chain.id)))} />;
 }
 
 // A layer's commands, which are those of all the layers selected where it is one of them.

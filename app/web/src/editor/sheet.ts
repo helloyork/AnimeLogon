@@ -4,7 +4,8 @@
 // into the main timeline, the clip or its own run; the sheet shows them on the scene's time, where a clip's run may
 // come round many times, and with rests between its runs that are worked out as the renderer works them out
 // (common/src/scenegraph.cpp Local), so that what the sheet shows is when the stage shows it.
-import type { ProjectScene, SceneLayer, SceneMotion } from '../types';
+import type { BoneChain, ProjectScene, SceneLayer, SceneMotion } from '../types';
+import { boneKey, countOf, type BoneAt } from './bonetree';
 import { KEY_APART, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
 
 /* --- the renderer's pseudo-random numbers (scenegraph.cpp Hash and Unit), in 32-bit unsigned arithmetic --- */
@@ -228,12 +229,13 @@ export interface SheetRow {
   of: TrackRef[];
   open?: boolean;     // a holder's or a part's: whether the rows under it show
   added?: boolean;    // a track that adds to what sets its property
+  bone?: BoneAt;      // a bone's part, or a chain's with its first
 }
 export interface Names {
   holder: (id: string) => string;
   property: (id: string, property: string) => string;
   effect: (layer: string, effect: string) => string;
-  bone: (layer: string, bone: string) => string;
+  bone: (layer: string, bone: string) => string;  // a bone, a chain or a shape of its rig
 }
 export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
 
@@ -285,7 +287,7 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     });
     const effects = layer?.effects ?? [];
     const effectOf = (t: Track) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
-    // Its own properties, then each effect's, then each bone's.
+    // Its own properties, then each effect's, then the bones', then each shape's.
     for (const t of mine) if (t.ref.id === holder && !effectOf(t)) rows.push(track(t, 1));
     for (const e of effects) {
       const its = mine.filter(t => effectOf(t) === e);
@@ -295,7 +297,36 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
       // Under the effect's own row, its values go by their names alone.
       if (o) its.forEach(t => { const r = track(t, 2); if (r.label.startsWith(label + ' · ')) r.label = r.label.slice(label.length + 3); rows.push(r); });
     }
-    const bones = [...new Set(mine.filter(t => t.ref.id !== holder).map(t => t.ref.id))];
+    // Its bones as they hang from one another: a chain, then what sways the whole of it, each of its bones, and the
+    // chains that hang from them. One that has no track nor leads to any is left out.
+    const chains = layer ? s.rigs?.[layer.attributes.rig] ?? [] : [], placed = new Set<string>();
+    const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && t.ref.property.startsWith('sway.')));
+    const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && t.ref.property.startsWith('sway.'));
+    const part = (label: string, k: string, depth: number, its: Track[], bone: BoneAt): boolean => {
+      const o = !closed.has(k);
+      rows.push({ key: k, kind: 'part', depth, label, holder, of: its.map(t => t.ref), open: o, bone });
+      return o;
+    };
+    const under = (c: BoneChain): Track[] => [...swayOf(c), ...bonesIn(c).flatMap(at => ofBone(c, at)), ...hanging(c.id).flatMap(under)];
+    const bonesIn = (c: BoneChain) => Array.from({ length: countOf(c) }, (_, at) => at), hanging = (on: string) => chains.filter(c => c.on === on);
+    const chainRows = (c: BoneChain, depth: number) => {
+      const its = under(c);
+      if (!its.length) return;
+      its.forEach(t => placed.add(t.ref.id));
+      if (!part(names.bone(holder, c.id), `c:${holder}/${c.id}`, depth, its, { chain: c.id, at: 0 })) return;
+      swayOf(c).forEach(t => rows.push(track(t, depth + 1)));
+      for (const at of bonesIn(c)) {
+        const own = ofBone(c, at);
+        if (!own.length) continue;
+        // The only bone of a chain is the chain.
+        if (countOf(c) === 1) own.forEach(t => rows.push(track(t, depth + 1)));
+        else if (part(names.bone(holder, boneKey(c.id, at)), `p:${holder}/${boneKey(c.id, at)}`, depth + 1, own, { chain: c.id, at })) own.forEach(t => rows.push(track(t, depth + 2)));
+      }
+      hanging(c.id).forEach(x => chainRows(x, depth + 1));
+    };
+    hanging('').forEach(c => chainRows(c, 1));
+    // The shapes, and any bone the chains do not have.
+    const bones = [...new Set(mine.filter(t => t.ref.id !== holder && !placed.has(t.ref.id)).map(t => t.ref.id))];
     for (const b of bones) {
       const its = mine.filter(t => t.ref.id === b), k = `p:${b}`, o = !closed.has(k);
       rows.push({ key: k, kind: 'part', depth: 1, label: names.bone(holder, b.slice(holder.length + 1)), holder, of: its.map(t => t.ref), open: o });

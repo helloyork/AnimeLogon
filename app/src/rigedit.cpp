@@ -1457,6 +1457,8 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     // A chain drawn now that misses the picture altogether is refused, as one whose mesh could not be made is.
     for (const std::wstring &id : e.out.drawn)
         if (const Chain *c = e.s.Find(id); c && !OnPicture(*c, *from.picture, from.mask.get())) return refuse("project.refused.bones_outside");
+    // And what was parted from its chain.
+    for (const auto &[whole, part] : e.parted) e.out.drawn.push_back(part);
     Told told;
     if (e.laid) {
         auto &list = e.s.chains;
@@ -1641,10 +1643,12 @@ std::wstring FramesOf(const rig::Rig &r, const std::vector<rig::BonePose> &pose)
     for (const Chain &c : Of(r).chains) {
         out += (out.size() > 1 ? L",\"" : L"\"") + c.id + L"\":[";
         for (int i = 0; i < c.bones(); ++i) {
-            const rig::BoneMotion &m = motions[at[c.was[i]]];
+            const size_t bone = at[c.was[i]];
+            const rig::BoneMotion &m = motions[bone];
+            const rig::Place head = rig::Moved(r.mesh, m, r.bones[bone].headX, r.bones[bone].headY);
             const double cs = (double)m.real[0] * m.real[0] - (double)m.real[1] * m.real[1], sn = 2.0 * m.real[0] * m.real[1];
             const double a = 1.0 + m.stretch[0], b = m.stretch[1], d = m.stretch[2], e = 1.0 + m.stretch[3];
-            out += Format(i ? L",%.5f,%.5f,%.5f,%.5f" : L"%.5f,%.5f,%.5f,%.5f", cs * a - sn * d, cs * b - sn * e, sn * a + cs * d, sn * b + cs * e);
+            out += Format(i ? L",%.5f,%.5f,%.5f,%.5f,%.5f,%.5f" : L"%.5f,%.5f,%.5f,%.5f,%.5f,%.5f", cs * a - sn * d, cs * b - sn * e, sn * a + cs * d, sn * b + cs * e, head.x, head.y);
         }
         out += L"]";
     }

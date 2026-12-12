@@ -6,10 +6,13 @@ import { send } from '../native';
 import { getState, select } from '../store';
 import type { BoneChain } from '../types';
 import { boneTool, setBoneTool } from './bonetool';
+import { countOf } from './bonetree';
 import { track } from './brush';
+import { liesOf } from './posemath';
+import { pickBone, posedBone, pressPose } from './posing';
 import { bend, boneLayer, holds, nextSway } from './rig';
 import { askHit, bonePart, chainPart, chainsOf, findLayer, sceneLayer } from './scene';
-import { boxOf, jointsOf, tell, type Size } from './scenepointer';
+import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
 import { pointAt, within, type Point } from './scenesnap';
 
 // The line being drawn: its points so far and where the next would be; `from`, the joint it was begun at.
@@ -26,9 +29,9 @@ const ON_MS = 350;
 let on = '', said = '', pointed = false, later = 0;
 function say() {
   // Weights, and the mesh, are shown where the picture is at rest; a shape that is edited alone at its whole weight; the
-  // eyes on the picture at rest, as their lines are of it.
+  // eyes on the picture at rest, as their lines are of it. Bones are posed as they are at the playhead.
   const t = boneTool(), eyes = !!on && t.mode === 'shapes' && t.shaping === 'eyes', shape = on && t.mode === 'shapes' && t.shaping !== 'view' && !eyes && t.shape ? t.shape : '';
-  const m = { layer: on, rest: !!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh)), shape }, text = JSON.stringify(m);
+  const m = { layer: on, rest: t.mode !== 'pose' && (!!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh))), shape }, text = JSON.stringify(m);
   if (text !== said) send('projectBones', m);
   said = text;
   tell();
@@ -62,6 +65,11 @@ export function shownJoints(layer: string, c: BoneChain): number[][] {
   if (joint?.layer === layer && joint.chain === c.id && joint.at < out.length) out[joint.at] = joint.to;
   return out;
 }
+// Where its bones begin: at their joints, or in a pose that moves one, where that is.
+export function shownHeads(layer: string, c: BoneChain, joints: number[][]): number[][] {
+  const lies = joint?.layer === layer && joint.chain === c.id ? [] : liesOf(framesOf(layer)?.[c.id]);
+  return lies.length === countOf(c) ? lies.map(l => l.head) : joints.slice(0, -1);
+}
 const onStage = (layer: string, at: number[], size: Size): Point | null => {
   const q = boxOf(layer, size, true);
   return q && pointAt(q, at[0], at[1]);
@@ -73,8 +81,9 @@ const onStage = (layer: string, at: number[], size: Size): Point | null => {
 const REACH = 12, START = 4, STEP = 3;
 function jointNear(layer: string, p: Point, size: Size): { chain: string; at: number; place: number[] } | null {
   let best: ReturnType<typeof jointNear> = null, least = REACH;
+  // A bone placed by itself may hang from the figure's own.
   for (const c of chainsOf(sceneLayer(layer))) {
-    if (holds(c)) continue;
+    if (holds(c) && !boneTool().single) continue;
     shownJoints(layer, c).forEach((j, at) => {
       const q = onStage(layer, j, size), off = q ? Math.hypot(q.x - p.x, q.y - p.y) : Infinity;
       if (off < least) [best, least] = [{ chain: c.id, at, place: c.joints[at] }, off];
@@ -94,7 +103,11 @@ export async function endLine() {
   l.sent = true;
   l.next = null;
   say();
-  const a = await bend(l.layer, [{ do: 'draw', points: l.points, parts: t.parts, stiff: t.stiff, ...(l.from ? { from: l.from } : {}), ...(t.stiff ? {} : { sway: nextSway(layer) }) }]);
+  // One placed by itself hangs from the bone that is picked, unless it begins at a joint.
+  const on = t.single && !l.from ? posedBone()?.bone : undefined;
+  const a = await bend(l.layer, [t.single
+    ? { do: 'draw', single: true, points: [l.points[0], l.points.at(-1)], stiff: t.stiff, ...(l.from ? { from: l.from } : on ? { on: on.chain, bone: on.at } : {}) }
+    : { do: 'draw', points: l.points, parts: t.parts, stiff: t.stiff, ...(l.from ? { from: l.from } : {}), ...(t.stiff ? {} : { sway: nextSway(layer) }) }]);
   if (line === l) line = null;
   if (a.ok && a.made[0] && boneTool().on) select(l.layer, bonePart(a.made[0]));
   say();
@@ -122,6 +135,7 @@ export function setPoint(p: Point, size: Size, ends = false) {
     const at = inBox(line.layer, p, size), last = onStage(line.layer, line.points.at(-1)!, size);
     if (ends || (last && Math.hypot(last.x - p.x, last.y - p.y) < START)) return void endLine();
     if (at) line.points.push(at);
+    if (at && boneTool().single) return void endLine();
   }
   say();
 }
@@ -145,7 +159,7 @@ function pressLine(p: Point, size: Size, event: PointerEvent, count: number) {
     l.byHand = true;
     last = to;
     const at = inBox(l.layer, to, size);
-    if (at && line === l) l.points.push(at);
+    if (at && line === l) l.points = boneTool().single ? [l.points[0], at] : [...l.points, at];
   }, cancelled => {
     if (cancelled) cancelLine();
     else if (l.byHand && line === l) void endLine();
@@ -162,7 +176,7 @@ async function putJoint(m: Moved) {
 }
 function pressJoint(layer: string, chain: string, at: number, size: Size, event: PointerEvent) {
   if (chainPart(getState().sel.part) !== chain || getState().sel.inst !== layer) select(layer, bonePart(chain));
-  setBoneTool({ joint: at });
+  setBoneTool({ joint: at, bone: Math.max(0, at - 1) });
   const c = chainsOf(sceneLayer(layer)).find(x => x.id === chain), here = c && onStage(layer, shownJoints(layer, c)[at], size);
   if (!here) return;
   let m: Moved | null = null;
@@ -203,15 +217,21 @@ export const splitBone = (layer: string, chain: string, at: number, to?: number[
 export const joinBones = (layer: string, chain: string, at: number) => bend(layer, [{ do: 'join', chain, at }]);
 
 /* --- a press on the stage --- */
-// `mark`: what was pressed of the marks, as BoneMarks.tsx names it: "joint <chain> <at>" or "bone <chain> <at>".
+// `mark`: what was pressed of the marks, as BoneMarks.tsx names it: "joint <chain> <at>", "bone <chain> <at>", or in
+// the pose mode "ring <chain> <at>", round the head of the bone that is picked.
 export function pressBones(mark: string | undefined, p: Point, size: Size, event: PointerEvent, count: number) {
   if (boneTool().mode === 'add') return pressLine(p, size, event, count);
   const layer = boneLayer(), [what, chain, number] = mark?.split(' ') ?? [], at = +number;
+  if (boneTool().mode === 'pose' && layer && what) {
+    // The end of a bone turns it, as the bone itself does; the joint a chain begins at moves its first bone.
+    const end = what === 'joint', root = end && !at;
+    return pressPose(layer.id, { chain, at: end ? Math.max(0, at - 1) : at }, root ? 'move' : what === 'ring' ? 'turn' : boneTool().way, p, size, event);
+  }
   if (layer && what === 'joint') return pressJoint(layer.id, chain, at, size, event);
   if (layer && what === 'bone') {
     // A second press on a bone puts a joint there.
     if (count === 2) void splitBone(layer.id, chain, at, inBox(layer.id, p, size) ?? undefined);
-    else select(layer.id, bonePart(chain));
+    else pickBone(layer.id, { chain, at });
     return;
   }
   void pick(p, size);

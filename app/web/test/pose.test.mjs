@@ -1,0 +1,149 @@
+// Posing bones (src/editor/posing.ts, posemath.ts, bonetree.ts): the tree the bones make, how far the pointer turns or
+// moves one in the frame of what it hangs from, what that writes, and going back to rest.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+// The page without a browser; what it sends the native side is kept.
+const posted = [];
+const every = setInterval;
+globalThis.setInterval = (...a) => every(...a).unref();
+const media = { matches: false, addEventListener() {}, addListener() {} };
+Object.assign(globalThis, {
+  window: globalThis,
+  addEventListener() {},
+  removeEventListener() {},
+  matchMedia: () => media,
+  location: { search: '?window=editor', href: 'https://app/' },
+  document: { addEventListener() {}, removeEventListener() {}, documentElement: { dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {} }, querySelector: () => null, hidden: false, createElement: () => ({ style: {} }) },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  requestAnimationFrame: f => setTimeout(f, 0),
+  chrome: { webview: { postMessage: m => posted.push(m), addEventListener() {} } },
+});
+const { setState } = await import('../src/store.ts');
+const { allBones, boneLabel, boneNamed, childrenOf, isUnder, parentOf, parentsOf } = await import('../src/editor/bonetree.ts');
+const { liesOf, moving, turning } = await import('../src/editor/posemath.ts');
+const { restEdits, setterOf } = await import('../src/editor/posing.ts');
+const { goneWith } = await import('../src/editor/bonehand.ts');
+const { setBoneTool } = await import('../src/editor/bonetool.ts');
+const { holdingTool } = await import('../src/editor/toolhold.ts');
+const { stepOf } = await import('../src/editor/steps.ts');
+const { t } = await import('../src/i18n.ts');
+
+const chain = (id, n, on = '', bone = 0, more = {}) => ({ id, name: id, named: false, stiff: true, on, bone, joints: Array.from({ length: n + 1 }, (_, i) => [0.5, i / n]), bones: Array(n).fill(''), ...more });
+const chains = [chain('torso', 3), chain('bone-1', 1, 'torso', 1, { name: 'Arm', named: true }), chain('bone-2', 2, 'bone-1', 0, { bones: ['', 'Hand'] }), chain('bone-3', 1, 'torso', 2, { bones: ['Hat'] })];
+
+test('the bones make one tree, whatever chains they are in', () => {
+  assert.equal(allBones(chains).length, 7);
+  assert.deepEqual(parentOf(chains, { chain: 'bone-2', at: 1 }), { chain: 'bone-2', at: 0 });
+  assert.deepEqual(parentOf(chains, { chain: 'bone-2', at: 0 }), { chain: 'bone-1', at: 0 });
+  assert.equal(parentOf(chains, { chain: 'torso', at: 0 }), null);
+  assert.ok(isUnder(chains, { chain: 'bone-2', at: 1 }, { chain: 'torso', at: 0 }));
+  assert.ok(!isUnder(chains, { chain: 'bone-2', at: 1 }, { chain: 'torso', at: 2 }));
+  assert.deepEqual(childrenOf(chains, { chain: 'torso', at: 1 }), [{ chain: 'torso', at: 2 }, { chain: 'bone-1', at: 0 }]);
+  // Nothing hangs from itself or from what hangs from it.
+  const can = parentsOf(chains, { chain: 'torso', at: 1 }).map(b => `${b.chain} ${b.at}`);
+  assert.deepEqual(can, ['torso 0']);
+  assert.deepEqual(boneNamed(chains, 'bone-2-2'), { chain: 'bone-2', at: 1 });
+  assert.equal(boneNamed(chains, 'bone-2-3'), null);
+  assert.equal(boneNamed(chains, 'shape:lid-1'), null);
+  // By the person, by the chain where it is the only one, else by the chain and its place.
+  assert.deepEqual([boneLabel(chains[0], 1), boneLabel(chains[1], 0), boneLabel(chains[2], 1), boneLabel(chains[3], 0)], ['torso 2', 'Arm', 'Hand', 'Hat']);
+});
+
+const square = { width: 100, height: 100 };
+test('the pointer turns a bone by how far it goes round its head, and on past a half turn', () => {
+  const go = turning([0.5, 0.5], null, square, [0.9, 0.5]);
+  assert.ok(Math.abs(go([0.5, 0.9]) - 90) < 1e-9);
+  assert.ok(Math.abs(go([0.1, 0.5]) - 180) < 1e-9);
+  assert.ok(Math.abs(go([0.5, 0.1]) - 270) < 1e-9);
+  assert.ok(Math.abs(go([0.9, 0.5]) - 360) < 1e-9);
+  assert.ok(Math.abs(go([0.5, 0.1]) - 270) < 1e-9);
+  // In a box that is wider than high, angles are those seen.
+  assert.ok(Math.abs(turning([0.5, 0.5], null, { width: 200, height: 100 }, [0.75, 0.5])([0.75, 1]) - 45) < 1e-9);
+  // Hung from one that is mirrored, it turns the other way round; from one turned a quarter, as far as ever.
+  assert.ok(Math.abs(turning([0.5, 0.5], [-1, 0, 0, 1], square, [0.9, 0.5])([0.5, 0.9]) + 90) < 1e-9);
+  assert.ok(Math.abs(turning([0.5, 0.5], [0, -1, 1, 0], square, [0.9, 0.5])([0.5, 0.9]) - 90) < 1e-9);
+  // On the head itself it says nothing.
+  const still = turning([0.5, 0.5], null, square, [0.9, 0.5]);
+  assert.equal(still([0.5, 0.5]), 0);
+});
+test('a bone is moved in the frame of what it hangs from', () => {
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+  assert.ok(near(moving(null, square, [0.2, 0.2], [0.3, 0.1]), [0.1, -0.1]));
+  // Its parent turned a quarter clockwise: down on the stage is along the parent's across.
+  assert.ok(near(moving([0, -1, 1, 0], square, [0, 0], [0, 0.1]), [0.1, 0]));
+  // Twice as long down: half as far.
+  assert.ok(near(moving([1, 0, 0, 2], square, [0, 0], [0, 0.1]), [0, 0.05]));
+  assert.deepEqual(liesOf([1, 0, 0, 1, 0.2, 0.3, 0, -1, 1, 0, 0.4, 0.5]), [{ m: [1, 0, 0, 1], head: [0.2, 0.3] }, { m: [0, -1, 1, 0], head: [0.4, 0.5] }]);
+});
+
+const keys = (property, at, values) => ({ kind: 'keys', property, keys: at.map((a, i) => ({ at: String(a), value: String(values[i]), ease: 'linear' })) });
+const layer = {
+  id: 'cut-1', kind: 'layer', name: 'Figure', named: true, attributes: { rig: 'rig-1' }, mask: '', effects: [], motions: [],
+  bones: [
+    { id: 'bone-1-1', values: { x: '0.1', 'scale-x': '$long' }, sways: true, motions: [keys('rotation', [0, 4], [0, 20]), { kind: 'drive', property: 'y', by: 'audio.bass', from: '0', to: '1' }] },
+    { id: 'bone-2-1', values: {}, sways: false, motions: [keys('x', [1, 3], [0, 0])] },
+    { id: 'bone-2-2', values: { rotation: '7' }, sways: false, motions: [] },
+  ],
+};
+const scene = { name: 's', width: 1920, height: 1080, length: 12, still: 0, camera: { motions: [] }, assets: [], settings: [{ id: 'long', kind: 'number', label: 'L', default: '1' }], clips: [], shapes: {}, rigs: { 'rig-1': chains }, layers: [layer] };
+setState({ project: { id: 'p', name: 'p', scene } });
+const of = id => layer.bones.find(b => b.id === id);
+
+test('what a pose sets follows the rules of key frames', () => {
+  const s = (bone, property, auto, time) => setterOf(scene, 'cut-1/' + bone, of(bone), property, auto, time);
+  // With key frames: at the playhead with automatic keying, and without it only where one is.
+  const fresh = s('bone-1-1', 'rotation', true, 2);
+  assert.equal(fresh.now, 10);
+  assert.deepEqual(fresh.set(12.5), { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 2, value: 12.5, ease: 'auto' });
+  assert.equal(s('bone-1-1', 'rotation', false, 2), 'keys');
+  assert.deepEqual(s('bone-1-1', 'rotation', false, 4).set(3), { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 4, value: 3 });
+  // Without any: the first one with automatic keying, the bone's fixed value without; back at rest that is not written.
+  assert.deepEqual(s('bone-2-2', 'rotation', true, 2).set(9), { do: 'keySet', id: 'cut-1/bone-2-2', property: 'rotation', at: 2, value: 9, ease: 'auto' });
+  assert.equal(s('bone-2-2', 'rotation', false, 2).now, 7);
+  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(9), { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: 9 } });
+  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(0), { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: null } });
+  // Set by the sound or by whoever uses the theme, there is nothing to set.
+  assert.equal(s('bone-1-1', 'y', true, 2), 'bound');
+  assert.equal(s('bone-1-1', 'scale-x', true, 2), 'bound');
+});
+
+test('back to rest keeps the key frames there are, and leaves alone what rests or is bound', () => {
+  const all = allBones(chains);
+  const on = restEdits(scene, layer, all, true, 2);
+  assert.deepEqual(on.edits, [
+    { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 2, value: 0, ease: 'auto' },
+    { do: 'boneSet', id: 'cut-1/bone-1-1', values: { x: null } },
+    { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: null } },
+  ]);
+  assert.equal(on.missed, false);
+  const off = restEdits(scene, layer, all, false, 2);
+  assert.deepEqual(off.edits.map(e => e.do), ['boneSet', 'boneSet']);
+  assert.equal(off.missed, true);
+  assert.deepEqual(restEdits(scene, layer, [{ chain: 'bone-2', at: 0 }], true, 2).edits, []);
+});
+
+test('what goes with a bone that is taken out is counted', () => {
+  assert.deepEqual(goneWith(scene, layer, [{ chain: 'bone-1', at: 0 }]), { keys: 2, children: 1, on: { chain: 'torso', at: 1 } });
+  assert.deepEqual(goneWith(scene, layer, [{ chain: 'torso', at: 0 }]), { keys: 0, children: 1, on: null });
+  // A whole chain: those of it are not its children.
+  assert.deepEqual(goneWith(scene, layer, allBones([chains[2]])), { keys: 2, children: 0, on: { chain: 'bone-1', at: 0 } });
+});
+
+test('undo names a bone as the list does, and how it sways by its chain', () => {
+  const edit = e => stepOf('projectEdit', { edits: [e] }), bend = e => stepOf('projectRig', { layer: 'cut-1', edits: [e] });
+  assert.equal(edit({ do: 'keySet', id: 'cut-1/bone-2-2', property: 'rotation', at: 2, value: 1 }), t('step.key_add', { name: 'Hand', what: t('param.bone.rotation') }));
+  assert.equal(edit({ do: 'boneSet', id: 'cut-1/bone-2-1', values: { 'sway.strength': 3 } }), t('step.change', { name: 'bone-2' }));
+  assert.equal(edit({ do: 'rename', id: 'rig-1/bone:bone-2-2', name: 'Palm' }), t('step.rename', { name: 'Hand' }));
+  assert.equal(edit({ do: 'rename', id: 'rig-1/bone-1', name: 'Palm' }), t('step.rename', { name: 'Arm' }));
+  assert.equal(bend({ do: 'drop', chain: 'bone-2', at: 0 }), t('step.remove', { name: 'bone-2 1' }));
+  assert.equal(bend({ do: 'parent', chain: 'bone-2', at: 0, on: '', bone: 0 }), t('step.change', { name: 'bone-2' }));
+});
+
+test('the pose mode leaves the stage playing', () => {
+  setBoneTool({ on: true, mode: 'pose' });
+  assert.equal(holdingTool(), '');
+  setBoneTool({ mode: 'weights' });
+  assert.equal(holdingTool(), 'bones.weights');
+  setBoneTool({ on: false, mode: 'adjust' });
+});

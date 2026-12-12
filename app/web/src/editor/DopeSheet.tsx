@@ -23,6 +23,7 @@ import {
 } from './sheet';
 import { clipName } from './keyframes';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
+import { pickBone } from './posing';
 import { CAMERA, edit, effectPart, findLayer, isGround, liveEdits, scene, selectedLayer, type Edit } from './scene';
 import { FRAMES, onFrame, stageTime } from './stageclock';
 import { clipSet, keyRemove, keysEase, keySet, keysMove, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
@@ -468,9 +469,11 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const picked = row.kind === 'track' ? [trackKey(row.of[0])] : [];
     const was = keying().picked;
     selectSheet(selectKeys(keying().selected, keys, how), how === 'only' ? picked : [...new Set([...was, ...picked])]);
-    // A layer's or an effect's name selects it on the stage and in the panel too.
+    // A layer's, an effect's or a bone's name selects it on the stage and in the panel too.
     // The background is selected as its row in the list selects it: as nothing else.
     if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
+    // A bone's, or its chain's, is picked to be posed.
+    else if (row.bone) pickBone(row.holder, row.bone, true);
     else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
   };
   const height = rows.length * ROW;

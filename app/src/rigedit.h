@@ -87,7 +87,7 @@ struct Made {
     std::shared_ptr<const animelogon::rig::Rig> rig;
     // The bones and the chains there were before and are still, by the ids they had and have.
     std::vector<std::pair<std::wstring, std::wstring>> bones, chains;
-    std::vector<std::wstring> drawn;  // the chains drawn, for the page to select
+    std::vector<std::wstring> drawn;  // the chains drawn or parted from another, for the page to select
     // How a chain that was drawn sways: its id, and the attributes of its <sway>.
     std::vector<std::pair<std::wstring, Written>> sways;
     // Bones taken out that moved their whole chain, by the ids they had, and the bones that do it now.
@@ -163,8 +163,9 @@ std::wstring ShapeName(const std::wstring &asset, const std::wstring &shape, con
 // Where the joints are in a pose, as JSON: by chain, the x and y of each joint one after the other.
 std::wstring JointsOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
 
-// And how each bone lies in a pose: by chain, the four numbers of the matrix, row by row, that takes a step at rest to
-// the step it is there, in units of the mesh, one bone after the other.
+// And how each bone lies in a pose: by chain six numbers a bone, one after the other: the matrix, row by row, that takes
+// a step at rest to the step it is there, in units of the mesh, and where its head is, x and y in the layer's box. That
+// is the joint it begins at unless the bone itself is moved.
 std::wstring FramesOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
 
 // The scene with the bones of `layer` only `part` as far from rest as they are: 0 for at rest, 1 for as it is.

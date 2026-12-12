@@ -510,10 +510,15 @@ TEST(RigEditBonesOneAtATime) {
         std::vector<rig::BonePose> pose(r.bones.size());
         pose[0].rotation = 90, pose[0].scaleX = 2;
         json::Value frames;
-        CHECK(json::Parse(edit::FramesOf(r, pose), &frames) && frames[L"bone-2"].size() == 4);
+        CHECK(json::Parse(edit::FramesOf(r, pose), &frames) && frames[L"bone-2"].size() == 6);
         // The bone points up: along it is up, and a quarter turn clockwise takes that to the right, twice as long.
         const json::Value &f = frames[L"bone-2"];
         CHECK(std::abs(f[(size_t)1].Num() + 2) < 1e-3 && std::abs(f[(size_t)3].Num()) < 1e-3 && std::abs(f[(size_t)2].Num() - 1) < 1e-3 && std::abs(f[(size_t)0].Num()) < 1e-3);
+        // Its head went with the end of the one it hangs from; its own move takes it on from there, turned and stretched as that one is.
+        const double hx = f[(size_t)4].Num(), hy = f[(size_t)5].Num();
+        CHECK(std::abs(hy - t.Chain(L"bone-1").joints[0].y) < 1e-3 && hx > t.Chain(L"bone-1").joints[0].x + 0.1);
+        pose[1].y = 0.1;
+        CHECK(json::Parse(edit::FramesOf(r, pose), &frames) && std::abs(frames[L"bone-2"][(size_t)4].Num() - hx + 0.2 * r.mesh.height / r.mesh.width) < 1e-3);
         CHECK(json::Parse(edit::FramesOf(r, {}), &frames) && std::abs(frames[L"bone-4"][(size_t)0].Num() - 1) < 1e-6 && std::abs(frames[L"bone-4"][(size_t)1].Num()) < 1e-6);
     }
     // No circles, however far round.

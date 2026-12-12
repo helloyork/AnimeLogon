@@ -228,11 +228,11 @@ let told = 0;
 
 // The edits of a gesture: while it lasts the latest is made, the next once that is answered, so that none waits
 // in line behind others that are out of date; and the last one is written, or with `cancel` all of them put back. With `refused` it is told why one is,
-// or that the latest was not, instead of the person.
-export function liveEdits(refused?: (why: string) => void) {
+// or that the latest was not, instead of the person. `step` is what undo calls it, where that is not told from the edits.
+export function liveEdits(refused?: (why: string) => void, step = '') {
   const gesture = newGesture();
   let next: Edit[] | null = null, last: Edit[] | null = null, waiting = false, on = false;
-  const make = (edits: Edit[], live: boolean) => edit(edits, { gesture, live, quiet: !!refused }).then(a => { refused?.(a.ok ? '' : a.why); return a; });
+  const make = (edits: Edit[], live: boolean) => edit(edits, { gesture, live, quiet: !!refused, step }).then(a => { refused?.(a.ok ? '' : a.why); return a; });
   const pump = () => {
     if (waiting || !next) return;
     const edits = next;

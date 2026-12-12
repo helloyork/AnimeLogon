@@ -308,6 +308,7 @@ export interface BoneChain {
   on: string;      // the chain it hangs from, or empty, and the bone of it
   bone: number;
   joints: number[][];  // one more than it has bones, the root first
+  bones?: string[];    // what the person called each bone, empty for one without a name of its own
 }
 // What is said of a bone: its own values, those of its sway after "sway.", and what moves them.
 export interface SceneBone { id: string; values: Record<string, string>; sways: boolean; motions: SceneMotion[] }
@@ -744,13 +745,15 @@ export interface Bound {
 // it is drawn in that frame; `rest`, without motions, which is what dragging it changes, and `pivot`, the
 // point it turns about then. Null for one without a size, such as a group that holds nothing. `hidden`: it
 // is not drawn, for its own opacity or that of a group it is in. `joints`, of the layer whose bones are worked on
-// (bonepointer.ts): where each chain's are in that frame, x and y in turn, in the layer's box.
+// (bonepointer.ts): where each chain's are in that frame, x and y in turn, in the layer's box. `frames`, of the same
+// layer: how each bone lies there, six numbers a bone (app/src/rigedit.h FramesOf).
 export interface LayerPlace {
   now: number[] | null;
   rest: number[] | null;
   pivot: number[] | null;
   hidden?: boolean;
   joints?: Record<string, number[]>;
+  frames?: Record<string, number[]>;
 }
 export type LayerPlaces = Record<string, LayerPlace>;  // by the layer's id, groups too
 

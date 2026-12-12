@@ -56,6 +56,7 @@ const UNITS: Record<string, Unit> = {
   angle: 'degrees', rotation: 'degrees', spread: 'degrees', 'flow.direction': 'degrees', 'water.direction': 'degrees', spin: 'spin',
   'rings.speed': 'rate', 'jitter.rate': 'rate', 'flicker.rate': 'rate', 'particles.rate': 'births', max: 'pieces', drag: 'each', 'grain.size': 'pixels',
   'flow.speed': 'flow', 'haze.speed': 'flow', 'speed-x': 'flow', 'speed-y': 'flow',
+  'bone.x': 'share', 'bone.y': 'share',
   'sway.strength': 'degrees', 'sway.lean': 'degrees', lag: 'share', phase: 'share', irregularity: 'share', 'shape.weight': 'share',
   'node.x': 'width', 'node.width': 'width', 'node.y': 'height', 'node.height': 'height',
   'particles.size': 'height', 'particles.size-end': 'height', 'particles.sway': 'height', 'particles.speed': 'speed', 'particles.wind': 'speed', 'particles.gravity': 'pull',
@@ -73,6 +74,7 @@ const REACH: Record<string, [number, number]> = {
   'particles.stretch': [0, 0.2], 'particles.max': [1, 4000], 'particles.seed': [0, 100],
   'particles.size-random': [0, 3], 'particles.speed-random': [0, 3], 'particles.spin-random': [0, 3], 'particles.rotation-random': [-180, 360],
   'particles.turbulence': [0, 300], 'particles.turbulence-scale': [10, 1500], 'particles.turbulence-speed': [0, 3], 'particles.vortex': [-360, 360], 'particles.vortex-radius': [10, 3000],
+  'bone.rotation': [-180, 180], 'bone.x': [-0.25, 0.25], 'bone.y': [-0.25, 0.25], 'bone.scale-x': [0, 2], 'bone.scale-y': [0, 2],
   'sway.strength': [0, 60], 'sway.lean': [-60, 60], 'sway.lag': [0, 1],
   period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'water.direction': [-180, 180], 'water.speed': [0, 4], 'water.size': [0.1, 4], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
   'speed-x': [-1, 1], 'speed-y': [-1, 1], 'glow.radius': [0, 0.2], 'glow.strength': [0, 2], 'rays.strength': [0, 2], 'wave.amplitude': [0, 0.05], 'wave.length': [0.01, 1],
@@ -124,7 +126,8 @@ function shownAs(of: string, name: string, stage: { width: number; height: numbe
   };
   if (inPixels) Object.assign(said, { width: 'px', height: 'px', speed: 'px/s', pull: 'px/s²' });
   const shown = Math.abs(is * factor), room = span * factor, round = ['degrees', 'spin', 'pieces', 'births'].includes(unit) || name === 'seed';
-  const digits = round || (inPixels && of === 'node') ? 0 : of === 'node' && (unit === 'width' || unit === 'height') ? 1
+  // A bone is posed to tenths of a degree.
+  const digits = of === 'bone' && unit === 'degrees' ? 1 : round || (inPixels && of === 'node') ? 0 : of === 'node' && (unit === 'width' || unit === 'height') ? 1
     : Math.max(room >= 100 ? 0 : room >= 10 ? 1 : 2, shown > 0 && shown < 1 ? 2 : shown > 0 && shown < 10 && unit !== 'share' ? 1 : 0);
   return { factor, digits, unit: said[unit] };
 }

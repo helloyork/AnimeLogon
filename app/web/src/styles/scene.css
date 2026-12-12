@@ -264,6 +264,16 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .bone-marks .joint.on::before { inset: 5px; box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1px rgba(0, 0, 0, .35); }
 .bone-marks.adjust .joint:hover::before { inset: 4px; }
 .bone-marks .joint.picked::before { inset: 4px; background: var(--accent); box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, .5); }
+/* Posing: the chain that is selected is outlined, its bone that is picked filled; a ring turns that one, and dashes say
+   where what is held was. */
+.stage.bones.pose { touch-action: none; }
+.bone-marks.pose .chain path { pointer-events: all; cursor: grab; }
+.bone-marks.pose .joint { pointer-events: auto; touch-action: none; cursor: grab; }
+.bone-marks.pose .chain.on path:not(.picked) { fill: color-mix(in srgb, var(--accent), #fff 62%); stroke: rgba(0, 0, 0, .6); }
+.bone-marks.pose .joint:hover::before { inset: 4px; }
+.bone-marks .ring { fill: none; stroke: var(--accent); stroke-width: 2.5; pointer-events: none; }
+.bone-marks .ring.under { stroke: rgba(0, 0, 0, .45); stroke-width: 5; pointer-events: stroke; cursor: grab; }
+.bone-marks .ghosts { fill: none; stroke: #fff; stroke-width: 1.5; stroke-dasharray: 5 4; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .9)); }
 .bone-marks .joint:focus-visible { outline: none; }
 .bone-marks .joint:focus-visible::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
 .bone-marks .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
