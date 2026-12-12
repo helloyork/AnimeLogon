@@ -148,7 +148,7 @@ public:
     // With `again` the bones are as they were, and it belongs to the step there is. `kept`: the name the rig was
     // kept by already, on the thread that made it (project::Folder::Put); empty to keep it here.
     bool Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
-              std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept = L"");
+              std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept = L"", const scenedrag::Canvas &canvas = {});
     // Painting on an area, in the gesture asked: its pixels, for the caller to paint on until EndStroke, which
     // anything else done to the project calls first. Nothing is a step, or written, before that. What has no area
     // yet gets one of `width` x `height`, all of it or nothing. `mask` is the scene's that shows it, empty for one
@@ -166,7 +166,7 @@ public:
     // A picture as a new layer, or with `asset` in place of one the scene has, or with `wear` one more that the
     // particles layer of that id wear, made small enough for them.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
-                 std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear = L"");
+                 std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear = L"", const scenedrag::Canvas &canvas = {});
     bool Undo(Library &library) { return open_ && Go(library, &open_->undo, &open_->redo); }
     bool Redo(Library &library) { return open_ && Go(library, &open_->redo, &open_->undo); }
     bool CanUndo() const { return open_ && !open_->undo.empty(); }

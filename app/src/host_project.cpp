@@ -170,7 +170,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         const scenedraft::PixelsRef pixels = file.empty() ? nullptr : projectbuild::ReadPicture(file, &why);
         const sceneedit::Place place{m[L"parent"].Str(), m[L"at"].IsNumber() ? (int)std::clamp(m[L"at"].Num(), -1.0, 1000.0) : -1};
-        const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why, m[L"wear"].Str());
+        const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why, m[L"wear"].Str(), StageCanvas());
         SetCursor(was);
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectHit") {

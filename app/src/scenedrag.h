@@ -11,7 +11,9 @@
 // just so that nothing but the layer moves. Only what fills such a group goes on filling it.
 #pragma once
 
+#include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,12 @@ struct Canvas {
     double width = 0, height = 0;  // pixels
     animelogon::scenegraph::Framing framing;
     animelogon::scenegraph::OwnSize own;
+    // A rig of the scene by its asset's id, which what is attached to a bent layer is placed by; null when there is none.
+    std::function<std::shared_ptr<const animelogon::rig::Rig>(const std::wstring &asset)> rig;
+    // Where a point of the picture as the pointer is over it would be with everything at rest, for what goes with an
+    // attached layer, that layer or one in an attached group: it is seen, and held, where what it is attached to has it
+    // at that moment. Without it, or for a layer that is attached to nothing, it stays the point it is.
+    std::function<animelogon::scenegraph::Affine(const std::wstring &layer)> still;
 };
 
 enum class Kind { Move, Size, Turn };
@@ -66,10 +74,18 @@ Refusal Keep(animelogon::scenegraph::Document *document, const animelogon::scene
 // After the layer `id` was placed by the screen instead of the stage, or the other way round (space): gives it the
 // x and y with which it is where it was in `before` on this canvas.
 Refusal Respace(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id);
-// After the layers `ids` were put into other groups, or out of them: gives them the places, sizes and turns, and
+// After the layers `ids` were put into other groups, or out of them, or attached to a layer or no longer: gives them the places, sizes and turns, and
 // the groups they came from and went to the ones, with which everything is where it was in `before`. What
-// filled its group and would fill another part of the picture gets a place and size of its own.
-Refusal Carry(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids);
+// filled its group and would fill another part of the picture gets a place and size of its own. One that is no longer
+// attached to a layer scaled unevenly could be out of shape: `close` takes the nearest to it there is instead of refusing.
+Refusal Carry(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids,
+              bool close = false);
+
+// After a layer has become another size by itself, or shows a picture of another: what is attached to it is in the units of
+// its box, and gets the numbers with which it covers the same part of it as in `before`. Every other change here sees to that
+// itself. `was` has the pictures' sizes as they were, where they are others in `canvas`.
+Refusal Follow(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas,
+               const animelogon::scenegraph::OwnSize &was);
 
 // Puts the layer `id`, which is new just after `over` and has the anchor, the turn and the scale of that, over the part
 // of its box from `from` to `to`, in fractions of it. `before` is the document without it: nothing else is elsewhere.

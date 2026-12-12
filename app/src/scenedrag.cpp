@@ -4,6 +4,8 @@
 #include <cmath>
 #include <array>
 #include <cwchar>
+#include <functional>
+#include <map>
 #include <set>
 
 #include "animelogon/text.h"
@@ -53,8 +55,9 @@ void Erase(Node *n, const wchar_t *name) {
 struct Rest {
     sg::Frame frame;
     std::vector<Place> places;
-    Rest(const sg::Document &d, const Canvas &c)
-        : frame(sg::AtRest(d)), places(sg::Places(frame, c.own, sg::StageOn(d, c.width, c.height, c.framing))) {}
+    Rest(const sg::Document &d, const Canvas &c, const sg::Attachments &attachments)
+        : frame(sg::RestOn(d, {}, attachments, c.own, sg::StageOn(d, c.width, c.height, c.framing))),
+          places(sg::Places(frame, c.own, sg::StageOn(d, c.width, c.height, c.framing))) {}
     int IndexOf(const std::wstring &id) const {
         for (size_t i = 0; i < places.size(); ++i)
             if (places[i].placed->node->id == id) return (int)i;
@@ -73,16 +76,85 @@ bool Takes(const Place &p) {
 
 class Making {
 public:
-    Making(sg::Document *d, const Canvas &c) : d_(*d), c_(c) {}
+    Making(sg::Document *d, const Canvas &c, const sg::Document *before = nullptr) : d_(*d), c_(c) {
+        sg::Rigs rigs;
+        for (const sg::Document *of : {(const sg::Document *)d, before})
+            if (of && c.rig && sg::Attaches(*of))
+                for (const sg::Asset &a : of->assets)
+                    if (a.kind == sg::AssetKind::Rig && !rigs.count(a.id))
+                        if (auto r = c.rig(a.id)) rigs[a.id] = std::move(r);
+        attachments_.Use(std::move(rigs));
+    }
+
+    // What is attached to layers that are another size than in `was` gets its numbers for that.
+    Refusal Follow(const Rest &was) {
+        // One goes after what it is attached to, which can have become another size for what that is attached to.
+        std::map<std::wstring, int> depth;
+        const std::function<int(const std::wstring &)> deep = [&](const std::wstring &id) {
+            const Node *n = Find(&d_.nodes, id);
+            const sg::Node::Attached to = n ? n->AttachedTo() : sg::Node::Attached{};
+            return to ? 1 + deep(to.layer) : 0;
+        };
+        int most = 0;
+        for (const Place &p : was.places)
+            if (p.placed->ride) most = std::max(most, depth[p.placed->node->id] = deep(p.placed->node->id));
+        for (int level = 1; level <= most; ++level) {
+            const Rest now(d_, c_, attachments_);
+            for (const Place &p : was.places) {
+                const std::wstring &id = p.placed->node->id;
+                const int at = p.placed->ride && depth[id] == level ? now.IndexOf(id) : -1;
+                const std::wstring *attach = at < 0 ? nullptr : now.places[at].placed->node->Find(L"attach");
+                if (!attach || *attach != *p.placed->node->Find(L"attach")) continue;
+                const sg::Size a = p.ground.box, b = now.places[at].ground.box;
+                if ((std::abs(a.w - b.w) < 1e-6 * a.w && std::abs(a.h - b.h) < 1e-6 * a.h) || now.places[at].map.Flat()) continue;
+                Place in = now.places[at];
+                in.map = Affine::Scale(b.w / a.w, b.h / a.h) * BoxIn(p);
+                in.box = p.box;
+                grownX_ = b.w / a.w, grownY_ = b.h / a.h;
+                const Refusal r = Into(in, {Affine{}, b, false}, true);
+                // And what its motions add to that.
+                Node *n = Find(&d_.nodes, id);
+                for (sg::Motion &m : n->motions) {
+                    const bool across = m.property == L"x" || m.property == L"width", down = m.property == L"y" || m.property == L"height";
+                    const double by = across ? grownX_ : grownY_;
+                    const auto grow = [&](std::wstring *value) {
+                        double v = 0;
+                        if (Number(*value, &v)) *value = Text(v * by);
+                    };
+                    if (!across && !down) continue;
+                    if (m.kind == sg::MotionKind::Wave || m.kind == sg::MotionKind::Wander) grow(&m.amplitude);
+                    if (m.kind != sg::MotionKind::Keys || !m.add) continue;
+                    for (sg::Key &k : m.keys) {
+                        grow(&k.value);
+                        if (k.handles)
+                            for (const size_t h : {1, 3}) (*k.handles)[h] *= by;
+                    }
+                }
+                grownX_ = grownY_ = 1;
+                if (r != Refusal::None) return r;
+            }
+        }
+        return wrong_ ? Refusal::Not : Refusal::None;
+    }
 
     Refusal Run(const Drag &drag) {
+        const sg::Document before = d_;
+        const Rest was(before, c_, attachments_);
+        if (const Refusal r = Drags(drag); r != Refusal::None) return r;
+        // The units change at every moment, so all keys do.
+        at_ = std::numeric_limits<double>::quiet_NaN();
+        return Follow(was);
+    }
+
+private:
+    Refusal Drags(const Drag &drag) {
         at_ = drag.at;
         by_ = drag.by;
         byAt_ = drag.byAt;
         const std::set<std::wstring> ids(drag.ids.begin(), drag.ids.end());
         if (ids.empty() || (drag.kind != Kind::Move && ids.size() != 1)) return Refusal::Gone;
         for (const std::wstring &id : ids) {
-            const Rest was(d_, c_);
+            const Rest was(d_, c_, attachments_);
             const int at = was.IndexOf(id);
             if (at < 0) return Refusal::Gone;
             // What is in a group that moves goes with it.
@@ -94,16 +166,19 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
+public:
+    Refusal Follow(const sg::Document &before, const Canvas &then) { return Follow(Rest(before, then, attachments_)); }
+
     Refusal Keep(const sg::Document &before, const std::wstring &id) {
-        const Rest was(before, c_);
+        const Rest was(before, c_, attachments_);
         const int at = was.IndexOf(id);
         if (at < 0) return Refusal::Gone;
-        const Refusal r = Settle(was, at);
-        return r == Refusal::None && wrong_ ? Refusal::Not : r;
+        if (const Refusal r = Settle(was, at); r != Refusal::None) return r;
+        return Follow(was);
     }
 
     Refusal Respace(const sg::Document &before, const std::wstring &id) {
-        const Rest was(before, c_), now(d_, c_);
+        const Rest was(before, c_, attachments_), now(d_, c_, attachments_);
         const int from = was.IndexOf(id), at = now.IndexOf(id);
         if (from < 0 || at < 0) return Refusal::Gone;
         const Place &p = now.places[at], &q = was.places[from];
@@ -113,33 +188,46 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
-    Refusal Carry(const sg::Document &before, const std::vector<std::wstring> &ids) {
-        const Rest was(before, c_);
+    Refusal Carry(const sg::Document &before, const std::vector<std::wstring> &ids, bool close) {
+        const auto attached = [](const Place &p) {
+            const std::wstring *to = p.placed->node->Find(L"attach");
+            return to ? *to : std::wstring();
+        };
+        const Rest was(before, c_, attachments_);
         // What a layer of `now` is in, as that is to be: as it was before anything moved.
         const auto groundOf = [&](const Rest &now, int i, sg::Ground *out) {
+            if (const sg::Node::Attached to = now.places[i].placed->node->AttachedTo()) {
+                const int then = was.IndexOf(now.places[i].placed->node->id), host = was.IndexOf(to.layer);
+                if (then < 0 || host < 0) return false;
+                *out = attached(was.places[then]) == attached(now.places[i]) ? was.places[then].ground
+                                                                              : attachments_.On(was.places[host], to.bone, was.places[then].Pivot(), c_.own, 0);
+                return true;
+            }
             const int g = now.places[i].parent;
             if (g < 0) return *out = now.places[i].ground, true;
             const int then = was.IndexOf(now.places[g].placed->node->id);
             return then >= 0 && (*out = Within(was, then), true);
         };
         for (const std::wstring &id : ids) {
-            const Rest now(d_, c_);
+            const Rest now(d_, c_, attachments_);
             const int from = was.IndexOf(id), at = now.IndexOf(id);
             sg::Ground ground;
             if (from < 0 || at < 0 || !groundOf(now, at, &ground)) return Refusal::Gone;
             const int a = was.places[from].parent, b = now.places[at].parent;
-            if ((a < 0 && b < 0) || (a >= 0 && b >= 0 && was.places[a].placed->node->id == now.places[b].placed->node->id)) continue;
-            if (was.places[from].ground.screen != ground.screen) return Refusal::Shape;
+            const bool same = attached(was.places[from]) == attached(now.places[at]);
+            if (same && !attached(now.places[at]).empty()) continue;  // it goes with that, whatever it is in
+            if (same && ((a < 0 && b < 0) || (a >= 0 && b >= 0 && was.places[a].placed->node->id == now.places[b].placed->node->id))) continue;
+            if (same && was.places[from].ground.screen != ground.screen) return Refusal::Shape;
             if (was.places[from].placed->node->kind == sg::NodeKind::Group) continue;
-            if (const Refusal r = Into(was.places[from], ground); r != Refusal::None) return r;
+            if (const Refusal r = Into(was.places[from], ground, close); r != Refusal::None) return r;
         }
         // Then every group, so that it carries what is in it to where that was. A group without a size is as large as
         // what it holds, or where that is nothing, as what it is in: one put right can be another's turn again.
         bool again = true;
         for (int pass = 0; again && pass < 8; ++pass) {
             again = false;
-            for (int i = (int)Rest(d_, c_).places.size() - 1; i >= 0; --i) {
-                const Rest now(d_, c_);
+            for (int i = (int)Rest(d_, c_, attachments_).places.size() - 1; i >= 0; --i) {
+                const Rest now(d_, c_, attachments_);
                 const Place &p = now.places[i];
                 const int from = p.placed->node->kind == sg::NodeKind::Group && !p.placed->node->children.empty() ? was.IndexOf(p.placed->node->id) : -1;
                 sg::Ground ground;
@@ -153,7 +241,7 @@ public:
                 if (off < 1e-3) continue;
                 if (p.placed->full) return Refusal::Around;
                 double turned = 0, la = 0, lb = 0;
-                if (!Square(to, &turned, &la, &lb)) return Refusal::Shape;
+                if (!Square(to, &turned, &la, &lb) && !close) return Refusal::Shape;
                 Node *n = Find(&d_.nodes, p.placed->node->id);
                 const sg::Size box{la / p.placed->scaleX * content.w, lb / p.placed->scaleY * content.h};
                 if (std::abs(box.w - p.box.w) > 1e-4 || std::abs(box.h - p.box.h) > 1e-4) {
@@ -165,11 +253,19 @@ public:
                 again = true;
             }
         }
-        // What fills a group that has become another size is the one thing this does not keep.
-        const Rest now(d_, c_);
+        if (const Refusal r = Follow(was); r != Refusal::None) return r;
+        // What fills a group that has become another size is the one thing this does not keep; and what is in a group that
+        // now lies on a mesh, or did, is bent by it a little each for itself.
+        const Rest now(d_, c_, attachments_);
         for (const Place &p : now.places) {
             const int from = was.IndexOf(p.placed->node->id);
-            if (from < 0 || p.placed->node->kind == sg::NodeKind::Group || !was.places[from].sized) continue;
+            if (close || from < 0 || p.placed->node->kind == sg::NodeKind::Group || !was.places[from].sized) continue;
+            bool bent = false;
+            for (int g = p.parent; g >= 0; g = now.places[g].parent) {
+                const int then = was.IndexOf(now.places[g].placed->node->id);
+                bent = bent || then < 0 || attached(was.places[then]) != attached(now.places[g]);
+            }
+            if (bent) continue;
             const auto a = was.places[from].Corners(), b = p.Corners();
             for (int i = 0; i < 4; ++i)
                 if (std::hypot(a[i].x - b[i].x, a[i].y - b[i].y) > 0.3) return Refusal::Shape;
@@ -178,7 +274,7 @@ public:
     }
 
     Refusal Cover(const sg::Document &before, const std::wstring &id, const std::wstring &over, Point from, Point to) {
-        const Rest was(before, c_);
+        const Rest was(before, c_, attachments_);
         const int at = was.IndexOf(over);
         Node *n = Find(&d_.nodes, id);
         if (at < 0 || !n) return Refusal::Gone;
@@ -190,7 +286,7 @@ public:
         PutAt(n, p, box, BoxIn(p)({p.box.w * from.x, p.box.h * from.y}));
         if (p.placed->full && p.parent >= 0) {
             // Its group may be larger for the new one, turned as that is; it stays as large as it was.
-            const sg::Size now = Rest(d_, c_).places[at].ground.box;
+            const sg::Size now = Rest(d_, c_, attachments_).places[at].ground.box;
             if (std::abs(now.w - p.ground.box.w) > 1e-6 || std::abs(now.h - p.ground.box.h) > 1e-6) {
                 Node *whole = Find(&d_.nodes, over);
                 Erase(whole, L"full");
@@ -201,7 +297,7 @@ public:
             }
         }
         if (const Refusal r = Settle(was, at); r != Refusal::None) return r;
-        return wrong_ ? Refusal::Not : Refusal::None;
+        return Follow(was);
     }
 
 private:
@@ -211,8 +307,8 @@ private:
         return sg::Inside(p.ground, *p.placed, p.map, p.box, c_.own);
     }
 
-    // The turn and the two scales a map is made of; false where it is made of more: a box it carries would have
-    // corners that are not square, or be a mirror image.
+    // The turn and the two scales a map is made of; false where it is made of more, and these are only near it: a box it
+    // carries would have corners that are not square, or be a mirror image.
     static bool Square(const Affine &m, double *turned, double *across, double *down) {
         const Point a = m.Step({1, 0}), b = m.Step({0, 1});
         *across = std::hypot(a.x, a.y);
@@ -225,7 +321,7 @@ private:
     }
 
     // Gives the layer that was at `p` the values with which it is there in `ground`.
-    Refusal Into(const Place &p, const sg::Ground &ground) {
+    Refusal Into(const Place &p, const sg::Ground &ground, bool close = false) {
         if (!p.sized || ground.map.Flat()) return Refusal::None;  // nothing of it is seen, or could be
         Node *n = Find(&d_.nodes, p.placed->node->id);
         const bool takes = Takes(p), particles = n->kind == sg::NodeKind::Particles;
@@ -242,7 +338,8 @@ private:
         }
         const Affine in = ground.map.Inverse() * p.map;
         double turned = 0, la = 0, lb = 0, sx = p.placed->scaleX, sy = p.placed->scaleY;
-        if (!Square(in, &turned, &la, &lb)) return Refusal::Shape;
+        const bool square = Square(in, &turned, &la, &lb);
+        if (!square && (!close || !(la > 0) || !(lb > 0))) return Refusal::Shape;
         const double kx = la / sx, ky = lb / sy;
         const bool other = std::abs(kx - 1) > 1e-6 || std::abs(ky - 1) > 1e-6;
         sg::Size box = p.box;
@@ -269,7 +366,14 @@ private:
             SetTo(n, L"height", p.placed->height, box.h);
         }
         Turn(n, p, turned);
-        PutAt(n, p, box, in({0, 0}), turned, sx, sy, ground);
+        Point origin = in({0, 0});
+        if (!square) {
+            // Out of shape it would be: what is kept is where its pivot is.
+            const Point pivot = in({p.placed->pivotX * p.box.w, p.placed->pivotY * p.box.h});
+            const Point arm = (Affine::Turn(turned) * Affine::Scale(sx, sy)).Step({p.placed->pivotX * box.w, p.placed->pivotY * box.h});
+            origin = {pivot.x - arm.x, pivot.y - arm.y};
+        }
+        PutAt(n, p, box, origin, turned, sx, sy, ground);
         return Refusal::None;
     }
 
@@ -279,7 +383,8 @@ private:
         if (Takes(p) && !drag.free) return Refusal::Fills;
         Node *n = Find(&d_.nodes, p.placed->node->id);
         const Affine within = BoxIn(p), onto = p.ground.map, back = onto.Inverse();
-        const Point step{drag.to.x - drag.from.x, drag.to.y - drag.from.y};
+        const Affine still = c_.still ? c_.still(p.placed->node->id) : Affine{};
+        const Point pressed = still(drag.from), held = still(drag.to), step{held.x - pressed.x, held.y - pressed.y};
         sg::Size box = p.box;
         Point origin = within({0, 0});
         double turn = 0;
@@ -292,7 +397,7 @@ private:
             if (!Sized(p, drag, step, &box, &corner)) return Refusal::Not;
             origin = within(corner);
         } else {
-            const Point pivot = within({p.placed->pivotX * box.w, p.placed->pivotY * box.h}), a = back(drag.from), b = back(drag.to);
+            const Point pivot = within({p.placed->pivotX * box.w, p.placed->pivotY * box.h}), a = back(pressed), b = back(held);
             const double ax = a.x - pivot.x, ay = a.y - pivot.y, bx = b.x - pivot.x, by = b.y - pivot.y;
             if (std::hypot(ax, ay) > 1e-6 && std::hypot(bx, by) > 1e-6) turn = (std::atan2(by, bx) - std::atan2(ay, ax)) * 180 / 3.14159265358979323846;
         }
@@ -356,7 +461,8 @@ private:
             if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive) || m.add) continue;
             // Sizes grow in proportion; places and angles move along.
             const bool size = now > 0 && (!wcscmp(property, L"width") || !wcscmp(property, L"height"));
-            const auto moved = [&](double v) { return size ? v * to / now : v + to - now; };
+            const double grown = !wcscmp(property, L"x") ? grownX_ : !wcscmp(property, L"y") ? grownY_ : 1;
+            const auto moved = [&](double v) { return size ? v * to / now : to + (v - now) * grown; };
             const auto change = [&](std::wstring *value) {
                 double v = 0;
                 if (!Number(*value, &v)) wrong_ = true;
@@ -391,8 +497,8 @@ private:
             for (sg::Key &k : m.keys) {
                 change(&k.value);
                 // Handles are amounts of the value: sizes grow with theirs.
-                if (size && k.handles)
-                    for (const size_t h : {1, 3}) (*k.handles)[h] *= to / now;
+                if ((size || grown != 1) && k.handles)
+                    for (const size_t h : {1, 3}) (*k.handles)[h] *= size ? to / now : grown;
             }
             if (m.kind == sg::MotionKind::Drive) {
                 change(&m.from);
@@ -423,7 +529,7 @@ private:
     // from the innermost outwards: each can have become another size, and so be one for the next.
     Refusal Settle(const Rest &was, int child) {
         for (int g = was.places[child].parent; g >= 0; child = g, g = was.places[g].parent) {
-            const Rest now(d_, c_);
+            const Rest now(d_, c_, attachments_);
             const sg::Size before = was.places[child].ground.box, after = now.places[child].ground.box;
             if (std::abs(before.w - after.w) < 1e-6 && std::abs(before.h - after.h) < 1e-6) break;
             if (const Refusal r = Hold(was.places[g], before, after); r != Refusal::None) return r;
@@ -445,10 +551,12 @@ private:
 
     sg::Document &d_;
     const Canvas &c_;
+    sg::Attachments attachments_;
     bool wrong_ = false;  // a value is not a number
     double at_ = std::numeric_limits<double>::quiet_NaN();  // Drag::at
     std::wstring by_;                                        // Drag::by
     double byAt_ = 0;
+    double grownX_ = 1, grownY_ = 1;  // how much larger the units of x and y have become (Follow)
 };
 
 }  // namespace
@@ -472,7 +580,7 @@ Refusal Make(sg::Document *document, const Canvas &canvas, const Drag &drag) {
 
 Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
     sg::Document next = *document;
-    if (const Refusal r = Making(&next, canvas).Keep(before, id); r != Refusal::None) return r;
+    if (const Refusal r = Making(&next, canvas, &before).Keep(before, id); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }
@@ -480,14 +588,25 @@ Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &c
 Refusal Respace(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
     if (!(canvas.width > 0 && canvas.height > 0)) return Refusal::Not;
     sg::Document next = *document;
-    if (const Refusal r = Making(&next, canvas).Respace(before, id); r != Refusal::None) return r;
+    if (const Refusal r = Making(&next, canvas, &before).Respace(before, id); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }
 
-Refusal Carry(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids) {
+Refusal Carry(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids, bool close) {
     sg::Document next = *document;
-    if (const Refusal r = Making(&next, canvas).Carry(before, ids); r != Refusal::None) return r;
+    if (const Refusal r = Making(&next, canvas, &before).Carry(before, ids, close); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Follow(sg::Document *document, const sg::Document &before, const Canvas &canvas, const sg::OwnSize &own) {
+    if (!(canvas.width > 0 && canvas.height > 0)) return Refusal::Not;
+    if (!sg::Attaches(before)) return Refusal::None;
+    Canvas then = canvas;
+    then.own = own;
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas, &before).Follow(before, then); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }
@@ -495,7 +614,7 @@ Refusal Carry(sg::Document *document, const sg::Document &before, const Canvas &
 Refusal Cover(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id, const std::wstring &over, Point from, Point to) {
     if (!(canvas.width > 0 && canvas.height > 0)) return Refusal::Not;
     sg::Document next = *document;
-    if (const Refusal r = Making(&next, canvas).Cover(before, id, over, from, to); r != Refusal::None) return r;
+    if (const Refusal r = Making(&next, canvas, &before).Cover(before, id, over, from, to); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }

@@ -8,6 +8,8 @@
 
 #include <array>
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -92,15 +94,74 @@ Affine PlaceIn(const Ground &ground, const Placed &node, Size box);
 // What a group's children are placed in, given where the group itself is.
 Ground Inside(const Ground &ground, const Placed &group, const Affine &place, Size box, const OwnSize &own);
 
+// --- What is attached to a layer ---
+//
+// A node attached to a layer (attach) is placed in that layer's box as the box is at rest: its x, y, rotation and scale
+// are in the units of that box, from its top left, whatever the layer's own place, turn and scale are, and it goes with
+// the layer. The box is as large as it is written: where motions make it larger, what is attached grows with it. Besides, it goes with a bone of it: where that takes the node's pivot, and turned as that turns, but as
+// large as it is, so that a hairpin does not swell as the head breathes. Or with no bone named, it lies on the layer's
+// mesh and is bent as the picture under it is: the same at every point, so a closed eye stays on its face to the pixel.
+// It stays where it is in the order things are drawn in, and has its own opacity, effects and condition.
+
+// What lies on a layer's mesh, bent with it. Its points are first placed as if the mesh were at rest (Ground), and each
+// of them is then taken to where the mesh has it.
+struct Warp {
+    std::shared_ptr<const rig::Bending> by;
+    Affine box;  // the layer's box, as a unit square, onto what the points are on
+    Point operator()(Point p) const;
+};
+// Where a point comes to through them all, the first one first.
+Point Through(const std::vector<Warp> &warps, Point p);
+// What they do at a point as one turn, size and move: for what is placed there but not bent.
+Affine Near(const std::vector<Warp> &warps, Point p);
+
+// What an attached node goes with at a moment, in the units of what it is written in (its group's, or the canvas). All of
+// it is there whether or not the layer is seen.
+struct Ride {
+    Affine map;               // the layer's box at rest, in its own units, with the bone's move, onto those units
+    Size box;                 // how large that box is
+    std::vector<Warp> warps;  // what bends it there, its group's not among them
+    bool screen = false;      // the layer is placed by the display, and seen on the bars as well
+};
+// What a node is placed in: `ground`, or for an attached node what it is attached to as that is at rest; what bends it
+// besides is its ride's warps, whose boxes `ground.map` takes to the canvas. Of a bone's move, all of it is in this.
+Ground Held(const Ground &ground, const Placed &node);
+
+struct Place;
+// Works out what the attached nodes of a frame go with (Placed::ride). Keeps of the rigs what finding a place on their
+// meshes takes, and nothing of a frame: what it makes depends on the frame, the sizes, the stage and the time alone.
+class Attachments {
+public:
+    Attachments() = default;
+    explicit Attachments(Rigs rigs) { Use(std::move(rigs)); }
+    // The rigs of the document whose frames are to come. One that is missing holds what is attached to it still.
+    void Use(Rigs rigs);
+    void Place(Frame *frame, const OwnSize &own, const Stage &stage, double time) const;
+    // The ground on the canvas (Place::ground) of a node attached to the layer at `host`, and to that bone of it or to its
+    // mesh, whose pivot is to be at `pivot` on the canvas: placed in this so that it is there, it is there once attached.
+    Ground On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, double time) const;
+private:
+    std::shared_ptr<const rig::Surface> SurfaceOf(const std::wstring &rig) const;
+    Rigs rigs_;
+    mutable std::map<const rig::Rig *, std::shared_ptr<const rig::Surface>> surfaces_;
+};
+// Whether anything in the document is attached to a layer.
+bool Attaches(const Document &document);
+// The frames of a document (scenegraph::Evaluate, EvaluateAll, AtRest) with what is attached in them where it is.
+Frame FrameOn(const Document &document, const Values &values, const Inputs &inputs, const Attachments &attachments, const OwnSize &own,
+              const Stage &stage, bool all = false);
+Frame RestOn(const Document &document, const Values &values, const Attachments &attachments, const OwnSize &own, const Stage &stage);
+
 // A node where it is at a moment.
 struct Place {
     const Placed *placed = nullptr;
     int parent = -1;  // the group it is in, by its index in the list
-    Ground ground;
+    Ground ground;    // of one that is bent by a mesh, with the turn, the size and the move that has at its pivot
     Size box;         // in its own units
     Affine map;       // its box onto the canvas
     bool sized = false;   // it has an area there; a group that holds nothing has none
     bool hidden = false;  // it is not drawn, by its own opacity or condition or by those of a group it is in
+    bool screen = false;  // it is seen on the bars as well (Stage)
     Point Pivot() const;                   // the point it turns about, on the canvas
     std::array<Point, 4> Corners() const;  // its own top left, top right, bottom right and bottom left
 };

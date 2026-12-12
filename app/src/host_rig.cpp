@@ -191,7 +191,7 @@ void Host::FinishRig() {
             lost += (lost.empty() ? L"" : i18n::Tr("list.separator")) + (rig ? rigedit::ShapeName(*rig, shape, a.names) : shape);
     }
     projects_.Gesture(job->gesture);
-    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept);
+    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept, StageCanvas());
     const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
     // A shape that the new mesh cannot carry is gone with this step, which brings it back undone.

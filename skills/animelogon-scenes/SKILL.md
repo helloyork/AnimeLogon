@@ -113,6 +113,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - A `rig` goes on a layer whose source is an image or frames of the scene's own, and `<bone>`s inside that
   layer, one for each bone, with ids the rig has; `<shape id weight>`s beside them weigh the rig's shapes
   (0 to 1), up to 16, with ids the rig has.
+- `attach="layer/bone"` or `attach="layer"` (its mesh) on any node names a layer with an `id` and a `rig`; no
+  circles, at most four one to another, and in an attached group only to a layer of that group. The node's
+  `x`, `y`, `width` and `height` are then in the units of that layer's box.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name another toggle or choice, never in a circle.
 - `<tr lang label [detail]/>` inside a setting, a group or an option names it in `zh-Hans`, `zh-Hant`,
@@ -138,7 +141,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   Long hair, ribbons and sleeves: a rig with a chain of bones down each strand and a `<sway>` on its
   first bone, strands side by side 0.05 to 0.1 apart in `phase`. Put bones that nothing moves in what
   stays still. Eyelids and mouths: shapes of the rig (`shape` lines in `rig_preview`), their `weight` in
-  a `<clip>` with a `gap` for blinking; the bones still turn them with the head.
+  a `<clip>` with a `gap` for blinking; the bones still turn them with the head. A picture that goes with a
+  figure is a layer of its own with `attach`: to the mesh where it must fit the picture under it (an eyelid, a
+  blush), to a bone for what is worn and keeps its shape (a hairpin, glasses).
 - **Time:** put most keys on the main timeline (`<keys>` without `duration`), so that what moves
   keeps in step, and make its last key the first one's value with `ease="auto"` for a seamless loop.
   A breath or a sway out and back needs two keys of the same value: `ease="bezier"` with `handles`

@@ -35,7 +35,7 @@ const wchar_t *const kDirections[] = {L"horizontal", L"vertical", nullptr};
 
 // Data: a number data name or a number setting's $id. Clip: a <clip>'s id. Sources: the pictures particles wear, one
 // or more asset ids apart by spaces.
-enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector, Data, Clip, Sources };
+enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector, Data, Clip, Sources, Attach };
 // One attribute a kind of node or effect takes. `animated` ones can be the target of a motion.
 struct Prop {
     const wchar_t *name;
@@ -65,6 +65,7 @@ const Prop kCommon[] = {
     {L"blend", Type::Enum, 0, 0, kBlends, false, L"normal"},
     {L"depth", Type::Number, 0, 1, nullptr, false, L"1"},
     {L"mask", Type::Asset, 0, 0, nullptr, false, L""},
+    {L"attach", Type::Attach, 0, 0, nullptr, false, L""},
 };
 const Prop kLayer[] = {
     {L"source", Type::Asset, 0, 0, nullptr, false, L""},
@@ -507,6 +508,11 @@ public:
                     return false;
             }
             return true;
+        }
+        case Type::Attach: {
+            // "layer" or "layer/bone"; whether there are such is seen once every node is read (Attaching, CheckRigs).
+            const size_t slash = v.find(L'/');
+            return IsId(v.substr(0, slash)) && (slash == std::wstring::npos || IsId(v.substr(slash + 1)));
         }
         }
         return false;
@@ -1250,7 +1256,9 @@ public:
             for (const Prop &q : kCommon) if (k == q.name) p = &q;
             for (const Prop *q = own; q && q != ownEnd; ++q) if (k == q->name) p = q;
             if (!p) return Fail(e, Format(L"%s does not take %s", e.name.c_str(), k.c_str()));
-            if (p->type == Type::Asset && k == L"rig") {
+            if (p->type == Type::Attach) {
+                if (!Literal(*p, v, {})) return Fail(e, L"attach: a layer's id, or layer/bone: " + v);
+            } else if (p->type == Type::Asset && k == L"rig") {
                 if (!Literal(*p, v, {AssetKind::Rig})) return Fail(e, L"rig: not a <rig> asset: " + v);
             } else if (!Value(e.line, *p, v, k == L"mask" || k == L"emit-mask" ? std::vector<AssetKind>{AssetKind::Mask} : sources)) return false;
             n.attributes.emplace_back(k, v);
@@ -1305,6 +1313,58 @@ public:
                 if (!ReadMotion(c, &n, &n.motions)) return false;
             }
         *out = std::move(n);
+        return true;
+    }
+
+    // Whether every node that is attached is so to a layer with a rig, and it can be told where each one is: one that
+    // depends on where another is, as one in a group or attached does, must not be what that depends on in turn.
+    bool Attaching() {
+        struct At {
+            const Node *node = nullptr;
+            int parent = -1, host = -1, depth = -1;  // depth: how many are attached one to another down to it; -2 while that is worked out
+        };
+        std::vector<At> all;
+        std::map<std::wstring, int> byId;
+        const std::function<void(const std::vector<Node> &, int)> walk = [&](const std::vector<Node> &list, int parent) {
+            for (const Node &n : list) {
+                const int i = (int)all.size();
+                all.push_back({&n, parent});
+                if (!n.id.empty()) byId[n.id] = i;
+                walk(n.children, i);
+            }
+        };
+        walk(d.nodes, -1);
+        const auto fail = [&](const Node &n, const std::wstring &why) { return Fail(n.line, L"attach: " + why); };
+        for (At &a : all) {
+            const Node::Attached to = a.node->AttachedTo();
+            if (!to) continue;
+            const auto it = byId.find(to.layer);
+            if (it == byId.end()) return fail(*a.node, L"there is no layer " + to.layer);
+            const Node &host = *all[it->second].node;
+            if (host.kind != NodeKind::Layer || !host.Find(L"rig")) return fail(*a.node, to.layer + L" is not a layer with a rig");
+            a.host = it->second;
+        }
+        const std::function<int(int)> depth = [&](int i) {
+            At &a = all[i];
+            if (a.depth != -1) return a.depth;  // -2 when it goes round
+            a.depth = -2;
+            const int within = a.parent < 0 ? 0 : depth(a.parent), on = a.host < 0 ? 0 : depth(a.host);
+            if (within == -2 || on == -2) return -2;
+            return all[i].depth = std::max(within, a.host < 0 ? 0 : on + 1);
+        };
+        for (size_t i = 0; i < all.size(); ++i) {
+            const int deep = depth((int)i);
+            if (deep == -2) return fail(*all[i].node, L"it would move with itself: " + all[i].node->id);
+            if (deep > (int)kMaxAttached) return fail(*all[i].node, L"at most four are attached one to another");
+        }
+        // What is in a group that is attached goes with that, and may besides only with something else that does.
+        for (const At &a : all)
+            for (int g = a.host < 0 ? -1 : a.parent; g >= 0; g = all[g].parent) {
+                if (all[g].host < 0) continue;
+                int up = a.host;
+                while (up >= 0 && up != g) up = all[up].parent;
+                if (up < 0) return fail(*a.node, L"in a group that is attached, only to a layer of that group");
+            }
         return true;
     }
 
@@ -1396,7 +1456,7 @@ public:
             any = true;
         }
         if (!any) return Fail(root, L"a scene draws at least one node");
-        return true;
+        return Attaching();
     }
 };
 
@@ -1892,6 +1952,12 @@ void SetDefault(xml::Element &settings, const std::wstring &id, const std::wstri
 }
 }  // namespace
 
+Node::Attached Node::AttachedTo() const {
+    const std::wstring *to = Find(L"attach");
+    if (!to) return {};
+    const size_t slash = to->find(L'/');
+    return {to->substr(0, slash), slash == std::wstring::npos ? std::wstring() : to->substr(slash + 1)};
+}
 const std::wstring *Node::Find(std::wstring_view name) const {
     for (const auto &[k, v] : attributes) if (k == name) return &v;
     return nullptr;
@@ -2159,7 +2225,19 @@ bool CheckRigs(const Document &d, const Rigs &rigs, std::wstring *why) {
         if (it == rigs.end() || !it->second) return fail(a.line, L"the rig is missing: " + a.id);
         if ((vertices += it->second->mesh.vertices.size()) > kMaxRigVertices) return fail(a.line, L"the rigs have too many vertices together");
     }
+    std::map<std::wstring, std::wstring> bent;  // the rig of each layer that has one
+    std::function<void(const Node &)> list = [&](const Node &n) {
+        if (const std::wstring *id = n.Find(L"rig")) bent[n.id] = *id;
+        for (const Node &c : n.children) list(c);
+    };
+    for (const Node &n : d.nodes) list(n);
     std::function<bool(const Node &)> named = [&](const Node &n) {
+        if (const Node::Attached to = n.AttachedTo(); !to.bone.empty()) {
+            const std::wstring &id = bent[to.layer];
+            const auto it = rigs.find(id);
+            if (it == rigs.end() || std::none_of(it->second->bones.begin(), it->second->bones.end(), [&](const rig::BoundBone &b) { return b.id == to.bone; }))
+                return fail(n.line, L"attach: the rig " + id + L" has no bone " + to.bone);
+        }
         for (const Bone &b : n.bones) {
             const std::wstring &id = *n.Find(L"rig");
             const auto &bones = rigs.at(id)->bones;
@@ -2246,7 +2324,7 @@ Size BoxOf(const Placed &p, double w, double h, Size parent, const OwnSize &own)
 Size Extent(const Placed &group, Size parent, const OwnSize &own) {
     Size e;
     for (const auto &c : group.children) {
-        if (c.full || !c.shown) continue;
+        if (c.full || !c.shown || c.node->Find(L"attach")) continue;
         auto text = [&](const wchar_t *k) {
             const auto it = c.text.find(k);
             if (it == c.text.end()) return 0.0;
@@ -2407,7 +2485,7 @@ bool Fixed(const Document &d, const Node &n) {
         const Setting *s = d.FindSetting(n.Find(L"source")->substr(1));
         if (!s || !s->image) return false;
     }
-    for (const Node &c : n.children) if (!Fixed(d, c)) return false;
+    for (const Node &c : n.children) if (!c.Find(L"attach") && !Fixed(d, c)) return false;
     return true;
 }
 // The assets a node's source can name: the one written, or each a setting's values can name.
@@ -2461,12 +2539,13 @@ struct Reckoner {
     // is the same at every moment.
     void Walk(const Node &n, const Placed &p, Size parent, bool parentFixed, double factor) {
         double scale = 0;
-        if (factor <= 0 || !MostScale(d, n, &scale) || !KeepsBox(n) || (p.full && !parentFixed)) return Unbound(n);
+        // One that is attached to a layer is scaled by that, or bent by its mesh.
+        if (n.Find(L"attach") || factor <= 0 || !MostScale(d, n, &scale) || !KeepsBox(n) || (p.full && !parentFixed)) return Unbound(n);
         factor *= scale;
         const OwnSize own = [this](const Placed &q) { return OwnOf(d.FindAsset(q.source)); };
         if (n.kind == NodeKind::Group) {
             bool fixed = true;
-            for (const Node &c : n.children) fixed = fixed && Fixed(d, c);
+            for (const Node &c : n.children) fixed = fixed && (c.Find(L"attach") || Fixed(d, c));
             unknown = false;
             const Size box = BoxOf(p, p.width, p.height, parent, own), content = Natural(p, parent, own);
             double inner = 1;
@@ -2662,6 +2741,7 @@ const wchar_t *NameOf(Type type) {
     case Type::Data: return L"data";
     case Type::Clip: return L"clip";
     case Type::Sources: return L"assets";
+    case Type::Attach: return L"attach";
     }
     return L"";
 }
@@ -2685,6 +2765,7 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Data: return L"a number data name, or a number setting's `$id`";
     case Type::Clip: return L"a `<clip>`'s id";
     case Type::Sources: return Format(L"an `<image>` or `<frames>` asset's id, or up to %zu of them apart by spaces", kMaxParticleSources);
+    case Type::Attach: return L"the id of a layer with a rig, or `layer/bone`";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask" || std::wstring(p.name) == L"emit-mask") return L"a `<mask>` asset's id";
         if (std::wstring(p.name) == L"rig") return L"a `<rig>` asset's id";

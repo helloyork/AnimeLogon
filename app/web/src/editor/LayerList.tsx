@@ -4,7 +4,7 @@
 // with one stop for the keyboard: the arrows go from row to row and fold, F2 renames, Delete deletes. A row
 // is dragged to another place, which a line shows; several layers are selected with Ctrl and Shift.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, People16Regular, Settings16Regular } from '@fluentui/react-icons';
+import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, Link12Regular, People16Regular, Settings16Regular } from '@fluentui/react-icons';
 import { t as tr, tn } from '../i18n';
 import { wallpaperUrl } from '../native';
 import { edit as editTheme } from '../preview';
@@ -12,6 +12,7 @@ import { getState, instOf, layerOf, moveTo, select, setState, stackItem, THEME_S
 import type { SceneLayer } from '../types';
 import { cx, IconButton } from '../ui/controls';
 import { AddMenu } from './AddMenu';
+import { attachedName } from './attaching';
 import { openExposed } from './exposed';
 import { MAX_SETTINGS } from './ExposedList';
 import { ItemMenu, type ItemAt } from './ItemMenu';
@@ -238,7 +239,7 @@ export function LayerList() {
             return (
               <RowView key={r.key} r={r} layer={layer} name={nameOf(r)} on={isOn(r)} first={current === r.key} pointed={hover === r.id && !partOf(r) && r.kind !== 'ground'}
                 shown={instance ? instance.visible : !layer || r.bone ? null : !hidden(layer.attributes)}
-                missing={!!instance?.missing} naming={!!naming && naming === nameKey(r)} lifted={held?.key === r.key} into={over?.into === r.id && r.kind === 'layer'}
+                attached={scene && layer && !r.bone ? attachedName(layer, scene) : ''} missing={!!instance?.missing} naming={!!naming && naming === nameKey(r)} lifted={held?.key === r.key} into={over?.into === r.id && r.kind === 'layer'}
                 line={over && !over.into && over.line === i ? over.depth : over && !over.into && over.line === rows.length && i === rows.length - 1 ? -1 - over.depth : null}
                 picture={r.kind === 'ground' ? <img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} />
                   : instance ? iconOf(instance) : r.kind === 'cut' ? <ShapePicture layer={layerOf(r.id)!} height={56} /> : null}
@@ -308,6 +309,7 @@ interface RowProps {
   first: boolean;      // where the keyboard comes into the list
   pointed: boolean;
   shown: boolean | null;
+  attached: string;    // what it is attached to, in words
   missing: boolean;
   naming: boolean;
   lifted: boolean;
@@ -331,7 +333,7 @@ function show(r: Row, on: boolean) {
 }
 
 // Drawn again only when something of its own changed; what it calls is the list's of the moment.
-const RowView = memo(function RowView({ r, layer, name, on, first, pointed, shown, missing, naming, lifted, into, line, picture, acts }: RowProps) {
+const RowView = memo(function RowView({ r, layer, name, on, first, pointed, shown, attached, missing, naming, lifted, into, line, picture, acts }: RowProps) {
   const inset = (n: number) => ({ left: 8 + n * STEP });
   // How many effects a layer has: they are in the right column.
   const effects = r.kind !== 'bone' ? layer?.effects.length ?? 0 : 0;
@@ -351,6 +353,7 @@ const RowView = memo(function RowView({ r, layer, name, on, first, pointed, show
         <span className="nm" title={name}>
           <span className="ellipsis">{name}</span>
           {(missing || r.kind === 'cut') && <small className="ellipsis">{tr(missing ? 'inspector.missing' : 'outline.layer')}</small>}
+          {attached && <small className="attached" title={tr('layers.attached', { name: attached })}><Link12Regular aria-hidden="true" /><span className="ellipsis">{attached}</span></small>}
         </span>
       )}
       {!naming && effects > 0 && <span className="tag num" title={tn('layers.effects', effects)}>fx {effects}</span>}

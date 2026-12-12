@@ -329,7 +329,11 @@ public:
         if (!sg::Parse(m->scene.document, sg::Mode::Package, &d, &why)) {
             ALOG(L"project: refused: %s", why.c_str());
             const auto says = [&](const wchar_t *words) { return why.find(words) != std::wstring::npos; };
-            return Refuse(says(L"only one keys or drive")      ? "project.refused.moved"
+            if (says(L"attach: at most")) return Refuse("project.refused.attach_deep", sg::kMaxAttached);
+            return Refuse(says(L"attach: it would move with")  ? "project.refused.attach_circle"
+                          : says(L"attach: in a group")        ? "project.refused.attach_group"
+                          : says(L"attach:")                   ? "project.refused.gone"
+                          : says(L"only one keys or drive")    ? "project.refused.moved"
                           : says(L"unsuitable kind or range") ? "project.refused.setting_use"
                           : says(L"depend on each other")     ? "project.refused.setting_circle"
                                                               : "project.refused.value");
@@ -464,15 +468,18 @@ bool TakesBox(const Element &e) {
 // holds its layers: only layers that all have boxes of their own, or that all take the box they are in
 // and lie just over it, are unchanged by it. What is placed by the screen is so only at the top level.
 bool SameInGroup(const std::vector<const Element *> &layers) {
-    size_t taking = 0;
+    size_t taking = 0, placed = 0;
     for (const Element *e : layers) {
+        // What is attached to a layer is where that is, and takes no room.
+        if (e->Find(L"attach")) continue;
+        ++placed;
         if (Get(*e, L"space") == L"screen") return false;
         if (!TakesBox(*e)) continue;
         ++taking;
         for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"anchor"})
             if (Get(*e, L"full") != L"true" && e->Find(name)) return false;
     }
-    return taking == 0 || taking == layers.size();
+    return taking == 0 || taking == placed;
 }
 
 void Change(Element *e, const Values &values) {
@@ -485,9 +492,53 @@ bool Fixed(const Values &values, bool effect) {
     });
 }
 
+// What a layer is attached to: "layer" or "layer/bone", and the first of these.
+std::wstring HostOf(const Element &e) {
+    const std::wstring to = Get(e, L"attach");
+    return to.substr(0, to.find(L'/'));
+}
+// Why a place cannot be kept.
+Result Refuse(scenedrag::Refusal why) {
+    switch (why) {
+    case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
+    case scenedrag::Refusal::Shape: return Refuse("project.refused.move_shape");
+    case scenedrag::Refusal::Gone: return Refuse("project.refused.gone");
+    default: return Refuse("project.refused.value");
+    }
+}
+
 // Puts what `to` has of the places, sizes and turns of the layers `concerned` into the document, where `was`,
 // the document as it is read, has something else.
 bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const std::function<bool(const sg::Node &)> &concerned);
+
+// `done`, which came of `before` with the layers `ids` moved to other groups or attached to something else, with the places
+// in which they are where they were. Without a canvas to reckon on, they keep the numbers they had.
+Result Carried(const Result &done, const Moment &before, const scenedrag::Canvas &canvas, const std::vector<std::wstring> &ids, bool close) {
+    if (!done || !(canvas.width > 0)) return done;
+    Scene placed(*done.moment);
+    sg::Document was, now;
+    if (!placed.ok() || !sg::Parse(before.scene.document, sg::Mode::Package, &was, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr))
+        return placed.Broken();
+    sg::Document carried = now;
+    if (const scenedrag::Refusal why = scenedrag::Carry(&carried, was, canvas, ids, close); why != scenedrag::Refusal::None) return Refuse(why);
+    if (!PutPlaces(placed, carried, now, [](const sg::Node &) { return true; })) return placed.Broken();
+    placed.made = done.made;
+    return placed.Done();
+}
+// The scene with every layer that `goes` attached to nothing, where it is with everything at rest; `m` itself when there is
+// none.
+Result Loosen(const Moment &m, const std::function<bool(const Element &)> &goes, const scenedrag::Canvas &canvas) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    std::vector<std::wstring> ids;
+    Each(s.root, [&](Element &e) {
+        if (!IsLayer(e) || !e.Find(L"attach") || !goes(e)) return;
+        Put(&e, L"attach", std::nullopt);
+        ids.push_back(Get(e, L"id"));
+    });
+    if (ids.empty()) return {std::make_shared<Moment>(m), L"", {}};
+    return Carried(s.Done(), m, canvas, ids, true);
+}
 
 Element MotionElement(const Motion &m) {
     Element e{m.kind, m.attributes, {}, 0};
@@ -610,6 +661,9 @@ Result GiveIds(const Moment &m, const std::set<std::wstring> &taken) {
         std::wstring id = s.NewId(e.name);
         for (int n = 1; taken.count(id) || s.Layer(id); ++n) id = e.name + L"-" + std::to_wstring(n);
         Put(&e, L"id", id);
+        Each(s.root, [&](Element &to) {
+            if (IsLayer(to) && HostOf(to) == old) Put(&to, L"attach", id + Get(to, L"attach").substr(old.size()));
+        });
         s.Name(id, s.NameOf(old));
         s.Name(old, L"");
         if (const auto eyes = s.eyes.find(old); eyes != s.eyes.end()) {
@@ -646,8 +700,16 @@ Result AddParticles(const Moment &m, const std::wstring &preset, const Place &pl
     return AddLayer(s, {L"particles", {{L"id", s.NewId(L"particles")}, {L"preset", preset}}, {}, 0}, place);
 }
 
-Result Remove(const Moment &m, const std::vector<std::wstring> &ids) {
-    Scene s(m);
+Result Remove(const Moment &m, const std::vector<std::wstring> &ids, const scenedrag::Canvas &canvas) {
+    std::set<std::wstring> going;
+    {
+        Scene s(m);
+        for (const std::wstring &id : ids)
+            if (const Scene::At at = s.Layer(id)) Each(*at, [&](const Element &e) { if (IsLayer(e)) going.insert(Get(e, L"id")); });
+    }
+    const Result loose = Loosen(m, [&](const Element &e) { return going.count(HostOf(e)) && !going.count(Get(e, L"id")); }, canvas);
+    if (!loose) return loose;
+    Scene s(*loose.moment);
     if (!s.ok()) return s.Broken();
     if (ids.empty()) return Refuse("project.refused.gone");
     for (const std::wstring &id : ids) {
@@ -668,8 +730,9 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
     parent->children.insert(parent->children.begin() + next, Element(*at));
     // Each layer and effect of the copy gets an id of its own, in place, so that the next one sees it; an
     // effect's motions name it by its id.
+    std::map<std::wstring, std::wstring> copies;
     const std::function<void(Element *)> fresh = [&](Element *e) {
-        const std::wstring old = Get(*e, L"id"), given = s.NewId(e->name);
+        const std::wstring old = Get(*e, L"id"), given = copies[old] = s.NewId(e->name);
         Put(e, L"id", given);
         s.Name(given, s.NameOf(old));
         for (Element &c : e->children)
@@ -685,6 +748,11 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
             if (IsLayer(c)) fresh(&c);
     };
     fresh(&parent->children[next]);
+    // A copy attached to a layer that was copied with it goes with that copy.
+    Each(parent->children[next], [&](Element &e) {
+        const std::wstring on = HostOf(e);
+        if (const auto copy = copies.find(on); IsLayer(e) && copy != copies.end()) Put(&e, L"attach", copy->second + Get(e, L"attach").substr(on.size()));
+    });
     s.made.push_back(Get(parent->children[next], L"id"));
     return s.Done();
 }
@@ -730,20 +798,7 @@ Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &
         if (const Scene::At at = s.Layer(under)) at.parent->children.insert(at.parent->children.begin() + at.index, std::move(e));
         else Scene::Insert(parent, -1, std::move(e));
     }
-    Result done = s.Done();
-    if (!done || !(canvas.width > 0)) return done;
-    sg::Document before, now;
-    if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
-    sg::Document carried = now;
-    switch (scenedrag::Carry(&carried, before, canvas, ids)) {
-    case scenedrag::Refusal::None: break;
-    case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
-    case scenedrag::Refusal::Shape: return Refuse("project.refused.move_shape");
-    default: return Refuse("project.refused.value");
-    }
-    Scene placed(*done.moment);
-    if (!placed.ok() || !PutPlaces(placed, carried, now, [](const sg::Node &) { return true; })) return placed.Broken();
-    return placed.Done();
+    return Carried(s.Done(), m, canvas, ids, false);
 }
 
 Result Group(const Moment &m, const std::vector<std::wstring> &ids) {
@@ -760,9 +815,10 @@ Result Group(const Moment &m, const std::vector<std::wstring> &ids) {
             layers.push_back(&parent->children[i]);
             top = i;
         }
-    // The camera moves a group as one, by the group's depth.
-    const std::wstring *depth = layers.empty() ? nullptr : layers.front()->Find(L"depth");
-    const bool alike = std::all_of(layers.begin(), layers.end(), [&](const Element *e) { return Get(*e, L"depth") == (depth ? *depth : L""); });
+    // The camera moves a group as one, by the group's depth; what is attached to a layer, by that one's.
+    const auto placed = std::find_if(layers.begin(), layers.end(), [](const Element *e) { return !e->Find(L"attach"); });
+    const std::wstring *depth = placed == layers.end() ? nullptr : (*placed)->Find(L"depth");
+    const bool alike = std::all_of(layers.begin(), layers.end(), [&](const Element *e) { return e->Find(L"attach") || Get(*e, L"depth") == (depth ? *depth : L""); });
     if (layers.size() != in.size() || !alike || !SameInGroup(layers)) return Refuse("project.refused.group_mixed");
     Element group{L"group", {{L"id", s.NewId(L"group")}}, {}, 0};
     if (depth) Put(&group, L"depth", *depth);
@@ -796,6 +852,7 @@ Result Ungroup(const Moment &m, const std::wstring &id) {
     }
     if (!plain || !SameInGroup(in)) return Refuse("project.refused.ungroup");
     for (Element &c : layers) {
+        if (c.Find(L"attach")) continue;  // where that has it, group or none
         if (at.parent == &s.root) Put(&c, L"depth", group.Find(L"depth") ? std::optional(*group.Find(L"depth")) : std::nullopt);
         if (x == 0 && y == 0) continue;
         // Where the group was is where its layers are measured from.
@@ -815,7 +872,13 @@ Result Ungroup(const Moment &m, const std::wstring &id) {
     return s.Done();
 }
 
-Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas) {
+Result Set(const Moment &given, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas) {
+    const auto sets = [&](const wchar_t *name) { return std::find_if(values.begin(), values.end(), [&](const auto &v) { return v.first == name; }); };
+    // Without its rig there is nothing to be attached to.
+    const bool straight = sets(L"rig") != values.end() && !sets(L"rig")->second;
+    const Result loose = straight ? Loosen(given, [&](const Element &e) { return HostOf(e) == id; }, canvas) : Result{};
+    if (straight && !loose) return loose;
+    const Moment &m = straight ? *loose.moment : given;
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const Scene::At at = s.Layer(id);
@@ -830,8 +893,19 @@ Result Set(const Moment &m, const std::wstring &id, const Values &values, const 
     const auto has = [&](const wchar_t *name) { return std::any_of(values.begin(), values.end(), [&](const auto &v) { return v.first == name; }); };
     const bool respaced = has(L"space") && !has(L"x") && !has(L"y") && !inGroup;
     Change(&*at, values);
+    if (const auto attach = sets(L"attach"); attach != values.end()) {
+        // Whether there is such a bone the document alone does not say.
+        if (const Scene::At host = attach->second ? s.Layer(HostOf(*at)) : Scene::At{}; host && attach->second->find(L'/') != std::wstring::npos && canvas.rig) {
+            const auto rig = canvas.rig(Get(*host, L"rig"));
+            const std::wstring bone = attach->second->substr(attach->second->find(L'/') + 1);
+            if (rig && std::none_of(rig->bones.begin(), rig->bones.end(), [&](const auto &b) { return b.id == bone; })) return Refuse("project.refused.gone");
+        }
+        return Carried(s.Done(), m, canvas, {id}, !attach->second);
+    }
+    bool holds = false;  // something is attached to it, in the units of its box
+    Each(s.root, [&](const Element &e) { holds = holds || (IsLayer(e) && HostOf(e) == id); });
     Result done = s.Done();
-    if (!done || !(canvas.width > 0) || !(respaced || (room && inGroup))) return done;
+    if (!done || !(canvas.width > 0) || !(respaced || (room && (inGroup || holds)))) return done;
     sg::Document before, now;
     if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
     sg::Document kept = now;
@@ -842,7 +916,7 @@ Result Set(const Moment &m, const std::wstring &id, const Values &values, const 
     }
     Scene placed(*done.moment);
     if (!placed.ok()) return placed.Broken();
-    const std::function<bool(const sg::Node &)> round = [&](const sg::Node &n) { return n.id == id || std::any_of(n.children.begin(), n.children.end(), round); };
+    const std::function<bool(const sg::Node &)> round = [&](const sg::Node &n) { return holds || n.id == id || std::any_of(n.children.begin(), n.children.end(), round); };
     if (!PutPlaces(placed, kept, now, round)) return Refuse("project.refused.gone");
     return placed.Done();
 }
@@ -1748,11 +1822,25 @@ Result SetBone(const Moment &m, const std::wstring &id, const Values &values) {
     return s.Done();
 }
 
-Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made) {
+Result Bend(const Moment &before, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made, const scenedrag::Canvas &canvas) {
+    // What was attached to a bone that goes, or to the mesh when that does, is so no longer.
+    const auto renamed = [&](const std::wstring &bone) { return std::find_if(made.bones.begin(), made.bones.end(), [&](const auto &b) { return b.first == bone; }); };
+    const auto boneOf = [](const Element &e) {
+        const std::wstring to = Get(e, L"attach"), host = HostOf(e);
+        return to.size() > host.size() ? to.substr(host.size() + 1) : std::wstring();
+    };
+    const Result loose = Loosen(before, [&](const Element &e) {
+        return HostOf(e) == layer && (!made.rig || (!boneOf(e).empty() && renamed(boneOf(e)) == made.bones.end()));
+    }, canvas);
+    if (!loose) return loose;
+    const Moment &m = *loose.moment;
     Scene s(m);
     if (!s.ok()) return s.Broken();
     Scene::At at = s.Layer(layer);
     if (!at || at->name != L"layer") return Refuse("project.refused.gone");
+    Each(s.root, [&](Element &e) {
+        if (const std::wstring bone = IsLayer(e) && HostOf(e) == layer ? boneOf(e) : L""; !bone.empty()) Put(&e, L"attach", layer + L"/" + renamed(bone)->second);
+    });
     const std::wstring was = Get(*at, L"rig");
     size_t users = 0;
     Each(s.root, [&](const Element &e) { users += !was.empty() && Get(e, L"rig") == was; });
@@ -2540,6 +2628,32 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         return done ? done.moment->scene : m.scene;
     }
 
+    // What something that is seen is attached to stays, with its bones and what moves it, and is not drawn; and so does what
+    // that is in or attached to.
+    std::set<std::wstring> carries;
+    {
+        std::map<std::wstring, std::pair<const Element *, std::wstring>> all;  // each layer, and the group it is in
+        std::vector<std::wstring> seen;
+        const std::function<void(const Element &, const std::wstring &, bool)> walk = [&](const Element &in, const std::wstring &parent, bool hidden) {
+            for (const Element &c : in.children) {
+                if (!IsLayer(c)) continue;
+                const std::wstring id = Get(c, L"id");
+                all[id] = {&c, parent};
+                const bool gone = hidden || c.Find(L"hidden");
+                if (!gone) seen.push_back(id);
+                walk(c, id, gone);
+            }
+        };
+        walk(s.root, L"", false);
+        const std::function<void(const std::wstring &)> on = [&](const std::wstring &id) {
+            for (std::wstring at = id; !at.empty(); at = all.at(at).second)
+                if (const std::wstring host = HostOf(*all.at(at).first); !host.empty() && all.count(host) && carries.insert(host).second) on(host);
+        };
+        for (const std::wstring &id : seen) on(id);
+    }
+    const std::function<bool(const Element &)> carrying = [&](const Element &e) {
+        return IsLayer(e) && (carries.count(Get(e, L"id")) > 0 || std::any_of(e.children.begin(), e.children.end(), carrying));
+    };
     const sg::Frame rest = sg::AtRest(d);
     const std::vector<sg::Place> places = sg::Places(rest, own, sg::StageOn(d, d.width, d.height, {}));
     // The last thing chance moves: what is before it keeps its number.
@@ -2569,6 +2683,12 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
             if (const std::wstring *v = c.Find(name)) Put(&stand, name, *v);
         for (const Element &in : c.children)
             if (IsLayer(in)) stand.children.push_back(standFor(in));
+        // One that is attached to a layer takes no room where it is, as one that fills it does not.
+        if (c.Find(L"attach")) {
+            for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"anchor", L"fit"}) Put(&stand, name, std::nullopt);
+            Put(&stand, L"full", L"true");
+            return stand;
+        }
         const auto at = std::find_if(places.begin(), places.end(), [&](const sg::Place &p) { return p.placed->node->id == id; });
         if (c.name != L"layer" || Get(c, L"full") == L"true" || at == places.end()) return stand;
         const auto written = [&](const wchar_t *k) {
@@ -2582,6 +2702,23 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         if (width <= 0) Put(&stand, L"width", Text(box.w));
         if (height <= 0) Put(&stand, L"height", Text(box.h));
         return stand;
+    };
+    // One that carries something (`carries`): itself where it is, with all that moves it and nothing to be seen of it.
+    const std::function<Element(const Element &)> carrier = [&](const Element &c) {
+        Element e{c.name, c.attributes, {}, 0};
+        for (const wchar_t *name : {L"hidden", L"mask", L"blend"}) Put(&e, name, std::nullopt);
+        Put(&e, L"opacity", L"0");
+        // Its effects go with what moves them, and what moves its opacity with the weights of that.
+        std::set<std::wstring> gone;
+        for (const Element &in : c.children)
+            if (IsEffect(in) || (IsMotion(in) && Get(in, L"property") == L"opacity" && in.Find(L"id"))) gone.insert(Get(in, L"id"));
+        for (const Element &in : c.children) {
+            const std::wstring property = IsMotion(in) ? Get(in, L"property") : L"";
+            if (IsLayer(in)) e.children.push_back(carrying(in) ? carrier(in) : standFor(in));
+            else if (!IsEffect(in) && property != L"opacity" && (property.find(L'.') == std::wstring::npos || !gone.count(property.substr(0, property.find(L'.')))))
+                e.children.push_back(in);
+        }
+        return e;
     };
     size_t number = 0;
     const bool over = std::count_if(s.root.children.begin(), s.root.children.end(), [](const Element &c) { return IsLayer(c) && !c.Find(L"hidden"); }) > 0;
@@ -2614,7 +2751,12 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
                 continue;
             }
             number += held;
-            const bool room = group && Get(c, L"full") != L"true", counts = number < numbered;
+            if (carrying(c)) {
+                c = carrier(c);
+                ++i;
+                continue;
+            }
+            const bool room = group && Get(c, L"full") != L"true" && !c.Find(L"attach"), counts = number < numbered;
             const bool ground = !group && std::none_of(in->children.begin(), in->children.begin() + i, IsLayer);
             if (!room && !counts && !(ground && over)) {
                 in->children.erase(in->children.begin() + i);
@@ -2633,17 +2775,36 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
     return m.scene;
 }
 
-Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels) {
+Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels, const scenedrag::Canvas &canvas, sg::Size size) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (!s.HasAsset(asset)) return Refuse("project.refused.gone");
     if (s.IsAsset(asset, L"rig")) return Refuse("project.refused.value");
     s.SetPixels(asset, pixels);
-    return s.Done();
+    const Result done = s.Done();
+    if (!done || !(canvas.width > 0) || !(size.w > 0 && size.h > 0)) return done;
+    sg::Document before, now;
+    if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
+    scenedrag::Canvas after = canvas;
+    after.own = [&](const sg::Placed &p) { return p.source == asset ? size : canvas.own ? canvas.own(p) : sg::Size{}; };
+    sg::Document kept = now;
+    if (const scenedrag::Refusal why = scenedrag::Follow(&kept, before, after, canvas.own); why != scenedrag::Refusal::None) return Refuse(why);
+    Scene placed(*done.moment);
+    if (!placed.ok() || !PutPlaces(placed, kept, now, [](const sg::Node &) { return true; })) return placed.Broken();
+    return placed.Done();
 }
 
-Result RemoveAsset(const Moment &m, const std::wstring &asset) {
-    Scene s(m);
+Result RemoveAsset(const Moment &m, const std::wstring &asset, const scenedrag::Canvas &canvas) {
+    std::set<std::wstring> going;
+    {
+        const Scene s(m);
+        Each(s.root, [&](const Element &e) {
+            if (e.name == L"layer" && (Get(e, L"source") == asset || Get(e, L"rig") == asset)) going.insert(Get(e, L"id"));
+        });
+    }
+    const Result loose = Loosen(m, [&](const Element &e) { return going.count(HostOf(e)) > 0; }, canvas);
+    if (!loose) return loose;
+    Scene s(*loose.moment);
     if (!s.ok()) return s.Broken();
     if (!s.HasAsset(asset)) return Refuse("project.refused.gone");
     Each(s.root, [&](Element &e) {
@@ -2682,8 +2843,9 @@ Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canv
     }
     // Everything a drag can set, of the layers dragged and the groups round them, as it is in the scene
     // dragged: what an earlier step of the same gesture set there and this one does not goes back with it.
+    // What is attached is in the units of what it is attached to.
     const std::function<bool(const sg::Node &)> concerned = [&](const sg::Node &n) {
-        return std::find(drag.ids.begin(), drag.ids.end(), n.id) != drag.ids.end() || std::any_of(n.children.begin(), n.children.end(), concerned);
+        return n.Find(L"attach") || std::find(drag.ids.begin(), drag.ids.end(), n.id) != drag.ids.end() || std::any_of(n.children.begin(), n.children.end(), concerned);
     };
     sg::Document was;
     sg::Parse(m.scene.document, sg::Mode::Package, &was, nullptr);
@@ -2726,6 +2888,7 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
                     motion->children.insert(motion->children.begin() + made, std::move(key));
                 }
                 if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
+                if (to.amplitude != from.amplitude) Put(&*motion, L"amplitude", to.amplitude);
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
@@ -3153,7 +3316,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         if (kind == L"group") return AddGroup(m, place);
         if (kind == L"particles") return AddParticles(m, v[L"preset"].Str(), place);
     }
-    if (what == L"remove") return Remove(m, Ids(v[L"ids"]));
+    if (what == L"remove") return Remove(m, Ids(v[L"ids"]), with.canvas);
     if (what == L"duplicate") return Duplicate(m, id);
     if (what == L"move") return Move(m, Ids(v[L"ids"]), place, with.canvas);
     if (what == L"group") return Group(m, Ids(v[L"ids"]));
@@ -3222,7 +3385,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"settingGroupMove") return MoveSettingGroup(m, v[L"label"].Str(), at);
     if (what == L"settingPlace") return PlaceSetting(m, id, v[L"on"].Str(), v[L"name"].Str(), v[L"show"].Str());
     if (what == L"settingUnplace") return UnplaceSetting(m, id, v[L"on"].Str(), v[L"name"].Str(), v[L"drop"].Bool());
-    if (what == L"assetRemove") return RemoveAsset(m, asset);
+    if (what == L"assetRemove") return RemoveAsset(m, asset, with.canvas);
     if (what == L"drag" || what == L"size" || what == L"turn") {
         scenedrag::Drag drag;
         drag.kind = what == L"drag" ? scenedrag::Kind::Move : what == L"size" ? scenedrag::Kind::Size : scenedrag::Kind::Turn;

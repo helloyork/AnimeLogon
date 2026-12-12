@@ -119,6 +119,9 @@ the screen's height from there. Its size still follows the stage's scale.
 
 **Masks.** `mask="id"` hides the node where the mask is black. The mask covers the node's box.
 
+**Attached.** `attach` makes a node go with a bone of a layer, or with its mesh; see
+[Attaching a layer](#attaching-a-layer).
+
 **Blending.** `blend` says how the node's colours are combined with what is below it; see
 [Blend modes](#blend-modes).
 
@@ -442,6 +445,38 @@ rig does not have is an error.
 - `rig_preview` makes shapes from `shape` lines (Checking and previewing).
 - A layer with shapes keeps all of its picture when imported, as a shape may stretch any part of it.
 - Shapes cost a little time on the processor for each point they move, each frame they change.
+
+### Attaching a layer
+
+```xml
+<layer id="girl" source="girl" rig="girl-rig" x="1200" y="1080" anchor="bottom" height="1000">
+  <bone id="head"><wander property="rotation" amplitude="2" period="5"/></bone>
+</layer>
+<layer source="hairpin" x="410" y="96" attach="girl/head"/>
+<layer source="eyelid" x="352" y="180" attach="girl"/>
+```
+
+`attach` on a `<layer>`, `<fill>`, `<particles>` or `<group>` makes it go with a layer that has a rig, named by
+its `id`: `attach="layer/bone"` with one of its bones, `attach="layer"` with its mesh.
+
+- **With a bone**, it goes where the bone takes its pivot and turns as the bone turns. Where the bone is
+  stretched, so is the way to the pivot, but what is attached stays as large as it is: a hairpin does
+  not swell as the chest breathes.
+- **With the mesh**, it lies on the layer's picture and is bent as that is, each point by the bones and shapes
+  that move the picture under it. What has to fit the picture exactly, such as an eyelid, a blush or a patch
+  over part of a face, goes here: near a joint the picture follows several bones at once, and no one bone
+  keeps to it. Past the edge of the mesh, it goes on as the nearest edge does. Particles are not bent: they
+  are born in the box where the mesh takes its pivot, turned and scaled as the mesh is there.
+- **Its numbers are in the layer's box.** `x`, `y`, `width` and `height` are in the units of that box, from its
+  top left, as the box is written and with the bones and shapes at rest, whatever the layer's own place,
+  turn and scale are. `anchor`, `pivot`, `scale`, `rotation`, motions and effects work on top as ever, and
+  `full="true"` covers the box.
+- **The order stays.** It is drawn where it is written, before or after the layer and in any group. It does not
+  take the layer's opacity, effects, mask or `when`: a hidden layer carries it still. Its own `space` and
+  `depth` do nothing, and it takes no room in the group it is in.
+- The layer it names has an `id` and a `rig`, and the rig has the bone. Nothing goes with itself, by way of others or
+  of a group; at most four are attached one to another; and in a group that is attached, only to a layer of
+  that same group. `attach` takes no `$id`.
 
 ## Layer shaders and Lottie
 

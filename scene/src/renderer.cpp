@@ -248,6 +248,20 @@ struct Renderer::State {
     size_t meshRoom = 0;
     ComPtr<ID3D11VertexShader> meshVs;
     ComPtr<ID3D11InputLayout> meshLayout;
+    // What is attached to a layer with a rig, and what bends what is drawn now (scenestage.h Warp), in the pixels of what
+    // it is drawn into. Everything is placed as if nothing were bent, and each point of it then goes through these.
+    sg::Attachments attachments;
+    std::vector<sg::Warp> warps;
+    // While it lives nothing is bent: for what is drawn into a picture that is itself bent afterwards, or is whole already.
+    struct Unbent {
+        explicit Unbent(State *state) : s(state) { was.swap(s->warps); }
+        ~Unbent() { s->warps.swap(was); }
+        Unbent(const Unbent &) = delete;
+        Unbent &operator=(const Unbent &) = delete;
+        State *s;
+        std::vector<sg::Warp> was;
+    };
+    std::map<std::pair<int, int>, ComPtr<ID3D11Buffer>> grids;  // the triangles of a quad cut into so many by so many
     ComPtr<ID3D11DepthStencilState> marks, unmarked;  // says what the mesh covers; draws once where nothing is
     std::map<std::pair<UINT, UINT>, ComPtr<ID3D11DepthStencilView>> stencils;  // by the target's size
     // A scene being made (OpenDraft): its pictures and masks by the parent's numbers, and which of
@@ -611,24 +625,95 @@ struct Renderer::State {
         return true;
     }
     // The part of the target a quad can be seen on, nothing where it cannot.
-    RECT CoveredBy(const DrawConstants &c, const Texture &target) const {
+    RECT CoveredBy(const DrawConstants &c, const Texture &target, const std::vector<MeshPoint> *grid = nullptr) const {
         RECT r{0, 0, target.width, target.height};
         if (OnCanvas(target)) r = seen;
         if (c.whole > .5f) return r;
         double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
-        const Affine q{c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]};
-        for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{1, 0}, sg::Point{0, 1}, sg::Point{1, 1}}) {
-            const sg::Point p = q(corner);
-            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+        const auto take = [&](double x, double y) {
+            x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y);
+        };
+        if (grid) {
+            for (const MeshPoint &p : *grid) take(p.place.x, p.place.y);
+        } else {
+            const Affine q = QuadOf(c);
+            for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{1, 0}, sg::Point{0, 1}, sg::Point{1, 1}}) {
+                const sg::Point p = q(corner);
+                take(p.x, p.y);
+            }
         }
         const auto within = [](double v, LONG low, LONG high) { return (LONG)std::clamp(v, (double)low, (double)std::max(low, high)); };
         return {within(std::floor(x0), r.left, r.right), within(std::floor(y0), r.top, r.bottom), within(std::ceil(x1), r.left, r.right),
                 within(std::ceil(y1), r.top, r.bottom)};
     }
+    static Affine QuadOf(const DrawConstants &c) { return {c.toCanvas0[0], c.toCanvas1[0], c.toCanvas0[1], c.toCanvas1[1], c.toCanvas0[2], c.toCanvas1[2]}; }
+    // A quad cut into a grid, across by down, whose corners are where `warps` takes them, in the target's pixels: so fine
+    // that it lies on the mesh it goes with to a small part of a pixel.
+    std::vector<MeshPoint> Grid(const DrawConstants &c, int *across, int *down) const {
+        const Affine q = QuadOf(c);
+        const auto cells = [](double pixels) {
+            int n = 8;
+            while (n < 64 && n * 10 < pixels) n *= 2;
+            return n;
+        };
+        const int nx = *across = cells(std::hypot(q.a, q.b)), ny = *down = cells(std::hypot(q.c, q.d));
+        std::vector<MeshPoint> out;
+        out.reserve((size_t)(nx + 1) * (ny + 1));
+        for (int j = 0; j <= ny; ++j)
+            for (int i = 0; i <= nx; ++i) {
+                const double u = (double)i / nx, v = (double)j / ny;
+                const sg::Point p = sg::Through(warps, q({u, v}));
+                // mesh_vs.hlsl takes a place in the node's box, which maskMap has the quad's square in.
+                out.push_back({{(float)p.x, (float)p.y}, {(float)(u * c.maskMap[0] + c.maskMap[2]), (float)(v * c.maskMap[1] + c.maskMap[3])}});
+            }
+        return out;
+    }
+    ID3D11Buffer *GridTriangles(int across, int down) {
+        ComPtr<ID3D11Buffer> &b = grids[{across, down}];
+        if (b) return b.Get();
+        std::vector<uint16_t> all;
+        for (int j = 0; j < down; ++j)
+            for (int i = 0; i < across; ++i) {
+                const uint16_t at = (uint16_t)(j * (across + 1) + i), below = (uint16_t)(at + across + 1);
+                for (const int v : {at + 0, at + 1, below + 0, at + 1, below + 1, below + 0}) all.push_back((uint16_t)v);
+            }
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = (UINT)(all.size() * sizeof(uint16_t));
+        desc.Usage = D3D11_USAGE_IMMUTABLE; desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+        const D3D11_SUBRESOURCE_DATA data{all.data(), 0, 0};
+        device->CreateBuffer(&desc, &data, &b);
+        return b.Get();
+    }
+    // Has the next triangles made of `count` points, which `put` writes.
+    template <class F> bool Points(size_t count, const F &put, std::wstring *why) {
+        if (meshRoom < count) {
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = (UINT)(count * sizeof(MeshPoint));
+            desc.Usage = D3D11_USAGE_DYNAMIC; desc.BindFlags = D3D11_BIND_VERTEX_BUFFER; desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            meshPoints.Reset();
+            meshRoom = 0;
+            if (FAILED(device->CreateBuffer(&desc, nullptr, &meshPoints))) return Fail(why, L"cannot create a rig's points");
+            meshRoom = count;
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(meshPoints.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return Fail(why, L"cannot write a rig's points");
+        put(static_cast<MeshPoint *>(mapped.pData));
+        context->Unmap(meshPoints.Get(), 0);
+        return true;
+    }
     // Draws a quad. A blend the card has none for is worked out by the shader, from a copy of what is below the quad made
     // now: that and no more, so that it costs only the layers that have one, by how much of the picture they cover.
     bool Quad(const Texture &target, DrawConstants c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask, std::wstring *why) {
-        const RECT r = CoveredBy(c, target);
+        std::vector<MeshPoint> grid;
+        int across = 0, down = 0;
+        const bool bent = !warps.empty() && c.whole <= .5f;
+        if (bent) {
+            grid = Grid(c, &across, &down);
+            if (!meshVs || !GridTriangles(across, down)) return Fail(why, L"cannot create what bends layers");
+            if (!Points(grid.size(), [&](MeshPoint *to) { std::copy(grid.begin(), grid.end(), to); }, why)) return false;
+            Corners(&c, Affine{}, target);
+        }
+        const RECT r = CoveredBy(c, target, bent ? &grid : nullptr);
         Surface *below = nullptr;
         if (sg::Mixes(blend)) {
             if (r.right <= r.left || r.bottom <= r.top) return true;
@@ -642,9 +727,13 @@ struct Renderer::State {
         c.pieced = OnBoth(target) ? 1.f : 0.f;
         context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
         Bind(target);
-        context->IASetInputLayout(nullptr);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        context->VSSetShader(drawVs.Get(), nullptr, 0);
+        if (bent) {
+            TakePoints(GridTriangles(across, down));
+        } else {
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        }
+        context->VSSetShader(bent ? meshVs.Get() : drawVs.Get(), nullptr, 0);
         context->PSSetShader(below ? mixPs.Get() : drawPs.Get(), nullptr, 0);
         ID3D11Buffer *cb = drawConstants.Get();
         context->VSSetConstantBuffers(0, 1, &cb);
@@ -655,11 +744,30 @@ struct Renderer::State {
         context->PSSetShaderResources(0, 3, views);
         const float factor[4]{};
         context->OMSetBlendState(Blended(target, blend), factor, 0xFFFFFFFF);
-        context->Draw(4, 0);
+        if (bent) {
+            context->DrawIndexed((UINT)(6 * across * down), 0, 0);
+            LeavePoints();
+        } else {
+            context->Draw(4, 0);
+        }
         ID3D11ShaderResourceView *none[3]{};
         context->PSSetShaderResources(0, 3, none);
         if (below) chain.Return(below);
         return true;
+    }
+    // Has triangles drawn from the points there are (Points), and no more.
+    void TakePoints(ID3D11Buffer *triangles) {
+        context->IASetInputLayout(meshLayout.Get());
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11Buffer *vertices = meshPoints.Get();
+        const UINT stride = sizeof(MeshPoint), offset = 0;
+        context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+        context->IASetIndexBuffer(triangles, DXGI_FORMAT_R16_UINT, 0);
+    }
+    void LeavePoints() {
+        ID3D11Buffer *none = nullptr;
+        const UINT zero = 0;
+        context->IASetVertexBuffers(0, 1, &none, &zero, &zero);
     }
     static void Corners(DrawConstants *c, const Affine &q, const Texture &target) {
         const float t0[4]{(float)q.a, (float)q.c, (float)q.e, 0}, t1[4]{(float)q.b, (float)q.d, (float)q.f, 0};
@@ -672,8 +780,9 @@ struct Renderer::State {
         c->useMask = 1; c->maskRect[0] = it->second.u; c->maskRect[1] = it->second.v;
         *view = it->second.view.Get();
     }
-    // Whether a quad lands on the target at all.
-    static bool Visible(const Affine &q, const Texture &target) {
+    // Whether a quad lands on the target at all. Of one that is bent it is not asked.
+    bool Visible(const Affine &q, const Texture &target) const {
+        if (!warps.empty()) return true;
         double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
         const double corners[4][2]{{0, 0}, {1, 0}, {0, 1}, {1, 1}};
         for (const auto &corner : corners) {
@@ -773,9 +882,10 @@ struct Renderer::State {
         reached = true;
         reachingWith = values;
         reaching.clear();
-        const sg::Frame rest = sg::AtRest(d, values);
         const double W = d.width, H = d.height;
-        for (const sg::Place &p : sg::Places(rest, ownSize, sg::StageOn(d, W, H, {}))) {
+        const sg::Stage stage = sg::StageOn(d, W, H, {});
+        const sg::Frame rest = sg::RestOn(d, values, attachments, ownSize, stage);
+        for (const sg::Place &p : sg::Places(rest, ownSize, stage)) {
             if (p.placed->node->kind != sg::NodeKind::Particles || p.map.Flat()) continue;
             const Affine back = p.map.Inverse();
             bool across = true, down = true;
@@ -809,14 +919,26 @@ struct Renderer::State {
             at.span = SpanOf(at.places);
         }
     }
-    // How far the bent layers in a group are outside their boxes at most, in the units `ground` maps onto.
-    double Reach(const sg::Placed &group, const sg::Ground &ground) const {
+    // How far the bent layers in a group are outside their boxes at most, in the units the ground maps onto, and what is
+    // attached to a layer outside the group's own picture, W x H of them: it goes wherever that layer does.
+    double Reach(const sg::Placed &group, const sg::Ground &inside, double W, double H) const {
         double most = 0;
         for (const auto &c : group.children) {
+            const sg::Ground ground = sg::Held(inside, c);
             const Size box = sg::BoxOf(c, c.width, c.height, ground.box, ownSize);
             if (c.opacity <= 0 || box.w <= 0 || box.h <= 0) continue;
             const Affine m = sg::PlaceIn(ground, c, box);
-            if (c.node->kind == sg::NodeKind::Group) most = std::max(most, Reach(c, sg::Inside(ground, c, m, box, ownSize)));
+            if (c.ride) {
+                std::vector<sg::Warp> bends = c.ride->warps;
+                for (sg::Warp &w : bends) w.box = inside.map * w.box;
+                for (int i = 0; i <= 8; ++i)
+                    for (int j = 0; j <= 8; ++j) {
+                        if (i % 8 && j % 8) continue;
+                        const sg::Point p = sg::Through(bends, m({box.w * i / 8, box.h * j / 8}));
+                        most = std::max({most, -p.x, -p.y, p.x - W, p.y - H});
+                    }
+            }
+            if (c.node->kind == sg::NodeKind::Group) most = std::max(most, Reach(c, sg::Inside(ground, c, m, box, ownSize), W, H));
             else if (const auto at = posed.find(c.node); !c.rig.empty() && at != posed.end())
                 most = std::max(most, at->second.Reach(box.w, box.h) * std::max(std::hypot(m.a, m.b), std::hypot(m.c, m.d)));
         }
@@ -830,6 +952,7 @@ struct Renderer::State {
     // a side of that, which is no further than the layer's side can then go in towards it.
     Room RoomFor(const sg::Placed &p, const Affine &q) const {
         Room room;
+        if (!warps.empty()) return room;  // what it lies on takes its sides along
         if (p.full) room.sides = {};
         if (p.full || !onCanvas) return room;
         const Seen s = SeenHere();
@@ -890,25 +1013,25 @@ struct Renderer::State {
         twins.resize(outer);
         twinsAtRest.resize(outer);
         rig::PlaceFringe(mesh, skin.fringe, at.places.data(), seam, twins.data(), twinsAtRest.data());
-        if (meshRoom < inner + outer) {
-            D3D11_BUFFER_DESC desc{};
-            desc.ByteWidth = (UINT)((inner + outer) * sizeof(MeshPoint));
-            desc.Usage = D3D11_USAGE_DYNAMIC; desc.BindFlags = D3D11_BIND_VERTEX_BUFFER; desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-            meshPoints.Reset();
-            if (FAILED(device->CreateBuffer(&desc, nullptr, &meshPoints))) return Fail(why, L"cannot create a rig's points");
-            meshRoom = inner + outer;
-        }
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(context->Map(meshPoints.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return Fail(why, L"cannot write a rig's points");
-        MeshPoint *to = static_cast<MeshPoint *>(mapped.pData);
-        for (size_t i = 0; i < inner; ++i) *to++ = {at.places[i], skin.rest[i]};
-        for (size_t i = 0; i < outer; ++i) *to++ = {twins[i], twinsAtRest[i]};
-        context->Unmap(meshPoints.Get(), 0);
+        // Bent by what it lies on besides, its points are in the target's pixels: where `q` has them, and on through that.
+        const bool bent = !warps.empty();
+        Span onTarget;
+        const auto place = [&](rig::Place v) {
+            if (!bent) return v;
+            const sg::Point p = sg::Through(warps, q({v.x, v.y}));
+            v = {(float)p.x, (float)p.y};
+            onTarget = {std::min(onTarget.left, v.x), std::min(onTarget.top, v.y), std::max(onTarget.right, v.x), std::max(onTarget.bottom, v.y)};
+            return v;
+        };
+        if (!Points(inner + outer, [&](MeshPoint *to) {
+                for (size_t i = 0; i < inner; ++i) *to++ = {place(at.places[i]), skin.rest[i]};
+                for (size_t i = 0; i < outer; ++i) *to++ = {place(twins[i]), twinsAtRest[i]};
+            }, why)) return false;
         ID3D11DepthStencilView *stencil = StencilFor(target);
         if (!stencil) return Fail(why, L"cannot allocate a rig's stencil");
         context->ClearDepthStencilView(stencil, D3D11_CLEAR_STENCIL, 1, 0);
 
-        Corners(&c, q, target);
+        Corners(&c, bent ? Affine{} : q, target);
         c.inside = 1;
         context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
         Bind(target);
@@ -921,13 +1044,9 @@ struct Renderer::State {
             const sg::Point p = q(corner);
             x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
         }
+        if (bent) x0 = onTarget.left, y0 = onTarget.top, x1 = onTarget.right, y1 = onTarget.bottom;
         Reached(target, x0 - beyond, y0 - beyond, x1 + beyond, y1 + beyond);
-        context->IASetInputLayout(meshLayout.Get());
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D11Buffer *vertices = meshPoints.Get();
-        const UINT stride = sizeof(MeshPoint), offset = 0;
-        context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
-        context->IASetIndexBuffer(skin.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+        TakePoints(skin.indices.Get());
         context->VSSetShader(meshVs.Get(), nullptr, 0);
         context->PSSetShader(drawPs.Get(), nullptr, 0);
         ID3D11Buffer *cb = drawConstants.Get();
@@ -949,16 +1068,25 @@ struct Renderer::State {
         ID3D11ShaderResourceView *none[2]{};
         context->PSSetShaderResources(0, 2, none);
         context->VSSetShaderResources(0, 1, none);
-        ID3D11Buffer *noBuffer = nullptr;
-        const UINT zero = 0;
-        context->IASetVertexBuffers(0, 1, &noBuffer, &zero, &zero);
+        LeavePoints();
         Onto(target, nullptr);
         return true;
     }
 
-    // Draws `p` onto `target`, placed in `ground`.
-    bool DrawNode(const sg::Placed &p, const sg::Ground &ground, size_t depth, const Texture &target, std::wstring *why) {
+    // Draws `p` onto `target`, placed in `around`, or on what it is attached to as that is in it.
+    bool DrawNode(const sg::Placed &p, const sg::Ground &around, size_t depth, const Texture &target, std::wstring *why) {
         if (p.opacity <= 0) return true;
+        if (!p.ride || p.ride->warps.empty()) return DrawPlaced(p, sg::Held(around, p), depth, target, why);
+        // Bent by that before what bends its group.
+        std::vector<sg::Warp> outer = warps, all = p.ride->warps;
+        for (sg::Warp &w : all) w.box = around.map * w.box;
+        all.insert(all.end(), outer.begin(), outer.end());
+        warps = std::move(all);
+        const bool drew = DrawPlaced(p, sg::Held(around, p), depth, target, why);
+        warps = std::move(outer);
+        return drew;
+    }
+    bool DrawPlaced(const sg::Placed &p, const sg::Ground &ground, size_t depth, const Texture &target, std::wstring *why) {
         const Size box = sg::BoxOf(p, p.width, p.height, ground.box, ownSize);
         if (box.w <= 0 || box.h <= 0) return true;
         const Affine m = sg::PlaceIn(ground, p, box);
@@ -996,7 +1124,8 @@ struct Renderer::State {
             for (const auto &c : p.children) if (!DrawNode(c, inside, depth + 1, layer, why)) return false;
             DrawConstants c;
             Corners(&c, q, target);
-            const Affine from = q.Inverse();
+            // What is in it is bent already; its mask goes as the middle of it does.
+            const Affine from = (warps.empty() ? q : sg::Near(warps, q({.5, .5})) * q).Inverse();
             const float f0[4]{(float)from.a, (float)from.c, (float)from.e, 0}, f1[4]{(float)from.b, (float)from.d, (float)from.f, 0};
             std::copy(f0, f0 + 4, c.fromCanvas0); std::copy(f1, f1 + 4, c.fromCanvas1);
             c.whole = 1; c.mode = kLayer; c.opacity = look.opacity;
@@ -1042,7 +1171,9 @@ struct Renderer::State {
             Cut(target);
             ParticleTarget pt;
             pt.target = target.target.Get(); pt.width = target.width; pt.height = target.height;
-            pt.a = m.a; pt.b = m.b; pt.c = m.c; pt.d = m.d; pt.e = m.e; pt.f = m.f;
+            // Attached to a mesh, the emitter goes as its pivot does, and what it has given birth to with it.
+            const Affine at = warps.empty() ? m : sg::Near(warps, m({p.pivotX * box.w, p.pivotY * box.h})) * m;
+            pt.a = at.a; pt.b = at.b; pt.c = at.c; pt.d = at.d; pt.e = at.e; pt.f = at.f;
             pt.boxWidth = box.w; pt.boxHeight = box.h;
             pt.blend = Blended(target, look.blend); pt.opacity = look.opacity; pt.landing = (int)look.blend;
             if (OnBoth(target)) pt.light = light.target.Get();
@@ -1127,7 +1258,7 @@ struct Renderer::State {
         // What swings out of its box in a group is not cut where the group's own picture ends.
         double reach = 0;
         if (p.node->kind == sg::NodeKind::Group && !rigs.empty())
-            reach = Reach(p, sg::Inside({Affine{}, parentBox, false}, p, Scale(W / box.w, H / box.h), box, ownSize));
+            reach = Reach(p, sg::Inside({Affine{}, parentBox, false}, p, Scale(W / box.w, H / box.h), box, ownSize), W, H);
         e.margin = p.full ? 0 : EffectChain::Margin(p.effects, W, H, reach);
         const double mx = (double)e.margin / W, my = (double)e.margin / H;
         const Affine padded = Padded(m, box, mx, my);
@@ -1186,7 +1317,9 @@ struct Renderer::State {
                      size_t depth, Effected *kept, std::wstring *why, const Affine *placed = nullptr) {
         Effected &e = *kept;
         const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
-        const std::optional<Seen> here = placed ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
+        // What bends it bends the picture, once it is whole.
+        const Unbent flat(this);
+        const std::optional<Seen> here = placed && flat.was.empty() ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
         std::string key;
         LocalKey(p, effects, W, H, M, &key);
         if (std::any_of(effects.begin(), effects.end(), [](const auto &effect) { return EffectChain::Pushes(*effect.effect); })) RoomKey(p, room, &key);
@@ -1283,6 +1416,7 @@ struct Renderer::State {
             if (!Bend(layer, q, c, at, texel, picture, mask, sides, why)) return false;
             DrawConstants over;
             Corners(&over, spans, target);
+            over.whole = warps.empty() ? 0.f : 1.f;
             over.mode = kLayer; over.opacity = p.opacity;
             over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
             if (!Quad(target, over, p.blend, layer.view.Get(), nullptr, why)) return false;
@@ -1302,6 +1436,7 @@ struct Renderer::State {
         key.append((const char *)room.sides.data(), sizeof(room.sides));
         EffectsKey(after, &key);
         if (key != e->bentKey || !e->bent) {
+            const Unbent flat(this);
             e->bentKey.clear();
             if (!chain.Keep(&e->bent, w, h)) return Fail(why, L"cannot allocate an effect picture");
             const Affine inside = Move(M, M) * Scale(W, H);
@@ -1428,6 +1563,20 @@ struct Renderer::State {
             put(at->second.pose.data(), at->second.pose.size() * sizeof(rig::BonePose));
             put(at->second.shapes.data(), at->second.shapes.size() * sizeof(float));
         }
+        if (p.ride) {
+            // Where what it is attached to has it, and how that is bent there: the layer may not be drawn itself, nor
+            // the bone be one the document names.
+            const sg::Ride &r = *p.ride;
+            put(&r.map, sizeof(r.map));
+            put(&r.box, sizeof(r.box));
+            put(&r.screen, sizeof(r.screen));
+            for (const sg::Warp &w : r.warps) {
+                put(&w.box, sizeof(w.box));
+                put(w.by->pose().data(), w.by->pose().size() * sizeof(rig::BonePose));
+                put(w.by->shapes().data(), w.by->shapes().size() * sizeof(float));
+            }
+            key->push_back(2);
+        }
         for (const auto &c : p.children) Key(c, key);
         key->push_back(1);
     }
@@ -1547,6 +1696,7 @@ bool Renderer::Open(ID3D11Device *device, Files files, int width, int height, in
             return f != nullptr;
         }, &s->rigs, why)) return false;
     for (const auto &[id, r] : s->rigs) if (!s->MakeSkin(r, why)) return false;
+    s->attachments.Use(s->rigs);
     if (!s->Textures(videoMemory, why)) return false;
     for (const auto &a : s->d.assets) {
         if (a.kind == sg::AssetKind::Lottie) {
@@ -1729,6 +1879,7 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     s.reaching.clear();
     s.reached = false;
     s.rigs = std::move(rigs);
+    s.attachments.Use(s.rigs);
     for (auto it = s.skins.begin(); it != s.skins.end();)
         it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
     s.drawn.clear();
@@ -1801,7 +1952,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         s.context->Begin(timing.disjoint.Get());
         s.context->End(timing.begin.Get());
     }
-    const sg::Frame frame = sg::Evaluate(s.d, in.values, in.data);
+    const sg::Stage stage = sg::StageOn(s.d, cw, ch, in.framing);
+    const sg::Frame frame = sg::FrameOn(s.d, in.values, in.data, s.attachments, s.ownSize, stage);
     if (!s.rigs.empty()) s.Pose(frame.nodes);
     s.Reaching(in.values);
     std::string key;
@@ -1846,7 +1998,6 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         s.both = false;
         const float black[4]{0, 0, 0, 1};
         s.context->ClearRenderTargetView(s.canvas.target.Get(), black);
-        const sg::Stage stage = sg::StageOn(s.d, cw, ch, in.framing);
         const RECT all{0, 0, cw, ch};
         // The pixels whose middles are between the bars.
         const auto edge = [](double v) { return (LONG)std::ceil(v - .5); };
@@ -1854,7 +2005,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         const auto draw = [&](size_t first, size_t last, const State::Texture &target) {
             for (size_t i = first; i < last; ++i) {
                 const auto &p = frame.nodes[i];
-                s.seen = p.space == sg::Space::Screen ? all : between;
+                s.seen = (p.ride ? p.ride->screen : p.space == sg::Space::Screen) ? all : between;
                 if (!s.DrawNode(p, sg::GroundOf(stage, frame, p), 0, target, why)) return false;
             }
             s.seen = all;

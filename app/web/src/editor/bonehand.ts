@@ -2,7 +2,7 @@
 // at but loses or finds elsewhere afterwards, the key frames of what was taken out and the bones that hung from it, is
 // said, with undo beside it.
 import { t as tr } from '../i18n';
-import { select, toast } from '../store';
+import { select } from '../store';
 import type { ProjectScene, SceneLayer } from '../types';
 import { setBoneTool } from './bonetool';
 import { allBones, boneKey, boneLabel, boneLabelIn, childrenOf, countOf, parentOf, sameBone, type BoneAt } from './bonetree';
@@ -35,12 +35,8 @@ async function takeOut(layer: SceneLayer, gone: BoneAt[], name: string, edit: { 
   const s = scene(), chains = chainsOf(layer);
   if (!s) return false;
   const { keys, children, on } = goneWith(s, layer, gone), parent = on ? boneLabelIn(chains, on) : tr('unit.none');
-  const a = await bend(layer.id, [edit]);
-  if (!a.ok) return false;
-  if (keys || children) {
-    toast(tr(keys && children ? 'bones.gone.both' : keys ? 'bones.gone.keys' : 'bones.gone.children', { name, keys, children, parent }), { label: tr('edit.undo'), op: 'undo' });
-  }
-  return true;
+  const says = keys || children ? tr(keys && children ? 'bones.gone.both' : keys ? 'bones.gone.keys' : 'bones.gone.children', { name, keys, children, parent }) : '';
+  return (await bend(layer.id, [edit], undefined, says)).ok;
 }
 // A whole chain.
 export async function removeChain(layer: SceneLayer, chain: string) {

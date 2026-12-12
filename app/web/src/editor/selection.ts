@@ -8,7 +8,7 @@ import type { ProjectScene, SceneLayer } from '../types';
 export const CAMERA = '#camera';
 
 // The background: the lowest layer of all while it fills the picture.
-export const groundIn = (s: ProjectScene | null) => (s?.layers[0]?.attributes.full === 'true' ? s.layers[0] : undefined);
+export const groundIn = (s: ProjectScene | null) => (s?.layers[0]?.attributes.full === 'true' && !s.layers[0].attributes.attach ? s.layers[0] : undefined);
 
 function layerIn(layers: SceneLayer[], id: string): SceneLayer | undefined {
   for (const l of layers) {

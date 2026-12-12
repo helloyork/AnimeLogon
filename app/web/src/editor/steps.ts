@@ -111,6 +111,7 @@ function editName(e: Args, all: Args[]): string {
       if (keys.length && keys.every(k => k === 'width' || k === 'height')) return said('step.size', nameOf(of));
       if (keys.length === 1 && keys[0] === 'rotation') return said('step.turn', nameOf(of));
       if (keys.length === 1 && keys[0] === 'mask') return said('step.area', nameOf(of));
+      if (e.do === 'set' && keys.length === 1 && keys[0] === 'attach') return said(values.attach ? 'step.attach' : 'step.detach', nameOf(of));
       return said('step.change', nameOf(of));
     }
     case 'effectAdd': return said('step.add', str(e.as) && str(e.as) !== str(e.type) ? tr(('ready.' + str(e.as)) as Key) : effectName(str(e.type)));

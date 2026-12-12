@@ -5,6 +5,7 @@
 // (SceneView.tsx EffectStack), and a layer's row says how many it has.
 import type { ProjectScene, SceneLayer, StackItem } from '../types';
 import { countOf } from './bonetree';
+import { groundIn } from './selection';
 
 export interface Row {
   key: string;      // the layer's or component's id, `<layer>/<chain>`, or `<layer>/<chain>#<n>` for one bone of it
@@ -25,7 +26,7 @@ export const GROUND = '#ground';
 // `posed`: the chain whose bones are listed, as `<layer>/<chain>`.
 export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded: ReadonlySet<string>, posed = ''): Row[] {
   const rows: Row[] = [], own = new Set(scene?.layers.map(l => l.id)), placed = new Set<string>();
-  const ground = scene?.layers[0]?.attributes.full === 'true' ? scene.layers[0] : undefined;
+  const ground = groundIn(scene);
   const add = (l: SceneLayer, parent: string, at: number, depth: number) => {
     const bones = scene?.rigs?.[l.attributes.rig] ?? [], group = l.kind === 'group', folds = bones.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
     rows.push({ key: l === ground ? GROUND : l.id, id: l.id, kind: l === ground ? 'ground' : 'layer', depth, folds, open, group, parent, at });

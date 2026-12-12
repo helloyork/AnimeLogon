@@ -163,29 +163,282 @@ Ground Inside(const Ground &g, const Placed &group, const Affine &place, Size bo
     return {place * Affine::Scale(box.w / content.w, box.h / content.h), content, false};
 }
 
+Point Warp::operator()(Point p) const {
+    const Point in = box.Inverse()(p);
+    const rig::Bending::At at = by->Where(in.x, in.y);
+    return box({at.x, at.y});
+}
+Point Through(const std::vector<Warp> &warps, Point p) {
+    for (const Warp &w : warps) p = w(p);
+    return p;
+}
+Affine Near(const std::vector<Warp> &warps, Point p) {
+    Affine all;
+    for (const Warp &w : warps) {
+        const Point in = w.box.Inverse()(p), to = w(p);
+        double turn = 0, scale = 1;
+        w.by->Turned(in.x, in.y, &turn, &scale);
+        // As the mesh is on what the points are on: mirrored, it turns the other way.
+        const double way = w.box.a * w.box.d - w.box.b * w.box.c < 0 ? -1 : 1;
+        all = Affine::Move(to.x, to.y) * Affine::Turn(way * turn * 180 / kPi) * Affine::Scale(scale, scale) * Affine::Move(-p.x, -p.y) * all;
+        p = to;
+    }
+    return all;
+}
+
+namespace {
+// How large a node's box is as it is written, before motions.
+Size Written(const Placed &p, Size parent, const OwnSize &own) {
+    const auto number = [&](const wchar_t *name) {
+        const auto it = p.text.find(name);
+        const std::vector<float> v = it == p.text.end() ? std::vector<float>() : Components(it->second);
+        return v.empty() ? 0.0 : (double)v[0];
+    };
+    const Size s = BoxOf(p, number(L"width"), number(L"height"), parent, own);
+    return s.w > 0 && s.h > 0 ? s : Size{1, 1};
+}
+}  // namespace
+
+Ground Held(const Ground &g, const Placed &p) { return p.ride ? Ground{g.map * p.ride->map, p.ride->box, false} : g; }
+
+bool Attaches(const Document &d) {
+    const std::function<bool(const std::vector<Node> &)> any = [&](const std::vector<Node> &list) {
+        for (const Node &n : list)
+            if (n.Find(L"attach") || any(n.children)) return true;
+        return false;
+    };
+    return any(d.nodes);
+}
+
+void Attachments::Use(Rigs rigs) {
+    rigs_ = std::move(rigs);
+    for (auto it = surfaces_.begin(); it != surfaces_.end();)
+        it = std::any_of(rigs_.begin(), rigs_.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : surfaces_.erase(it);
+}
+
+std::shared_ptr<const rig::Surface> Attachments::SurfaceOf(const std::wstring &rig) const {
+    const auto it = rigs_.find(rig);
+    if (it == rigs_.end() || !it->second) return nullptr;
+    auto &surface = surfaces_[it->second.get()];
+    if (!surface) surface = std::make_shared<const rig::Surface>(it->second);
+    return surface;
+}
+
+void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, double time) const {
+    // Every node, its group's before its own, and where it is on the canvas once that is known: what it is attached to
+    // may come later in the order.
+    struct At {
+        Placed *placed = nullptr;
+        int parent = -1;
+        int state = 0;  // 1 while it is worked out, 2 once it is
+        bool empty = false, screen = false;
+        Affine map;     // its box as if no mesh bent it; with `warps`, all of them
+        Size box, within;  // and how large what it is placed in is
+        std::vector<Warp> warps;
+        std::shared_ptr<const rig::Bending> bent;
+    };
+    std::vector<At> all;
+    std::map<std::wstring, int> byId;
+    const std::function<void(std::vector<Placed> &, int)> walk = [&](std::vector<Placed> &list, int parent) {
+        for (Placed &p : list) {
+            const int i = (int)all.size();
+            At at;
+            at.placed = &p;
+            at.parent = parent;
+            p.ride.reset();
+            all.push_back(std::move(at));
+            if (!p.node->id.empty()) byId[p.node->id] = i;
+            walk(p.children, i);
+        }
+    };
+    walk(frame->nodes, -1);
+
+    const auto bending = [&](int i) -> std::shared_ptr<const rig::Bending> {
+        At &a = all[i];
+        if (a.bent) return a.bent;
+        const auto surface = SurfaceOf(a.placed->rig);
+        if (!surface) return nullptr;
+        return a.bent = std::make_shared<const rig::Bending>(surface, PoseOf(*a.placed, surface->rig(), time), ShapesOf(*a.placed, surface->rig()));
+    };
+    const std::function<void(int)> locate = [&](int i) {
+        At &a = all[i];
+        if (a.state) return;  // one that is being worked out goes round, which the reader refuses
+        a.state = 1;
+        const Placed &p = *a.placed;
+        Ground ground;
+        std::vector<Warp> around;  // what bends the group it is in
+        if (a.parent < 0) {
+            ground = GroundOf(stage, *frame, p);
+            a.screen = ground.screen;
+        } else {
+            locate(a.parent);
+            const At &g = all[a.parent];
+            a.screen = g.screen;
+            around = g.warps;
+            if (g.empty) a.empty = true;
+            else ground = Inside({Affine{}, g.within, false}, *g.placed, g.map, g.box, own);
+        }
+        a.warps = around;
+        const Node::Attached to = p.node->AttachedTo();
+        const auto it = to ? byId.find(to.layer) : byId.end();
+        if (it != byId.end() && !a.empty) {
+            locate(it->second);
+            const At &host = all[it->second];
+            auto ride = std::make_shared<Ride>();
+            ride->screen = a.screen = host.screen;
+            const Size still = ride->box = Written(*host.placed, host.within, own);
+            // From the units of the box as it is written to those of it as it is now.
+            const Affine grown = Affine::Scale(host.box.w / still.w, host.box.h / still.h);
+            if (host.empty || ground.map.Flat()) {
+                a.empty = true;
+                ride->map = Affine::Scale(0, 0);
+            } else {
+                Affine map = host.map;
+                std::vector<Warp> warps = host.warps;
+                const auto bent = bending(it->second);
+                if (bent && to.bone.empty()) {
+                    if (!bent->Still()) warps.insert(warps.begin(), Warp{bent, host.map * Affine::Scale(host.box.w, host.box.h)});
+                } else if (bent) {
+                    const rig::Rig &rig = bent->surface().rig();
+                    for (size_t b = 0; b < rig.bones.size(); ++b) {
+                        if (rig.bones[b].id != to.bone) continue;
+                        // The bone's turn about where the pivot rests, and the way the pivot is taken, in the mesh's units,
+                        // in which a turn is a turn.
+                        const rig::BoneMotion &m = bent->motions()[b];
+                        const Size box = BoxOf(p, p.width, p.height, still, own);
+                        const Affine units = Affine::Scale(host.box.w / rig.mesh.width, host.box.h / rig.mesh.height);
+                        const Point pivot = (units.Inverse() * grown)(PlaceIn({Affine{}, still, false}, p, box)({p.pivotX * box.w, p.pivotY * box.h}));
+                        const rig::Place taken = rig::Moved(rig.mesh, m, pivot.x, pivot.y);
+                        map = map * units * Affine::Move((double)taken.x * rig.mesh.width, (double)taken.y * rig.mesh.height) *
+                              Affine::Turn(2 * std::atan2((double)m.real[1], (double)m.real[0]) * 180 / kPi) * Affine::Move(-pivot.x, -pivot.y) * units.Inverse();
+                    }
+                }
+                map = map * grown;
+                // In the units of what it is written in. What bends its group bends it there already.
+                const Affine back = ground.map.Inverse();
+                ride->map = back * map;
+                ride->warps.assign(warps.begin(), warps.end() - std::min(warps.size(), around.size()));
+                for (Warp &w : ride->warps) w.box = back * w.box;
+                a.warps = std::move(warps);
+                ground = {map, still, false};
+            }
+            a.placed->ride = std::move(ride);
+        }
+        a.within = ground.box;
+        if (!a.empty) {
+            a.box = BoxOf(p, p.width, p.height, ground.box, own);
+            a.empty = !(a.box.w > 0 && a.box.h > 0);
+            if (!a.empty) a.map = PlaceIn(ground, p, a.box);
+        }
+        a.state = 2;
+    };
+    // Only what something attached depends on is worked out.
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].placed->node->Find(L"attach")) locate((int)i);
+}
+
+Ground Attachments::On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, double time) const {
+    const Placed &p = *host.placed;
+    const Size box = Written(p, host.ground.box, own);
+    const Affine grown = Affine::Scale(host.box.w / box.w, host.box.h / box.h);
+    const Ground still{host.map * grown, box, false};
+    const auto surface = host.map.Flat() ? nullptr : SurfaceOf(p.rig);
+    if (!surface) return still;
+    const rig::Rig &rig = surface->rig();
+    const auto bent = std::make_shared<const rig::Bending>(surface, PoseOf(p, rig, time), ShapesOf(p, rig));
+    if (bone.empty()) {
+        if (bent->Still()) return still;
+        const Warp warp{bent, host.map * Affine::Scale(host.box.w, host.box.h)};
+        // Where the pivot rests, so that the mesh takes it there: what the mesh does is little and even, so it is come
+        // nearer to by as much as is missing each time.
+        Point rest = pivot;
+        for (int i = 0; i < 60; ++i) {
+            const Point at = warp(rest), off{pivot.x - at.x, pivot.y - at.y};
+            rest = {rest.x + off.x, rest.y + off.y};
+            if (std::hypot(off.x, off.y) < 1e-9) break;
+        }
+        return {Near({warp}, rest) * host.map * grown, box, false};
+    }
+    for (size_t b = 0; b < rig.bones.size(); ++b) {
+        if (rig.bones[b].id != bone) continue;
+        const Affine units = Affine::Scale(host.box.w / rig.mesh.width, host.box.h / rig.mesh.height);
+        const auto taken = [&](double x, double y) {
+            const rig::Place at = rig::Moved(rig.mesh, bent->motions()[b], x, y);
+            return Point{(double)at.x * rig.mesh.width, (double)at.y * rig.mesh.height};
+        };
+        // What it does to a place, stretch and all, and back from where the pivot is to be.
+        const double span = rig::kUnits;
+        const Point o = taken(0, 0), x = taken(span, 0), y = taken(0, span);
+        const Affine whole{(x.x - o.x) / span, (x.y - o.y) / span, (y.x - o.x) / span, (y.y - o.y) / span, o.x, o.y};
+        if (whole.Flat()) return still;
+        const Point to = (host.map * units).Inverse()(pivot), rest = whole.Inverse()(to);
+        const float *real = bent->motions()[b].real;
+        return {host.map * units * Affine::Move(to.x, to.y) * Affine::Turn(2 * std::atan2((double)real[1], (double)real[0]) * 180 / kPi) *
+                    Affine::Move(-rest.x, -rest.y) * units.Inverse() * grown, box, false};
+    }
+    return still;
+}
+
+namespace {
+void DropHidden(std::vector<Placed> *nodes) {
+    nodes->erase(std::remove_if(nodes->begin(), nodes->end(), [](const Placed &p) { return !p.shown; }), nodes->end());
+    for (Placed &p : *nodes) DropHidden(&p.children);
+}
+}  // namespace
+
+Frame FrameOn(const Document &d, const Values &values, const Inputs &in, const Attachments &attachments, const OwnSize &own, const Stage &stage, bool all) {
+    if (!Attaches(d)) return all ? EvaluateAll(d, values, in) : Evaluate(d, values, in);
+    // A layer whose condition does not hold still carries what is attached to it.
+    Frame f = EvaluateAll(d, values, in);
+    attachments.Place(&f, own, stage, in.time);
+    if (!all) DropHidden(&f.nodes);
+    return f;
+}
+Frame RestOn(const Document &d, const Values &values, const Attachments &attachments, const OwnSize &own, const Stage &stage) {
+    Frame f = AtRest(d, values);
+    if (Attaches(d)) attachments.Place(&f, own, stage, 0);
+    return f;
+}
+
 Point Place::Pivot() const { return map({placed->pivotX * box.w, placed->pivotY * box.h}); }
 std::array<Point, 4> Place::Corners() const { return {map({0, 0}), map({box.w, 0}), map({box.w, box.h}), map({0, box.h})}; }
 
 std::vector<Place> Places(const Frame &frame, const OwnSize &own, const Stage &stage) {
     std::vector<Place> out;
-    const std::function<void(const Placed &, const Ground &, int, bool)> walk = [&](const Placed &p, const Ground &g, int parent, bool hidden) {
+    // `flat`: where it is as if no mesh bent it, and `warps` what does.
+    using Walk = std::function<void(const Placed &, const Ground &, const std::vector<Warp> &, int, bool, bool)>;
+    const Walk walk = [&](const Placed &p, const Ground &in, const std::vector<Warp> &around, int parent, bool hidden, bool screen) {
         Place at;
         at.placed = &p;
         at.parent = parent;
+        const Ground g = Held(in, p);
+        std::vector<Warp> warps;
+        if (p.ride) {
+            warps = p.ride->warps;
+            for (Warp &w : warps) w.box = in.map * w.box;
+        }
+        warps.insert(warps.end(), around.begin(), around.end());
         at.ground = g;
         at.box = BoxOf(p, p.width, p.height, g.box, own);
         const bool area = at.box.w > 0 && at.box.h > 0;
-        at.map = area ? PlaceIn(g, p, at.box) : Affine::Scale(0, 0);
+        const Affine flat = area ? PlaceIn(g, p, at.box) : Affine::Scale(0, 0);
+        at.map = flat;
+        at.screen = p.ride ? p.ride->screen : screen;
+        if (area && !warps.empty()) {
+            const Affine moved = Near(warps, flat({p.pivotX * at.box.w, p.pivotY * at.box.h}));
+            at.map = moved * flat;
+            at.ground.map = moved * g.map;
+        }
         at.sized = !at.map.Flat() && (p.node->kind != NodeKind::Group || !p.node->children.empty());
         at.hidden = hidden || p.opacity <= 0 || !p.shown;
         out.push_back(at);
         const int index = (int)out.size() - 1;
         // What is in a group without an area has none either.
-        const Ground inside = area ? Inside(g, p, at.map, at.box, own) : Ground{Affine::Scale(0, 0), g.box, false};
-        const bool below = at.hidden;
-        for (const Placed &c : p.children) walk(c, inside, index, below);
+        const Ground inside = area ? Inside(g, p, flat, at.box, own) : Ground{Affine::Scale(0, 0), g.box, false};
+        const bool below = at.hidden, bars = at.screen;
+        for (const Placed &c : p.children) walk(c, inside, warps, index, below, bars);
     };
-    for (const Placed &p : frame.nodes) walk(p, GroundOf(stage, frame, p), -1, false);
+    for (const Placed &p : frame.nodes) walk(p, GroundOf(stage, frame, p), {}, -1, false, p.space == Space::Screen);
     return out;
 }
 
@@ -218,13 +471,11 @@ std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const St
     const bool onStage = at.x >= stage.left && at.x < stage.right && at.y >= stage.top && at.y < stage.bottom;
     // What each node leaves to be seen there of itself and of what is in it.
     std::vector<double> share(places.size(), 0);
-    std::vector<bool> screen(places.size(), false);
     std::vector<const Node *> found;
     for (size_t i = 0; i < places.size(); ++i) {
         const Place &p = places[i];
         const double above = p.parent < 0 ? 1 : share[p.parent];
-        screen[i] = p.parent < 0 ? p.ground.screen : screen[p.parent];
-        if (p.hidden || !p.sized || above <= 0 || (!onStage && !screen[i])) continue;
+        if (p.hidden || !p.sized || above <= 0 || (!onStage && !p.screen)) continue;
         const Point in = p.map.Inverse()(at);
         const double u = in.x / p.box.w, v = in.y / p.box.h;
         const bool inside = u >= 0 && v >= 0 && u < 1 && v < 1;

@@ -53,6 +53,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -262,6 +263,64 @@ inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
 
 // Where a place at rest, in units, is that one bone alone holds: its joints, say.
 Place Moved(const Mesh &mesh, const BoneMotion &motion, double x, double y);
+
+// --- What lies on the mesh (rig_surface.cpp) ---
+
+// The mesh at rest as a surface that other things lie on: which of its triangles a place is in.
+class Surface {
+public:
+    explicit Surface(std::shared_ptr<const Rig> rig);
+    // A place at rest, by the mesh: the shares of a triangle's corners in the place itself or, beyond the mesh, in the
+    // nearest of it, which is `offX`, `offY` away, in units.
+    struct Spot {
+        std::array<uint16_t, 3> vertex{};
+        std::array<double, 3> part{1, 0, 0};
+        double x = 0, y = 0, offX = 0, offY = 0;  // x, y: the place on the mesh, in units
+    };
+    Spot At(double x, double y) const;  // in the box
+    const Rig &rig() const { return *rig_; }
+private:
+    struct Box {
+        float left, top, right, bottom;
+        int first = 0, count = 0;  // of `order_`, or with none its two halves: the next one and `other`
+        int other = 0;
+    };
+    int Split(int first, int last, std::vector<std::array<float, 2>> *middles);
+    std::shared_ptr<const Rig> rig_;
+    std::vector<Box> boxes_;
+    std::vector<int> order_;  // triangles
+};
+
+// A surface as a pose of the bones and the shapes have it, and where what lies on it goes: with the triangle it is in, as
+// the picture there does, to the last bit of it; beyond the mesh as the bones that hold the nearest place of it take it.
+class Bending {
+public:
+    Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes);
+    struct At {
+        double x = 0, y = 0;
+    };
+    At Where(double x, double y) const;  // both in the box
+    // The turn there, in radians, and how much larger things are: what suits something that is not bent itself.
+    void Turned(double x, double y, double *turn, double *scale) const;
+    bool Still() const { return still_; }  // nothing is elsewhere than at rest
+    const Surface &surface() const { return *surface_; }
+    const std::vector<BonePose> &pose() const { return pose_; }
+    const std::vector<float> &shapes() const { return shapes_; }
+    const std::vector<BoneMotion> &motions() const { return motions_; }
+private:
+    struct Blend {
+        double r = 1, z = 0, dx = 0, dy = 0;
+        double stretch[4]{}, ox = 0, oy = 0;  // the stretch, and where it takes the place (0, 0)
+        At operator()(double x, double y) const;
+    };
+    Blend Held(const Surface::Spot &spot) const;
+    std::shared_ptr<const Surface> surface_;
+    std::vector<BonePose> pose_;
+    std::vector<float> shapes_;
+    std::vector<BoneMotion> motions_;
+    std::vector<Place> places_;
+    bool still_ = true;
+};
 
 // --- The fringe ---
 
