@@ -318,6 +318,100 @@ TEST(SceneKeysAreEased) {
     Refused(m, LR"({"do":"keysEase","keys":[{"id":"layer-1","property":"x","at":[2]}],"ease":"auto"})");
 }
 
+// A loop that comes round to where it began is kept so by what is edited, and goes through its end without a corner; one
+// that does not, and one nobody edits, stay as they are. What an edit leaves is worked out the same at every step of a
+// drag.
+TEST(SceneLoopsAreKeptSmooth) {
+    const auto keyed = [](const MomentRef &m, const std::wstring &text, MomentRef before = nullptr, const MomentRef &last = nullptr) {
+        const MomentRef now = last ? last : m, open = edit::LoopsOpened(now);
+        const edit::Result r = Do(*open, text, before ? edit::LoopsOpened(before) : open);
+        if (!r) std::printf("  refused: %ls\n", r.why.c_str());
+        CHECK(r);
+        const MomentRef kept = r ? edit::LoopsKept(r.moment, now, before ? before : now) : now;
+        // What the edit wrote for the end is read back as automatic, and written the same again.
+        const MomentRef again = edit::LoopsOpened(kept);
+        CHECK(edit::LoopsKept(again, kept, kept)->scene.document == kept->scene.document);
+        return kept;
+    };
+    const auto set = [](const wchar_t *property, double at, const wchar_t *value) {
+        return Format(L"{\"do\":\"keySet\",\"id\":\"layer-1\",\"property\":\"%ls\",\"at\":%g,\"value\":\"%ls\",\"ease\":\"auto\"}", property, at, value);
+    };
+    const auto x = [](const MomentRef &m, double t) { return XOf(Read(m), L"layer-1", t); };
+    // How fast x goes just before the end of the main timeline and just after it.
+    const auto corner = [&](const MomentRef &m) {
+        const double e = 1e-3;
+        return std::abs((x(m, 12 + e) - x(m, 12)) / e - (x(m, 12 - 1e-6) - x(m, 12 - e)) / e);
+    };
+    MomentRef m = keyed(Start(), set(L"x", 0, L"0"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0");
+    // The second key brings the one at the end.
+    m = keyed(m, set(L"x", 4, L"100"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 12=0");
+    m = keyed(m, set(L"x", 8, L"-100"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-100 12=0" && m->scene.document.find("handles=") != std::string::npos);
+    CHECK(corner(m) < 0.2 && x(m, 12.5) > 8);
+    // Without it, the curve stands still there.
+    CHECK(std::abs(x(edit::LoopsOpened(m), 12.1) - x(edit::LoopsOpened(m), 12)) < 0.5);
+    const MomentRef loop = m;
+    // Either end set sets the other.
+    m = keyed(m, set(L"x", 0, L"20"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=20 4=100 8=-100 12=20" && corner(m) < 0.2);
+    m = keyed(m, set(L"x", 12, L"-30"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=-30 4=100 8=-100 12=-30" && corner(m) < 0.2);
+    // And moved through a drag's steps, each from where the keys were when it began, back to what it was at last.
+    for (const double by : {5.0, 12.5, 12.5, 0.0}) {
+        const std::wstring up = Format(L"{\"do\":\"keysMove\",\"keys\":[{\"id\":\"layer-1\",\"property\":\"x\",\"at\":[12]}],\"shift\":0,\"value\":%g}", by);
+        m = keyed(loop, up, loop, m);
+        CHECK(KeysText(m, L"layer-1", L"x") == Format(L"0=%g 4=100 8=-100 12=%g", by, by));
+    }
+    CHECK(m->scene.document == loop->scene.document);
+    // The key at the end dragged away is there still, however often the drag says so.
+    for (int i = 0; i < 2; ++i) {
+        m = keyed(loop, LR"({"do":"keysMove","keys":[{"id":"layer-1","property":"x","at":[12]}],"shift":-2})", loop, m);
+        CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-100 10=0 12=0");
+    }
+    // Taken away alone it stays away, and the track is open from then on.
+    m = keyed(loop, LR"({"do":"keyRemove","id":"layer-1","property":"x","at":12})");
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-100" && m->scene.document.find("handles=") == std::string::npos);
+    m = keyed(m, set(L"x", 8, L"-50"));
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-50");
+    // A key at the end with a value of its own, as a turn all the way round has, is left so.
+    m = keyed(keyed(Start(), set(L"rotation", 0, L"0")), set(L"rotation", 12, L"360"));
+    m = keyed(m, set(L"rotation", 6, L"90"));
+    CHECK(KeysText(m, L"layer-1", L"rotation") == L"0=0 6=90 12=360");
+    // A longer timeline takes the end along.
+    m = keyed(loop, LR"({"do":"sceneLength","length":20})");
+    CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-100 20=0");
+    // So does a shorter one, the key at the end taken away with it.
+    {
+        edit::Result r = Do(*edit::LoopsOpened(loop), LR"({"do":"keyRemove","id":"layer-1","property":"x","at":12})");
+        r = Do(*r.moment, LR"({"do":"sceneLength","length":9})");
+        CHECK(r && KeysText(edit::LoopsKept(r.moment, loop, loop), L"layer-1", L"x") == L"0=0 4=100 8=-100 9=0");
+    }
+    // A handle of the last stretch: the first one goes on as steep as it comes in.
+    m = keyed(loop, LR"({"do":"keySet","id":"layer-1","property":"x","at":8,"ease":"bezier","handles":"0.3 -40 0.7 -60"})");
+    CHECK(corner(m) < 0.3 && std::abs((x(m, 12.001) - x(m, 12)) / 1e-3 - 50) < 0.5);
+    // Another track is not touched by an edit that is not its own, nor is one whose ends only happen to meet.
+    MomentRef old = Start();
+    for (const auto &[at, value] : {std::pair{0., L"0"}, {4., L"100"}, {8., L"-100"}, {12., L"0"}}) old = Done(old, set(L"x", at, value));
+    CHECK(edit::LoopsOpened(old) == old && edit::LoopsKept(old, old, old) == old);
+    m = keyed(old, set(L"y", 3, L"5"));
+    CHECK(KeysText(m, L"layer-1", L"y") == L"3=5" && m->scene.document.find("handles=") == std::string::npos);
+    // In a clip that loops too; not in one played once, nor one that is played there and back.
+    for (const auto &[repeat, kept] : {std::pair{L"loop", L"0=0 0.5=10 2=0"}, {L"once", L"0=0 0.5=10"}, {L"bounce", L"0=0 0.5=10"}}) {
+        m = keyed(Start(), Format(LR"({"do":"clipAdd","values":{"length":2,"repeat":"%ls"}})", repeat));
+        m = keyed(m, set(L"x", 0, L"0"));
+        m = keyed(m, LR"({"do":"trackClip","id":"layer-1","property":"x","clip":"clip-1"})");
+        m = keyed(m, set(L"x", 0.5, L"10"));
+        CHECK(KeysText(m, L"layer-1", L"x") == kept);
+    }
+    // A colour comes round as well; its curve has no handles.
+    m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FF0000"})");
+    const auto color = [](double at, const wchar_t *c) { return Format(LR"({"do":"keySet","id":"fill-1","property":"color","at":%g,"value":"%ls","ease":"auto"})", at, c); };
+    m = keyed(keyed(keyed(m, color(0, L"#FF0000")), color(3, L"#00FF00")), color(6, L"#0000FF"));
+    CHECK(KeysText(m, L"fill-1", L"color") == L"0=#FF0000 3=#00FF00 6=#0000FF 12=#FF0000" && m->scene.document.find("handles=") == std::string::npos);
+}
+
 // Clips: added, set, taken away; tracks put in them and back, their keys where they were or spread over the new run;
 // the main timeline's length. A clip has a name of the person's.
 // A layer dragged on the stage with the playhead's moment (automatic keying): the key there changes, or one is made
