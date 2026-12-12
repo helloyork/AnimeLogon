@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   alongOf, animated, clipSeed, copyKeys, hash, keepSelection, keysAt, localAt, mainRun, motionSeed, movedTo, passesIn, pasted, saltOf, selectKeys,
-  scaleRoom, sheetRows, shiftRoom, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
+  rulerView, scaleRoom, sheetRows, shiftRoom, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
 } from '../src/editor/sheet.ts';
 import { tracksOf } from '../src/editor/tracks.ts';
 
@@ -140,4 +140,16 @@ test('keys copied are pasted from the playhead, on the tracks they came from or 
   const there = pasted(c, 'leaf', () => 1);
   assert.deepEqual(there.map(k => `${k.ref.id}:${k.ref.property}${k.ref.track ? '+' : ''}@${k.key.at}`), ['leaf:y@7', 'leaf:y@13', 'hero:x+@1']);
   assert.deepEqual(pasted(c, null, () => 0).map(k => k.key.at), [6, 12, 0]);
+});
+
+test('the ruler shows the main timeline however long the clock has played, and pages along it where it plays on', () => {
+  const at = (t, loop) => { const v = rulerView(t, 12, loop, 0.05); return { from: v.from, span: +v.span.toFixed(6) }; };
+  // Coming round to the start, always the main timeline.
+  for (const t of [0, 6, 11.99, 12, 500]) assert.deepEqual(at(t, true), { from: 0, span: 12.6 });
+  // Playing on: the same span, the stretch the moment is in.
+  assert.deepEqual(at(12.5, false), { from: 0, span: 12.6 });
+  assert.deepEqual(at(12.7, false), { from: 12, span: 12.6 });
+  assert.deepEqual(at(30, false), { from: 24, span: 12.6 });
+  assert.deepEqual(at(600.1, false), { from: 600, span: 12.6 });
+  assert.equal(rulerView(3, 4.5, false, 0.05).span, 4.5 * (1 + 0.05));
 });

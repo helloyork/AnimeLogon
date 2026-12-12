@@ -171,7 +171,9 @@ export function stepOf(op: string, a: Args): string {
       return edits[0] ? boneName(str(a.layer), edits[0]) : '';
     }
     case 'set': case 'setMany': case 'clear': case 'importFont': case 'importPicture': case 'importSound':
-      return inst === 'wallpaper' ? tr('step.background') : said('step.change', nameOf(inst));
+      if (inst === 'wallpaper') return tr('step.background');
+      // Where a component is, and that alone, as the arrow keys and a drag on the stage set it: moved, as a layer is.
+      return said(op !== 'clear' && placing(op === 'set' ? [str(a.key)] : Object.keys((a.values as Args | undefined) ?? {})) ? 'step.move' : 'step.change', nameOf(inst));
     case 'visible': return said(a.on ? 'step.show' : 'step.hide', nameOf(inst));
     case 'removeInstance': return said('step.remove', nameOf(inst));
     case 'add': return said('step.add', getState().lib?.components.find(c => c.id === str(a.component))?.name ?? str(a.component));
@@ -185,5 +187,8 @@ export function stepOf(op: string, a: Args): string {
   }
   return '';
 }
+
+// Whether a component's values are only where one of its panels is: its offsets, and the anchor they are from.
+export const placing = (keys: string[]) => keys.some(k => /\.offset-[xy]$/.test(k)) && keys.every(k => /\.(offset-[xy]|anchor)$/.test(k));
 
 nameSteps(stepOf);

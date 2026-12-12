@@ -23,7 +23,7 @@ import {
 } from './sheet';
 import { clipName } from './keyframes';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
-import { CAMERA, edit, effectPart, findLayer, liveEdits, scene, type Edit } from './scene';
+import { CAMERA, edit, effectPart, findLayer, isGround, liveEdits, scene, selectedLayer, type Edit } from './scene';
 import { FRAMES, onFrame, stageTime } from './stageclock';
 import { clipSet, keyRemove, keysEase, keySet, keysMove, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
 
@@ -448,7 +448,7 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const mod = e.ctrlKey || e.metaKey, sel = keying().selected, low = e.key.toLowerCase();
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) removeSelected();
     else if (mod && low === 'c') copySelected();
-    else if (mod && low === 'v') pasteHere(getState().sel.inst);
+    else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
     else if (mod && low === 'a') selectSheet(selectKeys(new Map(), hits.current.flatMap(h => h.keys), 'only'));
     else if (e.key === 'Escape' && sel.size) selectSheet(new Map());
     else if (!mod && !e.altKey && low === 'k') keyTracks();
@@ -469,7 +469,8 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const was = keying().picked;
     selectSheet(selectKeys(keying().selected, keys, how), how === 'only' ? picked : [...new Set([...was, ...picked])]);
     // A layer's or an effect's name selects it on the stage and in the panel too.
-    if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
+    // The background is selected as its row in the list selects it: as nothing else.
+    if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
     else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
   };
   const height = rows.length * ROW;
@@ -597,7 +598,7 @@ function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | nul
           {EASES.map(([ease, label]) => <MenuItemRadio key={ease} name="ease" value={ease} disabled={!any}>{tr(label)}</MenuItemRadio>)}
           <MenuDivider />
           <MenuItem secondaryContent="Ctrl+C" disabled={!any} onClick={() => copySelected()}>{tr('keys.copy')}</MenuItem>
-          <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(getState().sel.inst)}>{tr('keys.paste')}</MenuItem>
+          <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(selectedLayer()?.id ?? null)}>{tr('keys.paste')}</MenuItem>
           <MenuItem secondaryContent="Delete" disabled={!any} onClick={onDelete}>{tr('keys.delete')}</MenuItem>
         </MenuList>
       </MenuPopover>

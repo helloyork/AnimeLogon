@@ -15,7 +15,7 @@ import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
-import { addedAs, CAMERA, effectInfo, effectPart, findLayer, SHAPE, theCatalog, type Edit } from './scene';
+import { addedAs, CAMERA, effectInfo, effectPart, findLayer, isGround, selectedLayer, SHAPE, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
 import { alongOf, isInput, keysOfMotion, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Run, type Selection, type SheetRow, type View } from './sheet';
 import { FRAMES, onFrame } from './stageclock';
@@ -97,7 +97,7 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
     key: e => {
       const mod = e.ctrlKey || e.metaKey, low = e.key.toLowerCase();
       if (mod && low === 'c') copySelected();
-      else if (mod && low === 'v') pasteHere(getState().sel.inst);
+      else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
       else if (!mod && !e.altKey && low === 'k') keyTracks();
       else return false;
       return true;
@@ -105,7 +105,7 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
     menu: (
       <>
         <MenuItem secondaryContent="Ctrl+C" disabled={!k.selected.size} onClick={() => copySelected()}>{tr('keys.copy')}</MenuItem>
-        <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(getState().sel.inst)}>{tr('keys.paste')}</MenuItem>
+        <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(selectedLayer()?.id ?? null)}>{tr('keys.paste')}</MenuItem>
       </>
     ),
   };
@@ -121,7 +121,8 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
     else next = mine.every(key => was.includes(key)) ? was.filter(key => !mine.includes(key)) : [...new Set([...was, ...mine])];
     selectSheet(keying().selected, next);
     // A layer's or an effect's name selects it on the stage and in the panel too.
-    if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
+    // The background is selected as its row in the list selects it: as nothing else.
+    if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
     else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
   };
 

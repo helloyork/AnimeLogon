@@ -4,8 +4,8 @@
 import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
 import { list, setLang, t, tn, type Key } from './i18n';
-import { EDITOR, listen, send } from './native';
-import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { componentLayerUrl, EDITOR, listen, send } from './native';
+import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview, setValues } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { thumbMade } from './editor/fxthumbs';
 import { flushDrafts } from './feed/drafts';
@@ -329,15 +329,21 @@ export function showPage(page: ThemePage) {
 /* --- adding components on a theme's page --- */
 // Where a component dropped on the stage is to go, in fractions of the stage, until the native side
 // says which instance it became.
-let dropAt: { x: number; y: number } | null = null, under = false;
+// One added under every layer of a project's picture: which component, and the gesture its adding is, which its
+// place set after is part of, so that they are one step to undo (placeUnder).
+let dropAt: { x: number; y: number } | null = null, under = '', underGesture = 0;
 export function addComponent(component: string, at?: { x: number; y: number }) {
   dropAt = at ?? null;
-  under = state.addUnder && !at && !!state.project;
-  send('add', { component, ...(state.addUnder ? { to: 0 } : {}), seq: ++pv.seq });
+  under = state.addUnder && !at && state.project ? component : '';
+  underGesture = under ? newGesture() : 0;
+  send('add', { component, ...(state.addUnder ? { to: 0 } : {}), ...(underGesture ? { gesture: underGesture } : {}), seq: ++pv.seq });
   setState({ adding: false, addHover: null });
 }
 // The list of components to add, for one on top of the others or with `under` one under every layer.
-export const startAdding = (under = false) => setState({ adding: true, addUnder: under, addHover: null, browsing: false });
+export function startAdding(under = false) {
+  underPlaces.clear();
+  setState({ adding: true, addUnder: under, addHover: null, browsing: false });
+}
 // The effect browser, for an effect on the layer selected.
 export const startBrowsing = () => setState({ browsing: true, adding: false, addHover: null });
 // The new instance's first panel, centred on where it was dropped: its offsets are percentages of
@@ -351,41 +357,95 @@ function placeDropped(instance: string) {
   endGesture();
 }
 
-// A component added under every layer of a project's picture, where the layers would hide it: it goes where they cover
-// least of it, of some places across the picture the one nearest where it was put, and it is said that it is behind them.
-async function placeUnder(instance: string) {
-  if (!under) return;
-  under = false;
-  let box: Bound | undefined;
-  for (let i = 0; i < 80 && !(box = pv.bounds.find(b => b.instance === instance && b.key === 'p1')); i++) await new Promise(r => setTimeout(r, 50));
-  if (!box || !pv.width || !pv.height) return;
-  const w = (box.right - box.left) / pv.width, h = (box.bottom - box.top) / pv.height;
-  const was = { x: (box.left + box.right) / 2 / pv.width, y: (box.top + box.bottom) / 2 / pv.height };
-  // How many of nine points of it a layer other than the background is over, or another component, centred at `c`.
-  const others = pv.bounds.filter(b => b.instance !== instance && b.instance !== 'wallpaper');
+// Where a component added under every layer of a project's picture goes, as the list shows it while it is pointed at
+// (Canvas.tsx) and as it is placed once added: where its own settings put it, unless the layers would hide most of it
+// there. Then, of some places across the picture, the nearest where they cover some of it and leave most to be seen,
+// so that it is seen to be under them; where none does, the one they cover least. Its middle `from` and `to`, in
+// fractions of the stage, and how many of nine points of it they cover there. Found once for each component while the
+// list is open.
+export interface UnderPlace { from: { x: number; y: number }; to: { x: number; y: number }; covered: number }
+const underPlaces = new Map<string, Promise<UnderPlace | null>>();
+export function underPlace(component: string): Promise<UnderPlace | null> {
+  let place = underPlaces.get(component);
+  if (!place) underPlaces.set(component, (place = findUnderPlace(component)));
+  return place;
+}
+// Most of nine points of it that the layers may cover where it is still seen well enough.
+const LEAVES_SEEN = 4;
+async function findUnderPlace(component: string): Promise<UnderPlace | null> {
+  const width = pv.width, height = pv.height;
+  if (!width || !height) return null;
+  // What it draws by itself where it places itself on the stage (native.ts componentLayerUrl), as a box.
+  const box = await drawnBox(componentLayerUrl(component, width, height, state.tick));
+  if (!box) return null;
+  const w = box.right - box.left, h = box.bottom - box.top, from = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+  // How many of nine points of it a layer other than the background is over, or a component, centred at `c`.
+  const others = pv.bounds.filter(b => b.instance !== 'wallpaper');
   const covered = async (c: { x: number; y: number }) => {
     const points = [0.15, 0.5, 0.85].flatMap(v => [0.15, 0.5, 0.85].map(u => ({ x: c.x + (u - 0.5) * w, y: c.y + (v - 0.5) * h })));
     const tops = await Promise.all(points.map(q => askHit(q.x, q.y)));
     return points.filter((q, i) => (tops[i][0] && !isGround(tops[i][0]))
-      || others.some(b => q.x * pv.width >= b.left && q.x * pv.width <= b.right && q.y * pv.height >= b.top && q.y * pv.height <= b.bottom)).length;
+      || others.some(b => q.x * width >= b.left && q.x * width <= b.right && q.y * height >= b.top && q.y * height <= b.bottom)).length;
   };
+  const here = await covered(from);
+  if (here <= LEAVES_SEEN) return { from, to: from, covered: here };
   // Some places across and down the picture, inside it with a little room.
   const span = (size: number, n: number) => Array.from({ length: n }, (_, i) => (size >= 0.9 ? 0.5 : 0.03 + size / 2 + ((0.94 - size) * i) / (n - 1)));
-  const places = [was, ...span(h, 3).flatMap(y => span(w, 5).map(x => ({ x, y })))];
+  const places = span(h, 3).flatMap(y => span(w, 5).map(x => ({ x, y })));
   const counts = await Promise.all(places.map(covered));
-  // Gone meanwhile, by undo.
-  if (!state.open?.instances.some(i => i.id === instance)) return;
-  const far = (a: { x: number; y: number }) => Math.hypot(a.x - was.x, a.y - was.y);
-  let best = 0;
+  const far = (a: { x: number; y: number }) => Math.hypot(a.x - from.x, a.y - from.y);
+  const partly = (n: number) => n > 0 && n <= LEAVES_SEEN;
+  let best = -1;
   places.forEach((c, i) => {
-    if (counts[i] < counts[best] || (counts[i] === counts[best] && far(c) < far(places[best]))) best = i;
+    if (best < 0) best = i;
+    else if (partly(counts[i]) !== partly(counts[best])) { if (partly(counts[i])) best = i; }
+    else if (partly(counts[i]) ? far(c) < far(places[best]) : counts[i] < counts[best] || (counts[i] === counts[best] && far(c) < far(places[best]))) best = i;
   });
-  if (best > 0) {
-    const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
-    liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(places[best].x), 'p1.offset-y': pct(places[best].y) }, newGesture());
-    endGesture();
+  return counts[best] < here ? { from, to: places[best], covered: counts[best] } : { from, to: from, covered: here };
+}
+// The box of what is not transparent in a picture, in fractions of it; null for none.
+async function drawnBox(url: string): Promise<{ left: number; top: number; right: number; bottom: number } | null> {
+  try {
+    const picture = await createImageBitmap(await (await fetch(url)).blob());
+    // A quarter of its size is near enough.
+    const w = Math.max(1, Math.round(picture.width / 4)), h = Math.max(1, Math.round(picture.height / 4));
+    const g = new OffscreenCanvas(w, h).getContext('2d')!;
+    g.drawImage(picture, 0, 0, w, h);
+    picture.close();
+    const a = g.getImageData(0, 0, w, h).data;
+    let left = w, top = h, right = -1, bottom = -1;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (a[(y * w + x) * 4 + 3] > 8) {
+          if (x < left) left = x;
+          if (x > right) right = x;
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+        }
+    return right < 0 ? null : { left: left / w, top: top / h, right: (right + 1) / w, bottom: (bottom + 1) / h };
+  } catch {
+    return null;
   }
-  toast(t(best > 0 ? 'layers.added_under_moved' : counts[0] ? 'layers.added_under_hidden' : 'layers.added_under'));
+}
+// The component just added under every layer goes to `to`, the middle of it in fractions of the stage, in the gesture it
+// was added in: one step with its adding, called that.
+export function moveAddedUnder(instance: string, to: { x: number; y: number }) {
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  setValues(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(to.x), 'p1.offset-y': pct(to.y) }, underGesture);
+}
+// The component just added there is placed so, and it is said whether it was moved and whether the layers cover it.
+async function placeUnder(instance: string) {
+  const component = under;
+  under = '';
+  if (!component) return;
+  const place = await underPlace(component);
+  // The state that has it comes after the word that it was added; gone meanwhile, by undo, it is left alone.
+  const there = () => !!state.open?.instances.some(i => i.id === instance);
+  for (let i = 0; i < 80 && !there(); i++) await new Promise(r => setTimeout(r, 50));
+  if (!place || !there()) return;
+  const moved = place.to !== place.from;
+  if (moved) moveAddedUnder(instance, place.to);
+  toast(t(moved ? 'layers.added_under_moved' : place.covered ? 'layers.added_under_hidden' : 'layers.added_under'));
 }
 
 /* --- the order the open theme's components and layers are drawn in --- */

@@ -10,8 +10,8 @@
 // was left is kept (columns.tsx useDock).
 //
 // The moment and the playhead follow the clock on every frame of the page without going through React, so
-// that playing re-renders nothing. The ruler shows the main timeline, and past its end where the clock plays
-// on beyond it; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
+// that playing re-renders nothing. The ruler shows the main timeline, and where the clock plays on past its end
+// the stretch of that length it is in; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
 import { ArrowRepeatAll16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
@@ -21,14 +21,15 @@ import type { ProjectScene } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
-import { animated, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
+import { animated, rulerView, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
 import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
 import { CurveView } from './CurveView';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
+import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
-import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageReach, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
 
 // The least room between two numbers on the ruler, in pixels.
 const LABEL_ROOM = 44;
@@ -83,19 +84,20 @@ export function Timeline({ of }: { of: DockHeld }) {
   const head = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null), endLine = useRef<HTMLDivElement>(null), past = useRef<HTMLDivElement>(null);
   const stillLine = useRef<HTMLDivElement>(null), stillFlag = useRef<HTMLDivElement>(null), endGrip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  // What part of the time shows: the whole of the main timeline (and as far past it as the clock has played, where
-  // it does not play round), unless zoomed.
+  // What part of the time shows: the whole of the main timeline, unless zoomed; where the clock plays on past its end,
+  // the stretch of that length the moment is in (sheet.ts rulerView). It never grows by itself.
   const [zoom, setZoom] = useState<{ from: number; span: number } | null>(null);
-  const [reached, setReached] = useState(length);
-  const fit = Math.max(length, loop ? length : reached) * (1 + BEYOND);
-  const most = Math.max(fit, length * 4);
-  const view: View = { from: zoom?.from ?? 0, span: Math.min(zoom?.span ?? fit, most), width: Math.max(1, width - 2 * PAD) };
+  const [page, setPage] = useState(0);
+  const fit = length * (1 + BEYOND);
+  const most = length * 4;
+  const view: View = { from: zoom?.from ?? page, span: Math.min(zoom?.span ?? fit, most), width: Math.max(1, width - 2 * PAD) };
   const viewRef = useRef(view);
   viewRef.current = view;
   // What is being typed in place of the moment, or of the length.
   const [typing, setTyping] = useState<string | null>(null);
   const typingRef = useRef(false);
   const [lengthTyped, setLengthTyped] = useState<string | null>(null);
+  const giveBack = useGiveBack();
 
   useLayoutEffect(() => {
     const el = track.current;
@@ -112,10 +114,8 @@ export function Timeline({ of }: { of: DockHeld }) {
     let frame = 0, said = '', saidIn: Element | null = null;
     const follow = () => {
       const t = stageTime(), v = viewRef.current;
-      if (!loop) {
-        const need = Math.max(length, Math.ceil(stageReach() / length - 1e-9) * length);
-        setReached(r => (need > r ? need : stageReach() === 0 ? length : r));
-      }
+      const from = rulerView(t, length, loop, BEYOND).from;
+      setPage(p => (p === from ? p : from));
       const text = timeText(t), left = `${((t - v.from) / v.span) * 100}%`, out = t < v.from || t > v.from + v.span;
       if (readout.current && (text !== said || readout.current !== saidIn)) {
         readout.current.textContent = said = text;
@@ -138,7 +138,7 @@ export function Timeline({ of }: { of: DockHeld }) {
 
   // The rows of the dope sheet.
   const closed = useFoldedRows();
-  const holders = useMemo(() => (!scene ? [] : all ? animated(scene) : shownFor(scene, s.sel.inst === CAMERA ? [CAMERA] : chosen())), [scene, all, s.sel, s.also]);
+  const holders = useMemo(() => (!scene ? [] : all ? animated(scene) : shownFor(scene, holdersOf(s.sel.inst, chosen(), scene))), [scene, all, s.sel, s.also]);
   const rows = useMemo(() => (scene ? sheetRows(scene, holders, closed, namesOf(scene)) : []), [scene, holders, closed, closed.size]);
 
   if (!scene) return null;
@@ -219,6 +219,17 @@ export function Timeline({ of }: { of: DockHeld }) {
     setLengthTyped(null);
     if (t !== null && t >= 0.1 && Math.abs(t - length) > 1e-6) void setSceneLength(+t.toFixed(4), spread);
   };
+  // On one of the line's lists while it is shut, Home, comma and period are the stage's time as they are elsewhere
+  // (keys.ts), rather than a search among its entries that opens it.
+  const timeOnList = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const el = e.target as HTMLElement;
+    if (!timed || e.altKey || e.ctrlKey || e.metaKey || !el.closest('.select') || el.getAttribute('aria-expanded') === 'true') return;
+    if (e.key === 'Home') stageToStart();
+    else if (e.key === ',' || e.key === '.') stepStage(e.key === ',' ? -1 : 1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || !timed) return;
     const second = e.shiftKey ? FRAMES : 1;
@@ -274,7 +285,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         showCurves(!curves);
       }}>
       {!folded && <DockEdge of={of} />}
-      <div className="time-line" data-own-keys>
+      <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={stageToStart} />
         <IconButton size="sm" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepStage(-1)} />
         <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
@@ -323,10 +334,10 @@ export function Timeline({ of }: { of: DockHeld }) {
         )}
         {!folded && (
           <Select size="sm" className="time-shows" label={tr('timeline.shows')} value={all ? 'all' : 'selected'}
-            onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); }}
+            onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); giveBack.chosen(); }}
             options={[{ value: 'selected', label: tr('timeline.shows.selected') }, { value: 'all', label: tr('timeline.shows.all') }]} />
         )}
-        <Select size="sm" className="time-speed" label={tr('canvas.time.speed')} value={String(clock.speed)} disabled={!timed} onChange={v => setStageSpeed(Number(v))}
+        <Select size="sm" className="time-speed" label={tr('canvas.time.speed')} value={String(clock.speed)} disabled={!timed} onChange={v => { setStageSpeed(Number(v)); giveBack.chosen(); }}
           options={SPEEDS.map(n => ({ value: String(n), label: `${n}×` }))} />
         <IconButton size="sm" className="time-fold" aria-expanded={!folded} label={title} tip={tr(folded ? 'columns.show' : 'columns.hide', { name: title })}
           icon={folded ? <ChevronUp16Regular /> : <ChevronDown16Regular />} onClick={() => of.fold(!folded)} />
@@ -336,7 +347,7 @@ export function Timeline({ of }: { of: DockHeld }) {
           <div className="time-names-head">{tr('timeline.tracks')}</div>
           <div className="time-ruler" data-own-keys>{ruler}</div>
           {(() => {
-            const onView = (v: View) => setZoom(Math.abs(v.from) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span });
+            const onView = (v: View) => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span });
             // Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead.
             const lane = (
               <div className="time-lane" aria-hidden="true">
@@ -374,6 +385,28 @@ function namesOf(s: ProjectScene): Names {
       return c ? (n ? `${c.name} ${n}` : c.name) : bone;
     },
   };
+}
+
+// A list of the line's opened with the pointer gives up the focus once something is chosen in it, back to the page as
+// after a click on the stage, so that the keys of the stage and of the timeline go on as they did; opened from the
+// keyboard, it keeps it.
+function useGiveBack() {
+  // Whether the list was opened with the pointer.
+  const pressed = useRef(false);
+  return useMemo(() => ({
+    pressed(e: ReactPointerEvent<HTMLElement>) {
+      if ((e.target as HTMLElement).closest('.select')) pressed.current = true;
+    },
+    keyed(e: ReactKeyboardEvent<HTMLElement>) {
+      if ((e.target as HTMLElement).closest('.select')) pressed.current = false;
+    },
+    chosen() {
+      if (!pressed.current) return;
+      pressed.current = false;
+      // After the list has closed and put the focus on its button.
+      window.setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 0);
+    },
+  }), []);
 }
 
 // The timeline's top edge.

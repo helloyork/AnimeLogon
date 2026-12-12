@@ -30,6 +30,12 @@ export function effectLabel(l: SceneLayer, e: SceneEffect): string {
   const alike = l.effects.filter(x => !x.name && calledAs(x) === calledAs(e)), n = alike.findIndex(x => x.id === e.id);
   return calledAs(e) + (n > 0 ? ` ${n + 1}` : '');
 }
+// What it is, for its tooltip: its name, what it was added as when the person named it otherwise, and its type as
+// scene.xml writes it, for authors.
+export function effectTitle(l: SceneLayer, e: SceneEffect): string {
+  const name = effectLabel(l, e), was = calledAs(e);
+  return name.startsWith(was) ? `${name} · ${e.type}` : `${name}\n${was} · ${e.type}`;
+}
 // `of` is an effect's type, a layer's kind, or `node` for what every layer has.
 export const valueName = (of: string, name: string) => named(`param.${of}.${name}`, name);
 export const valueDetail = (of: string, name: string) => named(`param.${of}.${name}.detail`, '') || undefined;
