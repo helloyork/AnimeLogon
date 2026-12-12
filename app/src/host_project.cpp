@@ -20,7 +20,8 @@
 //   projectHit                               on the stage: host_stage.cpp
 //   projectArea, projectBrush, projectPick, projectShape, projectCut
 //                                            areas of its picture: host_area.cpp
-//   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
+//   projectRig, projectBones, projectWeights, projectSculpt, projectEyes
+//                                            the bones of a layer, its shapes and its eyes: host_rig.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
 // (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps. Any message may have
 // `step`, what the page calls what it does, which undo and redo then say of the step it makes (Projects::Gesture).
@@ -92,7 +93,7 @@ std::wstring Stem(const std::wstring &path) {
 
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     // An area or a rig being made is a step of its own, before anything done after it.
-    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent"};
+    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent", L"projectEyes"};
     if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo" || op == L"cancel") {
         if (op != L"projectBrush") EndBrush();
         FinishArea();
@@ -192,6 +193,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectWeights(m, seq);
     } else if (op == L"projectSculpt") {
         ProjectSculpt(m, seq);
+    } else if (op == L"projectEyes") {
+        ProjectEyes(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {

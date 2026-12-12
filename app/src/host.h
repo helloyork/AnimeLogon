@@ -661,6 +661,8 @@ private:
     // A shape of the tool's layer shown alone at its whole weight while it is edited (projectBones `shape`), and a
     // stroke of it shown before it is a step (projectSculpt): the rig that would make, by a name only the stage knows.
     void ProjectSculpt(const json::Value &m, int seq);
+    // The eyes in a box the person drew over a layer's picture (eyefinder.h), for them to set the lines from.
+    void ProjectEyes(const json::Value &m, int seq);
     // The rig file `name` read, the last one asked for kept.
     std::shared_ptr<const animelogon::rig::Rig> RigOf(const std::wstring &name);
     std::wstring shapeOf_;

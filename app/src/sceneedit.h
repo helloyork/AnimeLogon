@@ -199,6 +199,15 @@ Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values)
 // How the mesh of a layer's rig is made; as by itself for one without a rig.
 project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer);
 
+// The eyes framed on a layer's picture (project::Eye), in place of those it had; none takes them away. Refused for a
+// layer that shows no picture, and for more than a pair. They are kept on the picture and to what a state keeps.
+Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes);
+std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer);
+// An eye as the page has it, and back: {box: [left, top, right, bottom], corners: [[x, y], [x, y]], upper, lash and
+// lower: Eye::kPoints of [x, y] each}. EyesFrom is false for anything else, or for more than a pair.
+void WriteEye(json::Writer &w, const project::Eye &eye);
+bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out);
+
 // A new mask over a layer or an effect, or where particles are born ("<layer>#emit", AreaId), in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
@@ -293,7 +302,8 @@ Result Apply(const Moment &m, const json::Value &edit, const With &with);
 // main timeline) and `still`; `clips`, each with its `id`, `name` and its attributes as written; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
 // `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
-// its ready-made `area` and that one's `edge` until it is painted on; and `settings`.
+// its ready-made `area` and that one's `edge` until it is painted on; `eyes`, each layer's by its id (WriteEye); and
+// `settings`.
 using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
 void Write(json::Writer &w, const Moment &m, const SizeOf &size);
 // What everything takes, from the reader's own tables: for each kind of layer and each effect, every

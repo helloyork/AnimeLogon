@@ -95,7 +95,7 @@ Result Refuse(const char *key, const std::wstring &n) { return {nullptr, i18n::T
 // moment of them again (Done).
 class Scene {
 public:
-    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), names_(m.names), pixels_(m.scene.pixels) {
+    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), eyes(m.eyes), names_(m.names), pixels_(m.scene.pixels) {
         sg::Document d;
         std::wstring why;
         ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
@@ -109,6 +109,7 @@ public:
     project::Chosen chosen;
     project::Clicks clicks;
     std::map<std::wstring, project::MeshSetup> meshes;  // by rig; one of a rig that has gone goes with it (Done)
+    std::map<std::wstring, std::vector<project::Eye>> eyes;  // by layer; a layer's go with it (Done)
 
     struct At {
         Element *parent = nullptr;
@@ -281,6 +282,8 @@ public:
         if (layers.count(clicks.on)) m->clicks = clicks;
         for (const auto &[rig, mesh] : meshes)
             if (!mesh.Plain() && m->scene.pixels.count(rig) && IsAsset(rig, L"rig")) m->meshes[rig] = mesh;
+        for (const auto &[layer, list] : eyes)
+            if (!list.empty() && layers.count(layer)) m->eyes[layer] = list;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -559,6 +562,10 @@ Result GiveIds(const Moment &m, const std::set<std::wstring> &taken) {
         Put(&e, L"id", id);
         s.Name(id, s.NameOf(old));
         s.Name(old, L"");
+        if (const auto eyes = s.eyes.find(old); eyes != s.eyes.end()) {
+            s.eyes[id] = eyes->second;
+            s.eyes.erase(old);
+        }
     }
     return s.Done();
 }
@@ -1834,6 +1841,31 @@ Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values)
     return s.Done();
 }
 
+Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(layer);
+    if (!at || at->name != L"layer" || Get(*at, L"source").empty()) return Refuse("project.refused.gone");
+    if (eyes.size() > project::kMostEyes) return Refuse("project.refused.value");
+    // To what a state keeps of them (projectfolder.cpp), so that one read back is the one written; on the picture.
+    const auto keep = [](double &v) { v = std::round(std::clamp(v, 0.0, 1.0) / project::Eye::kUnit) * project::Eye::kUnit; };
+    for (project::Eye &eye : eyes) {
+        for (double &v : eye.box) keep(v);
+        for (auto *points : {&eye.upper, &eye.lash, &eye.lower})
+            for (project::Eye::Point &p : *points) keep(p.x), keep(p.y);
+        for (project::Eye::Point &p : eye.corners) keep(p.x), keep(p.y);
+    }
+    std::stable_sort(eyes.begin(), eyes.end(), [](const project::Eye &a, const project::Eye &b) { return a.corners[0].x < b.corners[0].x; });
+    if (eyes.empty()) s.eyes.erase(layer);
+    else s.eyes[layer] = std::move(eyes);
+    return s.Done();
+}
+
+std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer) {
+    const auto it = m.eyes.find(layer);
+    return it == m.eyes.end() ? std::vector<project::Eye>{} : it->second;
+}
+
 Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks) {
     std::wstring layer, picture, mask;
     bool shared = false;
@@ -2485,6 +2517,44 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 
 }  // namespace
 
+void WriteEye(json::Writer &w, const project::Eye &eye) {
+    const auto point = [&](const project::Eye::Point &p) { w.BeginArray().Number(p.x).Number(p.y).EndArray(); };
+    w.BeginObject().Key(L"box").BeginArray();
+    for (double v : eye.box) w.Number(v);
+    w.EndArray().Key(L"corners").BeginArray();
+    for (const project::Eye::Point &p : eye.corners) point(p);
+    w.EndArray();
+    for (const auto &[name, points] : {std::pair{L"upper", &eye.upper}, std::pair{L"lash", &eye.lash}, std::pair{L"lower", &eye.lower}}) {
+        w.Key(name).BeginArray();
+        for (const project::Eye::Point &p : *points) point(p);
+        w.EndArray();
+    }
+    w.EndObject();
+}
+
+bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out) {
+    out->clear();
+    if (!v.IsArray() || v.size() > project::kMostEyes) return false;
+    const auto number = [](const json::Value &n, double *to) {
+        *to = n.Num(std::nan(""));
+        return n.IsNumber() && std::isfinite(*to);
+    };
+    const auto point = [&](const json::Value &p, project::Eye::Point *to) { return p.size() == 2 && number(p[0], &to->x) && number(p[1], &to->y); };
+    for (const json::Value &e : v.Items()) {
+        project::Eye eye;
+        bool ok = e[L"box"].size() == 4 && e[L"corners"].size() == 2;
+        for (size_t i = 0; ok && i < 4; ++i) ok = number(e[L"box"][i], &eye.box[i]);
+        for (size_t i = 0; ok && i < 2; ++i) ok = point(e[L"corners"][i], &eye.corners[i]);
+        for (const auto &[name, points] : {std::pair{L"upper", &eye.upper}, std::pair{L"lash", &eye.lash}, std::pair{L"lower", &eye.lower}}) {
+            ok = ok && e[name].size() == (size_t)project::Eye::kPoints;
+            for (size_t i = 0; ok && i < points->size(); ++i) ok = point(e[name][i], &(*points)[i]);
+        }
+        if (!ok) return false;
+        out->push_back(eye);
+    }
+    return true;
+}
+
 // add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}, either with
 // {over} in place of {parent, at}: directly over that item of the theme's stack, "" for the background; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
@@ -2505,6 +2575,8 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
 // clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
+//
+// eyesSet {id, eyes}: a layer's eyes, as WriteEye writes them.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
     const int at = IndexOf(v[L"at"]);
@@ -2528,6 +2600,11 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
     if (what == L"boneSet") return SetBone(m, id, ValuesOf(v[L"values"]));
     if (what == L"meshSet") return SetMesh(m, id, ValuesOf(v[L"values"]));
+    if (what == L"eyesSet") {
+        std::vector<project::Eye> eyes;
+        if (!EyesFrom(v[L"eyes"], &eyes)) return Refuse("project.refused.value");
+        return SetEyes(m, id, std::move(eyes));
+    }
     if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
     if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
     if (what == L"motionRemove") return RemoveMotion(m, id, at);
@@ -2652,6 +2729,13 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.EndObject();
     }
     w.EndArray();
+    w.Key(L"eyes").BeginObject();
+    for (const auto &[layer, eyes] : m.eyes) {
+        w.Key(layer).BeginArray();
+        for (const project::Eye &eye : eyes) WriteEye(w, eye);
+        w.EndArray();
+    }
+    w.EndObject();
     w.Key(L"chosen");
     if (m.chosen.pixels.empty()) w.Null();
     else w.BeginObject().Member(L"layer", m.chosen.layer).Member(L"pixels", m.chosen.pixels).EndObject();
