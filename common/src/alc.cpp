@@ -53,12 +53,13 @@ const wchar_t *PresetName(Preset preset) {
         case Preset::TextStyle: return L"textstyle";
         case Preset::Blend: return L"blend";
         case Preset::DateTime: return L"datetime";
+        case Preset::Glow: return L"glow";
         default: return L"";
     }
 }
 
 bool ForAnyElement(const std::wstring &tag) {
-    for (const Preset p : {Preset::Backdrop, Preset::TextEffects, Preset::TextStyle})
+    for (const Preset p : {Preset::Backdrop, Preset::TextEffects, Preset::TextStyle, Preset::Glow})
         if (tag == PresetName(p)) return true;
     return false;
 }
@@ -1687,6 +1688,8 @@ const wchar_t *const kPointerTags[] = {L"div", L"p",   L"span",   L"b",       L"
                                        L"s",   L"small", L"img",  L"button",  L"svg",      L"spectrum", L"chart"};
 // The elements that may extend a ready-made group: those that hold words, or boxes that do.
 const wchar_t *const kExtendTags[] = {L"div", L"p", L"span", L"b", L"strong", L"i", L"em", L"s", L"small", L"button"};
+// The elements that draw something of their own and may extend a <glow/>, and nothing else.
+const wchar_t *const kGlowTags[] = {L"spectrum", L"img", L"svg", L"chart"};
 const wchar_t *const kPointerEvents[] = {L"pointerdown", L"pointerup", L"pointerenter", L"pointerleave"};
 const wchar_t *const kPhrasing[] = {L"span", L"b",     L"strong", L"i",     L"em",     L"s",      L"small", L"br",
                                     L"img",  L"svg",   L"spectrum", L"chart", L"sound", L"button", L"input"};
@@ -2611,6 +2614,7 @@ private:
                : tag == L"textstyle"  ? Preset::TextStyle
                : tag == L"blend"      ? Preset::Blend
                : tag == L"datetime"   ? Preset::DateTime
+               : tag == L"glow"       ? Preset::Glow
                                       : Preset::None;
     }
 
@@ -4481,7 +4485,8 @@ private:
                 continue;
             }
             if (n == L"extend" && !panel) {
-                if (!OneOf(tag, kExtendTags)) return Fail(at, L"extend works on an element that holds words, not on <" + tag + L">");
+                if (!OneOf(tag, kExtendTags) && !OneOf(tag, kGlowTags))
+                    return Fail(at, L"extend works on an element that holds words, or names a <glow/> on a <spectrum>, <img>, <svg> or <chart>; not on <" + tag + L">");
                 if (!literal) return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"time\"; extend:time={...} while something holds");
                 continue;
             }
@@ -4618,7 +4623,8 @@ private:
                     if (!IsClassName(name)) return Fail(at, L"class:" + name + L" is not a class name");
                     break;
                 case Directive::Kind::Extend:
-                    if (!OneOf(tag, kExtendTags)) return Fail(at, L"extend works on an element that holds words, not on <" + tag + L">");
+                    if (!OneOf(tag, kExtendTags) && !OneOf(tag, kGlowTags))
+                        return Fail(at, L"extend works on an element that holds words, or names a <glow/> on a <spectrum>, <img>, <svg> or <chart>; not on <" + tag + L">");
                     if (!d.hasValue || d.value.kind == Attribute::Kind::Template)
                         return Fail(at, L"extend:" + name + L" needs {an expression}: the element is drawn with " + name + L" while it holds");
                     break;
@@ -4865,8 +4871,9 @@ private:
     // What an element extends: the ids of ready-made groups <settings> declares, in extend="..." apart by
     // spaces, or each in an extend:id={condition}; each once, at most 8 in all. A panel takes them all, with at
     // most one <animation/> (it comes in one way); any other element that holds words takes text styles, text
-    // effects and backdrops. One text style in extend="...", as two would say the same things of it; those of
-    // extend:id={...} each go over the ones before while their conditions hold.
+    // effects, backdrops and glows, and a <spectrum>, <img>, <svg> or <chart> glows alone. One text style in
+    // extend="...", as two would say the same things of it; those of extend:id={...} each go over the ones
+    // before while their conditions hold.
     bool CheckExtend(const Node &node, bool panel) {
         const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
         std::vector<std::wstring> ids;
@@ -4885,13 +4892,15 @@ private:
             const Group *g = out_->FindGroup(id);
             if (!g)
                 return Fail(at, L"extend=\"" + id + L"\": <settings> has no ready-made group " + id +
-                                    L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/>, <backdrop/> or <blend/> whose id is " + id);
+                                    L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/>, <backdrop/>, <glow/> or <blend/> whose id is " + id);
             if (g->preset == Preset::None)
                 return Fail(at, L"extend=\"" + id + L"\": " + id + L" is a <group> of the component's own, which only it reads; extend takes ready-made groups");
             if (g->preset == Preset::DateTime)
                 return Fail(at, L"extend=\"" + id + L"\": a <datetime/> is for the whole component, and no element names it");
             if (!panel && !ForAnyElement(PresetName(g->preset)))
                 return Fail(at, L"extend=\"" + id + L"\": an <" + std::wstring(PresetName(g->preset)) + L"/> is a panel's: name it on a <div> at the top of the markup");
+            if (!panel && OneOf(node.name, kGlowTags) && g->preset != Preset::Glow)
+                return Fail(at, L"extend=\"" + id + L"\": a <" + node.name + L"> is drawn with a <glow/> alone");
             if (g->preset == Preset::Animation) {
                 if (animation) return Fail(at, L"a panel comes in one way: its extend names one <animation/>");
                 animation = true;

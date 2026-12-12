@@ -782,6 +782,17 @@ const Offer kReflectionOffers[] = {
     {L"panel", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
 };
 
+// A <glow/>'s fields, as the settings app offers them.
+const Offer kGlowOffers[] = {
+    {L"glow", L"strength", L"强度", L"光晕的浓度；为 0 时不发光。", Control::Slider, 0, 10, 0.05, L"1"},
+    {L"glow", L"radius", L"范围", L"光晕向外延伸的距离，相对于组件大小。", Control::Slider, 0.02, 2, 0.01, L"0.3"},
+    {L"glow", L"softness", L"柔和度", L"数值越小，光越集中在发光的形状附近；数值越大，光越均匀地铺向整个范围。", Control::Slider, 0, 1, 0.01, L"0.5"},
+    {L"glow", L"spread", L"扩展", L"模糊之前先扩大发光的形状，使光晕更浓，相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
+    {L"glow", L"whiten", L"中心泛白", L"发光的内容和紧贴它的光趋于白色的程度，像霓虹灯管；为 0 时保持原色。", Control::Slider, 0, 1, 0.01, L"0"},
+    {L"glow", L"tint", L"颜色", L"", Control::Choice, 0, 0, 0, L"own"},
+    {L"glow", L"color", L"光晕颜色", L"整个光晕的颜色。", Control::Color, 0, 0, 0, L"#FFFFFF"},
+};
+
 const Offer *ReflectionOffer(const std::wstring &attribute) {
     for (const Offer &o : kReflectionOffers)
         if (attribute == o.attribute) return &o;
@@ -1079,7 +1090,6 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.track = a.Number(L"track-opacity", s.track);
     s.spin = a.Number(L"spin", s.spin);
     s.waves = (int)std::lround(a.Number(L"waves", (float)s.waves));
-    s.glow = a.Number(L"glow", s.glow);
     s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
@@ -1341,8 +1351,7 @@ const AttributeSpec kChart[] = {
 const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
                                     {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
                                     {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
-                                    {L"waves", Type::Count, 0, 32},       {L"glow", Type::Number, 0, 1},
-                                    {L"drift", Type::Number, -600, 600}};
+                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1451,6 +1460,25 @@ void ReadShadow(const Evaluated &attributes, Shadow *shadow) {
     const xml::Element e = Format2Element(L"shadow", attributes);
     Applied a(NoSkin(), NoValues(), e, L"");
     ReadShadowOwn(a, shadow);
+}
+
+void ReadGlow(const Evaluated &attributes, Glow *glow) {
+    for (const auto &[name, value] : attributes) {
+        double v = 0;
+        const bool number = ParseNumber(value, &v) && std::isfinite(v);
+        if (name == L"strength" && number) glow->strength = (float)std::clamp(v, 0.0, 10.0);
+        else if (name == L"radius" && number) glow->radius = (float)std::clamp(v, 0.02, 2.0);
+        else if (name == L"softness" && number) glow->softness = (float)std::clamp(v, 0.0, 1.0);
+        else if (name == L"spread" && number) glow->spread = (float)std::clamp(v, 0.0, 0.5);
+        else if (name == L"whiten" && number) glow->whiten = (float)std::clamp(v, 0.0, 1.0);
+        else if (name == L"tint" && (value == L"own" || value == L"color")) glow->own = value == L"own";
+        else if (name == L"color") ParseRgba(value, &glow->color);
+    }
+}
+
+bool operator==(const Glow &a, const Glow &b) {
+    return a.strength == b.strength && a.radius == b.radius && a.softness == b.softness && a.spread == b.spread && a.whiten == b.whiten &&
+           a.own == b.own && a.color == b.color;
 }
 
 void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
@@ -2254,6 +2282,15 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
         }
     } else if (preset == L"reflection") {
         for (const Offer &o : kReflectionOffers) add(o, o.attribute);
+    } else if (preset == L"glow") {
+        for (const Offer &o : kGlowOffers) add(o, o.attribute);
+        for (PresetField &f : out) {
+            if (f.id == L"strength") f.zeroNone = true;
+            if (f.id == L"radius" || f.id == L"spread") f.unit = L"em", f.zeroNone = f.id == L"spread";
+            if (f.id == L"softness" || f.id == L"whiten") f.unit = L"percent", f.zeroNone = f.id == L"whiten";
+            if (f.id == L"tint") f.options = {{L"own", L"自身颜色"}, {L"color", L"指定颜色"}};
+            if (f.id == L"color") f.parent = L"tint", f.option = L"color";
+        }
     } else if (preset == L"texteffects") {
         for (const Offer &o : kTextEffectOffers) {
             std::wstring id = o.attribute;
@@ -2554,7 +2591,8 @@ bool Same(const Spectrum &a, const Spectrum &b) {
            a.smoothing == b.smoothing && a.mode == b.mode && a.direction == b.direction && a.bass == b.bass &&
            a.height == b.height && a.gap == b.gap && a.floor == b.floor && a.stroke == b.stroke &&
            a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak &&
-           a.inner == b.inner;
+           a.inner == b.inner && a.ring == b.ring && a.cells == b.cells && a.track == b.track && a.spin == b.spin &&
+           a.waves == b.waves && a.drift == b.drift;
 }
 
 bool Same(const std::vector<Stop> &a, const std::vector<Stop> &b) {
@@ -2610,7 +2648,7 @@ bool Same(const Text &a, const Text &b) {
 }
 
 bool Same(const Panel &a, const Panel &b) {
-    if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size()) return false;
+    if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size() || a.glows != b.glows) return false;
     for (size_t l = 0; l < a.lines.size(); ++l) {
         const Line &x = a.lines[l], &y = b.lines[l];
         if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size() ||
@@ -2668,7 +2706,7 @@ bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bo
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;
     if (a.svg != b.svg && (!a.svg || !b.svg || !(*a.svg == *b.svg))) return false;
     if (a.letters != b.letters && (!a.letters || !b.letters || !(*a.letters == *b.letters))) return false;
-    if (!Same(a.live, b.live) || a.animations.size() != b.animations.size()) return false;
+    if (!Same(a.live, b.live) || a.animations.size() != b.animations.size() || a.glows != b.glows) return false;
     for (size_t i = 0; i < a.animations.size(); ++i) {
         const BoxAnimation &x = a.animations[i], &y = b.animations[i];
         if (!Same(x.animation, y.animation) || x.properties != y.properties || x.frames.size() != y.frames.size()) return false;
