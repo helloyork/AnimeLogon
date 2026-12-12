@@ -2622,6 +2622,7 @@
   "timeline.unfold": "展開「{name}」",
   "timeline.added": "疊加",
   "timeline.keys": "關鍵影格",
+  "timeline.held": "已為「{tool}」暫停",
   "tools.area.tip": "繪製效果或圖層的遮罩",
   "tools.cut": "去背",
   "tools.cut.tip": "將畫面的一部分去背為圖層",

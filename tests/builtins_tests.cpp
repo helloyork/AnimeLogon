@@ -631,9 +631,9 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"vinyl", "no arm, no words, not turning", {{L"content.arm", L"false"}, {L"content.title", L"false"}, {L"content.artist", L"false"}, {L"spin.rpm", L"0"}}, &sample, true},
         // The ring: its middle a plain circle, nothing, or the cover where there is none; its bars
         // inward and both ways, the bass at the top.
-        {L"spectrum_ring", "a plain circle", {{L"content.center", L"circle"}}, &sample, true},
-        {L"spectrum_ring", "a picture, none chosen", {{L"content.center", L"picture"}}, &sample, true},
-        {L"spectrum_ring", "nothing in the middle", {{L"content.center", L"none"}}, &sample, true},
+        {L"spectrum_ring", "a plain circle", {{L"center.content", L"circle"}}, &sample, true},
+        {L"spectrum_ring", "a picture, none chosen", {{L"center.content", L"picture"}}, &sample, true},
+        {L"spectrum_ring", "nothing in the middle", {{L"center.content", L"none"}}, &sample, true},
         {L"spectrum_ring", "no cover", {}, &bare, true},
         {L"spectrum_ring", "nothing playing", {}, &silent, true},
         {L"spectrum_ring", "inward", {{L"direction", L"down"}}, &sample, true},
@@ -645,7 +645,7 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"spectrum_ring", "an area turning back", {{L"mode", L"area"}, {L"spin", L"on"}, {L"spin_direction", L"counterclockwise"}}, &sample, true},
         {L"spectrum_ring", "a line following each band, no glow", {{L"mode", L"line"}, {L"waves", L"0"}, {L"glow", L"0"}}, &sample, true},
         {L"spectrum_ring", "an area in many waves", {{L"mode", L"area"}, {L"area_waves", L"16"}}, &sample, true},
-        {L"spectrum_ring", "nothing in the middle, switched off", {{L"content.middle", L"false"}}, &sample, true},
+        {L"spectrum_ring", "nothing in the middle, switched off", {{L"center.middle", L"false"}}, &sample, true},
         {L"spectrum_ring", "a line whose crests travel back fast", {{L"mode", L"line"}, {L"wave_speed", L"-20"}}, &sample, true},
         {L"spectrum", "a glowing line", {{L"mode", L"line"}, {L"glow", L"0.8"}}, &sample, true},
         {L"spectrum", "blocks by height", {{L"mode", L"blocks"}, {L"gradient", L"level"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
@@ -971,9 +971,9 @@ TEST(TheRingSpectrumShowsTheCoverOrAPlainCircleInItsMiddle) {
     if (circle) CHECK(std::fabs(circle->style.width.rem - 3.0f * 0.52f * 0.86f) < 0.01f);
     // Without a cover, the plain circle alone; set so, the same.
     CHECK(middle({}, bare, &circle) == nullptr && circle != nullptr);
-    CHECK(middle({{L"content.center", L"circle"}}, sample, &circle) == nullptr && circle != nullptr);
+    CHECK(middle({{L"center.content", L"circle"}}, sample, &circle) == nullptr && circle != nullptr);
     // Nothing in the middle.
-    CHECK(middle({{L"content.center", L"none"}}, sample, &circle) == nullptr && circle == nullptr);
+    CHECK(middle({{L"center.content", L"none"}}, sample, &circle) == nullptr && circle == nullptr);
 }
 
 namespace {
@@ -1416,9 +1416,15 @@ TEST(TheRingShowsAChosenPictureAndTheCardItsCoverOnTheRight) {
         const skin::Box *img = panels.size() == 1 && panels[0].root ? find(*panels[0].root, image) : nullptr;
         return img && img->item ? img->item->value : std::wstring();
     };
-    CHECK(middle({{L"content.center", L"picture"}, {L"content.picture", id}}, &pictures) == alc::PictureValue(id));
-    CHECK(middle({{L"content.center", L"picture"}}, nullptr).empty());
-    CHECK(middle({{L"content.picture", id}}, &pictures).compare(0, 12, L"media.cover#") == 0);  // the cover, as it comes
+    CHECK(middle({{L"center.content", L"picture"}, {L"center.picture", id}}, &pictures) == alc::PictureValue(id));
+    CHECK(middle({{L"center.content", L"picture"}}, nullptr).empty());
+    CHECK(middle({{L"center.picture", id}}, &pictures).compare(0, 12, L"media.cover#") == 0);  // the cover, as it comes
+    // What was chosen when the middle was the Content card's is where it is set now, the switch too.
+    const skin::Values before = {{L"content.middle", L"true"}, {L"content.center", L"picture"}, {L"content.picture", id}};
+    CHECK(middle(Migrated(L"spectrum_ring", before), &pictures) == alc::PictureValue(id));
+    CHECK(Migrated(L"spectrum_ring", before) == skin::Values({{L"center.middle", L"true"}, {L"center.content", L"picture"}, {L"center.picture", id}}));
+    CHECK(Migrated(L"spectrum_ring", {{L"content.middle", L"false"}}) == skin::Values({{L"center.middle", L"false"}}));
+    CHECK(OldKeys(L"spectrum_ring", L"center.content") == std::vector<std::wstring>{L"content.center"});
     skin::Skin card;
     CHECK(BuiltInComponent(L"media_card", &card) && card.format2);
     const auto direction = [&](const skin::Values &values) {
