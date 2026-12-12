@@ -273,6 +273,7 @@ export interface ProjectScene {
   settings: SceneSetting[];
   settingGroups?: { label: string; words: Record<string, string> }[];  // every group, empty ones too, in their order
   rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
+  shapes?: Record<string, RigShape[]>;  // and the shapes of those that have some
   chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
@@ -281,7 +282,11 @@ export interface ProjectScene {
 // it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
 // masks of where its points lie closer still and of what no swaying bone moves, empty for none. `effects`: how far the
 // effects of the layer push its picture out before it is bent, as a part of the layer's height.
-export interface MeshSetup { detail: number; margin: number; finer: string; still: string; effects: number }
+// `locked`: it is not made anew, and the bones are bound to it again (app/src/rigedit.h From::locked).
+export interface MeshSetup { detail: number; margin: number; finer: string; still: string; effects: number; locked?: boolean }
+// A shape of a rig (app/src/rigedit.h WriteShapes): where some vertices of its mesh go at its whole weight, an eyelid
+// closed. `moves`: how many it moves. What weighs it in a layer is among the layer's bones as "shape:<id>".
+export interface RigShape { id: string; name: string; named: boolean; moves: number }
 // Bones in a line, as the person drew them (app/src/rigedit.h): a lock of hair, an arm. Places are in the box of
 // the layer that has them.
 export interface BoneChain {
@@ -305,7 +310,7 @@ export interface SceneLayer {
   effects: SceneEffect[];  // in the order they are applied
   motions: SceneMotion[];
   layers?: SceneLayer[];   // a group's
-  bones?: SceneBone[];     // of one with a rig, those something is said of
+  bones?: SceneBone[];     // of one with a rig, those something is said of; and its shapes, as "shape:<id>"
   life?: Record<string, SceneLifeKey[]>;  // particles': their curves over their lives, by what they multiply
 }
 // A key of a curve over particles' lives: how far through it (0 to 1), the multiple (a colour for the colour), how it eases.
@@ -392,7 +397,7 @@ export interface CatalogAttribute {
   moves: boolean;  // a motion can move it
 }
 export interface SceneCatalog {
-  layers: Record<'node' | 'layer' | 'fill' | 'particles' | 'bone' | 'sway', CatalogAttribute[]>;
+  layers: Record<'node' | 'layer' | 'fill' | 'particles' | 'bone' | 'sway' | 'shape', CatalogAttribute[]>;
   effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
   presets: Record<string, Record<string, string>>;
   data: { name: string; words: string[] }[];
@@ -773,7 +778,11 @@ export type FromNative =
   // Answers projectWeights: how much of each vertex of a layer's mesh a chain of its bones has, two hexadecimal digits
   // each, and when it was asked for the mesh: the layer's box, x and y of the vertices in it in the same units, and
   // three vertices a triangle.
-  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { width: number; height: number; points: number[]; triangles: number[] } }
+  // With the mesh come its shapes: what each moves, the vertex, then how far across and down in those units.
+  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { width: number; height: number; points: number[]; triangles: number[]; shapes?: Record<string, number[]> } }
+  // Answers projectSculpt: what the shape the edits are of would move after them, as a shape of the mesh does above; why
+  // they cannot be made, or ''.
+  | { type: 'projectOffsets'; seq: number; why: string; shape?: string; moves?: number[] }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
   | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }

@@ -75,6 +75,7 @@ import { endJoint, pointLine, pressBones } from './bonepointer';
 import { useBoneTool } from './bonetool';
 import { pointPen } from './brush';
 import { pressWeights } from './weightbrush';
+import { pressShapes } from './shapepointer';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
@@ -357,6 +358,8 @@ export function Canvas() {
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
   const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
   const weighing = bones && tool.mode === 'weights', meshing = bones && tool.mode === 'mesh';
+  // A shape edited with the deform brush, or its vertices.
+  const shaping = bones && tool.mode === 'shapes' && tool.shaping !== 'view', sculpting = shaping && tool.shaping !== 'vertices';
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -612,7 +615,7 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
-    if (area || weighing || meshing) return pointPen(local(e));
+    if (area || weighing || meshing || sculpting) return pointPen(local(e));
     if (bones) {
       // The mesh shown: its vertices near the pointer are.
       if (tool.mesh) pointPen(local(e));
@@ -682,6 +685,7 @@ export function Canvas() {
     if (bones) {
       endJoint();
       if (weighing) return pressWeights(boneLayer()?.id, chainPart(getState().sel.part) ?? undefined, local(e), stage, e.nativeEvent);
+      if (shaping) return pressShapes(boneLayer()?.id, (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent);
       return pressBones((e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent, n);
     }
     const { layerHandle, layerPoint, handle } = (e.target as HTMLElement).dataset;
@@ -778,7 +782,7 @@ export function Canvas() {
   const [menu, setMenu] = useState<ItemAt | null>(null);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn || area || weighing || meshing) return;
+    if (dragRef.current || signIn || area || weighing || meshing || shaping) return;
     if (bones) {
       const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
@@ -1285,7 +1289,7 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { if (area || weighing || meshing || tool.mesh) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area || weighing || meshing || sculpting || tool.mesh) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">

@@ -10,11 +10,11 @@ import { Button, IconButton, Segmented, Select, Switch } from '../ui/controls';
 import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, setAreaTool, useAreaTool, type AreaWay } from './areatool';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask } from './bonetool';
+import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
 import { WeightSections } from './BoneWeights';
 import { ChoiceField } from './fields';
 import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
-import { askCatalog, canAnimate, chainOf, chainsOf, theCatalog, type Values } from './scene';
+import { askCatalog, canAnimate, chainOf, chainsOf, edit, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
 import { PresetPick, useLit } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
@@ -106,10 +106,32 @@ function Takers() {
 // What the bones tool is set to, after the tools.
 function BoneOptions() {
   const s = useStore(), tool = useBoneTool(), area = useAreaTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  const locked = !!s.project?.scene?.assets.find(a => a.id === layer?.attributes.rig)?.mesh?.locked;
   return (
         <>
           <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
-            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length }, { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }]} />
+            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length },
+              { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }, { value: 'shapes', label: tr('bones.shapes'), disabled: !layer?.attributes.rig }]} />
+          {tool.mode === 'shapes' && (
+            <>
+              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setBoneTool({ shaping: v as ShapeTool })}
+                options={[{ value: 'view', label: tr('bones.shape.view') }, { value: 'push', label: tr('bones.shape.push') }, { value: 'smooth', label: tr('bones.shape.smooth') },
+                  { value: 'restore', label: tr('bones.shape.restore') }, { value: 'vertices', label: tr('bones.shape.vertices'), disabled: !locked }]} />
+              {tool.shaping !== 'view' && tool.shaping !== 'vertices' && (
+                <label className="tool-field"><span>{tr('bones.shape.symmetric')}</span>
+                  <Switch label={tr('bones.shape.symmetric')} checked={tool.symmetric} onChange={symmetric => setBoneTool({ symmetric })} />
+                </label>
+              )}
+            </>
+          )}
+          {(tool.mode === 'mesh' || tool.mode === 'shapes') && (
+            <label className="tool-field"><span>{tr('bones.mesh.lock')}</span>
+              <Switch label={tr('bones.mesh.lock')} checked={locked} disabled={!layer?.attributes.rig} onChange={on => {
+                if (!on && tool.shaping === 'vertices') setBoneTool({ shaping: 'push' });
+                void edit([{ do: 'meshSet', id: layer!.id, values: { locked: on } }]);
+              }} />
+            </label>
+          )}
           {tool.mode === 'mesh' && (
             <>
               <Segmented label={tr('bones.mesh.mask')} value={tool.mask} onChange={v => setBoneTool({ mask: v as MeshMask })}

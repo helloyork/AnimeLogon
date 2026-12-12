@@ -1349,11 +1349,21 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     };
     if (!from.picture || !sd::Valid(*from.picture) || from.picture->format != sd::Format::Color) return refuse("project.refused.gone");
     if (from.rig) e.s = Of(*from.rig);
-    // Strokes of the weights' brush change no bone and no mesh.
-    if (from.rig && !edits.empty() && std::all_of(edits.begin(), edits.end(), [](const json::Value &v) { return v[L"do"].Str() == L"weigh"; })) {
+    // Strokes of the weights' brush, and edits of the shapes, change no bone and no mesh.
+    if (from.rig && !edits.empty() && std::all_of(edits.begin(), edits.end(), [](const json::Value &v) { return v[L"do"].Str() == L"weigh" || IsShapeEdit(v); })) {
         auto made = std::make_shared<rig::Rig>(*from.rig);
-        for (const json::Value &v : edits) Paint(made.get(), StrokeOf(v));
         Made out;
+        std::vector<json::Value> shaping;
+        for (const json::Value &v : edits)
+            if (v[L"do"].Str() == L"weigh") Paint(made.get(), StrokeOf(v));
+            else shaping.push_back(v);
+        ShapesMade shapes;
+        if (!shaping.empty() && !EditShapes(made.get(), shaping, &shapes)) {
+            out.why = shapes.why;
+            return out;
+        }
+        out.drawn = std::move(shapes.made);
+        out.named = std::move(shapes.named);
         for (const rig::BoundBone &b : made->bones) out.bones.emplace_back(b.id, b.id);
         for (const Chain &c : e.s.chains) out.chains.emplace_back(c.id, c.id);
         out.rig = std::move(made);
@@ -1431,7 +1441,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     rig::Mesh mesh;
     auto made = std::make_shared<rig::Rig>();
     std::wstring why;
-    if (!rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why) ||
+    // A locked mesh stays as it is: the bones are bound to it again.
+    if (from.locked && from.rig) mesh = from.rig->mesh;
+    if (!((from.locked && from.rig) || rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why)) ||
         !BoundWith(&told, mesh, bones, from.picture.get(), from.mask.get(), rig::kHows - 1, made.get(), &why, from.still.get())) {
         ALOG(L"project: no rig: %s", why.c_str());
         return refuse("project.refused.bones_outside");
@@ -1504,6 +1516,22 @@ void Write(json::Writer &w, const rig::Rig &r, const std::wstring &asset, const 
     w.EndArray();
 }
 
+void WriteShapes(json::Writer &w, const rig::Rig &r, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names) {
+    w.BeginArray();
+    for (const rig::Shape &s : r.shapes) {
+        const bool named = names.count(asset + L"/shape:" + s.id) > 0;
+        w.BeginObject().Member(L"id", s.id).Member(L"name", ShapeName(asset, s.id, names)).Member(L"named", named).Member(L"moves", (int)s.moves.size()).EndObject();
+    }
+    w.EndArray();
+}
+
+std::wstring ShapeName(const std::wstring &asset, const std::wstring &shape, const std::map<std::wstring, std::wstring> &names) {
+    if (const auto named = names.find(asset + L"/shape:" + shape); named != names.end()) return named->second;
+    std::wstring of;
+    long long n = 0;
+    return Numbered(shape, &of, &n) && of == L"shape" ? i18n::Tr("project.layer.shape", {{L"n", std::to_wstring(n)}}) : shape;
+}
+
 std::wstring JointsOf(const rig::Rig &r, const std::vector<rig::BonePose> &pose) {
     const std::vector<rig::BoneMotion> motions = rig::Solve(r, pose);
     std::map<std::wstring, size_t> at;
@@ -1562,6 +1590,26 @@ std::string Held(const std::string &document, const std::wstring &layer, double 
                 if (c.name == L"bone") hold(c);
         if (e.name == L"scene" || e.name == L"group")
             for (xml::Element &c : e.children) walk(c);
+    };
+    walk(d.xml);
+    return xml::Write(d.xml);
+}
+
+std::string Shown(const std::string &document, const std::wstring &layer, const std::wstring &shape) {
+    sg::Document d;
+    if (!sg::Parse(document, sg::Mode::Package, &d, nullptr)) return document;
+    const std::function<bool(xml::Element &)> walk = [&](xml::Element &e) {
+        const std::wstring *id = e.Find(L"id");
+        if (e.name == L"layer" && id && *id == layer) {
+            auto &list = e.children;
+            list.erase(std::remove_if(list.begin(), list.end(), [](const xml::Element &c) { return c.name == L"shape"; }), list.end());
+            list.push_back({L"shape", {{L"id", shape}, {L"weight", L"1"}}, {}, 0});
+            return true;
+        }
+        if (e.name == L"scene" || e.name == L"group")
+            for (xml::Element &c : e.children)
+                if (walk(c)) return true;
+        return false;
     };
     walk(d.xml);
     return xml::Write(d.xml);

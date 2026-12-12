@@ -50,7 +50,7 @@ const UNITS: Record<string, Unit> = {
   angle: 'degrees', rotation: 'degrees', spread: 'degrees', 'flow.direction': 'degrees', 'water.direction': 'degrees', spin: 'spin',
   'rings.speed': 'rate', 'jitter.rate': 'rate', 'flicker.rate': 'rate', 'particles.rate': 'births', max: 'pieces', drag: 'each', 'grain.size': 'pixels',
   'flow.speed': 'flow', 'haze.speed': 'flow', 'speed-x': 'flow', 'speed-y': 'flow',
-  'sway.strength': 'degrees', 'sway.lean': 'degrees', lag: 'share', phase: 'share', irregularity: 'share',
+  'sway.strength': 'degrees', 'sway.lean': 'degrees', lag: 'share', phase: 'share', irregularity: 'share', 'shape.weight': 'share',
   'node.x': 'width', 'node.width': 'width', 'node.y': 'height', 'node.height': 'height',
   'particles.size': 'height', 'particles.size-end': 'height', 'particles.sway': 'height', 'particles.speed': 'speed', 'particles.wind': 'speed', 'particles.gravity': 'pull',
   'size-random': 'share', 'speed-random': 'share', 'opacity-random': 'share', 'spin-random': 'share', 'rotation-random': 'degrees', distance: 'share', focus: 'share', defocus: 'share',

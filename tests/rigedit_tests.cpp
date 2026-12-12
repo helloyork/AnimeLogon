@@ -3,6 +3,7 @@
 #include "check.h"
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -1021,4 +1022,270 @@ TEST(ProjectKeepsHowAMeshIsMade) {
     page.projects.Gesture(8);
     CHECK(page.projects.SetArea(page.library, {layer, false, L"still"}, nullptr, {}, &page.why) && page.projects.Save());
     CHECK(setup().Plain() && page.Now() == plain);
+}
+
+// --- shapes, as the person makes them (rigpaint.h EditShapes) ---
+namespace {
+
+// The vertex resting nearest a place of the picture, and where a vertex is with a shape at its whole weight, in units.
+size_t NearestVertex(const rig::Rig &r, double x, double y) {
+    size_t best = 0;
+    double least = 1e300;
+    for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
+        const double off = std::hypot(r.mesh.vertices[v].x - x / kWidth * r.mesh.width, r.mesh.vertices[v].y - y / kHeight * r.mesh.height);
+        if (off < least) least = off, best = v;
+    }
+    return best;
+}
+std::array<int, 2> OffsetAt(const rig::Rig &r, const std::wstring &shape, size_t vertex) { return edit::OffsetsOf(r, shape)[vertex]; }
+// How unevenly a shape moves the mesh: the squares of how differently the ends of each edge move, all told.
+double Uneven(const rig::Rig &r, const std::wstring &shape) {
+    const std::vector<std::array<int, 2>> o = edit::OffsetsOf(r, shape);
+    double sum = 0;
+    for (size_t t = 0; t + 2 < r.mesh.triangles.size(); t += 3)
+        for (int k = 0; k < 3; ++k) {
+            const auto &a = o[r.mesh.triangles[t + k]], &b = o[r.mesh.triangles[t + (k + 1) % 3]];
+            sum += (double)(a[0] - b[0]) * (a[0] - b[0]) + (double)(a[1] - b[1]) * (a[1] - b[1]);
+        }
+    return sum;
+}
+double Moved(const rig::Rig &r, const std::wstring &shape, size_t vertex) {
+    const std::array<int, 2> o = OffsetAt(r, shape, vertex);
+    return std::hypot(o[0], o[1]);
+}
+// A place of the picture in the box, as the page says it.
+std::wstring At(double x, double y) { return Format(L"[%.5f,%.5f]", x / kWidth, y / kHeight); }
+std::wstring Stroke(const wchar_t *shape, const wchar_t *kind, const std::wstring &points, double strength = 1, const wchar_t *more = L"") {
+    return Format(LR"({"do":"sculpt","shape":"%s","kind":"%s","points":[%s],"radius":0.05,"softness":0.5,"strength":%.3f%s})", shape, kind, points.c_str(), strength, more);
+}
+// The same place four times: one pass of a brush that does not go anywhere.
+std::wstring Dabs(double x, double y) { return At(x, y) + L"," + At(x, y) + L"," + At(x, y) + L"," + At(x, y); }
+
+}  // namespace
+
+// A shape is added empty and made by the deform brush: a push moves what is under it with it, a smooth evens it out, a
+// restore takes it back; symmetric, the other side the same, mirrored. Nothing else of the rig changes.
+TEST(RigShapesAreMadeByTheDeformBrush) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")));
+    const rig::Rig bare = *t.from.rig;
+    CHECK(t(LR"({"do":"shapeAdd"})") && t.made.drawn == std::vector<std::wstring>{L"shape-1"});
+    CHECK(t.from.rig->shapes.size() == 1 && t.from.rig->shapes[0].moves.empty() && SameWeights(*t.from.rig, bare));
+    const rig::Rig &r = *t.from.rig;
+    const size_t eye = NearestVertex(r, 150, 70), body = NearestVertex(r, 150, 300), hair = NearestVertex(r, 58, 70);
+    // Pushed 20 pixels down.
+    CHECK(t(Stroke(L"shape-1", L"push", At(150, 70) + L"," + At(150, 90))));
+    const double unit = t.from.rig->mesh.height / (double)kHeight;
+    std::printf("  pushed: the eye %d,%d units, a pixel being %.1f\n", OffsetAt(*t.from.rig, L"shape-1", eye)[0], OffsetAt(*t.from.rig, L"shape-1", eye)[1], unit);
+    CHECK(OffsetAt(*t.from.rig, L"shape-1", eye)[1] > 12 * unit && std::abs(OffsetAt(*t.from.rig, L"shape-1", eye)[0]) < 3 * unit);
+    CHECK(Moved(*t.from.rig, L"shape-1", body) == 0 && Moved(*t.from.rig, L"shape-1", hair) == 0 && SameWeights(*t.from.rig, bare));
+    // Smoothed where it was pushed to, which is where what was pushed is seen: more evenly, and nowhere further.
+    double most = 0;
+    for (size_t v = 0; v < t.from.rig->mesh.vertices.size(); ++v) most = std::max(most, Moved(*t.from.rig, L"shape-1", v));
+    const double pushed = Moved(*t.from.rig, L"shape-1", eye), rough = Uneven(*t.from.rig, L"shape-1");
+    CHECK(t(Stroke(L"shape-1", L"smooth", Dabs(150, 90), 0.5)));
+    double after = 0;
+    for (size_t v = 0; v < t.from.rig->mesh.vertices.size(); ++v) after = std::max(after, Moved(*t.from.rig, L"shape-1", v));
+    std::printf("  smoothed: unevenly %.3g to %.3g, at most %.0f to %.0f units\n", rough, Uneven(*t.from.rig, L"shape-1"), most, after);
+    CHECK(Uneven(*t.from.rig, L"shape-1") < rough * 0.9 && after <= most);
+    // Restored at full strength where the eye is seen now: it is back where it rests.
+    CHECK(t(Stroke(L"shape-1", L"restore", Dabs(150, 90))));
+    std::printf("  restored: the eye %.0f units from where it rests\n", Moved(*t.from.rig, L"shape-1", eye));
+    CHECK(Moved(*t.from.rig, L"shape-1", eye) < pushed * 0.1);
+    // Reset, it moves nothing.
+    CHECK(t(LR"({"do":"shapeReset","shape":"shape-1"})") && t.from.rig->shapes[0].moves.empty());
+
+    // Symmetric about the middle: a push down and to the left on the left eye goes down and to the right on the right.
+    CHECK(t(LR"({"do":"shapeAdd","name":"Blink"})") && t.made.drawn == std::vector<std::wstring>{L"shape-2"});
+    CHECK(t.made.named == (std::vector<std::pair<std::wstring, std::wstring>>{{L"shape-2", L"Blink"}}));
+    CHECK(t(Stroke(L"shape-2", L"push", At(125, 70) + L"," + At(115, 90), 1, LR"(,"axis":0.5)")));
+    const size_t left = NearestVertex(*t.from.rig, 125, 70), right = NearestVertex(*t.from.rig, 175, 70);
+    const std::array<int, 2> l = OffsetAt(*t.from.rig, L"shape-2", left), rr = OffsetAt(*t.from.rig, L"shape-2", right);
+    std::printf("  symmetric: left %d,%d, right %d,%d\n", l[0], l[1], rr[0], rr[1]);
+    CHECK(l[0] < 0 && l[1] > 0 && rr[0] > 0 && rr[1] > 0);
+    CHECK(std::abs(l[0] + rr[0]) < 0.35 * std::abs(l[0]) + unit && std::abs(l[1] - rr[1]) < 0.35 * l[1] + unit);
+    // A shape the rig does not have, or a brush it does not know, is refused.
+    CHECK(!t(Stroke(L"shape-9", L"push", At(150, 70) + L"," + At(150, 90))) && !t.made.why.empty());
+    CHECK(!t(Stroke(L"shape-2", L"pull", At(150, 70) + L"," + At(150, 90))) && !t.made.why.empty());
+}
+
+// Mirrored, a shape does on the other side what it did on one; where the mesh is not there it is refused. Its vertices
+// are moved, scaled and turned as a drag says; added, copied and removed, at most sixteen.
+TEST(RigShapesAreMirroredDraggedAndCounted) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")));
+    CHECK(t(LR"({"do":"shapeAdd"})") && t(Stroke(L"shape-1", L"push", At(125, 70) + L"," + At(125, 85))));
+    const size_t left = NearestVertex(*t.from.rig, 125, 70), right = NearestVertex(*t.from.rig, 175, 70);
+    const std::array<int, 2> was = OffsetAt(*t.from.rig, L"shape-1", left);
+    CHECK(Moved(*t.from.rig, L"shape-1", right) == 0);
+    CHECK(t(LR"({"do":"shapeMirror","shape":"shape-1","axis":0.5})"));
+    const std::array<int, 2> now = OffsetAt(*t.from.rig, L"shape-1", right);
+    std::printf("  mirrored: %d,%d on the left became %d,%d on the right; the left now %.0f\n", was[0], was[1], now[0], now[1], Moved(*t.from.rig, L"shape-1", left));
+    CHECK(now[1] > was[1] * 0.6 && std::abs(now[0] + was[0]) < 0.4 * was[1] && Moved(*t.from.rig, L"shape-1", left) < 0.2 * was[1]);
+    // About a line near the left edge what it moved would be off the picture.
+    CHECK(!t(LR"({"do":"shapeMirror","shape":"shape-1","axis":0.1})") && t.made.why == i18n::Tr("project.refused.mirror"));
+
+    // Dragged: the vertices of the head, moved a tenth of the box across.
+    rig::Rig r = *t.from.rig;
+    const std::vector<size_t> head = VerticesIn(r, 110, 30, 190, 120);
+    CHECK(head.size() > 4);
+    std::wstring list;
+    for (const size_t v : head) list += (list.empty() ? L"" : L",") + std::to_wstring(v);
+    const auto drag = [&](const std::wstring &how) { return LR"({"do":"shapeDrag","shape":"shape-1","vertices":[)" + list + L"]," + how + L"}"; };
+    const std::vector<std::array<int, 2>> a = edit::OffsetsOf(r, L"shape-1");
+    CHECK(t(drag(LR"("move":[0.1,0],"scale":[1,1],"turn":0,"about":[0,0])")));
+    const std::vector<std::array<int, 2>> b = edit::OffsetsOf(*t.from.rig, L"shape-1");
+    const int across = (int)std::lround(0.1 * r.mesh.width);
+    bool moved = true;
+    for (size_t v = 0; v < a.size(); ++v) {
+        const bool in = std::find(head.begin(), head.end(), v) != head.end();
+        moved = moved && std::abs(b[v][0] - a[v][0] - (in ? across : 0)) <= 1 && b[v][1] == a[v][1];
+    }
+    CHECK(moved);
+    // Scaled twice as large about the middle of the head, and turned a quarter about it: where each is, from it.
+    const auto place = [&](const rig::Rig &x, size_t v) {
+        const std::array<int, 2> o = edit::OffsetsOf(x, L"shape-1")[v];
+        return std::array<double, 2>{x.mesh.vertices[v].x + (double)o[0], x.mesh.vertices[v].y + (double)o[1]};
+    };
+    const double ax = 0.5 * r.mesh.width, ay = 75.0 / kHeight * r.mesh.height;
+    const auto around = [&](const std::wstring &how, auto expect) {
+        const rig::Rig from = *t.from.rig;
+        if (!t(drag(how + LR"(,"about":[0.5,0.1875])"))) return false;
+        bool all = true;
+        for (const size_t v : head) {
+            const std::array<double, 2> p = place(from, v), q = place(*t.from.rig, v), e = expect(p[0] - ax, p[1] - ay);
+            all = all && std::abs(q[0] - ax - e[0]) <= 2 && std::abs(q[1] - ay - e[1]) <= 2;
+        }
+        return all;
+    };
+    CHECK(around(LR"("move":[0,0],"scale":[1.5,0.5],"turn":0)", [](double x, double y) { return std::array<double, 2>{x * 1.5, y * 0.5}; }));
+    CHECK(around(LR"("move":[0,0],"scale":[1,1],"turn":90)", [](double x, double y) { return std::array<double, 2>{-y, x}; }));
+
+    // Added, copied and removed; the sixteenth is the last.
+    CHECK(t(LR"({"do":"shapeDuplicate","shape":"shape-1","name":"Copy"})") && t.made.drawn == std::vector<std::wstring>{L"shape-2"});
+    CHECK(t.from.rig->shapes.size() == 2 && edit::OffsetsOf(*t.from.rig, L"shape-2") == edit::OffsetsOf(*t.from.rig, L"shape-1"));
+    CHECK(t(LR"({"do":"shapeRemove","shape":"shape-1"})") && t.from.rig->shapes.size() == 1 && t.from.rig->shapes[0].id == L"shape-2");
+    for (int i = 0; i < 15; ++i) CHECK(t(LR"({"do":"shapeAdd"})"));
+    CHECK(t.from.rig->shapes.size() == 16 && !t(LR"({"do":"shapeAdd"})") && t.made.why == i18n::Tr("project.refused.shapes", {{L"n", L"16"}}));
+    CHECK(!t(LR"({"do":"shapeRemove","shape":"shape-1"})"));
+}
+
+// With the mesh locked, the bones are bound to the mesh the rig has: made finer or coarser, the shapes stay exactly.
+// Unlocked, the mesh is made anew and the shapes carried over.
+TEST(RigLockedMeshKeepsShapesExactly) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")));
+    CHECK(t(LR"({"do":"shapeAdd"})") && t(Stroke(L"shape-1", L"push", At(150, 60) + L"," + At(150, 80))));
+    const rig::Rig was = *t.from.rig;
+    t.from.locked = true;
+    t.from.detail = 2;
+    CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.21,0.5]})"));
+    CHECK(t.from.rig->mesh.vertices.size() == was.mesh.vertices.size() && t.made.lost.empty());
+    CHECK(edit::OffsetsOf(*t.from.rig, L"shape-1") == edit::OffsetsOf(was, L"shape-1"));
+    t.from.locked = false;
+    CHECK(t(L"") && t.from.rig->mesh.vertices.size() != was.mesh.vertices.size());
+    std::printf("  unlocked at detail 2: %zu vertices for %zu, shapes kept %zu\n", t.from.rig->mesh.vertices.size(), was.mesh.vertices.size(), t.from.rig->shapes.size());
+}
+
+// In a project: a shape made, named, weighed and edited, each one step; undone and done again to the same bytes; the
+// page told its shapes and their weights among the layer's bones.
+TEST(ProjectStandsShapes) {
+    namespace scene = app::sceneedit;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.projects.Picture(page.library, *Figure(), {L"", -1}, L"", &page.made, &page.why) && page.projects.Save());
+    const std::wstring layer = L"layer-2";
+    const auto now = [&]() -> const app::project::Animation & { return *page.projects.now().animation; };
+    const auto rigOf = [&]() -> std::shared_ptr<const rig::Rig> {
+        sg::Document d;
+        if (!sg::Parse(now().scene.document, sg::Mode::Package, &d, nullptr)) return nullptr;
+        for (const sg::Node &n : d.nodes)
+            if (n.id == layer && n.Find(L"rig")) {
+                const sd::PixelsRef file = page.projects.folder()->Get(now().scene.pixels.at(*n.Find(L"rig")));
+                auto r = std::make_shared<rig::Rig>();
+                return file && rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr) ? r : nullptr;
+            }
+        return nullptr;
+    };
+    const auto bend = [&](const std::wstring &text, int gesture) {
+        const edit::Made made = edit::Make({rigOf(), Figure(), nullptr, 0}, Edits(text));
+        std::wstring file;
+        page.projects.Gesture(gesture);
+        return made.why.empty() && page.projects.Bend(page.library, layer, made, false, &file, &page.made, &page.why) && page.projects.Save();
+    };
+    CHECK(bend(Lock(false), 1));
+    std::vector<std::string> steps{page.Now()};
+    CHECK(bend(LR"({"do":"shapeAdd"})", 2) && page.made == std::vector<std::wstring>{L"shape-1"});
+    steps.push_back(page.Now());
+    CHECK(bend(Stroke(L"shape-1", L"push", At(150, 60) + L"," + At(150, 80)), 3));
+    steps.push_back(page.Now());
+    std::wstring rigId;
+    {
+        sg::Document d;
+        CHECK(sg::Parse(now().scene.document, sg::Mode::Package, &d, nullptr));
+        for (const sg::Node &n : d.nodes)
+            if (n.id == layer) rigId = *n.Find(L"rig");
+    }
+    CHECK(page.Edit(L"{\"do\":\"rename\",\"id\":\"" + rigId + L"/shape:shape-1\",\"name\":\"Blink\"}", 4));
+    steps.push_back(page.Now());
+    CHECK(page.Edit(LR"({"do":"boneSet","id":"layer-2/shape:shape-1","values":{"weight":0.5}})", 5));
+    steps.push_back(page.Now());
+    // Its weight is in the scene, the shape among the layer's bones for the page; and the rig's shapes with their names.
+    CHECK(now().scene.document.find("<shape id=\"shape-1\" weight=\"0.5\"") != std::string::npos);
+    {
+        json::Writer w;
+        page.projects.Write(w, false);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        int told = 0;
+        for (const json::Value &l : v[L"scene"][L"layers"].Items())
+            if (l[L"id"].Str() == layer)
+                for (const json::Value &b : l[L"bones"].Items()) told += b[L"id"].Str() == L"shape:shape-1" && b[L"values"][L"weight"].Str() == L"0.5";
+        const json::Value &shapes = v[L"scene"][L"shapes"][rigId];
+        CHECK(told == 1 && shapes.Items().size() == 1 && shapes.Items()[0][L"name"].Str() == L"Blink" && shapes.Items()[0][L"named"].Bool() &&
+              shapes.Items()[0][L"moves"].Num() > 0);
+    }
+    // Edited again, the name and the weight stay.
+    CHECK(bend(Stroke(L"shape-1", L"smooth", Dabs(150, 70)), 7));
+    steps.push_back(page.Now());
+    CHECK(now().names.count(rigId + L"/shape:shape-1") && now().scene.document.find("<shape id=\"shape-1\" weight=\"0.5\"") != std::string::npos);
+    // A change of the bones keeps the shape, its name and its weight; removed, the shape takes them with it.
+    CHECK(bend(LR"({"do":"joint","chain":"bone-1","at":1,"to":[0.2,0.45]})", 8));
+    steps.push_back(page.Now());
+    CHECK(rigOf()->shapes.size() == 1 && now().names.count(rigId + L"/shape:shape-1") && now().scene.document.find("<shape id=\"shape-1\"") != std::string::npos);
+    CHECK(bend(LR"({"do":"shapeRemove","shape":"shape-1"})", 9));
+    steps.push_back(page.Now());
+    CHECK(rigOf()->shapes.empty() && !now().names.count(rigId + L"/shape:shape-1") && now().scene.document.find("<shape") == std::string::npos);
+    // Undone step by step to the start and done again, each the same project, to the byte.
+    for (size_t i = steps.size() - 1; i-- > 0;) CHECK(page.Undo() && page.Now() == steps[i]);
+    for (size_t i = 1; i < steps.size(); ++i) CHECK(page.Redo() && page.Now() == steps[i]);
+    // Kept through closing and opening.
+    const std::wstring folder = page.projects.folder()->dir();
+    page.Close();
+    CHECK(page.Open(folder) && page.Now() == steps.back());
+}
+
+// The mesh is locked and let go by meshSet, a step each, kept in the project.
+TEST(ProjectLocksAMesh) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.projects.Picture(page.library, *Figure(), {L"", -1}, L"", &page.made, &page.why) && page.projects.Save());
+    {
+        const edit::Made made = edit::Make({nullptr, Figure(), nullptr, 0}, Edits(Lock(false)));
+        std::wstring file;
+        CHECK(made.why.empty() && page.projects.Bend(page.library, L"layer-2", made, false, &file, &page.made, &page.why) && page.projects.Save());
+    }
+    const std::string plain = page.Now();
+    CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"locked":true,"detail":2}})", 1));
+    const app::project::MeshSetup locked = app::sceneedit::MeshOf(*page.projects.now().animation, L"layer-2");
+    CHECK(locked.locked && locked.detail == 2 && !locked.Plain());
+    const std::string set = page.Now();
+    CHECK(!page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"locked":"maybe"}})", 2));
+    const std::wstring folder = page.projects.folder()->dir();
+    page.Close();
+    CHECK(page.Open(folder) && page.Now() == set && app::sceneedit::MeshOf(*page.projects.now().animation, L"layer-2").locked);
+    CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"locked":false,"detail":null}})", 3) && page.Now() == plain);
+    CHECK(page.Undo() && page.Now() == set);
 }

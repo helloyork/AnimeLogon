@@ -77,9 +77,14 @@ struct MeshSetup {
     double margin = 0;   // how far it reaches past what the picture shows, as a part of its longer side; 0 as by itself
     std::wstring finer;  // pixels of a mask: where its points lie closer still (rig::MeshOptions::finer); empty for none
     std::wstring still;  // pixels of a mask: what no bone that sways may move; empty for none
+    // Locked, it is not made anew: the bones are bound to it again (rigedit::From::locked), and its vertices keep what
+    // shapes do to them.
+    bool locked = false;
     static constexpr double kLeastDetail = 0.5, kMostDetail = 3, kMostMargin = 0.1;
-    bool Plain() const { return detail == 1 && margin == 0 && finer.empty() && still.empty(); }
-    bool operator==(const MeshSetup &o) const { return detail == o.detail && margin == o.margin && finer == o.finer && still == o.still; }
+    bool Plain() const { return detail == 1 && margin == 0 && finer.empty() && still.empty() && !locked; }
+    bool operator==(const MeshSetup &o) const {
+        return detail == o.detail && margin == o.margin && finer == o.finer && still == o.still && locked == o.locked;
+    }
 };
 
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
