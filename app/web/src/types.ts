@@ -308,7 +308,7 @@ export interface SceneLayer {
   life?: Record<string, SceneLifeKey[]>;  // particles': their curves over their lives, by what they multiply
 }
 // A key of a curve over particles' lives: how far through it (0 to 1), the multiple (a colour for the colour), how it eases.
-export interface SceneLifeKey { at: string; value: string; ease?: string }
+export interface SceneLifeKey { at: string; value: string; ease?: string; bezier?: string }
 export interface SceneEffect {
   id: string;    // what it was added as, and a number
   name: string;  // the person's, or empty

@@ -1,0 +1,26 @@
+/* The curve editor (editor/CurveCanvas.tsx): a canvas of curves, and a line of numbers for the key selected. In the
+   timeline (editor/CurveView.tsx) both stay under the ruler while the tracks' names go under it; in a particle
+   emitter's properties (editor/LifeCurves.tsx) the canvas is a box of its own. */
+.curves { position: relative; min-width: 0; }
+.curves > canvas { display: block; outline: none; touch-action: none; }
+.curves > canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.curve-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; font-size: 12px; }
+.curve-fields[aria-disabled] .curve-field { opacity: .5; pointer-events: none; }
+.curve-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.curve-label { color: var(--text-3); }
+
+/* In the timeline: the numbers under the ruler, the curves under them. */
+.time-keys > .time-fields { position: sticky; top: 28px; z-index: 3; flex-wrap: nowrap; height: 34px; padding: 0 var(--s2); overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-keys > .curves { position: sticky; z-index: 1; }
+.time-name.undrawn { color: var(--text-3); }
+.time-views { display: inline-flex; gap: 1px; margin-left: var(--s2); padding: 1px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.time-views > button { min-width: 0; }
+.time-views > button.on { background: color-mix(in srgb, var(--accent), transparent 82%); color: var(--text-1); }
+
+/* A particle emitter's curves over a life. */
+.life-curve { display: flex; flex-direction: column; gap: var(--s2); }
+.life-curve > .curves { height: 136px; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.life-curve > .curves.band { height: 56px; }
+.life-curve > .curve-fields { gap: 4px 10px; }
+.life-curve-tools { display: flex; align-items: center; gap: var(--s2); }

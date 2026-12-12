@@ -562,7 +562,7 @@ function drawKey(g: CanvasRenderingContext2D, x: number, y: number, ease: string
 // What a row's name hides under it while it is folded, kept while the window lasts.
 const folded = new Set<string>();
 const foldListeners = new Set<() => void>();
-function useClosed(): [ReadonlySet<string>, (key: string, close: boolean) => void] {
+export function useClosed(): [ReadonlySet<string>, (key: string, close: boolean) => void] {
   const [, redraw] = useState(0);
   useEffect(() => {
     const f = () => redraw(n => n + 1);

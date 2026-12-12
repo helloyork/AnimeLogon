@@ -178,7 +178,7 @@ function ease01(k: Key, u: number): number {
   }
 }
 // An automatic ease's slope at key i: flat at the ends and where the values turn, never past a key (Fritsch, Carlson).
-function slope(keys: Key[], i: number, c: number): number {
+export function slope(keys: Key[], i: number, c: number): number {
   if (i === 0 || i + 1 >= keys.length) return 0;
   const p = keys[i - 1], k = keys[i], n = keys[i + 1];
   const before = (k.v[c] - p.v[c]) / (k.at - p.at), after = (n.v[c] - k.v[c]) / (n.at - k.at);
