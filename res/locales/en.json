@@ -2572,6 +2572,7 @@
   "timeline.unfold": "Expand “{name}”",
   "timeline.added": "Additive",
   "timeline.keys": "Keyframes",
+  "timeline.held": "Paused for {tool}",
   "tools.area.tip": "Paint the mask of the effect or layer",
   "tools.cut": "Cut out",
   "tools.cut.tip": "Cut part of the picture out as a layer",

@@ -2572,6 +2572,7 @@
   "timeline.unfold": "展开「{name}」",
   "timeline.added": "叠加",
   "timeline.keys": "关键帧",
+  "timeline.held": "已为「{tool}」暂停",
   "tools.area.tip": "绘制效果或图层的遮罩",
   "tools.cut": "抠图",
   "tools.cut.tip": "将画面的一部分抠出为图层",
