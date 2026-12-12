@@ -68,7 +68,6 @@
 .fx-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 600 13px/28px var(--font); text-align: left; cursor: pointer; }
 .fx-name > .ellipsis { min-width: 0; }
 .fx-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.fx-type { flex: none; color: var(--text-3); font-size: 11px; font-weight: 400; }
 .fx-h > .name-box { margin: 0 4px; }
 .fx-acts { flex: none; display: flex; align-items: center; }
 .fx-acts :is(.eye, .more) { color: var(--text-3); opacity: 0; }

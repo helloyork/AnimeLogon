@@ -20,7 +20,7 @@ import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
 import { PresetPick } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
+import { effectLabel, effectTitle, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
 import { presetsOf } from './strengths';
 import { clipSet, runOf } from './tracks';
@@ -164,10 +164,9 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
         {naming ? (
           <EffectName effect={effect.id} name={name} done={() => setNaming(false)} />
         ) : (
-          <button type="button" className="fx-name" aria-expanded={open} aria-current={on || undefined} onKeyDown={key}
+          <button type="button" className="fx-name" title={effectTitle(layer, effect)} aria-expanded={open} aria-current={on || undefined} onKeyDown={key}
             onClick={e => { e.stopPropagation(); if (e.detail < 2) press(); }} onDoubleClick={e => { e.stopPropagation(); setNaming(true); }}>
             <span className="ellipsis">{name}</span>
-            {name !== effect.type && <small className="fx-type">{effect.type}</small>}
           </button>
         )}
         <span className="fx-acts" onClick={e => e.stopPropagation()}>
