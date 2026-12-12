@@ -174,9 +174,11 @@ export function Timeline({ of }: { of: DockHeld }) {
     const move = (ev: PointerEvent) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       moved = true;
-      // On a frame, or on a whole or half second near it; anywhere with Ctrl.
-      const t = timeAt(ev.clientX, true) - grasped, half = Math.round(t * 2) / 2, perSecond = viewRef.current.width / viewRef.current.span;
-      const near = ev.ctrlKey ? t : Math.abs(t - half) * perSecond <= SNAP ? half : onFrame(t);
+      // On a whole or half second that the pointer, or the mark, is near: the one under the pointer, wherever the mark
+      // was taken hold of; else on a frame. Anywhere with Ctrl.
+      const pointed = timeAt(ev.clientX, true), t = pointed - grasped, perSecond = viewRef.current.width / viewRef.current.span;
+      const half = (v: number) => Math.round(v * 2) / 2, by = (v: number) => Math.abs(v - half(v)) * perSecond <= SNAP;
+      const near = ev.ctrlKey ? t : by(pointed) ? half(pointed) : by(t) ? half(t) : onFrame(t);
       at = what === 'still' ? Math.max(0, Math.min(length, near)) : Math.max(0.1, Math.min(3600, near));
       place(at);
       if (what === 'still') {
