@@ -358,8 +358,8 @@ export function Canvas() {
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
   const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
   const weighing = bones && tool.mode === 'weights', meshing = bones && tool.mode === 'mesh';
-  // A shape edited with the deform brush, or its vertices.
-  const shaping = bones && tool.mode === 'shapes' && tool.shaping !== 'view', sculpting = shaping && tool.shaping !== 'vertices';
+  // A shape edited with the deform brush, or its vertices; or the eyes framed.
+  const shaping = bones && tool.mode === 'shapes' && tool.shaping !== 'view', sculpting = shaping && tool.shaping !== 'vertices' && tool.shaping !== 'eyes';
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.

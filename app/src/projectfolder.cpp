@@ -64,6 +64,34 @@ bool MeshOf(std::wstring_view text, MeshSetup *out) {
     return true;
 }
 
+// An eye's places as a state line has them: its box, its corners, then the points of its upper line, its lash line and
+// its lower lid, x before y, each in whole hundred-thousandths of the picture (Eye::kUnit), from 0 to 100000.
+constexpr int kEyeNumbers = 4 + 2 * (2 + 3 * Eye::kPoints);
+template <class F> void EachNumberOf(Eye &eye, const F &f) {
+    for (double &v : eye.box) f(v);
+    for (Eye::Point &p : eye.corners) f(p.x), f(p.y);
+    for (auto *points : {&eye.upper, &eye.lash, &eye.lower})
+        for (Eye::Point &p : *points) f(p.x), f(p.y);
+}
+std::string EyeText(Eye eye) {
+    std::string out;
+    EachNumberOf(eye, [&](double v) { out += (out.empty() ? "" : " ") + std::to_string(std::llround(v / Eye::kUnit)); });
+    return out;
+}
+bool EyeOf(std::wstring_view text, Eye *out) {
+    int read = 0;
+    bool ok = true;
+    EachNumberOf(*out, [&](double &v) {
+        const size_t space = std::min(text.find(L' '), text.size());
+        long long n = 0;
+        ok = ok && ParseInt(text.substr(0, space), &n) && n >= 0 && n <= std::llround(1 / Eye::kUnit);
+        v = n * Eye::kUnit;
+        text.remove_prefix(std::min(text.size(), space + 1));
+        ++read;
+    });
+    return ok && read == kEyeNumbers && text.empty();
+}
+
 // The next line of `text`, without its end; false when there is none.
 bool NextLine(std::string_view *text, std::string_view *line) {
     const size_t end = text->find('\n');
@@ -227,6 +255,8 @@ std::string Serialize(const Moment &m) {
             rest += "mesh " + ToUtf8(id) + " " + std::to_string(std::llround(mesh.detail * 100)) + " " + std::to_string(std::llround(mesh.margin * 10000)) + " " +
                     (mesh.finer.empty() ? std::string("-") : ToUtf8(mesh.finer)) + " " + (mesh.still.empty() ? std::string("-") : ToUtf8(mesh.still)) +
                     (mesh.locked ? " locked\n" : "\n");
+        for (const auto &[layer, eyes] : m.animation->eyes)
+            for (const Eye &eye : eyes) rest += "eye " + ToUtf8(layer) + " " + EyeText(eye) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -255,6 +285,7 @@ bool Parse(std::string_view text, Moment *out) {
         else if (what == "name" && IsLine(value)) a.names[id] = value;
         else if (what == "chosen" && IsPixelsName(value)) a.chosen = {id, value};
         else if (what == "mesh" && MeshOf(value, &a.meshes[id])) continue;
+        else if (Eye eye; what == "eye" && a.eyes[id].size() < kMostEyes && EyeOf(value, &eye)) a.eyes[id].push_back(eye);
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }

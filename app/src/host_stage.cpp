@@ -10,9 +10,13 @@
 //
 // From the page:
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
+//   projectTry {values}      the stage draws the scene with these values of its settings, by id, as if whoever uses the
+//                            theme had set them, until the next; {} for its defaults
 // To the page:
 //   projectHit {x, y, seq, layers}   the ids of the layers there, the topmost first
 //   projectStage {why}       the scene is not drawn as it is now, and why, for the person; empty once it is
+//   projectTry {settings}    answers projectTry: the settings of the theme the project builds, as its page in the
+//                            library shows them with those values (Library::WriteSceneSettings)
 #include "host.h"
 
 #include <algorithm>
@@ -69,6 +73,7 @@ scenedraft::Source Host::StagePixels() const {
 
 void Host::StopStage() {
     stage_.Stop();
+    stageValues_.clear();
     stageFrames_ = SceneEntry{};
     stageScene_ = nullptr;
     still_ = {};
@@ -144,6 +149,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     }
     // A stage of the whole wall holds what the scene places by the display on its displays.
     if (OfTheWall(query)) inputs.framing.displays = WallAreas();
+    inputs.values = stageValues_;
     if (stageScene_ != projects_.now().animation) {
         stageScene_ = projects_.now().animation;
         scenegraph::Document document;
@@ -204,6 +210,23 @@ const std::vector<uint8_t> &Host::ProjectThumb(const std::wstring &pixels) {
         }
     if (thumbs_.size() > 256) thumbs_.clear();
     return thumbs_[pixels] = Png(out);
+}
+
+void Host::ProjectTry(const json::Value &m) {
+    stageValues_.clear();
+    for (const auto &[id, value] : m[L"values"].Members())
+        if (value.IsString()) stageValues_[id] = value.Str();
+        else if (value.IsNumber()) stageValues_[id] = Format(L"%.6g", value.Num());
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectTry");
+    scenegraph::Document d;
+    if (projects_.open() && projects_.now().animation &&
+        scenegraph::Parse(projectbuild::BuiltScene(*projects_.folder(), *projects_.now().animation).document, scenegraph::Mode::Package, &d, nullptr))
+        library_.WriteSceneSettings(w, d, scenegraph::Changed(d, stageValues_));
+    else
+        w.Key(L"settings").BeginArray().EndArray();
+    w.EndObject();
+    Send(w);
 }
 
 void Host::ProjectHit(const json::Value &m, int seq) {

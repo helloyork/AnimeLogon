@@ -10,8 +10,9 @@ export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights' | 'shapes';
 export type Brush = 'raise' | 'lower' | 'smooth';
 // What a press does to the shape that is selected (shapepointer.ts): nothing, with the stage showing the scene as it
 // plays; a stroke of the deform brush; or the vertices of the locked mesh picked and moved, scaled and turned. While it
-// does anything the stage shows the shape alone at its whole weight, and the bones at rest.
-export type ShapeTool = 'view' | 'push' | 'smooth' | 'restore' | 'vertices';
+// does anything the stage shows the shape alone at its whole weight, and the bones at rest. Or the eyes of the layer's
+// picture framed and their lines set (eyespointer.ts), the picture at rest and no shape shown.
+export type ShapeTool = 'view' | 'push' | 'smooth' | 'restore' | 'vertices' | 'eyes';
 // The masks the mesh is made with (app/src/projectfolder.h MeshSetup): where its points lie closer together, and what the
 // bones that sway may not move. They are painted as an area is, with that tool's brush (areatool.ts).
 export type MeshMask = 'finer' | 'still';

@@ -23,6 +23,9 @@
 //                                        stroke of the weights' brush (a `weigh`), for the tint while it is
 //                                        drawn. Answered by projectWeights, with `mesh` with the mesh too
 //                                        (rigedit::WriteWeights), made on a thread of its own
+//   projectEyes {layer, box}             the eyes in a box over the layer's picture (eyefinder.h), the box [left, top,
+//                                        right, bottom] in parts of the picture. No step: answered by projectEyes
+//                                        {seq, why, eyes}, each eye as sceneedit::WriteEye writes it
 #include "host.h"
 
 #include <algorithm>
@@ -32,6 +35,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 
+#include "eyefinder.h"
 #include "rigpaint.h"
 
 using namespace animelogon;
@@ -381,6 +385,32 @@ void Host::ProjectSculpt(const json::Value &m, int seq) {
     for (const rig::Shape &s : r.shapes)
         if (s.id == shape)
             for (const rig::Shape::Move &move : s.moves) w.Int(move.vertex).Int(move.x).Int(move.y);
+    w.EndArray();
+    answer(L"");
+}
+
+void Host::ProjectEyes(const json::Value &m, int seq) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectEyes").Member(L"seq", seq);
+    const auto answer = [&](const std::wstring &why) {
+        w.Member(L"why", why).EndObject();
+        Send(w);
+    };
+    std::wstring layer, picture;
+    std::array<double, 4> box{};
+    if (m[L"box"].size() != 4) return answer(i18n::Tr("project.refused.value"));
+    for (size_t i = 0; i < 4; ++i) box[i] = std::clamp(m[L"box"][i].Num(), 0.0, 1.0);
+    if (!projects_.open() || !projects_.now().animation ||
+        !sceneedit::PictureUnder(*projects_.now().animation, {m[L"layer"].Str()}, &layer, &picture) || picture.empty())
+        return answer(i18n::Tr("project.refused.gone"));
+    const scenedraft::PixelsRef pixels = projects_.folder()->Get(picture);
+    if (!pixels) return answer(i18n::Tr("project.refused.gone"));
+    const auto began = std::chrono::steady_clock::now();
+    const std::vector<project::Eye> eyes = eyefinder::Find(*pixels, box);
+    ALOG(L"eyes: %zu found on %s in %lld ms", eyes.size(), layer.c_str(),
+         (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count());
+    w.Key(L"eyes").BeginArray();
+    for (const project::Eye &eye : eyes) sceneedit::WriteEye(w, eye);
     w.EndArray();
     answer(L"");
 }

@@ -329,10 +329,22 @@ function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
 const valueLabel = (o: Owner, name: string) => `${o.bone?.name ?? (o.effect ? effectLabel(o.layer, o.effect) : layerName(o.layer))} · ${name}`;
 const bindStep = (o: Owner, a: CatalogAttribute) => tr('step.bind', { name: valueLabel(o, valueName(o.of, a.name)) });
 
-// Takes away what binds a value now, so that it is fixed again at what it is written as.
+// Where a setting's value is put for this value (app/src/sceneedit.h PlaceSetting): what has it, and its name there.
+const placeOf = (o: Owner, a: CatalogAttribute) => ({ on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name });
+// The setting the value is bound to: written as it, or followed by a drive.
+const boundSetting = (o: Owner, a: CatalogAttribute): SceneSetting | undefined =>
+  settingOf(written(o)[a.name] ?? '') ?? settingOf(movers(o, a).find(m => m.motion.kind === 'drive')?.motion.by ?? '');
+
+// Takes away what binds a value now, so that it is fixed again at what it is written as. A setting that has no other
+// place goes with it; one that has stays, for those.
 function unbound(o: Owner, a: CatalogAttribute): Edit[] {
-  const s = settingOf(written(o)[a.name] ?? '');
-  return [...movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: mover(o), at })), ...(s ? [{ do: 'settingRemove', id: s.id }] : [])];
+  const s = settingOf(written(o)[a.name] ?? ''), place = placeOf(o, a), drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by?.startsWith('$'));
+  const by = drive && settingOf(drive.motion.by!);
+  const edits: Edit[] = movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: mover(o), at }));
+  if (s) edits.push({ do: 'settingUnplace', id: s.id, ...place, drop: true });
+  // A drive by it is gone with the motions: the setting goes too unless something else has it.
+  if (by && !(by.places ?? []).some(p => !(p.how === 'drive' && p.on === mover(o) && p.name === property(o, a.name)))) edits.push({ do: 'settingRemove', id: by.id });
+  return edits;
 }
 
 const BIND_ICONS: Record<Binding, ReactNode> = {
@@ -378,7 +390,7 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
       const room = Math.min(base - low, high - base) / 2;
       edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'wave', property: property_, amplitude: Math.max(1 / c.factor / 10 ** c.digits, fine(Math.min(room > 0 ? room : span / 8, span / 4))), period: 6 } });
     } else if (to === 'user') {
-      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: valueLabel(o, name), default: value, on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name,
+      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: valueLabel(o, name).slice(0, 40), default: value, on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name,
         // The whole of its slider, or where that runs unevenly, as theirs does not, what leaves it near the middle.
         ...(number ? { min: Math.min(low, base), max: Math.max(c.bend > 1 ? fine(low + (base - low) * 2.5) : high, base), step: +(1 / c.factor / 10 ** c.digits).toFixed(6) } : {}) });
     }
@@ -468,15 +480,30 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
   );
 }
 
-// A setting of the theme: its name, and for a number how far it goes.
+// A setting of the theme: which (another of the same kind takes this value too), its name, and for a number how far
+// it goes; followed by a drive, the values it comes to at the lowest and the highest of the setting.
 function ByUser({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  const s = settingOf(written(o)[a.name] ?? '');
+  const s = boundSetting(o, a);
   if (!s) return null;
-  const put = (values: Partial<SceneSetting>): Edit[] => [{ do: 'setting', ...s, ...values }];
+  const put = (values: Partial<SceneSetting>): Edit[] => [{ do: 'setting', id: s.id, ...values }];
+  const pick = <SettingPick o={o} a={a} s={s} />;
+  const drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by === '$' + s.id);
+  if (drive) {
+    const common = { scale: scale(o, a) };
+    return (
+      <div className="props">
+        {pick}
+        <SceneNumber id="by-low" label={tr('moves.user.at_min')} value={+(drive.motion.from ?? 0)} {...common} change={from => [changed(o, drive.at, drive.motion, { from })]} />
+        <SceneNumber id="by-high" label={tr('moves.user.at_max')} value={+(drive.motion.to ?? 0)} {...common} change={to => [changed(o, drive.at, drive.motion, { to })]} />
+      </div>
+    );
+  }
+  const name = <Prop label={tr('moves.user.name')}><TextInput size="sm" label={tr('moves.user.name')} value={s.label} maxLength={40} onCommit={label => void edit(put({ label }))} /></Prop>;
   if (s.kind === 'color') {
     return (
       <div className="props">
-        <Prop label={tr('moves.user.name')}><TextInput size="sm" label={tr('moves.user.name')} value={s.label} maxLength={64} onCommit={label => void edit(put({ label }))} /></Prop>
+        {pick}
+        {name}
         <ColorField id="by-default" label={tr('moves.user.default')} value={s.default} modified={false} onReset={() => {}} write={(v, gesture) => void edit(put({ default: v }), gesture ? { gesture, live: true } : {})} />
       </div>
     );
@@ -484,10 +511,28 @@ function ByUser({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const c = scale(o, a), value = +s.default, common = { scale: c }, low = s.min ?? c.low, high = s.max ?? c.high;
   return (
     <div className="props">
-      <Prop label={tr('moves.user.name')}><TextInput size="sm" label={tr('moves.user.name')} value={s.label} maxLength={64} onCommit={label => void edit(put({ label }))} /></Prop>
+      {pick}
+      {name}
       <SceneNumber id="by-min" label={tr('moves.user.min')} value={s.min ?? 0} {...common} change={min => put({ min, default: String(Math.max(min, value)) })} />
       <SceneNumber id="by-max" label={tr('moves.user.max')} value={s.max ?? 1} {...common} change={max => put({ max, default: String(Math.min(max, value)) })} />
       <SceneNumber id="by-default" label={tr('moves.user.default')} value={value} scale={{ ...c, low, high, min: low, max: high }} change={v => put({ default: String(v) })} />
     </div>
   );
+}
+
+// Which of the theme's settings of this kind the value takes. Another is put in its place here: as it is where its range
+// suits the value, else, for a value that can be moved, by a drive from what the value is now to the far end of it.
+function SettingPick({ o, a, s }: { o: Owner; a: CatalogAttribute; s: SceneSetting }) {
+  const kind = a.type === 'color' ? 'color' : 'number';
+  const others = (scene()?.settings ?? []).filter(x => x.kind === kind);
+  if (others.length < 2) return null;
+  const go = async (id: string) => {
+    if (id === s.id) return;
+    const place = placeOf(o, a), base = valueOf(o, a), away = unbound(o, a);
+    const direct = await edit([...away, { do: 'settingPlace', id, ...place }], { quiet: a.moves && kind === 'number', step: bindStep(o, a) });
+    if (direct.ok || !a.moves || kind !== 'number') return;
+    const c = scale(o, a), to = +base <= (c.low + c.high) / 2 ? c.high : c.low;
+    await edit([...away, { do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property(o, a.name), by: '$' + id, from: +base, to } }], { step: bindStep(o, a) });
+  };
+  return <ChoiceField id="by-setting" label={tr('moves.user.which')} value={s.id} modified={false} onReset={() => {}} options={others.map(x => ({ value: x.id, label: x.label }))} write={id => void go(id)} />;
 }

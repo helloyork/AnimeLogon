@@ -336,6 +336,8 @@ bool WriteTheme(const Snapshot &p, const std::wstring &path, bool pictures, cons
     return false;
 }
 
+scenedraft::State BuiltScene(const project::Folder &folder, const project::Animation &animation) { return Shown(folder, animation); }
+
 AsScene BuiltAsScene(const project::Folder &folder, const project::Moment &moment) {
     if (!moment.animation) return AsScene::No;
     scenegraph::Document d;

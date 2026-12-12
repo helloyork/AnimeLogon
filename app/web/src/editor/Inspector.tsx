@@ -23,6 +23,7 @@ import { areaRef, useAreaTool } from './areatool';
 import { ChainView } from './BoneView';
 import { useBoneTool } from './bonetool';
 import { MeshView } from './MeshView';
+import { EyesView } from './EyesView';
 import { ShapeView } from './ShapeView';
 import { CAMERA, canAnimate, chainOf, effectOf, isGround, sceneLayer } from './scene';
 import { CameraView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
@@ -72,7 +73,7 @@ export function Inspector() {
   else if (layer && effect) view = isGround(layer.id) ? <BackgroundView /> : <SceneLayerView layer={layer} />;
   else if (layer && chain) view = <ChainView layer={layer} chain={chain} />;
   else if (layer && meshing && layer.attributes.rig) view = <MeshView layer={layer} />;
-  else if (layer && shaping && layer.attributes.rig) view = <ShapeView layer={layer} />;
+  else if (layer && shaping && layer.attributes.rig) view = bones.shaping === 'eyes' ? <EyesView layer={layer} /> : <ShapeView layer={layer} />;
   else if (layer) view = <SceneLayerView layer={layer} />;
   else if (sel.inst === CAMERA) view = <CameraView />;
   else if (sel.inst === THEME_SETTINGS) view = <ThemeSettingsView />;

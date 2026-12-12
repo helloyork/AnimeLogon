@@ -10,6 +10,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -199,6 +200,15 @@ Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values)
 // How the mesh of a layer's rig is made; as by itself for one without a rig.
 project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer);
 
+// The eyes framed on a layer's picture (project::Eye), in place of those it had; none takes them away. Refused for a
+// layer that shows no picture, and for more than a pair. They are kept on the picture and to what a state keeps.
+Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes);
+std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer);
+// An eye as the page has it, and back: {box: [left, top, right, bottom], corners: [[x, y], [x, y]], upper, lash and
+// lower: Eye::kPoints of [x, y] each}. EyesFrom is false for anything else, or for more than a pair.
+void WriteEye(json::Writer &w, const project::Eye &eye);
+bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out);
+
 // A new mask over a layer or an effect, or where particles are born ("<layer>#emit", AreaId), in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
@@ -247,20 +257,51 @@ Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels,
 Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &property,
                const std::vector<std::vector<std::pair<std::wstring, std::wstring>>> &keys);
 
-// What whoever uses the theme can set (scenegraph::Setting): a number within a range, or a colour.
+// What whoever uses the theme can set (scenegraph::Setting): a number within a range, a colour, a switch or a
+// choice, its words in the settings app's other languages (a <tr> each), the group it is in, and the setting it is
+// shown under. A setting is kept while nothing takes its value, as the settings to come are made before what
+// takes them; the theme built has only those something takes (Built).
+struct SettingOption {
+    std::wstring value, label;
+    std::map<std::wstring, std::wstring> words;  // the label by language
+};
 struct Setting {
-    std::wstring id;     // empty for a new one, which gets an id no setting of this project had before
-    bool color = false;
-    std::wstring label;
-    double min = 0, max = 1, step = 0.01;
-    std::wstring fallback;
-    // The property that takes its value: an attribute of a layer, or a parameter of an effect. Empty to leave
-    // what takes it as it is; one that nothing takes is not kept.
+    std::wstring id;    // empty for a new one, which gets an id no setting of this project had before
+    std::wstring kind;  // "number", "color", "toggle" or "choice"; an existing one's own, or empty for it
+    // What is not given stays as it is; a new one needs a label, a default, a number its range and a choice its options.
+    std::optional<std::wstring> label, fallback;
+    std::optional<double> min, max, step;
+    std::optional<std::map<std::wstring, std::wstring>> words;  // the label by language; a language left out has none
+    std::optional<std::vector<SettingOption>> options;
+    // Shown in the settings app only while this holds: "$id" (a switch on), "!$id" (off), "$id=value" (an option
+    // chosen); empty for always.
+    std::optional<std::wstring> when;
+    std::wstring group;  // a new one's group, by its label; empty for none
+    // The property that takes its value: an attribute of a layer, a bone, or a parameter of an effect. Empty to
+    // leave what takes it as it is.
     std::wstring on, name;
 };
 Result PutSetting(const Moment &m, const Setting &setting);
-// Takes a setting away: wherever its value stood, its default stands.
+// Takes a setting away: wherever its value stood, its default stands; a layer or an effect shown only while it
+// said so is shown, or hidden, as at its default; a setting shown only under it is always shown.
 Result RemoveSetting(const Moment &m, const std::wstring &id);
+// Where a setting is in the list the settings app shows: in the group of that label, or out of any for an empty
+// one, `at` counting the settings there (-1 after the last). Those in no group come before every group.
+Result MoveSetting(const Moment &m, const std::wstring &id, const std::wstring &group, int at);
+// A group: a new one, named `to`, after the others for an empty `label`; else that one renamed, with its words by
+// language when `words` is given. Two groups do not have one name.
+Result PutSettingGroup(const Moment &m, const std::wstring &label, const std::wstring &to,
+                       const std::optional<std::map<std::wstring, std::wstring>> &words);
+// Takes a group away; the settings in it go after those in none.
+Result RemoveSettingGroup(const Moment &m, const std::wstring &label);
+Result MoveSettingGroup(const Moment &m, const std::wstring &label, int at);
+// Another place takes a setting's value: the property `name` of `on` (a layer, an effect or "<layer>/<bone>"), or,
+// without `name`, `on` is shown only while the setting has the value `show`: "on" or "off" for a switch, one of
+// its options' for a choice.
+Result PlaceSetting(const Moment &m, const std::wstring &id, const std::wstring &on, const std::wstring &name, const std::wstring &show);
+// That place no longer takes it: it has the value it came to at the default, or is shown as it was then. With
+// `drop`, a setting left without a place goes too.
+Result UnplaceSetting(const Moment &m, const std::wstring &id, const std::wstring &on, const std::wstring &name, bool drop);
 
 // The scene as it is built: without what is hidden, and the pictures and settings only that used. What is left
 // is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
@@ -293,7 +334,8 @@ Result Apply(const Moment &m, const json::Value &edit, const With &with);
 // main timeline) and `still`; `clips`, each with its `id`, `name` and its attributes as written; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
 // `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
-// its ready-made `area` and that one's `edge` until it is painted on; and `settings`.
+// its ready-made `area` and that one's `edge` until it is painted on; `eyes`, each layer's by its id (WriteEye);
+// `settings`, each with where it is used, and `settingGroups`.
 using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
 void Write(json::Writer &w, const Moment &m, const SizeOf &size);
 // What everything takes, from the reader's own tables: for each kind of layer and each effect, every

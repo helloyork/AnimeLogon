@@ -15,7 +15,9 @@
 @import "./discover.css";
 @import "./editor.css";
 @import "./outline.css";
+@import "./curves.css";
 @import "./scene.css";
+@import "./exposed.css";
 @import "./components.css";
 @import "./focus.css";
 @import "./lock.css";
