@@ -37,6 +37,7 @@ const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
 const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line", L"path"};
 // Format 2's own.
+const wchar_t *const kGradients2[] = {L"horizontal", L"vertical", L"level", L"own"};
 const wchar_t *const kOverflows[] = {L"ellipsis", L"scroll"};
 const wchar_t *const kFits[] = {L"contain", L"cover", L"fill"};
 const wchar_t *const kMasks[] = {L"rect", L"ellipse"};
@@ -51,7 +52,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment, RingMode, SpectrumShape
+    Segment, RingMode, SpectrumShape, Gradient2
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -178,6 +179,7 @@ WordList WordsOf(Type type) {
     case Type::Easing: return Words(kEasings);
     case Type::RingMode: return Words(kRingModes);
     case Type::SpectrumShape: return Words(kSpectrumShapes);
+    case Type::Gradient2: return Words(kGradients2);
     default: return {nullptr, 0};
     }
 }
@@ -352,6 +354,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Plot:
     case Type::RingMode:
     case Type::SpectrumShape:
+    case Type::Gradient2:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
@@ -719,8 +722,8 @@ const Offer kOffers[] = {
     {L"spectrum", L"stroke", L"线宽", L"曲线的粗细，相对于组件大小。", Control::Slider, 0.01, 0.3, 0.005, L"0.06"},
     {L"spectrum", L"floor", L"最小高度", L"无声音时各频段的高度，以频谱高度的比例计。", Control::Slider, 0, 0.5, 0.005, L"0.05"},
     {L"spectrum", L"colors", L"颜色", L"渐变的各个颜色及其位置；只有一个颜色时为纯色。", Control::Colors, 0, 0, 0, L"#FFFFFF 0%"},
-    {L"spectrum", L"gradient", L"渐变方向", L"水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。", Control::Choice, 0, 0, 0, L"horizontal"},
-    {L"spectrum", L"flow", L"颜色流动", L"颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。", Control::Slider, 0, 30, 0.5, L"0"},
+    {L"spectrum", L"gradient", L"颜色方向", L"水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。", Control::Choice, 0, 0, 0, L"horizontal"},
+    {L"spectrum", L"flow", L"颜色流动", L"颜色沿所选方向往返一次所需的秒数；为 0 时不流动。", Control::Slider, 0, 30, 0.5, L"0"},
     {L"spectrum", L"opacity", L"不透明度", L"", Control::Slider, 0, 1, 0.01, L"1"},
     {L"spectrum", L"idle-opacity", L"无声音时的不透明度", L"相对于不透明度；为 0 时，无声音时不显示频谱。", Control::Slider, 0, 1, 0.01, L"1"},
     {L"spectrum", L"peak", L"峰值标记", L"柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。", Control::Slider, 0, 1, 0.01, L"0"},
@@ -1101,7 +1104,10 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
-    s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
+    s.gradient = gradient == L"vertical" ? Gradient::Vertical
+                 : gradient == L"level"  ? Gradient::Level
+                 : gradient == L"own"    ? Gradient::Own
+                                         : Gradient::Horizontal;
     if (!ParseStops(a.String(L"colors", L"#FFFFFF 0%"), &s.stops)) s.stops = {{0.0f, 0xFFFFFFFF}};
     s.flow = a.Number(L"flow", s.flow);
     s.height = a.Number(L"height", s.height);
@@ -1360,11 +1366,12 @@ const AttributeSpec kChart[] = {
     {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
     {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
 // A <spectrum>'s own in format 2: its further modes, a row or a ring, the ring's inner circle and
-// turning, the cells of `blocks`, and the track under the bands.
+// turning, the cells of `blocks`, the track under the bands, and one more way for its gradient.
 const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
                                     {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
                                     {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
-                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600}};
+                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600},
+                                    {L"gradient", Type::Gradient2}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1995,9 +2002,12 @@ bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
         double at = 0;
         const std::wstring place = item.substr(item.find_first_not_of(L' ', space), std::wstring::npos);
         if (!ParseRgba(item.substr(0, space), &s.color) || !ParseNumber(place.substr(0, place.size() - 1), &at) || at < 0 ||
-            at > 100 || (!stops.empty() && at / 100.0 < stops.back().at))
+            at > 100)
             return false;
+        // Compared as they are kept: a place given twice, where one colour ends and the next begins, is
+        // the same place both times.
         s.at = (float)(at / 100.0);
+        if (!stops.empty() && s.at < stops.back().at) return false;
         stops.push_back(s);
         if (stops.size() > 8) return false;
         if (end == text.size()) break;

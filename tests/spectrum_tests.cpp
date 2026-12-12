@@ -319,6 +319,16 @@ TEST(SpectrumReadsStereoAsLoudOnASurroundDevice) {
 
 // A spectrum's colours: one to eight, each at its place along the gradient.
 TEST(SpectrumColoursAreStopsAlongAGradient) {
+    // Two colours may be at one place, whichever it is: one ends there and the other begins.
+    for (int at = 0; at <= 1000; ++at) {
+        const std::wstring place = std::to_wstring(at / 10) + L"." + std::to_wstring(at % 10) + L"%";
+        std::vector<skin::Stop> both;
+        if (!skin::ParseStops(L"#FF0000 " + place + L", #0000FF " + place, &both) || both.size() != 2 || both[0].at != both[1].at) {
+            std::printf("  refused at %ls\n", place.c_str());
+            CHECK(false);
+            break;
+        }
+    }
     std::vector<skin::Stop> stops;
     CHECK(skin::ParseStops(L"#FF0000 0%, #00FF0080 50%,#0000FF 100%", &stops) && stops.size() == 3);
     CHECK(stops[0].color == 0xFFFF0000 && stops[1].color == 0x8000FF00 && stops[1].at == 0.5f && stops[2].at == 1.0f);
@@ -766,6 +776,125 @@ TEST(SpectrumDrawsEveryStyleInARowAndARing) {
         const uint8_t *tip = out.bgra.data() + ((size_t)270 * 960 + 480 + 92) * 4;
         CHECK(foot[2] > foot[1] + 80 && tip[1] > tip[2] + 40);
     }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// gradient="own": the whole gradient over each thing drawn, as high as it is now -- a bar from its foot to
+// its tip, a line across its own width, the area under it from where the bands start to the line. Format 1
+// has no such way.
+TEST(SpectrumGradientOverEachShapeItself) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    CHECK(!ParsesWith(L"<spectrum gradient=\"own\"/>") && ParsesWith(L"<spectrum gradient=\"level\"/>"));
+    skin::Text t;
+    skin::ReadText(L"spectrum", {{L"gradient", L"own"}}, &t);
+    CHECK(t.audio.gradient == skin::Gradient::Own);
+
+    Picture background, out;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 0);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    auto draw = [&](const std::wstring &attributes, const wchar_t *css, const wchar_t *colors = L"#FF0000 0%, #0000FF 100%") {
+        auto c = std::make_shared<alc::Component>();
+        std::wstring error;
+        const std::wstring text = L"<meta format=\"2\" name=\"S\"/>\n<div anchor=\"center\" size=\"10\"><spectrum " + attributes + L" colors=\"" + colors +
+                                  L"\" style=\"display: block; " + css + L"\"/></div>";
+        if (!alc::Parse(ToUtf8(text), c.get(), &error)) {
+            std::printf("  %ls\n", error.c_str());
+            return false;
+        }
+        alc::Moment m;
+        m.format = us;
+        return preview.Render(background, alc::Instance(c, {}).Render(m), ClockStyle{}, us, SYSTEMTIME{}, &out);
+    };
+    // Up the middle of the screen from its middle: the red and the blue of the first and the last pixel that is
+    // fully drawn, how many are, and whether blue takes over from red without ever going back.
+    struct Up {
+        int count = 0, red0 = 0, blue0 = 0, red1 = 0, blue1 = 0;
+        bool steady = true;
+    };
+    auto up = [&](int x = 480, int from = 269, int full = 240) {
+        Up u;
+        for (int y = from; y >= 0; --y) {
+            const uint8_t *q = out.bgra.data() + ((size_t)y * 960 + x) * 4;
+            if (q[0] + q[2] < full) continue;
+            if (!u.count++) u.red0 = q[2], u.blue0 = q[0];
+            else u.steady = u.steady && q[0] + 2 >= u.blue1 && q[2] <= u.red1 + 2;
+            u.red1 = q[2], u.blue1 = q[0];
+        }
+        return u;
+    };
+    auto say = [](const char *what, const Up &u) {
+        std::printf("  %s: %d pixels, red %d to %d, blue %d to %d%s\n", what, u.count, u.red0, u.red1, u.blue0, u.blue1, u.steady ? "" : ", not steadily");
+    };
+    auto whole = [](const Up &u) { return u.count > 8 && u.steady && u.red0 > 200 && u.blue0 < 55 && u.red1 < 55 && u.blue1 > 200; };
+    // A ring's line, 16 pixels wide: red at its inner edge and blue at its outer one, at a crest and where it is a
+    // plain circle alike; as the bands start at the outer circle, the other way round. Along the bands, the line is
+    // nearly one colour across.
+    const std::wstring line = L"shape=\"ring\" mode=\"line\" stroke=\"0.3\" ";
+    for (const wchar_t *waves : {L"waves=\"6\" ", L"waves=\"0\" "}) {
+        CHECK(draw(line + waves + L"gradient=\"own\"", L"width: 6em"));
+        const Up u = up();
+        say("a ring's line", u);
+        CHECK(whole(u) && u.count >= 14 && u.count <= 20);
+    }
+    CHECK(draw(line + L"waves=\"6\" gradient=\"own\" direction=\"down\"", L"width: 6em"));
+    const Up inward = up();
+    say("inward", inward);
+    CHECK(inward.count >= 14 && inward.blue0 > 200 && inward.red0 < 55 && inward.red1 > 200 && inward.blue1 < 55);
+    CHECK(draw(line + L"waves=\"6\" gradient=\"vertical\"", L"width: 6em"));
+    const Up along = up();
+    say("along the bands", along);
+    CHECK(!whole(along));
+    // Fainter as the spectrum is: half as bright at half its opacity.
+    CHECK(draw(line + L"waves=\"6\" gradient=\"own\"", L"width: 6em; opacity: 0.5"));
+    const Up faint = up(480, 269, 115);
+    say("at half its opacity", faint);
+    CHECK(faint.count >= 14 && faint.red0 > 95 && faint.red0 < 135 && faint.blue1 > 95 && faint.blue1 < 135);
+    // A bar, and the area, have all of it however high they reach; a row's line has it from below to above.
+    for (const wchar_t *mode : {L"bars", L"area"}) {
+        CHECK(draw(std::wstring(L"shape=\"ring\" bands=\"24\" gap=\"0\" radius=\"0\" mode=\"") + mode + L"\" gradient=\"own\"", L"width: 6em"));
+        const Up u = up();
+        say(mode[0] == L'b' ? "a ring's bar" : "a ring's area", u);
+        CHECK(whole(u));
+    }
+    for (const wchar_t *mode : {L"bars", L"area", L"line"}) {
+        CHECK(draw(std::wstring(L"bands=\"8\" gap=\"0\" radius=\"0\" stroke=\"0.3\" mode=\"") + mode + L"\" gradient=\"own\"", L"width: 8em; height: 3em"));
+        const Up low = up(300, 539), high = up(500, 539);
+        say(mode[0] == L'b' ? "a row's bars" : mode[0] == L'a' ? "a row's area" : "a row's line", low);
+        say("further right", high);
+        CHECK(whole(low) && whole(high));
+    }
+    // Two colours that meet at one place are two bands, with no more than the edge between them mixed, wherever
+    // it is: across a line, along a bar, over the area from its foot, and round the ring's centre.
+    const struct { const wchar_t *what, *attributes; } banded[] = {
+        {L"across a line", L"shape=\"ring\" mode=\"line\" stroke=\"0.3\" waves=\"0\" gradient=\"own\""},
+        {L"along a bar", L"shape=\"ring\" bands=\"24\" gap=\"0\" radius=\"0\" mode=\"bars\" gradient=\"own\""},
+        {L"over an area", L"shape=\"ring\" mode=\"area\" gradient=\"own\""},
+        {L"round the centre", L"shape=\"ring\" mode=\"area\" gradient=\"vertical\""},
+    };
+    for (const auto &[what, attributes] : banded) {
+        CHECK(draw(attributes, L"width: 6em", L"#FF0000 33%, #0000FF 33%"));
+        int red = 0, blue = 0, between = 0;
+        for (int y = 269; y >= 0; --y) {
+            const uint8_t *q = out.bgra.data() + ((size_t)y * 960 + 480) * 4;
+            if (q[0] + q[2] < 240) continue;
+            (q[2] > 245 && q[0] < 10 ? red : q[0] > 245 && q[2] < 10 ? blue : between)++;
+        }
+        std::printf("  bands %ls: %d red, %d blue, %d mixed\n", what, red, blue, between);
+        CHECK(red >= 3 && blue >= 3 && between <= 2);
+    }
+    // Cells and dots draw, and one colour is one colour.
+    for (const wchar_t *mode : {L"blocks", L"dots"}) {
+        CHECK(draw(std::wstring(L"shape=\"ring\" mode=\"") + mode + L"\" gradient=\"own\" track-opacity=\"0.2\" peak=\"1\"", L"width: 6em"));
+        size_t red = 0, blue = 0;
+        for (size_t i = 0; i < out.bgra.size(); i += 4) red += out.bgra[i + 2] > 180, blue += out.bgra[i] > 180;
+        CHECK(red > 100 && blue > 100);
+    }
+    CHECK(draw(line + L"waves=\"6\" gradient=\"own\"", L"width: 6em", L"#0000FF 0%"));
+    const Up plain = up();
+    CHECK(plain.count >= 14 && plain.red0 < 3 && plain.red1 < 3 && plain.blue0 > 250);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
