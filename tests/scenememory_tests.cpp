@@ -122,16 +122,25 @@ TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
         if (!renderer.Open(device.Get(), files, width, height, 0, &why)) { CHECK(false); continue; }
         renderer.SetQuality(options.quality);
         const float scale = options.quality == RenderQuality::Medium ? .75f : options.quality == RenderQuality::Low ? .5f : 1.f;
-        std::vector<double> held;
+        std::vector<double> held, took;  // MB after each frame, and its milliseconds until the card had done it
+        LARGE_INTEGER every, from, to;
+        QueryPerformanceFrequency(&every);
         for (int i = 0; i < frames; ++i) {
             in.data.time = 1 + i * _wtof(step.c_str());
             float ms = 0;
             scene::PiecesDrawn pieces;
+            QueryPerformanceCounter(&from);
             const bool drew = renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why, true, options.room, &pieces);
             CHECK(drew);
             if (!drew) { std::wprintf(L"    %s\n", why.c_str()); break; }
+            QueryPerformanceCounter(&to);
             held.push_back(HeldPictures::bytes / 1048576.0);
+            if (i > 10) took.push_back((to.QuadPart - from.QuadPart) * 1000.0 / every.QuadPart);
         }
+        std::sort(took.begin(), took.end());
+        if (!took.empty())
+            std::wprintf(L"    %s: a frame %.2f ms, 99 in 100 within %.2f, the longest %.2f, %zu over 16.7\n", what.c_str(), took[took.size() / 2],
+                         took[took.size() * 99 / 100], took.back(), (size_t)(took.end() - std::upper_bound(took.begin(), took.end(), 16.7)));
         std::wprintf(L"    %s: textures %llu MB, pictures MB%s, peak %llu, %llu made; at the peak:", what.c_str(), renderer.TextureBytes() >> 20, Fifths(held).c_str(),
                      HeldPictures::most >> 20, HeldPictures::made);
         for (const auto &[kind, n] : HeldPictures::kindsAtMost) std::wprintf(L" %d of %s;", n, kind.c_str());

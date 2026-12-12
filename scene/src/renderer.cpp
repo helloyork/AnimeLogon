@@ -1968,8 +1968,6 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     s.drawn.clear();
     s.masks.clear();
     s.lastKey.Clear();
-    // A node growing under the pointer leaves a texture behind for each size its effects worked at.
-    if (s.chain.Pooled() > 24) s.chain.Trim();
     s.d = std::move(next);
     s.pictures = std::move(pictures);
     s.bound = std::move(bound);

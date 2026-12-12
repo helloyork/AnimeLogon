@@ -148,6 +148,8 @@ struct EffectChain::State {
         context->Flush();
         const ULONGLONG since = GetTickCount64();
         while (context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE && GetTickCount64() - since < 1500) Sleep(0);
+        ComPtr<IDXGIDevice3> dxgi;
+        if (SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
     }
     bool Make(Pooled *p, int w, int h, DXGI_FORMAT format) {
         if (format != kStencil) return p->surface.Fit(device.Get(), w, h, false, format);
@@ -176,8 +178,6 @@ struct EffectChain::State {
         if (!made && Discard(0, true)) {
             // There is no room: without everything that could be made again there may be.
             Settle();
-            ComPtr<IDXGIDevice3> dxgi;
-            if (SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
             made = Make(p, w, h, format);
         }
         p->busy = false;
@@ -607,7 +607,5 @@ void EffectChain::Trim() {
     if (!s_) return;
     s_->pool.remove_if([](const State::Pooled &p) { return !p.kept; });
 }
-
-size_t EffectChain::Pooled() const { return s_ ? s_->pool.size() : 0; }
 
 }  // namespace animelogon::scene

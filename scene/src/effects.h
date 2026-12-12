@@ -138,8 +138,6 @@ public:
     void Frame();
     // Lets go of the pictures that are not kept, as when the canvas changes size.
     void Trim();
-    // How many it keeps.
-    size_t Pooled() const;
 private:
     friend class KeptSurface;
     struct State;
