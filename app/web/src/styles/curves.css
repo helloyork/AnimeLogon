@@ -29,6 +29,11 @@
    head have its colour (`--clip`). */
 .time-names-head { display: flex; align-items: center; gap: 2px; }
 .time-names-head > .grow { flex: 1; min-width: 0; }
+.time-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.time-search > svg { flex: none; color: var(--text-3); }
+.time-search > input { flex: 1; min-width: 0; height: 22px; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: 12px; outline: none; }
+.time-search > input::-webkit-search-cancel-button { display: none; }
+.time-search > .btn.icon { flex: none; width: 22px; min-width: 22px; height: 22px; }
 .time-names-head > .btn.icon { flex: none; width: 22px; min-width: 22px; height: 22px; }
 .timeline:not(.in-clip) .time-names-head > .clip-menu { margin-right: calc(-1 * var(--s1)); }
 .timeline.in-clip .time-names-head { padding: 0 var(--s1); background: color-mix(in srgb, var(--clip), var(--surface-1) 84%); box-shadow: inset 0 2px 0 var(--clip); }

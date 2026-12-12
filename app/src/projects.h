@@ -137,9 +137,10 @@ public:
     bool Animate(Library &library, std::wstring *why);
     // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all; `canvas` is
     // what those by the pointer are over. One with `over` names an item of the stack, which what it moves or
-    // makes goes directly over.
+    // makes goes directly over. With `loops`, tracks of keys that go round and come to their ends as they began are kept so
+    // (sceneedit::LoopsKept).
     bool Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
-              const scenedrag::Canvas &canvas = {});
+              const scenedrag::Canvas &canvas = {}, bool loops = false);
     // Library::MoveTo for a layer of the scene, which may pass the others.
     bool MoveTo(Library &library, const std::wstring &layer, size_t to);
     // Whether the stack has another item, name or order since this was last asked.

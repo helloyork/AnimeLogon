@@ -365,7 +365,7 @@ function Bind({ o, a, b, open, setOpen }: { o: Owner; a: CatalogAttribute; b: Bi
   );
 }
 
-function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
+export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
   useStore();
   const b = bindingNow(o, a), number = a.type !== 'color', value = valueOf(o, a), name = valueName(o.of, a.name);
   const c = scale(o, a), { low, high } = c, span = high - low, fine = (v: number) => +(+(v * c.factor).toFixed(c.digits) / c.factor).toFixed(5);

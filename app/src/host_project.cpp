@@ -9,8 +9,9 @@
 //   projectOpen {folder}                     one of the recent projects, or without `folder` one they pick
 //   projectClose, projectRename {name}
 //   projectAnimate                           its picture becomes a scene
-//   projectEdit {edits, gesture, live}       edits to the scene, made together (sceneedit::Apply); with
-//                                            `live`, not written until `commit` or the next edit
+//   projectEdit {edits, gesture, live, loops} edits to the scene, made together (sceneedit::Apply); with
+//                                            `live`, not written until `commit` or the next edit; with `loops`, what
+//                                            goes round smoothly is kept so (sceneedit::LoopsKept)
 //   projectPicture {parent, at, asset, wear} a picture they pick: a new layer, in place of `asset`, or one more the
 //                                            particles layer `wear` wear
 //   projectBuild                             its theme goes into the library
@@ -161,7 +162,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         const bool ok = projects_.Animate(library_, &why);
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectEdit") {
-        const bool ok = projects_.Edit(library_, m[L"edits"].Items(), &made, &why, StageCanvas());
+        const bool ok = projects_.Edit(library_, m[L"edits"].Items(), &made, &why, StageCanvas(), m[L"loops"].Bool());
         ProjectEdited(op, ok, m[L"live"].Bool(), seq, made, why);
     } else if (op == L"projectPicture") {
         std::wstring file = SandboxPath(m[L"file"]);

@@ -15,7 +15,7 @@ import { getState } from '../store';
 import type { ProjectScene } from '../types';
 import { scene } from './scene';
 import { clipRun, isInput, localAt, openOf, passesIn, spanOfInput, type Open, type Run } from './sheet';
-import { askStage, loopStage, onFrame, playStage, readTime, seekStage, stageHeld, stageSpeed, stageTime, stageTool, stageToStart, stepStage, timeText } from './stageclock';
+import { askStage, frameRate, loopStage, onFrame, playStage, readTime, seekStage, stageHeld, stageSpeed, stageTime, stageTool, stageToStart, stepStage, timeText } from './stageclock';
 
 interface View {
   clip: string;      // '' for the main timeline
@@ -46,8 +46,8 @@ export const openedClip = () => view.clip;
 // The clip open, as the timeline shows its time; the same object while nothing of it changes.
 let last: Open | null = null;
 export function openNow(s: ProjectScene | null = scene()): Open | null {
-  const o = view.clip && s ? openOf(s, view.clip) : null;
-  if (o && last && o.clip === last.clip && o.low === last.low && o.high === last.high && o.input === last.input) return last;
+  const o = view.clip && s ? openOf(s, view.clip, frameRate()) : null;
+  if (o && last && o.clip === last.clip && o.low === last.low && o.high === last.high && o.input === last.input && o.step === last.step) return last;
   return (last = o);
 }
 
