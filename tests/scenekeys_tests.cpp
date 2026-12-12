@@ -350,6 +350,8 @@ TEST(SceneLoopsAreKeptSmooth) {
     m = keyed(m, set(L"x", 8, L"-100"));
     CHECK(KeysText(m, L"layer-1", L"x") == L"0=0 4=100 8=-100 12=0" && m->scene.document.find("handles=") != std::string::npos);
     CHECK(corner(m) < 0.2 && x(m, 12.5) > 8);
+    // The numbers the page draws it by (app/web/test/alltracks.test.mjs).
+    CHECK(m->scene.document.find("handles=\"0.33333 33.33333 0.66667 0\"") != std::string::npos && m->scene.document.find("handles=\"0.33333 0 0.66667 -33.33333\"") != std::string::npos);
     // Without it, the curve stands still there.
     CHECK(std::abs(x(edit::LoopsOpened(m), 12.1) - x(edit::LoopsOpened(m), 12)) < 0.5);
     const MomentRef loop = m;

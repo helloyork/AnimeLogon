@@ -452,17 +452,31 @@ function Worn({ layer }: { layer: SceneLayer }) {
 
 /* --- the camera --- */
 const CAMERA_NAMES: Record<string, Key> = { x: 'scene.camera.x', y: 'scene.camera.y', scale: 'scene.camera.scale', rotation: 'scene.camera.rotation' };
+const cameraSet = (at: number, motion: SceneMotion, values: object) => [{ do: 'motionSet', id: '', at, motion: { ...motion, ...values } }];
+const cameraSeconds = () => range(1, 60, 1, 1, tr('unit.seconds'), { min: 0.5, max: 600 });
+// How far a wave or a wander takes the camera, and how long it takes: here and where its bar on the timeline is pressed
+// (TrackBinding.tsx). `m` is the camera's `at`-th motion.
+export function CameraWave({ m, at }: { m: SceneMotion; at: number }) {
+  const now = scene()!, id = `camera-${at}`, side = m.property === 'x' ? now.width : now.height, turns = m.property === 'rotation';
+  return (
+    <>
+      <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={turns ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side}
+        scale={turns ? range(0, 10, 1, 1, '°', { max: 180 }) : range(0, 0.1, 100, 1, tr(m.property === 'x' ? 'unit.picture_width' : 'unit.picture_height'), { max: 1, bend: 2 })}
+        change={v => cameraSet(at, m, { amplitude: turns ? v : +(v * side).toFixed(2) })} />
+      <SceneNumber id={id + '-period'} label={tr('moves.period')} value={+(m.period ?? 1)} scale={cameraSeconds()} change={v => cameraSet(at, m, { period: v })} />
+    </>
+  );
+}
 export function CameraView() {
   const s = useStore(), now = s.project!.scene!, sections = useSections('camera', ['scale', 'x', 'y', 'rotation']);
-  const set = (at: number, motion: SceneMotion, values: object) => [{ do: 'motionSet', id: '', at, motion: { ...motion, ...values } }];
-  const seconds = range(1, 60, 1, 1, tr('unit.seconds'), { min: 0.5, max: 600 }), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 }), shift = (unit: Key) => range(0, 0.1, 100, 1, tr(unit), { max: 1, bend: 2 }), turn = range(0, 10, 1, 1, '°', { max: 180 });
+  const set = cameraSet, seconds = cameraSeconds(), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 });
   return (
     <>
       <Head title={tr('layers.camera')} menu={<MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>} />
       {now.camera.motions.map((m, at) => {
         // Keys run over their own duration, their clip's length or the main timeline's: a change of it is of that
         // run, the keys spread over it as they lay over the old one.
-        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, side = m.property === 'x' ? now.width : now.height, keys = m.keys, run = runOf(m, now);
+        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, keys = m.keys, run = runOf(m, now);
         return (
           <Section key={id} value={m.property} title={name} sections={sections}>
             <div className="props">
@@ -476,13 +490,7 @@ export function CameraView() {
                   )}
                 </>
               )}
-              {(m.kind === 'wander' || m.kind === 'wave') && (
-                <>
-                  <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={m.property === 'rotation' ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side} scale={m.property === 'rotation' ? turn : shift(m.property === 'x' ? 'unit.picture_width' : 'unit.picture_height')}
-                    change={v => set(at, m, { amplitude: m.property === 'rotation' ? v : +(v * side).toFixed(2) })} />
-                  <SceneNumber id={id + '-period'} label={tr('moves.period')} value={+(m.period ?? 1)} scale={seconds} change={v => set(at, m, { period: v })} />
-                </>
-              )}
+              {(m.kind === 'wander' || m.kind === 'wave') && <CameraWave m={m} at={at} />}
             </div>
           </Section>
         );

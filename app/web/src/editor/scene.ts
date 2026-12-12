@@ -7,6 +7,7 @@ import { cancelGesture, newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
 import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, RigShape, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { loosened } from './attaching';
+import { smoothLoops } from './loops';
 import { layerName } from './scenewords';
 import { CAMERA, groundIn, layerOfSelection } from './selection';
 
@@ -219,9 +220,10 @@ export function ask(op: string, args: Record<string, unknown>): Promise<ProjectA
 
 // Edits made together, which is one step to undo; with a `gesture`, one step with every other edit of it, and
 // with `live` not written until one without it. A refusal is said and changes nothing.
-export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '' } = {}): Promise<ProjectAnswer> {
+// What they make of loops that come round smoothly is kept so, unless that is off (loops.ts).
+export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '', loops = smoothLoops() } = {}): Promise<ProjectAnswer> {
   const was = scene();
-  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}) });
+  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}), ...(loops ? { loops } : {}) });
   if (a.ok && !edits.some(e => 'attach' in ((e.values as Values | undefined) ?? {}))) sayLoosened(was);
   // Once for all the steps of a gesture.
   if (!a.ok && a.why && !quiet && (!gesture || told !== gesture)) {

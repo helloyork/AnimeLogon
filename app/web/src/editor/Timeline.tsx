@@ -16,7 +16,8 @@
 // The moment and the playhead follow the clock on every frame of the page without going through React, so
 // that playing re-renders nothing. The ruler shows the main timeline, and where the clock plays on past its end
 // the stretch of that length it is in; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
-import { ArrowRepeatAll16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
+import { Menu, MenuDivider, MenuItemCheckbox, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { ArrowRepeatAll16Regular, ChevronDown12Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr, type Key } from '../i18n';
 import { motion, pv, subscribePreview } from '../preview';
@@ -25,18 +26,22 @@ import type { ProjectScene } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
-import { animated, rulerView, sheetRows, shownFor, tOf, type Names, type Open, type View } from './sheet';
+import { animated, foundRows, rulerView, sheetRows, shownFor, tOf, type Names, type Open, type View } from './sheet';
 import { ClipBar, clipColour } from './ClipBar';
 import { followScene, headHeld, headNow, headText, headToStart, inputText, leaveClip, looping, openNow, playHead, readHead, seekHead, setLooping, snapHead, stepHead, useClipView } from './clipview';
-import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
+import { KeyRange } from './KeyRange';
+import { DopeSheet, PAD } from './DopeSheet';
 import { CurveView } from './CurveView';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
-import { holderName, propertyName, setClip, setSceneLength } from './keyframes';
+import { holderName, propertyName } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
+import { lengthSet, setSmoothLoops, useSmoothLoops } from './loops';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
-import { FRAMES, onFrame, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, timeText, useStageClock } from './stageclock';
+import { setSnapping, snapFrame, snapping, useSnapping, type Snapping } from './snapping';
+import { frameRate, RATES, readTime, seekStage, setFrameRate, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, timeText, useStageClock } from './stageclock';
+import { foldRows, useFoldedRows } from './TrackNames';
 import './toolhold';
 
 // The least room between two numbers on the ruler, in pixels.
@@ -185,9 +190,13 @@ export function Timeline({ of }: { of: DockHeld }) {
   }, [timed, loop, length, open]);
 
   // The rows of the dope sheet.
-  const closed = useFoldedRows();
+  const closed = useFoldedRows(), [query, setQuery] = useState<string | null>(null);
   const holders = useMemo(() => (!scene ? [] : open ? animated(scene, open.clip) : all ? animated(scene) : shownFor(scene, holdersOf(s.sel.inst, chosen(), scene))), [scene, all, s.sel, s.also, open?.clip]);
-  const rows = useMemo(() => (scene ? sheetRows(scene, holders, closed, namesOf(scene), open?.clip) : []), [scene, holders, closed, closed.size, open?.clip]);
+  // Found by what is typed over their names, folded or not.
+  const searched = query?.trim() ?? '', folds = [...closed].join('\n');
+  const rows = useMemo(() => (!scene ? [] : searched ? foundRows(sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), searched) : sheetRows(scene, holders, closed, namesOf(scene), open?.clip)), [scene, holders, searched, folds, open?.clip]);
+  const smooth = useSmoothLoops();
+  useEffect(() => setQuery(null), [project?.id]);
 
   if (!scene) return null;
 
@@ -216,7 +225,7 @@ export function Timeline({ of }: { of: DockHeld }) {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   };
-  const least = open ? 0.01 : 0.1, setLength = (t: number, spread: boolean) => (open ? setClip(open.clip, { length: t }, spread) : setSceneLength(t, spread));
+  const least = open ? 0.01 : 0.1, setLength = (t: number, spread: boolean) => edit(lengthSet(scene, open?.clip ?? null, t, spread));
   // A mark on the ruler dragged: the still picture's moment, which the stage shows while it is dragged, or the end of
   // the main timeline or of the clip open, which spreads the keys on it over its new length unless Alt is held as it is
   // let go.
@@ -241,7 +250,7 @@ export function Timeline({ of }: { of: DockHeld }) {
       // was taken hold of; else on a frame. Anywhere with Ctrl.
       const pointed = timeAt(ev.clientX, true), t = pointed - grasped, perSecond = viewRef.current.width / viewRef.current.span;
       const half = (v: number) => Math.round(v * 2) / 2, by = (v: number) => Math.abs(v - half(v)) * perSecond <= SNAP;
-      const near = ev.ctrlKey ? t : by(pointed) ? half(pointed) : by(t) ? half(t) : onFrame(t);
+      const near = ev.ctrlKey || !snapping().on ? t : by(pointed) ? half(pointed) : by(t) ? half(t) : snapFrame(t, false);
       at = what === 'still' ? Math.max(0, Math.min(length, near)) : Math.max(least, Math.min(3600, near));
       place(at);
       if (what === 'still') {
@@ -306,7 +315,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || !timed) return;
     // A second, an hour, a tenth of an input.
-    const more = !open?.input ? FRAMES : open.input === 'clock.day' ? 12 : 10, second = e.shiftKey ? more : 1;
+    const more = !open?.input ? frameRate() : open.input === 'clock.day' ? 12 : 10, second = e.shiftKey ? more : 1;
     switch (e.key) {
       case 'ArrowLeft': case 'ArrowDown': stepHead(-second); break;
       case 'ArrowRight': case 'ArrowUp': stepHead(second); break;
@@ -360,6 +369,7 @@ export function Timeline({ of }: { of: DockHeld }) {
             <div ref={endGrip} className="time-end-grip" style={{ left: pct(length) }} title={tr(open ? 'clip.end.tip' : 'timeline.end.tip')} aria-label={tr(open ? 'clip.length' : 'timeline.length')} onPointerDown={dragMark('end')} />
           </>
         )}
+        {!folded && <KeyRange s={scene} view={view} refs={() => rows.flatMap(r => (r.kind === 'track' || !r.open ? r.of : []))} />}
         {timed && <div ref={head} className={cx('time-head', !folded && 'short')} />}
       </div>
     </div>
@@ -393,6 +403,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         {heldFor && <span className="time-held" role="status"><Pause16Regular />{tr('timeline.held', { tool: tr(heldFor as Key) })}</span>}
         <IconButton size="sm" className="time-loop" aria-pressed={loop} label={tr('timeline.loop')} icon={<ArrowRepeatAll16Regular />}
           onClick={() => setLooping(!loop)} />
+        <IconButton size="sm" className="time-loop" aria-pressed={smooth} label={tr('timeline.smooth')} tip={tr('timeline.smooth.tip')} icon={<SmoothLoop />} onClick={() => setSmoothLoops(!smooth)} />
         {open?.input ? null : lengthTyped === null ? (
           <Button size="sm" className="time-length" title={tr(open ? 'clip.length.tip' : 'timeline.length.tip')} onClick={() => setLengthTyped(String(+length.toFixed(3)))}>
             {tr('timeline.length.is', { n: +length.toFixed(2) })}
@@ -410,6 +421,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         )}
         <Button size="sm" className={cx('time-auto', keys.auto && 'on')} aria-pressed={keys.auto} icon={<Record16Filled />} title={tr('timeline.auto.tip')}
           onClick={() => setAutoKey(!keys.auto)}>{tr('timeline.auto')}</Button>
+        {!folded && <SnapMenu />}
         {folded ? ruler : <span className="grow" />}
         {!folded && (
           <div className="time-views" role="group" aria-label={tr('timeline.view')}>
@@ -429,7 +441,7 @@ export function Timeline({ of }: { of: DockHeld }) {
       </div>
       {!folded && (
         <div className="time-body">
-          <ClipBar s={scene} open={open} />
+          <ClipBar s={scene} open={open} query={query} onQuery={setQuery} folded={holders.length > 0 && holders.every(h => closed.has('h:' + h))} onFold={on => foldRows(holders.map(h => 'h:' + h), on)} />
           <div className="time-ruler" data-own-keys>{ruler}</div>
           {(() => {
             const onView = (v: View) => setZoom(Math.abs(v.from - (open ? low : page)) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span });
@@ -451,6 +463,45 @@ export function Timeline({ of }: { of: DockHeld }) {
     </section>
   );
 }
+
+// What keys dragged land on, and how many frames a second the timeline goes by: turned off and on with the one button,
+// chosen with the other.
+function SnapMenu() {
+  const snap = useSnapping(), rate = frameRate(), kinds: [keyof Snapping, Key][] = [['frames', 'timeline.snap.frames'], ['head', 'timeline.snap.head'], ['keys', 'timeline.snap.keys']];
+  return (
+    <span className="time-snap">
+      <IconButton size="sm" className="time-loop" aria-pressed={snap.on} label={tr('timeline.snap')} tip={tr('timeline.snap.tip')} icon={<Magnet />} onClick={() => setSnapping({ on: !snapping().on })} />
+      <Menu positioning={{ position: 'above', align: 'start', offset: 4 }} checkedValues={{ on: kinds.filter(([k]) => snap[k]).map(([k]) => k), rate: [String(rate)] }}
+        onCheckedValueChange={(_, d) => {
+          if (d.name === 'rate') { if (d.checkedItems[0]) setFrameRate(+d.checkedItems[0]); }
+          else setSnapping(Object.fromEntries(kinds.map(([k]) => [k, d.checkedItems.includes(k)])));
+        }}>
+        <MenuTrigger disableButtonEnhancement>
+          <IconButton size="sm" className="time-more" label={tr('timeline.snap.options')} icon={<ChevronDown12Regular />} />
+        </MenuTrigger>
+        <MenuPopover className="menu">
+          <MenuList>
+            {kinds.map(([k, label]) => <MenuItemCheckbox key={k} name="on" value={k}>{tr(label)}</MenuItemCheckbox>)}
+            <MenuDivider />
+            {RATES.map(n => <MenuItemRadio key={n} name="rate" value={String(n)}>{tr('timeline.rate', { n })}</MenuItemRadio>)}
+          </MenuList>
+        </MenuPopover>
+      </Menu>
+    </span>
+  );
+}
+// Two marks the icons have none of: a magnet, and a curve that comes round to where it began.
+const Magnet = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 2.5h3v5.2a2.5 2.5 0 0 0 5 0V2.5h3v5.2a5.5 5.5 0 0 1-11 0zM2.5 5.2h3M10.5 5.2h3" />
+  </svg>
+);
+const SmoothLoop = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" aria-hidden="true">
+    <path d="M2.2 8c1.4-6.2 3.6-6.2 5.8 0s4.4 6.2 5.8 0" />
+    <circle cx="2.2" cy="8" r="1.3" fill="currentColor" stroke="none" /><circle cx="13.8" cy="8" r="1.3" fill="currentColor" stroke="none" />
+  </svg>
+);
 
 // What the rows of the dope sheet are called: layers and the camera, properties as the panel labels them, effects
 // as the layer's list names them, bones by their own names or their chain and their place in it.

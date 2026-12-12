@@ -4,7 +4,7 @@
 // (LifeCurves.tsx) use it, each saying what its keys run along and what edits a change makes (`CurveHost`).
 //
 // On the canvas: a key is pressed to select it (Shift adds, Ctrl adds or takes away) and dragged to move every key
-// selected, on frames (Ctrl leaves them off; Shift keeps to the way it goes most). A handle is dragged to shape the
+// selected, on frames and what else `CurveHost` has them land on (Ctrl leaves them off; Shift keeps to the way it goes most). A handle is dragged to shape the
 // curve; where the key's two handles are on one line they turn together, unless Alt is held, which breaks them apart.
 // Dragged from where there is nothing, a box selects keys; with the middle button, the view moves. A double click on a
 // curve adds a key there. The right button eases the keys selected and lines up their handles; F fits the value axis
@@ -18,12 +18,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { t as tr, type Key as Words } from '../i18n';
 import { cx, NumberInput } from '../ui/controls';
 import {
-  aligned, applied, curveAt, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf, stretchOf,
+  aligned, applied, curveAt, drawnKeys, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf, stillOf, stretchOf,
   type Applied, type CurveKeys, type CurveOp, type Picked, type Point,
 } from './curves';
 import { drawLater, LATER, sayLater, type Later } from './DopeSheet';
 import { edit, liveEdits, type Edit } from './scene';
-import { keysAt, numbers, timeOf, written, type Key, type Pass } from './sheet';
+import { keysAt, movedTo, numbers, timeOf, written, type Key, type Pass } from './sheet';
+import { frameRate } from './stageclock';
 import { KEY_APART, type Ease } from './tracks';
 
 // A curve: its keys as written, in its own time, which runs from 0 to `length`; where that time lies on the time shown
@@ -54,6 +55,12 @@ export interface CurveHost {
   room: (picked: Picked, curves: Curve[]) => [number, number];
   // The moment a key taken lands on, unless Ctrl is held; and what the arrow keys move keys by.
   snap: (t: number) => number;
+  // The same for keys dragged, `pixels` wide a second: where there is more than that to land on, the other keys of
+  // `before` than those `picked`, and the playhead. `on` is the moment of what it landed on.
+  land?: (t: number, o: { pixels: number; free: boolean; picked: Picked; before: Curve[] }) => { t: number; on: number | null };
+  // Keys moved from elsewhere, by the range over the ruler, which are drawn here too; `onMoving` is told of each step.
+  moving?: () => { op: Extract<CurveOp, { kind: 'move' }>; before: Curve[]; guide: number | null } | null;
+  onMoving?: (f: () => void) => () => void;
   step: number;
   // Where the time shown begins, 0 unless it is an input's that does not; and how a point of an input is said, where the
   // time is not seconds.
@@ -83,7 +90,7 @@ interface KeyHit { kind: 'key'; x: number; y: number; id: string; at: number; i:
 interface HandleHit { kind: 'handle'; x: number; y: number; id: string; i: number; c: number; side: 'in' | 'out'; pass: Pass }
 interface KeyDrag {
   kind: 'keys'; x0: number; y0: number; hit: KeyHit; v0: number; before: Curve[]; room: [number, number]; picked: Picked;
-  live: ReturnType<typeof liveEdits> | null; op: CurveOp | null; ending: boolean;
+  live: ReturnType<typeof liveEdits> | null; op: CurveOp | null; ending: boolean; guide: number | null;
 }
 interface HandleDrag { kind: 'handle'; x0: number; y0: number; hit: HandleHit; before: Curve[]; together: boolean; live: ReturnType<typeof liveEdits> | null; op: CurveOp | null }
 interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean }
@@ -191,10 +198,15 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     const c = canvas.current;
     if (!c || !values.current) return;
     const { picked, size } = now.current, d = drag.current;
-    const live = d && (d.kind === 'keys' || d.kind === 'handle') && d.op ? applied(d.before, d.op).after : null;
-    const curves = (d && (d.kind === 'keys' || d.kind === 'handle') ? d.before : now.current.curves).map(x => (live?.has(x.id) ? { ...x, keys: live.get(x.id)! } : x));
+    const held = d && (d.kind === 'keys' || d.kind === 'handle') ? d : null, elsewhere = held ? null : host.moving?.() ?? null;
+    const op = held?.op ?? elsewhere?.op, from = held?.before ?? elsewhere?.before ?? now.current.curves, live = op ? applied(from, op).after : null;
+    // Each curve as it is drawn, which at the end of a loop is not as its keys are written (curves.ts drawnKeys).
+    const curves = from.map(x => {
+      const cv = live?.has(x.id) ? { ...x, keys: live.get(x.id)! } : x;
+      return { ...cv, drawn: drawnKeys(cv) };
+    });
     // While keys are dragged, the selection goes with them.
-    const sel = d?.kind === 'keys' && d.op?.kind === 'move' ? movedPicks(d.picked, d.op.by, curves) : picked;
+    const sel = op?.kind === 'move' ? movedPicks(op, from) : picked, guide = held ? (held.kind === 'keys' ? held.guide : null) : elsewhere?.guide ?? null;
     const dpr = window.devicePixelRatio || 1, w = size.w, h = size.h;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
@@ -234,7 +246,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         let cursor = tFrom;
         const flat = (a: number, b: number) => {
           if (b <= a) return;
-          const y = Y(curveAt(cv.keys, cv.hold((a + b) / 2), comp));
+          const y = Y(curveAt(cv.drawn, cv.hold((a + b) / 2), comp));
           g.globalAlpha = 0.6;
           g.beginPath();
           g.moveTo(X(a), y);
@@ -245,7 +257,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         for (const p of passes) {
           flat(cursor, Math.min(p.start, tTo));
           g.globalAlpha = cv.faint && p.n > 0 ? 0.4 : 1;
-          drawRun(g, cv.keys, p, comp, X, Y);
+          drawRun(g, cv.drawn, p, comp, X, Y);
           g.globalAlpha = 1;
           cursor = Math.max(cursor, p.end);
         }
@@ -263,7 +275,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
           for (let comp = 0; comp < width; comp++) {
             const y = Y(k.v[comp] ?? 0);
             if (chosen && !faint && !cv.colours) {
-              const hs = handlesOf(cv.keys, n, comp);
+              const hs = handlesOf(cv.drawn, n, comp);
               for (const side of ['in', 'out'] as const) {
                 const at = hs[side];
                 if (!at) continue;
@@ -298,7 +310,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     for (const cv of curves) {
       const times = cv.first ? cv.keys.map(k => timeOf(cv.first!, k.at)).filter(t => t > T(w)) : [];
       if (!times.length) continue;
-      const y = Math.min(h - EDGE, Math.max(EDGE, Y(curveAt(cv.keys, cv.hold(T(w))))));
+      const y = Math.min(h - EDGE, Math.max(EDGE, Y(curveAt(cv.drawn, cv.hold(T(w))))));
       ends.push({ y, count: times.length, last: Math.max(...times), run: cv.own ?? 0, colour: cv.colour });
     }
     ends.sort((a, b) => a.y - b.y);
@@ -307,6 +319,12 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     for (const { colour, ...e } of ends) {
       drawLater(g, w - LATER / 2 - 2, e.y, colour);
       later.current.push(e);
+    }
+    if (guide !== null) {
+      g.fillStyle = i.chosen;
+      g.globalAlpha = 0.8;
+      g.fillRect(Math.round(X(guide)) - 0.5, 0, 1, h);
+      g.globalAlpha = 1;
     }
     if (d?.kind === 'box' && d.moved) {
       g.fillStyle = 'rgba(74,138,244,.15)';
@@ -333,6 +351,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     });
   }, []);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useEffect(() => host.onMoving?.(() => repaint()), []);
 
   /* --- the pointer --- */
   const point = (e: { clientX: number; clientY: number }) => {
@@ -378,8 +397,8 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     }
     const h = hitAt(x, y), sel = now.current.picked;
     if (h?.kind === 'handle') {
-      const before = now.current.curves, keys = curveOf(before, h.id).keys;
-      drag.current = { kind: 'handle', x0: x, y0: y, hit: h, before, together: isAligned(keys, h.i, h.c), live: null, op: null };
+      const before = now.current.curves, cv = curveOf(before, h.id);
+      drag.current = { kind: 'handle', x0: x, y0: y, hit: h, before, together: isAligned(drawnKeys(cv), h.i, h.c, cv.loop), live: null, op: null };
     } else if (h) {
       const chosen = isPicked(sel, h.id, h.at);
       if (e.ctrlKey || e.metaKey) {
@@ -389,7 +408,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       const next = chosen ? sel : picks(sel, [{ id: h.id, at: h.at }], e.shiftKey ? 'add' : 'only');
       if (!chosen) onPick(next);
       const before = now.current.curves, key = curveOf(before, h.id).keys[h.i];
-      drag.current = { kind: 'keys', x0: x, y0: y, hit: h, v0: key.v[h.c] ?? 0, before, room: host.room(next, before), picked: next, live: null, op: null, ending: false };
+      drag.current = { kind: 'keys', x0: x, y0: y, hit: h, v0: key.v[h.c] ?? 0, before, room: host.room(next, before), picked: next, live: null, op: null, ending: false, guide: null };
     } else {
       drag.current = { kind: 'box', x0: x, y0: y, x1: x, y1: y, how: e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only', moved: false };
     }
@@ -425,7 +444,8 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     if (d.kind === 'keys') {
       if (d.ending) return;
       const cv = curveOf(d.before, d.hit.id);
-      const t = geo.T(x), landed = e.ctrlKey ? t : host.snap(t);
+      const t = geo.T(x), at = host.land?.(t, { pixels: geo.w / now.current.view.span, free: e.ctrlKey || e.metaKey, picked: d.picked, before: d.before });
+      const landed = at ? at.t : e.ctrlKey ? t : host.snap(t);
       let by = Math.min(d.room[1], Math.max(d.room[0], (landed - d.hit.time) * (d.hit.pass.back ? -1 : 1)));
       let dv = cv.colours ? 0 : geo.V(y) - geo.V(d.y0);
       // With Shift, only the way it has gone farther.
@@ -433,11 +453,12 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         if (Math.abs(x - d.x0) >= Math.abs(y - d.y0)) dv = 0;
         else by = 0;
       }
+      d.guide = by ? at?.on ?? null : null;
       d.op = { kind: 'move', picked: d.picked, by, dv };
     } else {
       const cv = curveOf(d.before, d.hit.id), T = geo.T(x), p = d.hit.pass;
       const to: Point = { t: p.back ? p.end - T : T - p.start, v: geo.V(y) };
-      const changes = handleMoved(cv.keys, d.hit.i, d.hit.side, to, d.hit.c, d.together && !e.altKey);
+      const changes = handleMoved(drawnKeys(cv), d.hit.i, d.hit.side, to, d.hit.c, d.together && !e.altKey, cv.loop);
       d.op = { kind: 'ease', changes: changes.map(({ i, ...shape }) => ({ id: cv.id, at: cv.keys[i].at, ease: 'bezier' as Ease, ...shape })) };
     }
     if (!d.live) onDrag?.(true);
@@ -511,13 +532,13 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       const at = +Math.min(cv.length, Math.max(cv.low ?? 0, p.back ? p.end - time : time - p.start)).toFixed(4);
       const width = cv.colours ? 1 : Math.max(1, ...cv.keys.map(k => k.v.length));
       for (let comp = 0; comp < width; comp++) {
-        const dd = cv.colours ? 0 : Math.abs(geo.Y(curveAt(cv.keys, at, comp)) - y);
+        const dd = cv.colours ? 0 : Math.abs(geo.Y(curveAt(drawnKeys(cv), at, comp)) - y);
         if (dd <= 10 && (!best || dd < best.d)) best = { cv, at, d: dd };
       }
     }
     if (!best) return;
     const { cv, at } = best;
-    void make({ kind: 'add', id: cv.id, at, v: keysAt(cv.keys, at), ease: 'auto' }).then(() => onPick(new Map([[cv.id, [at]]])));
+    void make({ kind: 'add', id: cv.id, at, v: keysAt(drawnKeys(cv), at), ease: 'auto' }).then(() => onPick(new Map([[cv.id, [at]]])));
   };
 
   const context = (e: ReactMouseEvent<HTMLCanvasElement>) => {
@@ -599,7 +620,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       for (const a of at) {
         const i = cv.keys.findIndex(k => near(k.at, a));
         // Each in turn, from what the ones before made.
-        const keys = applied([cv], { kind: 'ease', changes: changes.filter(c => c.id === id) }).after.get(id) ?? cv.keys;
+        const keys = drawnKeys({ ...cv, keys: applied([cv], { kind: 'ease', changes: changes.filter(c => c.id === id) }).after.get(id) ?? cv.keys });
         for (const { i: from, ...shape } of aligned(keys, i)) changes.push({ id, at: keys[from].at, ease: 'bezier', ...shape });
       }
     }
@@ -635,11 +656,11 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
 }
 
 // Keys selected, where a drag of `by` puts them (kept within their curves' runs).
-function movedPicks(p: Picked, by: number, curves: Curve[]): Picked {
-  const out: Picked = new Map();
-  for (const [id, at] of p) {
-    const cv = curves.find(c => c.id === id), length = cv?.length ?? Infinity;
-    out.set(id, at.map(a => Math.min(length, Math.max(cv?.low ?? 0, a + by))));
+export function movedPicks(op: Extract<CurveOp, { kind: 'move' }>, curves: CurveKeys[]): Picked {
+  const out: Picked = new Map(), still = stillOf(curves, op.picked);
+  for (const [id, at] of op.picked) {
+    const cv = curves.find(c => c.id === id), end = still.get(id);
+    out.set(id, at.map(a => (end !== undefined && near(a, end) ? a : movedTo(a, op.by, op.scale?.times ?? 1, op.scale?.pivots.get(id) ?? 0, cv?.length ?? Infinity, cv?.low))));
   }
   return out;
 }
@@ -697,7 +718,7 @@ function numberText(v: number, every: number): string {
 export function KeyFields({ curves, picked, host, time, className }: { curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null }; className?: string }) {
   const one = pickedCount(picked) === 1 ? [...picked].find(([, at]) => at.length)! : null;
   const cv = one ? curves.find(c => c.id === one[0]) : undefined, i = cv && one ? cv.keys.findIndex(k => near(k.at, one[1][0])) : -1;
-  const k = cv && i >= 0 ? cv.keys[i] : null;
+  const k = cv && i >= 0 ? cv.keys[i] : null, drawn = cv ? drawnKeys(cv) : [];
   const make = async (op: CurveOp) => {
     if (!cv) return;
     const a = applied(curves, op), edits = host.edits(op, curves, a);
@@ -714,13 +735,13 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
   };
   const side = (s: 'in' | 'out') => {
     if (!cv || !k || cv.colours) return null;
-    const influence = influenceOf(cv.keys, i, s), speed = speedOf(cv.keys, i, s);
+    const influence = influenceOf(drawn, i, s), speed = speedOf(drawn, i, s);
     if (influence === null || speed === null) return null;
-    return { influence, speed: Number.isFinite(speed) ? speed : Math.sign(speed) * 99999, flat: flatOn(cv.keys, i, s) };
+    return { influence, speed: Number.isFinite(speed) ? speed : Math.sign(speed) * 99999, flat: flatOn(drawn, i, s) };
   };
   const setSide = (s: 'in' | 'out', set: { influence?: number; speed?: number }) => {
     if (!cv) return;
-    const c = sideSet(cv.keys, i, s, 0, set);
+    const c = sideSet(drawn, i, s, 0, set);
     if (!c) return;
     const { i: from, ...shape } = c;
     void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[from].at, ease: 'bezier', ...shape }] });
@@ -734,7 +755,7 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
         <span className="curve-label">{tr('curves.time')}</span>
         {words ? (
           <TextValue key={`${cv?.id}@${k?.at}`} value={k ? words.text(k.at) : ''} label={tr('curves.time')} onCommit={text => { const to = words.read(text); if (to !== null) timed(to); }} />
-        ) : <NumberInput id={id + '-time'} label={tr('curves.time')} value={k ? k.at * scale : 0} min={0} max={(cv?.length ?? 1) * scale} step={part ? 1 : 1 / 30} digits={part ? 1 : 2}
+        ) : <NumberInput id={id + '-time'} label={tr('curves.time')} value={k ? k.at * scale : 0} min={0} max={(cv?.length ?? 1) * scale} step={part ? 1 : 1 / frameRate()} digits={part ? 1 : 2}
           unit={part ? '%' : tr('unit.seconds')} onCommit={v => timed(v / scale)} />}
       </span>
       <span className="curve-field">
