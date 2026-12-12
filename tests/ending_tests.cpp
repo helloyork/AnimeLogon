@@ -127,7 +127,15 @@ TEST(TheLauncherSeesWhatAnEndingProcessStillHas) {
     const PROCESS_INFORMATION child = StartSuspended();
     CHECK(child.hProcess != nullptr);
     if (!child.hProcess) return;
-    const endingwatch::Look look = endingwatch::LookAt(child.dwProcessId);
+    // A process started suspended has its main thread waiting (Suspended) once the system has run it
+    // that far, which on a busy machine can be a moment after CreateProcess returns: look until it is,
+    // for at most five seconds, and say what was seen last if it never was.
+    endingwatch::Look look = endingwatch::LookAt(child.dwProcessId);
+    for (int tries = 0; tries < 100 && !(look.mainState == 5 && look.mainWait == 5); ++tries) {
+        Sleep(50);
+        look = endingwatch::LookAt(child.dwProcessId);
+    }
+    if (look.mainState != 5 || look.mainWait != 5) std::printf("    main thread state %d, waiting for %d\n", (int)look.mainState, (int)look.mainWait);
     CHECK(look.listed);
     CHECK(look.threads == 1);
     CHECK(look.mainThere);

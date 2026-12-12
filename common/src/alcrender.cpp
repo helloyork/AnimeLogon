@@ -1094,6 +1094,11 @@ private:
         return false;
     }
 
+    // A <spectrum> and a <chart> take only attributes of their own, some named as SVG's are (a
+    // spectrum's stroke is its line's width, a chart's stroke-width and fill-opacity its line's and its
+    // fill's): those are theirs to read, not CSS.
+    static bool OwnAttributes(const std::wstring &tag) { return tag == L"spectrum" || tag == L"chart"; }
+
     // A value put into one declaration holds no ';', '{' or '}': words from the data never become
     // declarations of their own.
     static bool OneValue(const std::wstring &v) { return v.find_first_of(L";{}") == std::wstring::npos; }
@@ -1159,7 +1164,7 @@ private:
                 out->id = a.literal;
             } else if (a.name == L"style") {
                 Declarations(a, n, scope, &out->own);
-            } else if (IsPresentation(a.name) || (out->tag == L"svg" && (a.name == L"width" || a.name == L"height"))) {
+            } else if ((IsPresentation(a.name) && !OwnAttributes(out->tag)) || (out->tag == L"svg" && (a.name == L"width" || a.name == L"height"))) {
                 std::wstring v;
                 if (!Text(a, scope, &v) || !OneValue(v)) continue;
                 // An SVG's width and height are pixels, as written in its attributes.
