@@ -66,6 +66,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.04" opacity="0.45" y="0.02"/>
     <shadow id="halo" label="外围阴影" blur="0.25" opacity="0.2" y="0.04"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="0.6" padding-x="0.38"
               padding-y="0.3" blur="0.75" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
     <reflection/>
@@ -110,7 +111,7 @@
      size="4"
      margin="4.5"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
-     extend="backdrop animation texteffects shadow halo reflection blend"
+     extend="backdrop animation texteffects shadow halo glow reflection blend"
      style="opacity: {Settings.opacity}">
     {#if (Settings.title or '') ~= ''}
       <div class="row">

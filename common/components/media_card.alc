@@ -94,6 +94,7 @@
     </textstyle>
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} without="opacity shape" shape="plate" color="#14161C" tint="0.38"
               radius="1.2" padding-x="0.75" padding-y="0.75" outline="0.14" drop="0.3" sheen="0.07">
       <!-- Its own fills: what is on the cover is the component's to draw, in .wash below. -->
@@ -125,7 +126,7 @@
 
 {#if playing or Settings.content.idle}
   <div anchor="bottom-left" size="2.2" margin="4.5" class="panel" class:column={column} class:reverse={Settings.layout.direction == "reverse"}
-       extend="backdrop animation texteffects shadow reflection blend"
+       extend="backdrop animation texteffects shadow glow reflection blend"
        style="opacity: {Settings.opacity}; text-align: {align}; --space: {Settings.cover.space}rem">
     <!-- The cover's colours over the card, inside its edge: washed over acrylic, or the cover itself as the fill.
          Larger than the card, so that its blurred edges fall outside the round corners that cut it. -->

@@ -406,7 +406,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `resize` | `scale` `none` `free` | `scale` | How the person may resize the panel in the theme editor; see [Where the person puts it](#markup-placement). |
 | `width`, `height` | em | — | With `resize="free"`, the box the person resizes. |
 | `label` | 1 to 40 characters | — | The panel's name in the theme editor. Words, never an expression. |
-| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (text style, text effects, background plate, shadow, reflection, entrance); see [Settings](#settings-extend). |
+| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (text style, text effects, background plate, shadow, glow, reflection, entrance); see [Settings](#settings-extend). |
 
 A panel is placed by its anchor, margin and offsets, which the person can change. So a panel takes no CSS that would move it: `position: absolute`, the offsets such as `top` and `left`, and `margin`. `position: relative` does not move it and may be written: it makes the panel the box its absolutely positioned elements are placed in.
 
@@ -798,7 +798,6 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 | `spin` | −600 to 600 | `0` | Seconds a ring takes to turn once: clockwise, or anticlockwise below 0. 0 holds it still. |
 | `waves` | whole number, 0 to 32 | `0` | How many crests a ring's `line` or `area` has: one even wave round it, its crests all swelling together with how loud the whole sound is. 0 follows the bands themselves. |
 | `drift` | −600 to 600 | `0` | Seconds the wave of `waves` takes to travel once round the ring: clockwise, or anticlockwise below 0. 0 holds it still. |
-| `glow` | 0 to 1 | `0` | How strongly a `line` glows: its own colours, blurred round it. 0 draws none. |
 | `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
 | `bands` | whole number, 4 to 128 | `64` | How many bands. |
 | `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. With `blocks`, the cells are as far apart, but never less than 15% or more than 35% of their pitch. |
@@ -1554,6 +1553,7 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 | `<textstyle>` | see [Text styles](#settings-textstyle) | The font, size, color and the rest of one text. |
 | `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. In the theme editor's Entrance card, Delay is the panel's `delay` (see [Where the person puts it](#markup-placement)); this group's `delay`, the component's own wait, is not listed beside it unless the person changed it before. |
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
+| `<glow/>` | `strength` (1), `radius` (0.3 em), `softness` (0.5), `spread` (0 em), `whiten` (0), `tint` (`own` or `color`; `own`), `color` (`#FFFFFF`) | Light round all it draws; see [Glow](#settings-glow). |
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
 | `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
 | `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
@@ -1562,7 +1562,7 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 
 **The component's own CSS wins.** What a ready-made group gives is below the style sheet and the element's `style`. For an element that differs from its text style in one thing, write that one thing: `<p extend="date" style="font-weight: 700">`.
 
-**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `<blend/>`; `<datetime/>`; `Time.format()`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
+**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `<glow/>`; `<blend/>`; `<datetime/>`; `Time.format()`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
 
 **Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
 
@@ -1711,7 +1711,8 @@ These are the author's alone and are not on the page:
 | Written on | May name |
 |---|---|
 | A panel (a `<div>` at the top) | Every ready-made group but `<datetime/>` |
-| `<div>`, `<p>`, `<span>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<small>`, `<button>` in a panel | `<textstyle>`, `<texteffects/>`, `<backdrop/>` |
+| `<div>`, `<p>`, `<span>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<small>`, `<button>` in a panel | `<textstyle>`, `<texteffects/>`, `<backdrop/>`, `<glow/>` |
+| `<spectrum>`, `<img>`, `<svg>`, `<chart>` in a panel | `<glow/>` |
 
 ```svelte
 <settings>
@@ -1728,10 +1729,42 @@ These are the author's alone and are not on the page:
 
 - It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
 - `extend="…"` names at most one `<textstyle>`. With `extend:<id>={condition}` an element can name others, which go over the ones before while their conditions hold; what such a style does not say (left out with `without`, and no attribute written) stays as the ones before have it.
-- An inline element (such as a `<span>`) that names a background plate, or a text style with a most width, is laid out as an `inline-block`.
-- Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
+- An inline element (such as a `<span>`) that names a background plate, a glow, or a text style with a most width, is laid out as an `inline-block`.
+- Shadows add up in the order named, 4 at most, and so do glows. They are apart from any `filter` or `box-shadow` in the sheet.
 - A panel comes in one way and is blended one way: it names at most one `<animation/>` and one `<blend/>`.
 - Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no element names is drawn with by none, and `parser` notes it.
+
+<a id="settings-glow"></a>
+
+### Glow
+
+`<glow/>` draws light round what names it: a whole panel, or one element of it. The light follows the outlines of the words, pictures and graphics, in their own colors or in one you choose, and lies behind them. Declare it in `<settings>` (in `<properties>`, as a rule) and name it in an `extend`; the person adjusts it under Properties. The built-in components write `<glow strength="0"/>`, so that nothing glows until the person turns the strength up.
+
+```svelte
+<settings>
+  <properties>
+    <glow strength="2" radius="0.5"/>
+  </properties>
+</settings>
+
+<div anchor="center" size="12">
+  <spectrum shape="ring" mode="line" extend="glow" style="width: 3rem; height: 3rem"/>
+</div>
+```
+
+| Setting | Values | Default | Description |
+|---|---|---|---|
+| `strength` | 0 to 10 | `1` | How dense the light is. 1 is a soft glow; from about 3 it is nearly solid close by, and keeps its colors. 0 draws none. |
+| `radius` | 0.02 to 2 | `0.3` | How far the light reaches (em). |
+| `softness` | 0 to 1 | `0.5` | 0 keeps the light close by; 1 spreads it evenly over the whole radius. |
+| `spread` | 0 to 0.5 | `0` | Grows what glows by that much before it is blurred, which thickens the glow of thin lines and small text (em). |
+| `whiten` | 0 to 1 | `0` | How far what glows, and the light close to it, turns white, as a neon tube does: the brighter its color the more, and black not at all. What shows a picture keeps its own colors, and only the light turns white. 0 keeps the colors. |
+| `tint` | `own` `color` | `own` | The colors of what glows, or `color` for all of it. |
+| `color` | a color | `#FFFFFF` | That one color. |
+
+- On a panel, all its words and graphics glow, but not the background plate under them. On an element, that element and what it holds. To have only a spectrum glow, name the glow on the `<spectrum>`.
+- The light takes no room and no presses, and a panel's shadows are not cast by the light of the panel or of a spectrum. It fades with what it is on, by its `opacity` and by a spectrum's `idle-opacity`.
+- A glow is worked out again each time what it is on is drawn. Round a spectrum or an element that keeps changing, that is every frame: name it there only if it is meant to glow.
 
 <a id="settings-reflection"></a>
 

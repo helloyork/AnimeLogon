@@ -1725,6 +1725,206 @@ ComPtr<ID2D1Image> parts::Filters(ID2D1DeviceContext *dc, ID2D1Image *input, con
     return image;
 }
 
+// How fast a glow of strength 1 thickens with the light it gathers.
+constexpr float kGlowGain = 4.0f;
+// CLSID_D2D1AlphaMask (Windows 10 1607), which the SDK hides at this _WIN32_WINNT. Before that Windows
+// has no such effect, and nothing glows.
+constexpr GUID kAlphaMask = {0xc80ecff0, 0x3fd5, 0x4f05, {0x83, 0x28, 0xc5, 0xd1, 0x72, 0x4b, 0x4f, 0x0a}};
+
+// The effects a glow is worked out with, one fed to the next, kept until what they give is drawn.
+struct GlowChain {
+    ID2D1DeviceContext *dc;
+    std::vector<ComPtr<ID2D1Effect>> kept;
+
+    // Each of them in half floats: a wide layer of a thin line is a few levels of 255, which eight bits
+    // would draw in rings once the strength multiplies them. Left to themselves they take the precision
+    // of what they are given, a bitmap's eight bits.
+    ComPtr<ID2D1Effect> Make(REFCLSID id) {
+        ComPtr<ID2D1Effect> e;
+        if (SUCCEEDED(dc->CreateEffect(id, &e))) {
+            e->SetValue(D2D1_PROPERTY_PRECISION, D2D1_BUFFER_PRECISION_16BPC_FLOAT);
+            kept.push_back(e);
+        }
+        return e;
+    }
+    static ComPtr<ID2D1Image> Out(ID2D1Effect *e) {
+        ComPtr<ID2D1Image> o;
+        e->GetOutput(&o);
+        return o;
+    }
+    // On the colours as they are, times their alpha (D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT takes them so),
+    // or on the colours themselves, what comes out of it kept between 0 and 1.
+    ComPtr<ID2D1Image> Through(ID2D1Image *from, const D2D1_MATRIX_5X4_F &matrix, bool colours = false) {
+        const ComPtr<ID2D1Effect> e = from ? Make(CLSID_D2D1ColorMatrix) : nullptr;
+        if (!e) return nullptr;
+        e->SetInput(0, from);
+        e->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE, colours ? D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED : D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT);
+        e->SetValue(D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT, colours ? TRUE : FALSE);
+        e->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, matrix);
+        return Out(e.Get());
+    }
+    ComPtr<ID2D1Image> Masked(ID2D1Image *from, ID2D1Image *by) {
+        const ComPtr<ID2D1Effect> e = from && by ? Make(kAlphaMask) : nullptr;
+        if (!e) return nullptr;
+        e->SetInput(0, from);
+        e->SetInput(1, by);
+        return Out(e.Get());
+    }
+    // `a` of `from` and `b` of `and_`, added up.
+    ComPtr<ID2D1Image> Sum(ID2D1Image *from, float a, ID2D1Image *and_, float b) {
+        const ComPtr<ID2D1Effect> e = from && and_ ? Make(CLSID_D2D1ArithmeticComposite) : nullptr;
+        if (!e) return nullptr;
+        e->SetInput(0, from);
+        e->SetInput(1, and_);
+        e->SetValue(D2D1_ARITHMETICCOMPOSITE_PROP_COEFFICIENTS, D2D1::Vector4F(0.0f, a, b, 0.0f));
+        return Out(e.Get());
+    }
+    // `image` turned white by `amount` as a bright light looks: the brighter a colour the more, black not
+    // at all. With `dense`, where it is dense: ever less as it thins, by its third power, so that round the
+    // white its colour is left. Null when Direct2D refuses.
+    ComPtr<ID2D1Image> Whitened(ID2D1Image *image, float amount, bool dense) {
+        // What each colour lacks of white, as much of it as twice the colours' mean.
+        const float h = amount, m = 2.0f / 3.0f;
+        ComPtr<ID2D1Image> lacking = Through(image, D2D1::Matrix5x4F(-h, 0, 0, 0, 0, -h, 0, 0, 0, 0, -h, 0, h, h, h, 0, 0, 0, 0, 0));
+        lacking = Masked(lacking.Get(), Through(image, D2D1::Matrix5x4F(0, 0, 0, m, 0, 0, 0, m, 0, 0, 0, m, 0, 0, 0, 0, 0, 0, 0, 0), true).Get());
+        for (int i = 0; dense && i < 3; ++i) lacking = Masked(lacking.Get(), image);
+        return Sum(image, 1.0f, lacking.Get(), 1.0f);
+    }
+};
+
+// The light `input`, `faded` already, gives as `glow` says, its em `em` pixels; null when it gives none.
+static ComPtr<ID2D1Image> Light(ID2D1Image *input, const skin::Glow &glow, float em, float faded, GlowChain *chain) {
+    constexpr int kLayers = 4;
+    if (!input || glow.strength <= 0.0f || faded <= 0.0f) return nullptr;
+    faded = std::clamp(faded, 1.0f / 255.0f, 1.0f);
+    ComPtr<ID2D1Image> image = input;
+    auto make = [&](REFCLSID id) { return chain->Make(id); };
+    auto out = [](ID2D1Effect *e) { return GlowChain::Out(e); };
+    // One pass grows by at most 49 pixels on each side.
+    for (float grow = glow.spread * em; grow >= 0.5f; grow -= 49.0f) {
+        const ComPtr<ID2D1Effect> e = make(CLSID_D2D1Morphology);
+        if (!e) return nullptr;
+        const UINT32 window = (UINT32)std::round(2.0f * std::min(grow, 49.0f)) + 1;
+        e->SetInput(0, image.Get());
+        e->SetValue(D2D1_MORPHOLOGY_PROP_MODE, D2D1_MORPHOLOGY_MODE_DILATE);
+        e->SetValue(D2D1_MORPHOLOGY_PROP_WIDTH, window);
+        e->SetValue(D2D1_MORPHOLOGY_PROP_HEIGHT, window);
+        image = out(e.Get());
+    }
+    if (!glow.own) {
+        const ComPtr<ID2D1Effect> e = make(CLSID_D2D1ColorMatrix);
+        if (!e) return nullptr;
+        const uint32_t c = glow.color;
+        e->SetInput(0, image.Get());
+        e->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX,
+                    D2D1::Matrix5x4F(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ((c >> 24) & 0xFF) / 255.0f,  //
+                                     ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, (c & 0xFF) / 255.0f, 0));
+        image = out(e.Get());
+    }
+    // The narrowest layer first. Each weighs `ratio` times the one before: below 1 the light stays by
+    // what glows, above it spreads out evenly to the radius.
+    const float ratio = std::pow(4.0f, 2.0f * glow.softness - 1.0f);
+    float weights[kLayers], whole = 0.0f;
+    for (int k = 0; k < kLayers; ++k) whole += weights[k] = std::pow(ratio, (float)k);
+    whole *= faded;  // as if it were not faded: that comes last
+    const float widest = std::max(1.0f, glow.radius * em) / 3.0f;
+    ComPtr<ID2D1Image> light;
+    for (int k = 0; k < kLayers; ++k) {
+        const ComPtr<ID2D1Effect> blur = make(CLSID_D2D1GaussianBlur);
+        if (!blur) return nullptr;
+        blur->SetInput(0, image.Get());
+        blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+        blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.3f, widest * std::pow(2.0f, (float)(k + 1 - kLayers))));
+        if (!k) {
+            light = out(blur.Get());
+            continue;
+        }
+        light = chain->Sum(light.Get(), k == 1 ? weights[0] / whole : 1.0f, out(blur.Get()).Get(), weights[k] / whole);
+        if (!light) return nullptr;
+    }
+    // The light thickens as 1 - e^(-gain a): towards solid but never all at once, so that a strong glow
+    // has no edge where it fills up. Its colours keep to its alpha, so it is the gain, times a share of
+    // it that falls from 1 as the alpha grows: the share from a table of the alpha, laid on as a mask.
+    const float gain = kGlowGain * glow.strength;
+    std::vector<float> share(1024);
+    for (size_t i = 0; i < share.size(); ++i) {
+        const float x = gain * (float)i / (float)(share.size() - 1);
+        share[i] = x < 1e-4f ? 1.0f : (1.0f - std::exp(-x)) / x;
+    }
+    const ComPtr<ID2D1Image> alpha = chain->Through(light.Get(), D2D1::Matrix5x4F(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0));
+    const ComPtr<ID2D1Effect> table = make(CLSID_D2D1TableTransfer);
+    if (!alpha || !table) return nullptr;
+    table->SetInput(0, alpha.Get());
+    table->SetValue(D2D1_TABLETRANSFER_PROP_RED_DISABLE, TRUE);
+    table->SetValue(D2D1_TABLETRANSFER_PROP_GREEN_DISABLE, TRUE);
+    table->SetValue(D2D1_TABLETRANSFER_PROP_BLUE_DISABLE, TRUE);
+    table->SetValue(D2D1_TABLETRANSFER_PROP_ALPHA_TABLE, (const BYTE *)share.data(), (UINT32)(share.size() * sizeof(float)));
+    light = chain->Masked(light.Get(), out(table.Get()).Get());
+    auto times = [&](float g) { return chain->Through(light.Get(), D2D1::Matrix5x4F(g, 0, 0, 0, 0, g, 0, 0, 0, 0, g, 0, 0, 0, 0, g, 0, 0, 0, 0)); };
+    if (glow.whiten <= 0.0f) return times(gain * faded);
+    light = times(gain);
+    light = chain->Whitened(light.Get(), glow.whiten, true);
+    return faded < 1.0f ? times(faded) : light;
+}
+
+void parts::DrawGlows(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<skin::Glow> &glows, float em, float faded,
+                      D2D1_POINT_2F at) {
+    if (!input || glows.empty()) return;
+    // From a command list of its own that draws it. Given a bitmap that a shadow has just been made from,
+    // in eight bits, Direct2D works small glows out in eight bits with it, whatever the effects ask for.
+    ComPtr<ID2D1Image> target;
+    ComPtr<ID2D1CommandList> own;
+    dc->GetTarget(&target);
+    if (target && SUCCEEDED(dc->CreateCommandList(&own))) {
+        D2D1_MATRIX_3X2_F before;
+        dc->GetTransform(&before);
+        dc->SetTarget(own.Get());
+        dc->SetTransform(D2D1::IdentityMatrix());
+        dc->DrawImage(input);
+        dc->SetTarget(target.Get());
+        dc->SetTransform(before);
+        if (SUCCEEDED(own->Close())) input = own.Get();
+    }
+    GlowChain chain{dc, {}};
+    for (const skin::Glow &glow : glows)
+        if (const ComPtr<ID2D1Image> light = Light(input, glow, em, faded, &chain)) dc->DrawImage(light.Get(), at);
+}
+
+bool parts::ShowsPicture(const skin::Box &box) {
+    if (box.behind) return false;
+    if (box.tag == L"img") return true;
+    for (const css::Image &image : box.style.backgroundImage)
+        if (image.kind == css::Image::Kind::Url) return true;
+    return std::any_of(box.children.begin(), box.children.end(), ShowsPicture);
+}
+
+void parts::DrawGlowing(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<skin::Glow> &glows, bool pictures, D2D1_POINT_2F at) {
+    float whiten = 0.0f;
+    for (const skin::Glow &glow : glows)
+        if (glow.strength > 0.0f && !pictures) whiten = std::max(whiten, glow.whiten);
+    GlowChain chain{dc, {}};
+    const ComPtr<ID2D1Image> white = whiten > 0.0f ? chain.Whitened(input, whiten, false) : nullptr;
+    dc->DrawImage(white ? white.Get() : input, at);
+}
+
+void parts::Glowing(ID2D1DeviceContext *dc, const std::vector<skin::Glow> &glows, float em, float faded, bool pictures,
+                    const std::function<void()> &draw) {
+    ComPtr<ID2D1Image> target;
+    ComPtr<ID2D1CommandList> list;
+    dc->GetTarget(&target);
+    if (glows.empty() || !target || FAILED(dc->CreateCommandList(&list))) return draw();
+    D2D1_MATRIX_3X2_F before;
+    dc->GetTransform(&before);
+    dc->SetTarget(list.Get());
+    draw();
+    dc->SetTarget(target.Get());
+    if (FAILED(list->Close())) return dc->SetTransform(before);
+    dc->SetTransform(D2D1::IdentityMatrix());
+    DrawGlows(dc, list.Get(), glows, em, faded);
+    DrawGlowing(dc, list.Get(), glows, pictures);
+    dc->SetTransform(before);
+}
+
 // The painter of one box panel: everything a box draws, in CSS's order, into the panel's bitmap.
 class BoxPaint {
 public:
@@ -1904,13 +2104,17 @@ private:
             if (!s.filter.empty()) Filtered(s, [&] { Own(item, world, group ? 1.0f : alpha, group); });
             else Own(item, world, group ? opacity : alpha, group);
         };
+        auto lit = [&] {
+            if (b->glows.empty() || b->tag == L"spectrum") own();  // a spectrum glows as it moves (SkinView::Draw)
+            else parts::Glowing(dc_, b->glows, u_.em, alpha, parts::ShowsPicture(*b), own);
+        };
         // The top-level box's blend is the panel's, over the wallpaper (SkinView::Composite).
         if (s.blend != css::BlendMode::Normal && b != top_ && open_ == 0 && blends_ < kMaxBlends) {
             ++blends_;
-            Blended(s.blend, own);
+            Blended(s.blend, lit);
             return;
         }
-        own();
+        lit();
     }
 
 public:
@@ -3088,7 +3292,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // Where each element to draw apart is: in the panel's flow, not among words in a line, not in
     // another drawn apart, not in what the top box paints below its content (`under`), and with
     // nothing around it that would hold what it holds in a layer of its own -- an opacity, a filter, a
-    // blend, a clip, a background cut to letters. It may not filter or blend itself either, nor fade
+    // glow, a blend, a clip, a background cut to letters. It may not filter, glow or blend itself either, nor fade
     // while it paints several things each faded on its own -- an SVG's shapes, a chart, a range, an
     // image over a background, border or shadow of its own -- which would look otherwise faded as a
     // whole.
@@ -3097,7 +3301,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         bool ok = true;
         auto around = [&](const Item &a) {
             const css::Style &s = a.box->style;
-            return s.opacity >= 1.0f && s.filter.empty() && (&a == laid || s.blend == css::BlendMode::Normal) &&
+            return s.opacity >= 1.0f && s.filter.empty() && a.box->glows.empty() && (&a == laid || s.blend == css::BlendMode::Normal) &&
                    s.overflowX == css::Overflow::Visible && s.overflowY == css::Overflow::Visible && !Lettered(s);
         };
         auto single = [](const Item &a) {
@@ -3120,7 +3324,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
                 const css::Style &s = c->box->style;
                 const auto moves = motion_[index].find(key);
                 const bool fades = (moves != motion_[index].end() && (moves->second & kMovesFade)) || still.at(key)->style.opacity < 1.0f;
-                if (!clear || under || !s.filter.empty() || s.blend != css::BlendMode::Normal || (BoxPaint::Leaf(*c) && !single(*c) && fades))
+                if (!clear || under || !s.filter.empty() || !c->box->glows.empty() || s.blend != css::BlendMode::Normal || (BoxPaint::Leaf(*c) && !single(*c) && fades))
                     ok = false;
                 cuts.push_back(c.get());  // and not what it holds: another drawn apart in it is not found
             }
@@ -3131,7 +3335,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // How far the painting reaches past the root's box, so the bitmap holds all of it.
     D2D1_RECT_F ink = laid->rect;
     std::function<void(const Item &)> reach = [&](const Item &it) {
-        const float r = it.box ? Spread(it.box->style, u) : 0.0f;
+        float r = it.box ? Spread(it.box->style, u) : 0.0f;
+        if (it.box)
+            for (const skin::Glow &g : it.box->glows) r = std::max(r, std::ceil(skin::GlowReach(g) * u.em) + 1.0f);
         D2D1_RECT_F box = it.rect;
         if (it.paragraph && it.paragraph->layout) {
             DWRITE_OVERHANG_METRICS o{};
@@ -3169,6 +3375,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     if (panel.rotate != 0.0f) ink = parts::Covered(ink, turn);
     float shadowReach = 0.05f;
     for (const skin::Shadow &s : panel.shadows) shadowReach = std::max(shadowReach, s.blur * 3.0f + std::max(std::fabs(s.x), std::fabs(s.y)));
+    for (const skin::Glow &g : panel.glows) shadowReach = std::max(shadowReach, skin::GlowReach(g));
     const float pad = std::ceil(u.em * shadowReach) + 2.0f;
     // Keep the bitmap within reason: a box sent far away is cut.
     const float limit = std::max(w, h) * 2.0f;
@@ -3331,6 +3538,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         place.box = sp.box;
         place.world = sp.world;
         place.own = sp.text;
+        if (sp.source) place.glows = sp.source->glows;
         if (place.audio < spectra_.size() && Brushes(place, sp.text)) built.spectra.push_back(std::move(place));
     }
     for (const auto &mv : paint.found.movies) {
@@ -3366,6 +3574,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         built.movies.clear();
         built.live.Reset();
     }
+    if (std::any_of(built.spectra.begin(), built.spectra.end(), [](const Built::Spectrum &s) { return !s.glows.empty(); }))
+        dc_->CreateBitmap(size, nullptr, 0, &props, &built.light);
     for (const auto &c : laid->children)
         if (c->box && c->box->mirrors) built.mirrored = D2D1::RectF(o.x + c->rect.left, o.y + c->rect.top, o.x + c->rect.right, o.y + c->rect.bottom);
     // The panel's own ready-made backdrop, behind the root's box.

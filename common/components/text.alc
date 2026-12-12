@@ -73,6 +73,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.03" opacity="0.45" y="0.012"/>
     <shadow id="halo" label="外围阴影" blur="0.18" opacity="0.2" y="0.03"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} fill="acrylic" radius="0.4" padding-x="0.3" padding-y="0.24" blur="0.5"
               outline="0.14" drop="0.3" without="opacity" recolors={Settings.color} glow-reach="0.4 0.25 0.8"/>
     <reflection/>
@@ -95,7 +96,7 @@
      size="6"
      margin="4.5"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'center'}
-     extend="backdrop animation texteffects shadow halo reflection blend"
+     extend="backdrop animation texteffects shadow halo glow reflection blend"
      style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --max: {max}rem; --speed: {Settings.layout.speed}em; --leading: {Settings.layout.leading}">
     <div class="row">
       <span class="text" extend="title" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'}

@@ -167,15 +167,15 @@ Expressions are Lua's: `~=` for not equal, `and`, `or`, `not`, `..` to join word
   `<properties>`, a `<textstyle id="title" label="Title"/>` for each text (its font, weight, size,
   colour and the rest; `show="true"` gives it a switch), `<texteffects/>` (an outline, a glow and a
   gradient), `<backdrop/>` (a glow, or a plate of acrylic, glass, a colour, a gradient or a picture,
-  with an edge and a shadow), `<shadow/>` and `<reflection/>`, and beside it `<animation/>` (how the
-  panel comes in) and `<blend/>` (how it is blended with the wallpaper). Name them where they apply,
+  with an edge and a shadow), `<shadow/>`, `<glow/>` (light round the panel, or round one element or
+  `<spectrum>`) and `<reflection/>`, and beside it `<animation/>` (how the panel comes in) and `<blend/>` (how it is blended with the wallpaper). Name them where they apply,
   or they do nothing: `extend="animation blend texteffects shadow backdrop"` on the panel,
   `extend="title"` on the text.
 - **Dates:** show `Time.date` and write `<datetime/>` in `<settings>` (no `extend` names it): the
   person can then choose the date's format and the component's language. For a fixed format write
   `Time.format("MM.dd")` or `Time.format("EEEE", "en")` rather than putting it together.
 - **Versions:** AnimeLogon 1.2 and earlier refuse a component with a `<textstyle>`, `<blend/>`,
-  `<datetime/>`, `Time.format()`, a backdrop's `fill` and other newer attributes, or more than 256
+  `<glow/>`, `<datetime/>`, `Time.format()`, a backdrop's `fill` and other newer attributes, or more than 256
   settings (The version they need, in the reference's Settings):
   for those versions write the texts' settings and CSS yourself, and `<backdrop/>` bare.
 - **Stay readable on any wallpaper:** a soft shadow (`<shadow opacity="0.35"/>`, or

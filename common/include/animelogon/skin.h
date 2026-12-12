@@ -348,13 +348,12 @@ struct Spectrum {
     // `waves`: how many crests a ring's line (or area) has, one even wave round it whose crests all
     // swell together with how loud the whole sound is; 0 follows the bands themselves. `drift`:
     // seconds the wave takes to travel once round the ring, clockwise, or anticlockwise below 0; 0
-    // still. `glow`: how strongly a line glows, its own colours blurred round it; 0 none.
+    // still.
     bool ring = false;
     int cells = 12;
     float track = 0.0f;
     float spin = 0.0f;
     int waves = 0;
-    float glow = 0.0f;
     float drift = 0.0f;
 };
 
@@ -480,6 +479,25 @@ struct Shadow {
     uint32_t color = 0xFF000000;
 };
 
+// A glow (format 2's ready-made <glow/>): what glows, grown by `spread` em, blurred in layers that reach
+// out to `radius` em and added up, drawn behind it in its own colours or all in `color`. `strength` is
+// how dense the light is: the higher, the further out it stays near solid; 0 draws none. `softness`,
+// 0 to 1: from light that stays by what glows to light spread out evenly to the radius. `whiten`, 0 to
+// 1: how far it turns white where it is densest, as a bright light does.
+struct Glow {
+    float strength = 1.0f, radius = 0.3f, spread = 0.0f, softness = 0.5f, whiten = 0.0f;  // radius and spread in em
+    bool own = true;                                      // its own colours; false: `color`
+    uint32_t color = 0xFFFFFFFF;
+};
+constexpr size_t kMaxGlows = 4;  // glows of one panel, or of one element
+// The <glow/>'s values by its attributes' names (strength, radius, softness, spread, whiten, tint, color); a value that
+// is not one of them leaves that one as it was.
+void ReadGlow(const std::vector<std::pair<std::wstring, std::wstring>> &attributes, Glow *glow);
+bool operator==(const Glow &a, const Glow &b);
+inline bool operator!=(const Glow &a, const Glow &b) { return !(a == b); }
+// How far past what glows its light reaches, em: what is drawn for it must have that much room.
+inline float GlowReach(const Glow &g) { return g.strength > 0.0f ? g.radius + g.spread : 0.0f; }
+
 // --- format 2's boxes ------------------------------------------------------------------------
 //
 // A format 2 component written with HTML elements and CSS (alc.h) is evaluated into one tree of
@@ -570,6 +588,8 @@ struct Box {
     bool pointer = false;
     // The animations it plays (animation-name), resolved against its own style.
     std::vector<BoxAnimation> animations;
+    // The glows of the <glow/> ready-made groups it extends: it and all it holds glowing.
+    std::vector<Glow> glows;
     // A text whose words are one number in tween() or spring(): the number, and its decimals.
     bool counts = false;
     double number = 0.0;
@@ -591,6 +611,8 @@ struct Panel {
     Align align = Align::Auto;
     std::vector<Line> lines;
     std::vector<Shadow> shadows;
+    // Format 2: its glows, from the <glow/> ready-made groups it extends, all it draws glowing.
+    std::vector<Glow> glows;
     float backdrop = 0.0f;  // opacity of what is behind the panel's ink
     uint32_t backdropColor = 0xFF000000;
     Shape backdropShape = Shape::Glow;

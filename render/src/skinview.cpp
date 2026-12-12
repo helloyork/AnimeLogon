@@ -906,12 +906,6 @@ std::vector<float> Swells(const std::vector<float> &shares, float spread, int co
     return out;
 }
 
-// A line's glow is the line drawn kGlowWidth times as wide and blurred, as far as a Gaussian of
-// GlowBlur (its standard deviation) spreads it: some three of those beyond the wide line's edge.
-constexpr float kGlowWidth = 2.0f;
-float GlowBlur(float width) { return std::max(2.0f, width * 1.5f); }
-float GlowReach(float width) { return width * kGlowWidth / 2.0f + 3.0f * GlowBlur(width); }
-
 // A closed figure through points.
 void Closed(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D2D1_FIGURE_BEGIN begin) {
     if (points.size() < 2) return;
@@ -1073,8 +1067,6 @@ void SkinView::Release() {
     slots_.clear();
     images_.clear();
     shadows_.clear();
-    glow_.Reset();
-    recorder_.Reset();
     round_.Reset();
     factory_.Reset();
     files_.clear();
@@ -2451,7 +2443,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
             // cells and dots stay in it.
             const float stroke = std::max(1.0f, t.audio.stroke * px);
             const float overhang = t.audio.mode == skin::Mode::Line || t.audio.mode == skin::Mode::Area
-                                       ? std::ceil(t.audio.glow > 0.0f && t.audio.mode == skin::Mode::Line ? GlowReach(stroke) : stroke / 2.0f) + 1.0f
+                                       ? std::ceil(stroke / 2.0f) + 1.0f
                                        : 0.0f;
             auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
             const float width = std::max(1.0f, t.length * px * spectra);
@@ -3179,44 +3171,16 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     return !stops.empty() && make(&place.fill) && make(&place.peak);
 }
 
-// A line's glow, under it: the line, drawn wider into a picture of its own and blurred, in its own
-// colours (the brush's, at `alpha`), `strength` from 0 (none) to 1. The picture is recorded on a
-// device context of its own, so that the one drawing the frame keeps its target.
-void SkinView::Glow(ID2D1Geometry *line, ID2D1Brush *brush, float width, float strength, float alpha) {
-    strength = std::clamp(strength, 0.0f, 1.0f);
-    if (strength <= 0.0f || !line || !brush || !dc_) return;
-    if (!recorder_) {
-        ComPtr<ID2D1Device> device;
-        dc_->GetDevice(&device);
-        if (!device || FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &recorder_))) return;
-        recorder_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
-    }
-    ComPtr<ID2D1CommandList> picture;
-    if (FAILED(recorder_->CreateCommandList(&picture))) return;
-    recorder_->SetTarget(picture.Get());
-    recorder_->BeginDraw();
-    recorder_->SetTransform(D2D1::IdentityMatrix());
-    brush->SetOpacity(alpha * strength);
-    recorder_->DrawGeometry(line, brush, width * kGlowWidth, round_.Get());
-    const HRESULT drawn = recorder_->EndDraw();
-    recorder_->SetTarget(nullptr);
-    brush->SetOpacity(alpha);
-    if (FAILED(drawn) || FAILED(picture->Close())) return;
-    if (!glow_ && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &glow_)))
-        glow_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
-    if (!glow_) return;
-    glow_->SetInput(0, picture.Get());
-    glow_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, GlowBlur(width));
-    dc_->DrawImage(glow_.Get());
-    glow_->SetInput(0, nullptr);  // the picture is the next frame's to make again
+// The opacity a spectrum is drawn at: while nothing is heard it fades to its idle opacity.
+static float OpacityOf(const skin::Text &text, const spectrum::Bands &bands) {
+    const float idle = std::clamp(text.audio.idleOpacity, 0.0f, 1.0f);
+    return std::clamp(text.opacity, 0.0f, 1.0f) * (idle + (1.0f - idle) * bands.presence());
 }
 
 void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px) {
     const skin::Spectrum &a = text.audio;
     const spectrum::Bands &bands = spectra_[place.audio].bands;
-    // While nothing is heard it fades to its idle opacity.
-    const float idle = std::clamp(a.idleOpacity, 0.0f, 1.0f);
-    const float alpha = std::clamp(text.opacity, 0.0f, 1.0f) * (idle + (1.0f - idle) * bands.presence());
+    const float alpha = OpacityOf(text, bands);
     if (alpha <= 0.0f) return;
     const int n = std::clamp(a.bands, 1, 256);
     const std::vector<float> &levels = bands.levels(), &peaks = bands.peaks();
@@ -3349,7 +3313,6 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             if (area) {
                 dc_->FillGeometry(path.Get(), brush);
             } else {
-                Glow(path.Get(), brush, width, a.glow, alpha);
                 dc_->DrawGeometry(path.Get(), brush, width, round_.Get());
             }
             return;
@@ -3406,7 +3369,6 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             dc_->FillGeometry(path.Get(), fill);
         } else {
             const float width = std::max(1.0f, a.stroke * px);
-            Glow(path.Get(), fill, width, a.glow, alpha);
             dc_->DrawGeometry(path.Get(), fill, width, round_.Get());
         }
         return;
@@ -3695,6 +3657,10 @@ D2D1_RECT_F SkinView::AreaOf(const Built &b, const skin::Panel &panel) const {
         const float x = b.at.x + std::round(sh.x * b.px), y = b.at.y + std::round(sh.y * b.px);
         const float blur = std::ceil(3.0f * std::max(0.5f, sh.blur * b.px)) + 1.0f;
         add(x - blur, y - blur, x + (float)size.width + blur, y + (float)size.height + blur);
+    }
+    for (const skin::Glow &g : panel.glows) {
+        const float reach = std::ceil(skin::GlowReach(g) * b.px) + 1.0f;
+        add(b.at.x - reach, b.at.y - reach, b.at.x + (float)size.width + reach, b.at.y + (float)size.height + reach);
     }
     if (b.plate) {
         const D2D1_RECT_F r = parts::Covered(b.plateArea.rect, b.turn);
@@ -4088,8 +4054,13 @@ void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
             dc_->DrawImage(effect, D2D1::Point2F(b.at.x + std::round(sh.x * b.px), b.at.y + std::round(sh.y * b.px)));
         }
     }
-    dc_->DrawImage(text, b.at);
-    if (b.live) dc_->DrawImage(b.live.Get(), b.at);
+    // Its glows, over its shadows and behind what it draws.
+    if (b.light) dc_->DrawImage(b.light.Get(), b.at);
+    const float faded = panel.root ? std::clamp(panel.root->style.opacity, 0.0f, 1.0f) : 1.0f;
+    for (ID2D1Image *image : {(ID2D1Image *)text, (ID2D1Image *)b.live.Get()}) parts::DrawGlows(dc_.Get(), image, panel.glows, b.px, faded, b.at);
+    const bool pictures = !panel.glows.empty() && panel.root && parts::ShowsPicture(*panel.root);
+    for (ID2D1Image *image : {(ID2D1Image *)text, (ID2D1Image *)b.live.Get()})
+        if (image) parts::DrawGlowing(dc_.Get(), image, panel.glows, pictures, b.at);
 }
 
 namespace {
@@ -4172,7 +4143,7 @@ bool SkinView::KeepImage(Built::Kept *kept, const D2D1_RECT_F &area, D2D1_SIZE_U
 }
 
 void SkinView::Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, bool first) {
-    if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows)) return;
+    if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows) return;
     b.reflected = Built::Kept{};  // made from the image this replaces
     // All it can touch: what AreaOf works out, and all Direct2D finds it draws (a shadow's blur now
     // and then reaches a pixel further than AreaOf allows for), so that the image leaves out nothing
@@ -4195,7 +4166,7 @@ void SkinView::Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, b
     // as: the image holds all of it, past the target's edges as well, so that its reflection, drawn
     // from the image too, shows what lies past them. Any other one was drawn afresh the first time,
     // and its image is cut where the target cut that drawing.
-    if (KeepImage(&b.composed, area, target, !first, [&] { PaintPanel(b, panel); })) b.composedShadows = panel.shadows;
+    if (KeepImage(&b.composed, area, target, !first, [&] { PaintPanel(b, panel); })) b.composedShadows = panel.shadows, b.composedGlows = panel.glows;
 }
 
 size_t SkinView::ComposedBytes() const {
@@ -4414,14 +4385,35 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
     for (size_t i = 0; i < s.panels.size(); ++i) {
         const Built &b = s.panels[i];
         if (!b.live) continue;
-        dc_->SetTarget(b.live.Get());
+        if (b.light) dc_->SetTarget(b.light.Get());
+        else dc_->SetTarget(b.live.Get());
         dc_->BeginDraw();
+        if (b.light) {
+            dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+            dc_->SetTarget(b.live.Get());
+        }
         dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
         for (const Built::Spectrum &place : b.spectra) {
-            dc_->SetTransform(place.world);
-            DrawSpectrum(place, place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text], b.px);
+            const skin::Text &text = place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text];
+            auto draw = [&] {
+                dc_->SetTransform(place.world);
+                DrawSpectrum(place, text, b.px);
+                dc_->SetTransform(D2D1::IdentityMatrix());
+            };
+            ComPtr<ID2D1CommandList> list;
+            if (!b.light || place.glows.empty() || FAILED(dc_->CreateCommandList(&list))) {
+                draw();
+                continue;
+            }
+            dc_->SetTarget(list.Get());
+            draw();
+            dc_->SetTarget(b.light.Get());
+            if (FAILED(list->Close())) continue;
+            parts::DrawGlows(dc_.Get(), list.Get(), place.glows, b.px, OpacityOf(text, spectra_[place.audio].bands));
+            dc_->SetTarget(b.live.Get());
+            parts::DrawGlowing(dc_.Get(), list.Get(), place.glows, false);
         }
-        dc_->SetTransform(D2D1::IdentityMatrix());
+        dc_->SetTarget(b.live.Get());
         for (const Built::Ticker &t : b.tickers) {
             // Round and round, with a pause where the words begin and a gap before they come again.
             const float gap = std::max(1.0f, 1.5f * b.px), pause = 1.5f;

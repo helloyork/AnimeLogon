@@ -83,6 +83,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="1.08" padding-x="0.71"
               padding-y="0.62" blur="1.25" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
     <reflection/>
@@ -205,7 +206,7 @@
   <div anchor="top-left"
      size="2.4"
      margin="10"
-     extend="backdrop animation texteffects shadow halo reflection blend"
+     extend="backdrop animation texteffects shadow halo glow reflection blend"
      class="panel"
      class:flip={align == 'right'}
      style="opacity: {Settings.opacity}; text-align: {align}; --justify: {align == 'center' and 'center' or 'flex-start'}; --box-space: {Settings.box.space}rem; --due-space: {Settings.due.space}rem">
