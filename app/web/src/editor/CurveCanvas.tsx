@@ -18,7 +18,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { t as tr, type Key as Words } from '../i18n';
 import { cx, NumberInput } from '../ui/controls';
 import {
-  aligned, applied, curveAt, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf,
+  aligned, applied, curveAt, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf, stretchOf,
   type Applied, type CurveKeys, type CurveOp, type Picked, type Point,
 } from './curves';
 import { edit, liveEdits, type Edit } from './scene';
@@ -615,9 +615,9 @@ function drawRun(g: CanvasRenderingContext2D, keys: Key[], p: Pass, c: number, X
       g.lineTo(at(b.at), Y(value(b)));
       continue;
     }
-    const h = handlesOf(keys, n + 1, c).in, o = handlesOf(keys, n, c).out;
-    if (!h || !o) { g.lineTo(at(b.at), Y(value(b))); continue; }
-    g.bezierCurveTo(at(o.t), Y(o.v), at(h.t), Y(h.v), at(b.at), Y(value(b)));
+    const q = stretchOf(keys, n, c);
+    if (!q) { g.lineTo(at(b.at), Y(value(b))); continue; }
+    g.bezierCurveTo(at(q[1].t), Y(q[1].v), at(q[2].t), Y(q[2].v), at(b.at), Y(value(b)));
   }
   g.lineTo(at(L), Y(value(keys[keys.length - 1])));
   g.stroke();

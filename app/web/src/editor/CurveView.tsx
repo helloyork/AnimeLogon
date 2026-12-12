@@ -14,7 +14,7 @@ import { cx } from '../ui/controls';
 import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
-import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, useKeying } from './keying';
+import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { addedAs, CAMERA, effectInfo, effectPart, findLayer, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
 import { alongOf, isInput, keysOfMotion, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Run, type Selection, type SheetRow, type View } from './sheet';
@@ -44,6 +44,8 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
   // The tracks listed, in order, each with its colour; those whose curves show.
   const tracks = useMemo(() => new Map(tracksOf(s).map(t => [trackKey(t.ref), t])), [s]);
   const listed = rows.filter(r => r.kind === 'track').map(r => r.of[0]);
+  // K keys these where nothing is picked or selected, as it does the dope sheet's.
+  setShownTracks(listed);
   const colourOf = new Map(listed.map((ref, n) => [trackKey(ref), CURVE_COLOURS[n % CURVE_COLOURS.length]]));
   const pickedHere = k.picked.filter(key => colourOf.has(key));
   const shown = pickedHere.length ? listed.filter(ref => pickedHere.includes(trackKey(ref))) : listed;
@@ -220,7 +222,7 @@ function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], bezi
     case 'move': {
       // Keys of several curves moved up and down together move each by as much as is shown.
       const factors = new Set([...op.picked.keys()].map(factor));
-      const moves = factors.size <= 1 ? [keysMove(keysOf(op.picked), { by: op.by, value: op.dv / ([...factors][0] ?? 1) })]
+      const moves = factors.size <= 1 || op.dv === 0 ? [keysMove(keysOf(op.picked), { by: op.by, value: op.dv / ([...factors][0] ?? 1) })]
         : [...op.picked].map(([id, at]) => keysMove(keysOf(new Map([[id, at]])), { by: op.by, value: op.dv / factor(id) }));
       return [
         ...moves,
