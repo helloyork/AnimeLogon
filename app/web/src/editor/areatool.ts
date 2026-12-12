@@ -53,9 +53,10 @@ export function areaRef(of: AreaTool['on'] = tool.on): AreaRef | null {
   if (!of || !layer) return null;
   if (born && of === 'brush') return layer.kind === 'particles' && born === layer.id + EMIT ? { on: born, chosen: false, layer } : null;
   if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, layer } : null;
-  // The background itself is seen everywhere: only its effects have an area.
+  // The background itself is seen everywhere: only its effects have an area. Other layers, groups and particles
+  // among them, have a mask of their own.
   const effect = effectOf(layer, part);
-  if (!effect && (layer === ground || layer.kind === 'group' || layer.kind === 'particles')) return null;
+  if (!effect && layer === ground) return null;
   return { on: effect?.id ?? layer.id, chosen: false, layer };
 }
 // The size of an area that is not there yet.
