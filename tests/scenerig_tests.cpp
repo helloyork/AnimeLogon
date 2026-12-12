@@ -701,7 +701,9 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                           "<key at=\"0.6\" value=\"1\"/></keys>"
                           "<keys property=\"x\"><key at=\"0\" value=\"20\" ease=\"auto\"/><key at=\"5\" value=\"70\" ease=\"auto\"/><key at=\"12\" value=\"20\"/></keys>"
                           "<keys property=\"rotation\" add=\"true\" id=\"tilt\" clip=\"wink\"><key at=\"0\" value=\"0\"/><key at=\"0.3\" value=\"8\"/>"
-                          "<key at=\"0.6\" value=\"0\"/></keys><drive property=\"tilt.weight\" by=\"wake\" from=\"1\" to=\"0.5\"/>",
+                          "<key at=\"0.6\" value=\"0\"/></keys><drive property=\"tilt.weight\" by=\"wake\" from=\"1\" to=\"0.5\"/>"
+                          // Up and back between two keys of the same value.
+                          "<keys property=\"y\" add=\"true\"><key at=\"0\" value=\"0\" ease=\"bezier\" handles=\"0.3 -24 0.6 -18\"/><key at=\"12\" value=\"0\"/></keys>",
                    " y=\"40\"") +
              specks + camera,
          {L"l"}},
@@ -711,7 +713,8 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
          back + "<particles id=\"w\" emit=\"mask\" emit-mask=\"tip\" source=\"hair other blink\" size=\"12\" rate=\"30\" max=\"200\" lifetime=\"5\" "
                 "speed=\"20\" spread=\"360\" turbulence=\"18\" turbulence-scale=\"60\" vortex=\"40\" vortex-radius=\"80\" distance=\"0 0.6\">"
                 "<over-life property=\"size\"><key at=\"0\" value=\"0.2\" ease=\"auto\"/><key at=\"0.3\" value=\"1.4\" ease=\"auto\"/><key at=\"1\" value=\"0.6\"/></over-life>"
-                "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"smooth\"/><key at=\"1\" value=\"#FF804000\"/></over-life></particles>" + camera,
+                "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"smooth\"/><key at=\"1\" value=\"#FF804000\"/></over-life>"
+                "<over-life property=\"opacity\"><key at=\"0\" value=\"1\" ease=\"bezier\" handles=\"0.2 -0.9 0.7 -0.6\"/><key at=\"1\" value=\"1\"/></over-life></particles>" + camera,
          {L"w"}},
     };
     // The cases before do not weigh the shapes this rig has besides, which changes nothing in them.

@@ -781,9 +781,14 @@ TEST(SceneKeyEditsInAnyOrder) {
         const wchar_t *eases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"auto", L"bezier"};
         std::wstring e;
         bool drag = false;
+        // How a key goes on, now and then through handles of some height, which a colour's refuse.
+        const auto ease = [&] {
+            const std::wstring said = Format(L",\"ease\":\"%s\"", eases[below(7)]);
+            return said.find(L"bezier") == std::wstring::npos || below(2) ? said : said + Format(L",\"handles\":\"%.2f %d %.2f %d\"", below(101) / 100.0, below(81) - 40, below(101) / 100.0, below(81) - 40);
+        };
         switch (below(22)) {
         case 0: case 1: case 2: case 3: case 4:
-            e = L"{\"do\":\"keySet\"," + head + L",\"at\":" + time() + L",\"value\":" + value(!add.empty()) + (below(2) ? Format(L",\"ease\":\"%s\"", eases[below(7)]) : L"") + L"}";
+            e = L"{\"do\":\"keySet\"," + head + L",\"at\":" + time() + L",\"value\":" + value(!add.empty()) + (below(2) ? ease() : std::wstring()) + L"}";
             break;
         case 5: case 6: e = L"{\"do\":\"keyRemove\"," + head + L",\"at\":" + ats() + L"}"; break;
         case 7: case 8: {
@@ -799,7 +804,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             drag = below(2) == 0;
             break;
         }
-        case 9: e = L"{\"do\":\"keysEase\",\"keys\":[{" + head + L",\"at\":" + ats() + L"}]" + Format(L",\"ease\":\"%s\"}", eases[below(7)]); break;
+        case 9: e = L"{\"do\":\"keysEase\",\"keys\":[{" + head + L",\"at\":" + ats() + L"}]" + ease() + L"}"; break;
         case 10: e = L"{\"do\":\"trackClip\"," + head + L",\"clip\":\"" + clip + L"\"" + (below(2) ? L",\"fit\":true}" : L"}"); break;
         case 11:
             e = L"{\"do\":\"trackAdd\",\"id\":\"" + on + L"\",\"property\":\"" + property + L"\"" + (below(2) ? Format(L",\"weight\":%.2f", below(101) / 100.0) : L"") +
