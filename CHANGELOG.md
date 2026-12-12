@@ -507,7 +507,7 @@ A web page can now be a lock screen wallpaper. A Wallpaper Engine web wallpaper 
 ### For creators and developers
 
 #### Component format 2
-- **HTML + CSS**: Each top-level `<div>` is a panel. Layout uses flexbox and inline text. CSS selectors, cascade, inheritance, `var()`, `calc()`, transitions, keyframe animations and enter/exit animations, `backdrop-filter` (including acrylic), `background-clip: text`, `line-clamp` and text scrolling are supported. An unsupported property is reported as an error on its line, with a hint on what to write instead.
+- **HTML-like markup and CSS styles**: Each top-level `<div>` is a panel. Layout uses flexbox and inline text. CSS selectors, cascade, inheritance, `var()`, `calc()`, transitions, keyframe animations and enter/exit animations, `backdrop-filter` (including acrylic), `background-clip: text`, `line-clamp` and text scrolling are supported. An unsupported property is reported as an error on its line, with a hint on what to write instead.
 - **Template syntax**: `{#if}`, `{#each}`, `{@const}`, `{#key}`, with expressions in Lua syntax. One evaluation has a cost limit, so that one component cannot hang the lock screen.
 - **Scripts**: UI scripts and background scripts (Lua 5.4) each run in a sandbox process with a resource budget. A crash or timeout is written to the log, and after 3 in a row the script is disabled.
 - **Data**: Built-in objects include `Time`, `Battery`, `Media`, `System`, `Network`, `Settings`, `Feed`, `Store`, `Fetch`, `Locale` and `Pointer`. `Time.at(time zone)` reads the time in any time zone. `<store>` and `<var>` declare component data and per-placement variables. `<feed>` declares content that the user fills in on the Component data page, including tokens that are stored encrypted.
