@@ -866,6 +866,25 @@ TEST(SpectrumGradientOverEachShapeItself) {
         say("further right", high);
         CHECK(whole(low) && whole(high));
     }
+    // Two colours that meet at one place are two bands, with no more than the edge between them mixed, wherever
+    // it is: across a line, along a bar, over the area from its foot, and round the ring's centre.
+    const struct { const wchar_t *what, *attributes; } banded[] = {
+        {L"across a line", L"shape=\"ring\" mode=\"line\" stroke=\"0.3\" waves=\"0\" gradient=\"own\""},
+        {L"along a bar", L"shape=\"ring\" bands=\"24\" gap=\"0\" radius=\"0\" mode=\"bars\" gradient=\"own\""},
+        {L"over an area", L"shape=\"ring\" mode=\"area\" gradient=\"own\""},
+        {L"round the centre", L"shape=\"ring\" mode=\"area\" gradient=\"vertical\""},
+    };
+    for (const auto &[what, attributes] : banded) {
+        CHECK(draw(attributes, L"width: 6em", L"#FF0000 33%, #0000FF 33%"));
+        int red = 0, blue = 0, between = 0;
+        for (int y = 269; y >= 0; --y) {
+            const uint8_t *q = out.bgra.data() + ((size_t)y * 960 + 480) * 4;
+            if (q[0] + q[2] < 240) continue;
+            (q[2] > 245 && q[0] < 10 ? red : q[0] > 245 && q[2] < 10 ? blue : between)++;
+        }
+        std::printf("  bands %ls: %d red, %d blue, %d mixed\n", what, red, blue, between);
+        CHECK(red >= 3 && blue >= 3 && between <= 2);
+    }
     // Cells and dots draw, and one colour is one colour.
     for (const wchar_t *mode : {L"blocks", L"dots"}) {
         CHECK(draw(std::wstring(L"shape=\"ring\" mode=\"") + mode + L"\" gradient=\"own\" track-opacity=\"0.2\" peak=\"1\"", L"width: 6em"));

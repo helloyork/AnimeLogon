@@ -2477,6 +2477,16 @@ private:
             float from = 0, to = 1;
             if (g.repeating) from = stops.front().position, to = stops.back().position;
             for (auto &s : stops) s.position = to > from ? (s.position - from) / (to - from) : 0.0f;
+            // Where one colour ends at the very place the next begins, a slanting edge would show as steps:
+            // the two are mixed across a pixel there. One along the pixels stays as sharp as they are.
+            if (!g.repeating && std::fabs(dx) > 1e-3f && std::fabs(dy) > 1e-3f)
+                for (size_t i = 1; i < stops.size(); ++i) {
+                    const float at = stops[i].position;
+                    if (stops[i - 1].position != at) continue;
+                    const float half = 0.5f / std::max(1.0f, length);
+                    stops[i - 1].position -= i > 1 ? std::min(half, (at - stops[i - 2].position) / 2.0f) : half;
+                    stops[i].position += i + 1 < stops.size() ? std::min(half, (stops[i + 1].position - at) / 2.0f) : half;
+                }
             if (FAILED(dc_->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), D2D1_GAMMA_2_2,
                                                          g.repeating ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP, &collection)))
                 return nullptr;
