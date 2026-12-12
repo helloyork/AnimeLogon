@@ -6,6 +6,14 @@
 import { pv } from '../preview';
 import { instOf, stackIndex } from '../store';
 import type { Adjustment, Bound } from '../types';
+import { edgeRange as edgeOf, largestAlong, OFFSET_LIMIT, scaleLimits, STAYS_ON, type Kind } from './keepon';
+
+export { STAYS_ON };
+
+// What a box on the stage is, for the rules it is placed by (keepon.ts).
+const kindOf = (g: Geometry): Kind => (g.part ? 'part' : g.big ? 'large' : 'panel');
+// Where the near edge of the panel's box `size` long may lie along a display from `start`, `length` long.
+export const edgeRange = (g: Geometry, size: number, start: number, length: number) => edgeOf(size, start, length, kindOf(g), g.px);
 
 export const ANCHORS = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 
@@ -104,10 +112,18 @@ export interface Geometry {
   // and running off its bottom edge is what one is made for, so it is not centred on the display
   // when it is larger, it may be sized past it, and its offsets go to ±100 (plugin.h).
   part: boolean;
+  // A format 2 component's panel, which may be up to LARGEST times its display (keepon.ts); a format 1
+  // panel keeps within its display's width.
+  big: boolean;
+  // How far its offsets go, in percent: a format 1 panel's ±50, a format 2 panel's ±OFFSET_LIMIT, a
+  // plugin's part's ±100.
+  limit: number;
+  // The stage's pixels to one of the picture's (k), within which a box is as long as its display.
+  px: number;
 }
 
-// How far a box's offsets go, in percent: a panel's ±50, a plugin's part's ±100.
-export const offsetLimit = (g: Geometry) => (g.part ? 100 : 50);
+// How far a box's offsets go, in percent (Geometry.limit).
+export const offsetLimit = (g: Geometry) => g.limit;
 
 export function geometry(instId: string, pk: string, k: number, stage: { width: number; height: number }, screen: number, step = 0.1): Geometry | null {
   const b = boundOf(instId, pk, screen);
@@ -125,11 +141,15 @@ export function geometry(instId: string, pk: string, k: number, stage: { width: 
   }
   const col = idx % 3, row = Math.floor(idx / 3);
   const part = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
+  const owner = instId !== 'wallpaper' ? instOf(instId) : undefined;
+  const big = !part && !!owner && 'format2' in owner && !!owner.format2;
   const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
   const hx = b.hold ? b.hold.slice(0, 3).map(v => v * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
   const hy = b.hold ? b.hold.slice(3, 6).map(v => v * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
   const g: Geometry = {
-    f, W, H, M, col, row, r, fr, turn, hx, hy, part, step,
+    f, W, H, M, col, row, r, fr, turn, hx, hy, part, step, big,
+    limit: part ? 100 : big ? OFFSET_LIMIT : 50,
+    px: k,
     ox: +valueOf(instId, pk + '.offset-x') || 0,
     oy: +valueOf(instId, pk + '.offset-y') || 0,
     bx: f.left + [M, W / 2, W - M][col],
@@ -162,24 +182,6 @@ export function holdAt(g: Geometry, col: number, row: number) {
 const anchorX = (g: Geometry, col: number) => g.f.left + [g.M, g.W / 2, g.W - g.M][col];
 const anchorY = (g: Geometry, row: number) => g.f.top + [g.M, g.H / 2, g.H - g.M][row];
 
-// A panel may hang past the edges of its display, cut off there as the logon screen cuts it, but
-// at least this much of its box stays on the display in each direction, so it is never lost and
-// can always be grabbed back. The native side keeps the same rule (skinview.h kPanelStaysOn), so
-// the stage shows where the logon screen will put a panel.
-export const STAYS_ON = 0.25;
-
-// Where the near edge (left or top) of a box `size` long may lie on a display that starts at
-// `start` and is `length` long: from three quarters of the box before the start to a quarter of
-// it before the end. A box at least as long as the display is centred on it, unless `centres` is
-// false (a plugin's part: Geometry.part).
-export function edgeRange(size: number, start: number, length: number, centres = true): [number, number] {
-  if (centres && size >= length) {
-    const mid = start + (length - size) / 2;
-    return [mid, mid];
-  }
-  return [start - (1 - STAYS_ON) * size, start + length - STAYS_ON * size];
-}
-
 // Whether part of a panel's box is past its display's edges, so not on the stage's picture.
 export function hangsOff(g: Geometry) {
   const { f, r } = g, e = 0.5;
@@ -187,18 +189,18 @@ export function hangsOff(g: Geometry) {
 }
 
 // How far a panel's offsets may go, in percent, when it is placed by the given column and row:
-// as far as keeps a quarter of its box on its display, within the offsets' own ±50. The native
-// side stops a panel there in any case (skinview.cpp), so past these an offset would change
+// as far as keeps a quarter of it on its display (edgeRange), within the offsets' own limit. The
+// native side stops a panel there in any case (skinview.cpp), so past these an offset would change
 // nothing on the screen.
 export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
   const { f, W, H, r } = g;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Where the box's left and top edges may go, and how far each is from the point it is held by.
-  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
+  const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
   const held = holdAt(g, col, row), left = held.x - r.left, above = held.y - r.top, n = offsetLimit(g);
   const span = (lo: number, hi: number): [number, number] => {
     if (hi - lo < 1e-9) {
-      const mid = clamp(roundTo(lo, g.step), -n, n);  // larger than the display: centred
+      const mid = clamp(roundTo(lo, g.step), -n, n);  // as long as the display: centred
       return [mid, mid];
     }
     const a = clamp(ceilTo(lo, g.step), -n, n), b = clamp(floorTo(hi, g.step), -n, n);
@@ -232,14 +234,14 @@ const SNAP = 6;  // how near, in stage pixels, a panel has to come to a line to 
 
 // Where a panel dragged by (dx, dy) lands, said the way the sliders say it: the nearest of the
 // nine anchors and an offset from it. It may go past the display's edges until only a quarter of
-// its box is left on (edgeRange). Unless `free`, it snaps when the point it would be held by comes
+// it is left on (edgeRange). Unless `free`, it snaps when the point it would be held by comes
 // near an anchor's line (the offset is then exactly zero, which puts that point on the anchor, not
 // the middle of its box), when an edge comes near the display's edge -- so an edge stops flush
 // with it first, and dragging on carries it past -- or when an edge or its middle comes near
 // another panel's.
 export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: boolean; others?: Rect[] } = {}) {
   const { f, W, H, r } = g;
-  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
+  const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
   const keepX = (d: number) => clamp(d, l0 - r.left, l1 - r.left);
   const keepY = (d: number) => clamp(d, t0 - r.top, t1 - r.top);
   dx = keepX(dx);
@@ -297,7 +299,7 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
 
 // Where a panel is, as the panel beside the stage says it: its middle, in percent of its
 // display's width and height from the left and top edges, and how far that can go with a quarter
-// of the box still on the display (below 0 or above 100 when the panel hangs past an edge). The
+// of it still on the display (below 0 or above 100 when the panel hangs past an edge). The
 // middle is the point the panel is held by when it is centred (the
 // middle of its lines without a marker that hangs beside them, such as AM/PM), so a clock
 // snapped to the display's middle reads 50. It is reckoned from the stored offsets, not the
@@ -310,12 +312,12 @@ export function centreOf(g: Geometry) {
   const { f, W, H, r } = g, m = middle(g), held = holdAt(g, 1, 1);
   // From where the box's near edge may go (edgeRange) and how far the middle is from that edge.
   const span = ([e0, e1]: [number, number], before: number, start: number, size: number): [number, number] => {
-    if (e1 - e0 < 1e-9) return [50, 50];  // larger than the display: centred
+    if (e1 - e0 < 1e-9) return [50, 50];  // as long as the display: centred
     const lo = ((e0 + before - start) / size) * 100, hi = ((e1 + before - start) / size) * 100;
     return [ceilTo(lo, g.step), floorTo(hi, g.step)];
   };
-  const [x0, x1] = span(edgeRange(r.width, f.left, W, !g.part), held.x - r.left, f.left, W);
-  const [y0, y1] = span(edgeRange(r.height, f.top, H, !g.part), held.y - r.top, f.top, H);
+  const [x0, x1] = span(edgeRange(g, r.width, f.left, W), held.x - r.left, f.left, W);
+  const [y0, y1] = span(edgeRange(g, r.height, f.top, H), held.y - r.top, f.top, H);
   return { x: roundTo(((m.x - f.left) / W) * 100, g.step), y: roundTo(((m.y - f.top) / H) * 100, g.step), x0, x1, y0, y1 };
 }
 // Where the middle is after the panel has been moved by (dx, dy), or scaled about a point.
@@ -351,28 +353,16 @@ export function cornerOf(g: Geometry, name: string) {
 export function fixedCorner(g: Geometry, handle: string) {
   return cornerOf(g, (handle.includes('n') ? 's' : 'n') + (handle.includes('w') ? 'e' : 'w'));
 }
-// The smallest and largest scales about a point `o` that keep a quarter of all the panel covers on
-// its display in each direction (edgeRange), and it shorter than the display, which would centre it.
+// The smallest and largest scales about a point `o` that keep all the panel covers on its display as
+// edgeRange says, and it no larger than the native side draws it at its size (keepon.ts largestAlong).
 // The point itself may be past an edge: shrinking towards it could then take the box off the display.
 export function scaleRange(g: Geometry, o: { x: number; y: number }): [number, number] {
   const { f, W, H, r } = g;
-  let least = 0, most = Infinity;
-  // That c1 * s + c0 stays at or above 0.
-  const keep = (c1: number, c0: number) => {
-    if (c1 > 0) least = Math.max(least, -c0 / c1);
-    else if (c1 < 0) most = Math.min(most, -c0 / c1);
-  };
-  // Along one direction: what it covers runs from `lo`, `n` long, and is scaled about `at`, so its
-  // near edge goes to at + (lo - at) * s; `start` and `length` are the display's.
-  const along = (lo: number, n: number, at: number, start: number, length: number) => {
-    if (!n) return;
-    if (!g.part) most = Math.min(most, length / n);
-    keep(lo - at + (1 - STAYS_ON) * n, at - start);  // a quarter of it past the display's start
-    keep(-(lo - at + STAYS_ON * n), start + length - at);  // and before its end
-  };
-  along(r.left, r.width, o.x, f.left, W);
-  along(r.top, r.height, o.y, f.top, H);
-  return [least, most];
+  const kind = kindOf(g);
+  return scaleLimits([
+    { lo: r.left, n: r.width, at: o.x, start: f.left, length: W, most: largestAlong(kind, true, W, H) },
+    { lo: r.top, n: r.height, at: o.y, start: f.top, length: H, most: largestAlong(kind, false, W, H) },
+  ], kind, g.px);
 }
 export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, scale: number) {
   const shown = shownOffset(g);

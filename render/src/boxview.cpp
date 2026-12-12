@@ -3246,7 +3246,12 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     };
     auto font = [this](const std::wstring &name) { return FontOf(name); };
     const bool spectral = skin::Listens(panel);
-    // A panel wider than the room between its margins is drawn smaller to fit, as format 1's are.
+    // A panel as large as its component makes it is drawn smaller to fit between its margins, as format
+    // 1's are -- one that holds a spectrum within the display's width: a frame made for a wide display on
+    // a narrower one, a title longer than the screen. One a theme or a person made larger than that
+    // (Panel::grown) is drawn that many times as large as it would be then, so that it may run past the
+    // display, up to kPanelLargest times it each way. Across a display taller than wide every panel keeps
+    // within its margins, so that a theme made on a landscape display is brought in on a portrait one.
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
     auto lay = [&] {
@@ -3258,17 +3263,19 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     };
     for (int pass = 0; pass < 3; ++pass) {
         if (!lay()) return false;
-        // A panel that holds a spectrum may be as wide as the display, as format 1's spectra may;
-        // any other keeps within its margins.
-        const float wide = laid->rect.right - laid->rect.left;
-        const float between = spectral ? w : w - 2.0f * margin;
-        if (wide <= between + 0.5f || between <= 0 || pass == 2) break;
-        u.em *= between / wide;
+        const float wide = laid->rect.right - laid->rect.left, tall = laid->rect.bottom - laid->rect.top;
+        const float room = spectral ? w : w - 2.0f * margin;
+        const float between = w >= h ? std::min(kPanelLargest * w, room * panel.grown) : room;
+        float fit = 1.0f;
+        if (wide > between + 0.5f && between > 0) fit = between / wide;
+        if (tall > kPanelLargest * h + 0.5f) fit = std::min(fit, kPanelLargest * h / tall);
+        if (fit >= 1.0f || pass == 2) break;
+        u.em *= fit;
     }
     // On a display narrower than the one it is taken to be made for, one that would reach past the
     // sides further than there, by all it covers turned, is moved in from its side and drawn smaller
-    // about the point its anchor holds (PanelFit). A box as wide as the display is centred on it
-    // instead (PanelShift): a spectrum running its whole width.
+    // about the point its anchor holds (PanelFit). One at least as wide as the display is placed by its
+    // anchor and offsets as it is (PanelShift): a spectrum running its whole width is centred on it.
     PanelFitting fitting;
     for (int pass = 0;; ++pass) {
         const D2D1_RECT_F &b = laid->rect;
@@ -3374,8 +3381,44 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     const float limit = std::max(w, h) * 2.0f;
     ink = D2D1::RectF(std::max(ink.left, laid->rect.left - limit), std::max(ink.top, laid->rect.top - limit),
                       std::min(ink.right, laid->rect.right + limit), std::min(ink.bottom, laid->rect.bottom + limit));
-    const float offsetX = std::round(pad - ink.left), offsetY = std::round(pad - ink.top);
-    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)std::ceil(ink.right - ink.left + 2 * pad), (UINT32)std::ceil(ink.bottom - ink.top + 2 * pad));
+
+    // Where the root's box goes: its side, middle or other side at the anchor's point, which turning
+    // does not move; kept on the display by all it covers, turned. `placed` is where the panel's own
+    // origin lands on the display, which the bitmap's offsets below do not change.
+    const D2D1_RECT_F covers = parts::Covered(box, turn);
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
+    const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
+    D2D1_POINT_2F placed;
+    {
+        const float ox = std::round(pad - ink.left), oy = std::round(pad - ink.top);
+        placed = D2D1::Point2F(std::floor(anchorX - (ox + holdX)) + ox, std::floor(anchorY - (oy + holdY)) + oy);
+    }
+    placed.x += PanelShift(placed.x + covers.left, placed.x + covers.right, w, true);
+    placed.y += PanelShift(placed.y + covers.top, placed.y + covers.bottom, h, true);
+    // A panel larger than its display, or far past its edges, has its bitmap cut to what can come onto
+    // the display: the display and around it as far as half its longer side and the panel's shadows,
+    // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
+    // apart move on their own. What it holds past that is never seen, and a ring many times the
+    // display does not take as many times its memory. On a display so large that this is more than a
+    // bitmap can be (a little over half of it on an 8K one), it is cut as much nearer the display as it
+    // has to be: a bitmap that cannot be made is a panel not drawn. A panel within all that is drawn as
+    // it always was.
+    float border = pad;
+    {
+        const float around = (apart.empty() ? 0.5f : 1.0f) * std::max(w, h) + pad;
+        const float rise = 0.35f * u.em;
+        const float most = (float)dc_->GetMaximumBitmapSize();
+        auto room = [&](float side) { return std::max(0.0f, std::floor((most - side) / 2.0f) - 2.0f); };  // on each side of it
+        const float across = room(w), down = room(h + rise);
+        border = std::min(pad, std::floor(std::min(across, down) / 2.0f));
+        const float x = std::min(around, across - border), y = std::min(around, down - border);
+        const D2D1_RECT_F seen = D2D1::RectF(-placed.x - x, -placed.y - y - rise, w - placed.x + x, h - placed.y + y);
+        const D2D1_RECT_F cut = D2D1::RectF(std::max(ink.left, seen.left), std::max(ink.top, seen.top), std::min(ink.right, seen.right),
+                                            std::min(ink.bottom, seen.bottom));
+        if (cut.right > cut.left && cut.bottom > cut.top) ink = cut;
+    }
+    const float offsetX = std::round(border - ink.left), offsetY = std::round(border - ink.top);
+    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)std::ceil(ink.right - ink.left + 2 * border), (UINT32)std::ceil(ink.bottom - ink.top + 2 * border));
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     if (size.width == 0 || size.height == 0 || FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.text))) return false;
     const D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(offsetX, offsetY);
@@ -3433,15 +3476,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         built.apartKeys = apart;
     }
 
-    // Where the root's box goes: its side, middle or other side at the anchor's point, which turning
-    // does not move.
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
-    const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
-    built.at =D2D1::Point2F(std::floor(anchorX - (offsetX + holdX)), std::floor(anchorY - (offsetY + holdY)));
-    // Kept on the display by all it covers, turned.
-    const D2D1_RECT_F covers = parts::Covered(box, turn);
-    built.at.x += PanelShift(built.at.x + offsetX + covers.left, built.at.x + offsetX + covers.right, w);
-    built.at.y += PanelShift(built.at.y + offsetY + covers.top, built.at.y + offsetY + covers.bottom, h);
+    // The bitmap's top left: where the panel's origin lands, less where that origin is in the bitmap.
+    built.at = D2D1::Point2F(placed.x - offsetX, placed.y - offsetY);
     built.px = u.em;
     const D2D1_POINT_2F o = D2D1::Point2F(built.at.x + offsetX, built.at.y + offsetY);
     const std::wstring pk = L"p" + std::to_wstring(panel.part > 0 ? panel.part : (int)index + 1);

@@ -82,6 +82,7 @@ import { chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
 import { stageAsks } from './clipview';
+import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
   adjustment,
@@ -96,6 +97,7 @@ import {
   hitTest,
   KEEP_STEP,
   middleMoved,
+  offsetLimit,
   offsetsScaledAbout,
   panelBounds,
   placeDragged,
@@ -175,43 +177,7 @@ const centreText = (x: number, y: number, digits: number) => tr('canvas.position
 // How many decimals a value set to a step (geometry.ts Geometry.step) is said with.
 const digitsOf = (step: number) => (step < 0.1 ? 2 : 1);
 
-/* --- zooming and moving the stage --- */
-// The room the stage has in the well: the display's shape as large as the well allows, which is the
-// stage at zoom 1, the middle of the space it is placed in, and the well's size.
-interface Room {
-  width: number;
-  height: number;
-  cx: number;
-  cy: number;
-  wellW: number;
-  wellH: number;
-}
-// How the stage is zoomed and moved: `zoom` times the room's size, with the point of the stage at
-// fx, fy (fractions of its width and height) at the room's middle.
-interface StageView {
-  zoom: number;
-  fx: number;
-  fy: number;
-}
-const FIT: StageView = { zoom: 1, fx: 0.5, fy: 0.5 };
-const ZOOM_MIN = 0.5, ZOOM_MAX = 8;
-// How far in from the well's edges a stage larger than its room may be moved, in pixels.
-const PAN_ROOM = 48;
-function stageIn(room: Room, v: StageView) {
-  const width = Math.floor(room.width * v.zoom), height = Math.floor(room.height * v.zoom);
-  return { left: Math.round(room.cx - v.fx * width), top: Math.round(room.cy - v.fy * height), width, height };
-}
-// A view kept within reach: along each direction a stage no larger than its room stays in the middle;
-// a larger one may be moved until its edge is PAN_ROOM in from the well's.
-function keptView(room: Room, v: StageView): StageView {
-  const zoom = clamp(v.zoom, ZOOM_MIN, ZOOM_MAX);
-  const along = (f: number, size: number, fits: number, middle: number, well: number) => {
-    if (size <= fits + 0.5) return 0.5;
-    const lo = (middle - PAN_ROOM) / size, hi = (middle - well + PAN_ROOM + size) / size;
-    return clamp(f, Math.min(lo, hi), Math.max(lo, hi));
-  };
-  return { zoom, fx: along(v.fx, room.width * zoom, room.width, room.cx, room.wellW), fy: along(v.fy, room.height * zoom, room.height, room.cy, room.wellH) };
-}
+/* --- zooming and moving the stage (stageview.ts) --- */
 const pad = (r: Rect, p: number, turn = 0): CSSProperties => ({
   left: r.left - p, top: r.top - p, width: r.width + p * 2, height: r.height + p * 2,
   ...(turn ? { transform: `rotate(${turn}deg)` } : {}),
@@ -343,7 +309,8 @@ export function Canvas() {
   const roomRef = useRef(room);
   roomRef.current = room;
   const [view, setView] = useState<StageView>(FIT);
-  const stage = stageIn(room, view);
+  // The stage as drawn, on whole device pixels; zooming reckons with where it is exactly (stageview.ts).
+  const stage = shownStage(room, view, window.devicePixelRatio || 1);
   const viewKey = `${stage.left},${stage.top},${stage.width},${stage.height}`;
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropping, setDropping] = useState(false);  // a component from the list is dragged over the stage
@@ -396,28 +363,42 @@ export function Canvas() {
   // Another theme, or a display of another shape, is shown whole again.
   useEffect(() => setView(FIT), [t.id, shape.width, shape.height]);
 
-  // Ctrl and the wheel (or a pinch on a touchpad) zoom about the pointer; the wheel moves the stage up
-  // and down, with Shift across, and a touchpad's two fingers both ways; the middle button held drags
-  // it, and the left one while the space bar is held. Ctrl+0 shows it whole, Ctrl and + or - zoom about its middle. Not while a panel is dragged,
-  // whose marks are reckoned at the stage's size when the drag began.
+  // Ctrl and the wheel (or a pinch on a touchpad) zoom about the pointer, and so do Ctrl and + or -
+  // while the pointer is over the well (about the middle otherwise): the point of the picture under it
+  // stays under it. The wheel moves the stage up and down, with Shift across, and a touchpad's two
+  // fingers both ways; the middle button held drags it, and the left one while the space bar is held.
+  // Ctrl+0 shows it whole. Not while a panel is dragged, whose marks are reckoned at the stage's size
+  // when the drag began.
+  const zooming = useRef<Zooming | null>(null);
   const zoomAt = useCallback((x: number, y: number, factor: number) => setView(v => {
     const room = roomRef.current, el = well.current;
     if (!el || !room.width) return v;
-    const st = stageIn(room, v), wr = el.getBoundingClientRect(), px = x - wr.left, py = y - wr.top;
-    const zoom = clamp(v.zoom * factor, ZOOM_MIN, ZOOM_MAX), w = room.width * zoom, h = room.height * zoom;
-    const left = px - ((px - st.left) / st.width) * w, top = py - ((py - st.top) / st.height) * h;
-    return keptView(room, { zoom, fx: (room.cx - left) / w, fy: (room.cy - top) / h });
+    const wr = el.getBoundingClientRect();
+    const step = zoomStep(room, v, x - wr.left, y - wr.top, factor, window.devicePixelRatio || 1, zooming.current);
+    zooming.current = step.zooming;
+    return step.view;
   }), []);
-  const panBy = useCallback((dx: number, dy: number) => setView(v => {
-    const room = roomRef.current;
-    if (!room.width) return v;
-    return keptView(room, { ...v, fx: v.fx - dx / (room.width * v.zoom), fy: v.fy - dy / (room.height * v.zoom) });
-  }), []);
+  const panBy = useCallback((dx: number, dy: number) => setView(v => pannedBy(roomRef.current, v, dx, dy)), []);
+  // Where the pointer last was over the well, in the page's pixels; null once it has left.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const el = well.current;
+    if (!el) return;
+    const move = (e: PointerEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; };
+    const leave = () => { pointer.current = null; };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerleave', leave);
+    return () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerleave', leave);
+    };
+  }, []);
   const zoomBy = (factor: number) => {
     const el = well.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    zoomAt(r.left + roomRef.current.cx, r.top + roomRef.current.cy, factor);
+    const r = el.getBoundingClientRect(), at = pointer.current;
+    if (at) zoomAt(at.x, at.y, factor);
+    else zoomAt(r.left + roomRef.current.cx, r.top + roomRef.current.cy, factor);
   };
   const busyDragging = () => !!dragRef.current && !dragRef.current.settling;
   useEffect(() => {
@@ -937,7 +918,8 @@ export function Canvas() {
     // A layer filling the picture has no corner to keep: it grows about the point it is held by.
     const full = inst === 'wallpaper' && valueOf(inst, pk + '.anchor') === 'full';
     const origin = full ? { x: g.rx, y: g.ry } : fixedCorner(g, handle);
-    // As large and as small as keeps a quarter of it on its display; never so that the first move
+    // As large and as small as keeps a quarter of it (or of the display) on its display and it no larger
+    // than it may be (geometry.ts scaleRange); never so that the first move
     // jumps away from the size it has.
     const [least, most] = full ? [0, Infinity] : scaleRange(g, origin);
     const top = full ? hi : Math.max(s0, lo, Math.min(hi, roundTo(Math.floor((s0 * most) / g.step + 1e-9) * g.step, g.step)));
@@ -1016,8 +998,8 @@ export function Canvas() {
       const mx = half * ax, my = half * ay;
       const sx = mx - own * ax, sy = my - own * ay;
       last = { [pk + '.' + attr]: String(v) };
-      if (across || g.turn) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (sx / g.W) * 100, KEEP_STEP), -50, 50));
-      if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, KEEP_STEP), -50, 50));
+      if (across || g.turn) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (sx / g.W) * 100, KEEP_STEP), -offsetLimit(g), offsetLimit(g)));
+      if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, KEEP_STEP), -offsetLimit(g), offsetLimit(g)));
       const r = g.fr, w = Math.max(1, r.width + (across ? grown : 0)), h = Math.max(1, r.height + (across ? 0 : grown));
       const box = { left: r.left + r.width / 2 + mx - w / 2, top: r.top + r.height / 2 + my - h / 2, width: w, height: h };
       setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
