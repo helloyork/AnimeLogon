@@ -4,6 +4,7 @@ import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
 import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
+import * as exposed from './editor/exposed';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -61,5 +62,7 @@ export function exposeForTests() {
     tracks,
     sheet,
     keying,
+    // The panel of exposed properties (editor/exposed.ts): opened, a row selected, values tried out.
+    exposed,
   });
 }

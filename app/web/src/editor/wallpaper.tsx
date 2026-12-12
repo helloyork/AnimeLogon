@@ -95,8 +95,10 @@ const sceneFields = (settings: Setting[]) => wallpaperFields(settings.filter(st 
 // wallpaper's notes are words among them, with nothing to set. Switches with a picture (a plugin's
 // rooms) next to each other are one grid of tiles, ticked while on, as pictures are chosen elsewhere
 // (dialogs.css .pick), on the theme page and on a page of its own alike. With `headings` each group's name stands above its
-// settings; a page of its own is one group, named in its crumbs, so it has none.
-export function wallpaperFields(settings: Setting[], headings: boolean) {
+// settings; a page of its own is one group, named in its crumbs, so it has none. With `own`, values go there instead
+// of to the theme, and are put back there (the Editor's preview of a theme page).
+export interface OwnValues { write(id: string): (v: string | number, gesture?: number) => void; reset(id: string): void }
+export function wallpaperFields(settings: Setting[], headings: boolean, own?: OwnValues) {
   const out: ReactNode[] = [];
   let group = '';
   let tiles: Setting[] = [];
@@ -124,10 +126,10 @@ export function wallpaperFields(settings: Setting[], headings: boolean) {
     if (st.uses) {
       const view = settingView(st);
       out.push(<NumberField key={st.id} id={'set-wallpaper-' + st.id} label={st.label} detail={st.detail || undefined} min={st.min} max={st.max} step={view.step} value={st.value} modified={st.modified}
-        view={view} write={writer('wallpaper', st.id)} onReset={() => clearValues('wallpaper', [st.id])} />);
+        view={view} write={own?.write(st.id) ?? writer('wallpaper', st.id)} onReset={() => (own ? own.reset(st.id) : clearValues('wallpaper', [st.id]))} />);
       continue;
     }
-    out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);
+    out.push(<SettingField key={st.id} instId="wallpaper" setting={st} write={own?.write(st.id)} onReset={() => (own ? own.reset(st.id) : clearValues('wallpaper', [st.id]))} />);
   }
   flush();
   return out;

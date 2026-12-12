@@ -7,6 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
+import { previewTook } from './editor/exposed';
 import { thumbMade } from './editor/fxthumbs';
 import { flushDrafts } from './feed/drafts';
 import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setHit, setWeights } from './editor/scene';
@@ -866,6 +867,7 @@ function receive(m: FromNative) {
     case 'projectWeights': setWeights(m); break;
     case 'projectArea': setArea(m); break;
     case 'projectStage': setState({ stageWhy: m.why }); break;
+    case 'projectTry': previewTook(m.settings); break;
     case 'projectAnswer': {
       const waits = answers.get(m.seq);
       answers.delete(m.seq);

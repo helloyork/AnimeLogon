@@ -271,6 +271,7 @@ export interface ProjectScene {
   // percent across or down the picture.
   assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number; mesh?: MeshSetup }[];
   settings: SceneSetting[];
+  settingGroups?: { label: string; words: Record<string, string> }[];  // every group, empty ones too, in their order
   rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
   chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
@@ -358,15 +359,27 @@ export interface SceneMotion {
   keys?: { at: string; value: string; ease?: string; bezier?: string }[];
 }
 // A value left to whoever uses the theme: shown among the theme's settings, under this name.
+// What whoever uses the theme can set (app/src/sceneedit.h Setting). `words`: its label in other languages, by tag
+// (zh-Hans, zh-Hant, en, ja); `group`: the label of the group it is in, empty for none; `when`: shown only while that
+// holds ("$id", "!$id", "$id=value"); `used`: the theme built has it, as something takes its value or shows by it.
 export interface SceneSetting {
   id: string;
-  kind: 'number' | 'color';
+  kind: 'number' | 'color' | 'colors' | 'toggle' | 'choice' | 'image';
   label: string;
   default: string;
+  words?: Record<string, string>;
+  group?: string;
+  when?: string;
+  used?: boolean;
   min?: number;
   max?: number;
   step?: number;
+  options?: { value: string; label: string; words?: Record<string, string> }[];
+  places?: SettingPlace[];
 }
+// Where a setting is used: `on` (a layer, an effect, "<layer>/<bone>", "" for the camera, a clip) takes its value as
+// property `name` ("value"), moves `name` by it ("drive"), or is shown while it is `show` ("show"); a clip follows it.
+export interface SettingPlace { on: string; name: string; how: 'value' | 'drive' | 'show' | 'clip'; show: string }
 // What layers and effects take (app/src/sceneedit.h WriteCatalog), from the tables the reader checks with.
 export interface CatalogAttribute {
   name: string;
@@ -766,6 +779,8 @@ export type FromNative =
   | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
+  // Answers projectTry: the settings of the theme the project builds, as its page in the library shows them.
+  | { type: 'projectTry'; settings: Setting[] }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string; title: string }  // `title` '' for something that went wrong

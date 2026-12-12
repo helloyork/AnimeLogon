@@ -1,0 +1,57 @@
+/* The Editor's exposed properties (editor/ExposedList.tsx, ExposedView.tsx, ExposedPreview.tsx): their list in place of
+   the layers', the one selected beside the stage, and under the stage the theme page as whoever uses the theme sees it,
+   in place of the timeline (which stays, hidden, so that the stage's clock goes on). */
+.project.exposing > .timeline:not(.exposed-preview) { display: none; }
+
+/* --- the list --- */
+.exposed-title { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.exposed-title .ititle { white-space: nowrap; }
+.layers .xtag { flex: none; margin-left: auto; padding: 0 var(--s1); color: var(--text-3); font-size: 12px; }
+.lrow.xgroup { min-height: 30px; color: var(--text-2); font-size: 12px; }
+.lrow.xgroup .nm { font-weight: 600; }
+.lrow.xsetting { padding-left: 2px; }
+.lrow.xsetting.in { padding-left: 16px; }
+.lrow.xsetting .grip { flex: none; display: grid; place-items: center; width: 16px; color: var(--text-3); opacity: 0; cursor: grab; }
+.lrow.xsetting:hover .grip, .lrow.xsetting.on .grip { opacity: 1; }
+.lrow.xsetting .xwhen { color: var(--accent-text, var(--accent)); }
+.lrow.unused .nm, .lrow.unused .grip { opacity: .5; }
+.lrow.line-before::before, .lrow.line-after::after {
+  content: ""; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none;
+}
+.lrow.line-before::before { top: -1px; }
+.lrow.line-after::after { bottom: -1px; }
+.xaddgroup {
+  display: block; width: calc(100% - 8px); margin: var(--s2) 4px; padding: 6px; border: 1px dashed var(--border-strong); border-radius: var(--r-sm);
+  background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer;
+}
+.xaddgroup:hover { background: var(--surface-hover); color: var(--text-1); }
+
+/* --- beside the stage --- */
+.exposed-view .xkind { color: var(--text-2); font-size: 12px; }
+.exposed-view .xrange { display: flex; align-items: center; gap: var(--s1); color: var(--text-3); }
+.xoptions { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.xoption > summary { display: flex; align-items: center; gap: 2px; list-style: none; cursor: default; }
+.xoption > summary::-webkit-details-marker { display: none; }
+.xoption > summary::before { content: "›"; flex: none; width: 12px; color: var(--text-3); text-align: center; transition: transform .12s; }
+.xoption[open] > summary::before { transform: rotate(90deg); }
+.xoption > summary > .field { flex: 1; min-width: 0; }
+.xoption-words { display: grid; gap: 4px; margin: 4px 0 6px 14px; }
+.xword { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: var(--s1); }
+.xoptions > .btn { align-self: flex-start; }
+.xplaces { display: flex; flex-direction: column; gap: 4px; padding: 0 var(--s3) var(--s2); }
+.xplace { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: var(--r-sm); background: var(--surface-2); }
+.xplace > .go { flex: 1; min-width: 0; padding: 6px 8px; border: 0; background: none; color: var(--text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.xplace > .go:hover:not(:disabled) { color: var(--accent-text, var(--accent)); }
+.xplace > .go:disabled { cursor: default; }
+.xshow { display: grid; grid-template-columns: 1fr; gap: 4px; margin-top: var(--s1); }
+.xshow > .btn { justify-self: start; }
+.xnone { padding: 2px 0; }
+
+/* --- under the stage: the theme page --- */
+.exposed-preview { height: var(--t); }
+.xpreview-head { justify-content: space-between; padding: 0 var(--s3); }
+.xpreview-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s3); }
+.xpreview-page {
+  max-width: 420px; padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-1);
+}
+.xpreview-page .props { padding: 0; }
