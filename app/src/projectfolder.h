@@ -105,6 +105,14 @@ struct Eye {
         return box == o.box && corners == o.corners && upper == o.upper && lash == o.lash && lower == o.lower;
     }
 };
+// How the eyes of a layer close, as the person set it (eyemaker.h).
+struct EyeStyle {
+    double closed = 0.85;    // where the closed line lies, from the lashes' bottom edge (0) to the lower lid (1)
+    double thickness = 0.7;  // how thick the upper lashes are when closed, of what they are open
+    double curve = 0;        // how much more the closed line hangs than from corner to corner, -1 to 1; below 0 it rises
+    bool strands = true;     // what lies beside the eye goes on over the eyelid, strands of hair too; else its skin alone, smooth
+    bool operator==(const EyeStyle &o) const { return closed == o.closed && thickness == o.thickness && curve == o.curve && strands == o.strands; }
+};
 // A layer has at most its two eyes, left to right on the picture.
 constexpr size_t kMostEyes = 2;
 
