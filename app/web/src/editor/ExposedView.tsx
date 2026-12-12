@@ -109,10 +109,10 @@ function SettingEdit({ st }: { st: SceneSetting }) {
             <>
               <Prop label={tr('exposed.range')}>
                 <span className="xrange">
-                  <NumberInput label={tr('moves.user.min')} value={+(st.min ?? 0) * view.factor} min={-1e6} max={1e6} step={view.step * view.factor} digits={view.digits}
+                  <NumberInput label={tr('moves.user.min')} value={+(st.min ?? 0) * view.factor} min={-99999} max={99999} step={view.step * view.factor} digits={view.digits}
                     onCommit={v => void put({ min: v / view.factor, default: String(Math.max(v / view.factor, +st.default)) })} />
                   <span aria-hidden="true">–</span>
-                  <NumberInput label={tr('moves.user.max')} value={+(st.max ?? 1) * view.factor} min={-1e6} max={1e6} step={view.step * view.factor} digits={view.digits}
+                  <NumberInput label={tr('moves.user.max')} value={+(st.max ?? 1) * view.factor} min={-99999} max={99999} step={view.step * view.factor} digits={view.digits}
                     onCommit={v => void put({ max: v / view.factor, default: String(Math.min(v / view.factor, +st.default)) })} />
                 </span>
               </Prop>

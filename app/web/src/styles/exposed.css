@@ -5,7 +5,8 @@
 
 /* --- the list --- */
 .exposed-title { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
-.exposed-title .ititle { white-space: nowrap; }
+.exposed-title .ititle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exposed-title .num { flex: none; white-space: nowrap; }
 .layers .xtag { flex: none; margin-left: auto; padding: 0 var(--s1); color: var(--text-3); font-size: 12px; }
 .lrow.xgroup { min-height: 30px; color: var(--text-2); font-size: 12px; }
 .lrow.xgroup .nm { font-weight: 600; }
@@ -14,7 +15,7 @@
 .lrow.xsetting .grip { flex: none; display: grid; place-items: center; width: 16px; color: var(--text-3); opacity: 0; cursor: grab; }
 .lrow.xsetting:hover .grip, .lrow.xsetting.on .grip { opacity: 1; }
 .lrow.xsetting .xwhen { color: var(--accent-text, var(--accent)); }
-.lrow.unused .nm, .lrow.unused .grip { opacity: .5; }
+.lrow.unused .nm { opacity: .5; }
 .lrow.line-before::before, .lrow.line-after::after {
   content: ""; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none;
 }
@@ -28,7 +29,8 @@
 
 /* --- beside the stage --- */
 .exposed-view .xkind { color: var(--text-2); font-size: 12px; }
-.exposed-view .xrange { display: flex; align-items: center; gap: var(--s1); color: var(--text-3); }
+.exposed-view .xrange { display: flex; align-items: center; gap: var(--s1); }
+.exposed-view .xrange > span { color: var(--text-3); }
 .xoptions { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .xoption > summary { display: flex; align-items: center; gap: 2px; list-style: none; cursor: default; }
 .xoption > summary::-webkit-details-marker { display: none; }
