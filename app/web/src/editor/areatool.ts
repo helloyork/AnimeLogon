@@ -36,6 +36,7 @@ const listen = (f: () => void) => {
 };
 export const areaTool = () => tool;
 export const useAreaTool = () => useSyncExternalStore(listen, areaTool);
+export const onArea = listen;
 export function setAreaTool(change: Partial<AreaTool>) {
   if (change.on === '') born = '';
   tool = { ...tool, ...change };
