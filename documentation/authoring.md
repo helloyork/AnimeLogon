@@ -6,7 +6,7 @@
 
 | Format | Description | Reference |
 |---|---|---|
-| Component, format 2: folder with `component.alc`, packed as `.alcomp` | Content drawn over the wallpaper. HTML elements styled with CSS, with support for scripts, network access and interaction. | [Format 2](../skills/animelogon-components/reference/format-2.md), [CSS](../skills/animelogon-components/reference/css.md) |
+| Component, format 2: folder with `component.alc`, packed as `.alcomp` | Content drawn over the wallpaper. Written in ALC (HTML/CSS-like syntax), with support for Lua scripts, network access and interaction. | [Format 2](../skills/animelogon-components/reference/format-2.md), [CSS](../skills/animelogon-components/reference/css.md) |
 | Component, format 1: `.xml` | Component format of AnimeLogon 1.0, still supported. | [Format 1](../skills/animelogon-components/reference/component-format.md), [attributes](../skills/animelogon-components/reference/attributes.md) |
 | Theme: `theme.xml`, packed as `.altheme` | A wallpaper and up to 64 components. The package is an uncompressed zip file with the wallpaper, component, music and font files of the theme. | [Themes and theme packages](../skills/animelogon-components/reference/theme-package.md) |
 | Web wallpaper: folder with a web page, `wallpaper.alweb` in a theme package | A web page displayed as the wallpaper. Receives its settings as in Wallpaper Engine (`settings.xml`, generated from `project.json`). Runs in a sandbox without network access. | [Web wallpapers](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |

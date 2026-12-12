@@ -75,7 +75,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - [Quick start](#quick-start): write a first clock component and try it in AnimeLogon.
 - [Examples](#examples): from a simple clock to a complete component that talks to Home Assistant.
-- [Markup and styles](#markup): panels written with HTML elements and CSS, and where a component sits on the screen.
+- [Markup and styles](#markup): panels written in ALC (HTML/CSS-like syntax), and where a component sits on the screen.
 - [CSS reference](css.md): the CSS properties, values and selectors a component may use.
 - [Data](#data): what settings, the Component data page, the store and variables are each for.
 
@@ -368,7 +368,7 @@ The exceptions: the markup's attributes and CSS properties are written as in HTM
 
 ## Markup and styles
 
-The markup follows the declarations and describes what the component shows on the lock screen. It is written with HTML elements and styled with CSS: in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
+The markup follows the declarations and describes what the component shows on the lock screen. It is written in ALC (HTML/CSS-like syntax). Styles go in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
 
 ```svelte
 <div anchor="bottom-left" size="9" class="clock">
@@ -806,7 +806,7 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 | `floor` | 0 to 1 | `0.05` | The bands' height in silence, as a share of the box's height. |
 | `colors` | stops | — | A gradient's colours, 1 to 8. Left out, CSS's `color`. |
 | `flow` | 0 to 60 | `0` | Seconds the colours take to flow along the gradient and back. 0 holds them still. |
-| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. |
+| `gradient` | `horizontal` `vertical` `level` `own` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. With `own`, each shape has the whole gradient however high it is: a bar from its foot to its tip, a dot over itself, an area from where the bands start to its edge, and a line across its own width, starting on the side the bands start from. |
 | `idle-opacity` | 0 to 1 | `1` | Opacity in silence, times the element's. 0 hides it in silence. |
 | `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars: a short bar, the cell there with `blocks`, a dot with `dots`. 0 shows none. |
 | `sensitivity` | 0.05 to 10 | `1` | How high quiet sound reaches. |

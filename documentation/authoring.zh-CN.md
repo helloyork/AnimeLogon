@@ -6,7 +6,7 @@
 
 | 格式 | 说明 | 参考（英文） |
 |---|---|---|
-| 组件格式 2：包含 `component.alc` 的文件夹，打包为 `.alcomp` | 绘制在壁纸之上的内容。使用 HTML 元素和 CSS 编写，支持脚本、网络访问和交互。 | [格式 2](../skills/animelogon-components/reference/format-2.md)、[CSS](../skills/animelogon-components/reference/css.md) |
+| 组件格式 2：包含 `component.alc` 的文件夹，打包为 `.alcomp` | 绘制在壁纸之上的内容。使用 ALC（类 HTML/CSS 语法）编写，支持 Lua 脚本、网络访问和交互。 | [格式 2](../skills/animelogon-components/reference/format-2.md)、[CSS](../skills/animelogon-components/reference/css.md) |
 | 组件格式 1：`.xml` | AnimeLogon 1.0 的组件格式，仍受支持。 | [格式 1](../skills/animelogon-components/reference/component-format.md)、[属性](../skills/animelogon-components/reference/attributes.md) |
 | 主题：`theme.xml`，打包为 `.altheme` | 包含一个壁纸和最多 64 个组件。主题包为不压缩的 zip 文件，包含主题的壁纸、组件、音乐和字体文件。 | [主题与主题包](../skills/animelogon-components/reference/theme-package.md) |
 | 网页壁纸：包含网页的文件夹，在主题包中为 `wallpaper.alweb` | 作为壁纸显示的网页。接收设置的方式与 Wallpaper Engine 相同（`settings.xml`，由 `project.json` 生成）。在无网络访问的沙盒中运行。 | [网页壁纸](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |

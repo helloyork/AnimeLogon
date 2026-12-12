@@ -15,7 +15,7 @@ other components placed over them.
 ## Features
 
 - **Wallpapers:** videos, pictures and web pages, including Wallpaper Engine video and web wallpapers
-- **Components:** over 40 built in; custom components are written in HTML and CSS
+- **Components:** over 40 built in; custom components are written in ALC (HTML/CSS-like syntax)
 - **Themes:** a wallpaper and up to 64 components, exported as a single `.altheme` file
 - **Theme rotation:** at an interval, at each lock or by time period
 - **Editor:** layers, cut-outs, effects, bones and keyframes; imports Photoshop files
