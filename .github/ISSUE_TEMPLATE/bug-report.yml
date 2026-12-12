@@ -1,6 +1,6 @@
 # bug-report.zh-CN.yml is this form in Chinese: the same fields in the same order, with the same ids.
-name: Report a problem
-description: Something in AnimeLogon or a plug-in fails or does not work as expected.
+name: Report a problem with AnimeLogon
+description: The lock screen, the sign-in screen, a wallpaper, a plug-in, the settings app or the installer fails or does not work as expected.
 labels: [bug]
 body:
   - type: dropdown
@@ -12,7 +12,6 @@ body:
         - Lock screen
         - Sign-in screen (entering the password or PIN)
         - Settings app
-        - Editor
         - Installing, updating or uninstalling
         - Component or plug-in development
         - Other
