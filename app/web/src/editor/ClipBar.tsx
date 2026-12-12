@@ -3,16 +3,16 @@
 // where its blocks change with them; what the tracks' menus do with clips, in the dope sheet and the curves alike; and
 // the mark of a track that is in one.
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Popover, PopoverSurface } from '@fluentui/react-components';
-import { Add16Regular, ArrowLeft16Regular, ChevronDown12Regular, Delete16Regular, Filmstrip16Regular, Options16Regular } from '@fluentui/react-icons';
+import { Add16Regular, ArrowLeft16Regular, ArrowMaximizeVerticalRegular, ArrowMinimizeVerticalRegular, Checkmark16Regular, ChevronDown12Regular, Delete16Regular, Dismiss12Regular, Filmstrip16Regular, Options16Regular, Search16Regular } from '@fluentui/react-icons';
 import { useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import { t as tr, tn } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
 import { Button, IconButton, NumberInput, TextInput } from '../ui/controls';
-import { deleteClip, makeClip, moveInto, repeatOf, restsOf, restsText, type Rests } from './clips';
+import { deleteClip, makeClip, moveInto, repeatOf, restsOf, restsText, tracksIn, type Rests } from './clips';
 import { leaveClip, openClip, openedClip } from './clipview';
-import { ChoiceField, Prop } from './fields';
+import { ChoiceField, Prop, ToggleField } from './fields';
 import { clipName, holderName, inputName, propertyName, setClip } from './keyframes';
-import { selectSheet, tracksActedOn } from './keying';
+import { closeLoops, loopsClosed, selectSheet, tracksActedOn } from './keying';
 import { edit, nextId, scene } from './scene';
 import { trackKey, type Open, type SheetRow } from './sheet';
 import { trackOf, type Track, type TrackRef } from './tracks';
@@ -74,6 +74,7 @@ function ClipPanel({ c, s }: { c: SceneClip; s: ProjectScene }) {
   const name = c.name || clipName(c, s), unit = tr('unit.seconds');
   const inputs = [...new Set(['clock.day', 'wake', ...(c.by ? [c.by] : [])])];
   const rest = (r: Rests) => set({ gap: restsText(r) });
+  const refs = tracksIn(s, c.id).map(t => t.ref), closed = loopsClosed(refs, s);
   return (
     <>
       <h3>{tr('clip.properties')}</h3>
@@ -92,6 +93,7 @@ function ClipPanel({ c, s }: { c: SceneClip; s: ProjectScene }) {
             <ChoiceField id="clip-repeat" label={tr('clip.repeat')} value={repeat} modified={false} onReset={() => {}}
               options={(['loop', 'bounce', 'once'] as const).map(value => ({ value, label: tr(`clip.repeat.${value}`) }))}
               write={v => set(v === 'once' ? { repeat: 'once', gap: null } : { repeat: v === 'bounce' ? 'bounce' : null })} />
+            {closed !== null && <ToggleField id="clip-smooth" label={tr('timeline.smooth')} value={closed} write={on => closeLoops(refs, on)} />}
             <Prop id="clip-delay" label={tr('clip.delay')}>
               <NumberInput id="clip-delay" label={tr('clip.delay')} value={+(c.delay ?? 0)} min={0} max={3600} step={0.1} digits={2} unit={unit} onCommit={v => set({ delay: v > 0 ? v : null })} />
             </Prop>
@@ -113,7 +115,9 @@ function ClipPanel({ c, s }: { c: SceneClip; s: ProjectScene }) {
 }
 
 /* --- over the tracks' names --- */
-export function ClipBar({ s, open }: { s: ProjectScene; open: Open | null }) {
+// Beside that, a search of the names (`query`, null while there is none) and a button that folds every layer or unfolds
+// them (`folded`: they are).
+export function ClipBar({ s, open, query, onQuery, folded, onFold }: { s: ProjectScene; open: Open | null; query: string | null; onQuery: (q: string | null) => void; folded: boolean; onFold: (on: boolean) => void }) {
   const bar = useRef<HTMLDivElement>(null), of = useSyncExternalStore(listen, () => shown), c = s.clips.find(x => x.id === of);
   const list = (
     <MenuPopover className="menu">
@@ -129,9 +133,23 @@ export function ClipBar({ s, open }: { s: ProjectScene; open: Open | null }) {
   );
   const pick = { checkedValues: { clip: open ? [open.clip] : [] }, onCheckedValueChange: (_: unknown, d: { checkedItems: string[] }) => { if (d.checkedItems[0]) openClip(d.checkedItems[0]); } };
   const name = open ? clipName(open.clip, s) : '';
+  const search = <IconButton size="sm" label={tr('timeline.search')} icon={<Search16Regular />} onClick={() => onQuery('')} />;
   return (
     <div ref={bar} className="time-names-head" data-own-keys>
-      {open ? (
+      {query !== null ? (
+        <div className="time-search">
+          <Search16Regular aria-hidden="true" />
+          <input type="search" autoFocus aria-label={tr('timeline.search')} placeholder={tr('timeline.search')} value={query} spellCheck={false} onChange={e => onQuery(e.currentTarget.value)}
+            onBlur={() => { if (!query.trim()) onQuery(null); }}
+            onKeyDown={e => {
+              if (e.key !== 'Escape') return;
+              e.preventDefault();
+              e.stopPropagation();
+              onQuery(null);
+            }} />
+          <IconButton size="sm" label={tr('timeline.search.clear')} icon={<Dismiss12Regular />} onClick={() => onQuery(null)} />
+        </div>
+      ) : open ? (
         <>
           <IconButton size="sm" className="clip-back" label={tr('clip.back')} tip={tr('clip.back.tip')} icon={<ArrowLeft16Regular />} onClick={leaveClip} />
           <Menu positioning={{ position: 'above', align: 'start', offset: 4 }} {...pick}>
@@ -141,10 +159,13 @@ export function ClipBar({ s, open }: { s: ProjectScene; open: Open | null }) {
             {list}
           </Menu>
           <IconButton size="sm" label={tr('clip.properties')} icon={<Options16Regular />} aria-pressed={of === open.clip} onClick={() => showClip(of === open.clip ? '' : open.clip)} />
+          {search}
         </>
       ) : (
         <>
           <span className="grow">{tr('timeline.tracks')}</span>
+          {search}
+          <IconButton size="sm" label={tr(folded ? 'timeline.unfold_all' : 'timeline.fold_all')} icon={folded ? <ArrowMaximizeVerticalRegular fontSize={16} /> : <ArrowMinimizeVerticalRegular fontSize={16} />} onClick={() => onFold(!folded)} />
           <Menu positioning={{ position: 'above', align: 'end', offset: 4 }} {...pick}>
             <MenuTrigger disableButtonEnhancement>
               <IconButton size="sm" className="clip-menu" label={tr('clip.title')} icon={<Filmstrip16Regular />} />
@@ -180,10 +201,11 @@ export function rowTracks(row: SheetRow) {
 export function ClipItems({ first }: { first?: boolean }) {
   const s = scene(), refs = s ? tracksActedOn(s) : [];
   if (!s) return null;
-  const tracks = tracksAt(s, refs), clips = [...new Set(tracks.map(t => t.motion.clip ?? ''))], one = clips.length === 1 ? clips[0] : '';
+  const tracks = tracksAt(s, refs), clips = [...new Set(tracks.map(t => t.motion.clip ?? ''))], one = clips.length === 1 ? clips[0] : '', closed = loopsClosed(refs, s);
   return (
     <>
       {!first && <MenuDivider />}
+      {closed !== null && <MenuItem role="menuitemcheckbox" aria-checked={closed} icon={<Checkmark16Regular style={closed ? undefined : { visibility: 'hidden' }} />} onClick={() => closeLoops(refs, !closed)}>{tr('timeline.smooth')}</MenuItem>}
       {one && openedClip() !== one && <MenuItem onClick={() => openClip(one)}>{tr('clip.open', { name: clipName(one, s) })}</MenuItem>}
       <Menu checkedValues={{ into: one ? [one] : [] }} onCheckedValueChange={(_, d) => { if (d.checkedItems[0]) putTracks(refs, d.checkedItems[0]); }}>
         <MenuTrigger disableButtonEnhancement><MenuItem disabled={!tracks.length}>{tr('clip.into')}</MenuItem></MenuTrigger>

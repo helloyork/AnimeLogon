@@ -931,6 +931,9 @@ function receive(m: FromNative) {
     case 'projectStage': setState({ stageWhy: m.why }); break;
     case 'projectTry': previewTook(m.settings); break;
     case 'projectAnswer': {
+      // What ended a drag without changing more than its last step did sends no project: the latest is taken now, so
+      // that whoever waited for the answer has the scene as it is.
+      if (!steps && latest) showProject(latest);
       const waits = answers.get(m.seq);
       answers.delete(m.seq);
       if (waits) {

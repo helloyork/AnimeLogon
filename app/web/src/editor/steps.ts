@@ -144,7 +144,7 @@ function editName(e: Args, all: Args[]): string {
     case 'settingGroupMove': return said('step.order', str(e.label));
     case 'keySet': return keysSet(all);
     case 'keyRemove': return tn('step.keys_remove', all.filter(x => x.do === 'keyRemove').reduce((n, x) => n + ats(x.at), 0));
-    case 'keysMove': return tn('step.keys_move', counted(e.keys));
+    case 'keysMove': return tn('step.keys_move', all.reduce((n, x) => n + (x.do === 'keysMove' ? counted(x.keys) : 0), 0));
     case 'keysEase': return tn('step.keys_ease', counted(e.keys));
     case 'trackClip': return str(e.clip) ? tr('step.track_clip', { ...what(e), clip: clipName(str(e.clip)) }) : tr('step.track_main', what(e));
     case 'trackAdd': return tr('step.track_add', what(e));

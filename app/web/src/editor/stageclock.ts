@@ -14,8 +14,9 @@
 import { useSyncExternalStore } from 'react';
 import type { FrameClock } from '../media';
 
-// Frames a second that stepping and dragging keep to; playing goes on between them.
+// Frames a second that stepping and dragging keep to, as the project's timeline is set; playing goes on between them.
 export const FRAMES = 30;
+export const RATES = [24, 30, 60];
 export const SPEEDS = [0.25, 0.5, 1, 2];
 
 interface Clock {
@@ -28,9 +29,10 @@ interface Clock {
   from: number;    // where it starts, and what it comes round to: 0, or where a run of the clip open begins (clipview.ts)
   loop: number;    // how long after that it comes round while playing, and is taken to at most; 0 for never
   tool: string;    // the tool in use that holds it, '' for none
+  rate: number;    // frames a second
   resume: boolean; // whether it plays again when that tool is put away: it was playing when the tool was taken
 }
-let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop: 0, tool: '', resume: false };
+let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop: 0, tool: '', resume: false, rate: FRAMES };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -58,8 +60,26 @@ export const stageReach = () => Math.max(clock.reach, stageTime());
 export function stageFor(project: string) {
   if (project !== clock.project) {
     const { loop, tool } = clock;
-    clock = { project, playing: !tool, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop, tool, resume: !!tool };
+    clock = { project, playing: !tool, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop, tool, resume: !!tool, rate: ratesKept()[project] ?? FRAMES };
   }
+}
+// How many frames a second the timeline of a project goes by is how its author works, not part of the theme: it is kept
+// on this computer, by project, where it is not the usual.
+const RATES_KEPT = 'editor.frames';
+function ratesKept(): Record<string, number> {
+  try {
+    const kept = JSON.parse(globalThis.localStorage?.getItem(RATES_KEPT) ?? '{}');
+    return Object.fromEntries(Object.entries(kept ?? {}).filter((e): e is [string, number] => RATES.includes(e[1] as number)));
+  } catch {
+    return {};
+  }
+}
+export const frameRate = () => clock.rate;
+export function setFrameRate(rate: number) {
+  if (!RATES.includes(rate) || rate === clock.rate) return;
+  const { [clock.project]: _, ...others } = ratesKept();
+  globalThis.localStorage?.setItem(RATES_KEPT, JSON.stringify(rate === FRAMES ? others : { ...others, [clock.project]: rate }));
+  set({ rate });
 }
 // Played round `seconds` from `from`, and taken no further than that; or, with 0, played on for ever.
 export function loopStage(seconds: number, from = 0) {
@@ -94,9 +114,9 @@ export function seekStage(t: number, play = false) {
   set({ playing: play, at, since: performance.now(), reach: at === 0 ? 0 : Math.max(clock.reach, at) });
 }
 // The nearest frame's moment to `t`.
-export const onFrame = (t: number) => Math.max(0, Math.round(t * FRAMES) / FRAMES);
+export const onFrame = (t: number) => Math.max(0, Math.round(t * clock.rate) / clock.rate);
 // `frames` frames on from the frame nearest the moment now (back where it is less than 0), held there.
-export const stepStage = (frames: number) => seekStage((Math.round(stageTime() * FRAMES) + frames) / FRAMES);
+export const stepStage = (frames: number) => seekStage((Math.round(stageTime() * clock.rate) + frames) / clock.rate);
 // Back to the start, playing still if it was.
 export const stageToStart = () => seekStage(clock.from, clock.playing);
 export function setStageSpeed(speed: number) {

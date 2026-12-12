@@ -9,6 +9,9 @@ import { boxOf } from './editor/scenepointer';
 import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
 import * as curves from './editor/curves';
+import * as keydrag from './editor/keydrag';
+import * as loops from './editor/loops';
+import * as snapping from './editor/snapping';
 import * as exposed from './editor/exposed';
 import * as clips from './editor/clips';
 import * as clipview from './editor/clipview';
@@ -79,6 +82,11 @@ export function exposeForTests() {
     sheet,
     keying,
     curves,
+    // Keys moved together along the time, loops kept smooth, and what is dragged lands on (editor/keydrag.ts,
+    // editor/loops.ts, editor/snapping.ts).
+    keydrag,
+    loops,
+    snapping,
     // The panel of exposed properties (editor/exposed.ts): opened, a row selected, values tried out.
     exposed,
     // Clips: the edits of them, and the one open on the timeline (editor/clips.ts, editor/clipview.ts).

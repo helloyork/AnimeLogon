@@ -12,7 +12,8 @@
 //   bezier="x1 y1 x2 y2": from (0,0) to (1,1) of the stretch, the heights as parts of the change of value, within -10 to
 //     10; between two keys of the same value it is flat whatever they say. It is read and drawn as ever, and written for
 //     keys of several numbers and for colours, which go through one shape together.
-import { keysAt, parameterAt, slope, type Key } from './sheet';
+import { goesThrough, isClosed, kept, seamed, type Loop } from './loops';
+import { keysAt, movedTo, parameterAt, slope, type Key } from './sheet';
 import { KEY_APART, type Ease } from './tracks';
 
 export type Bezier = [number, number, number, number];
@@ -98,12 +99,13 @@ export function flatOn(keys: Key[], i: number, side: 'in' | 'out', c = 0): boole
 }
 // Whether key i's two handles lie on one line through it, so that the curve has no corner there: a key with handles
 // on both sides whose slopes are the same, to within what writing the numbers rounds away.
-export function isAligned(keys: Key[], i: number, c = 0): boolean {
-  const a = speedOf(keys, i, 'in', c), b = speedOf(keys, i, 'out', c);
+export function isAligned(keys: Key[], i: number, c = 0, loop: Loop | null = null): boolean {
+  const n = keys.length - 1, round = goesThrough(keys, loop) && (i === 0 || i === n);
+  const a = speedOf(keys, round ? n : i, 'in', c), b = speedOf(keys, round ? 0 : i, 'out', c);
   if (a === null || b === null) return false;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return a === b;
   const steep = (s: number) => Math.abs((comp(keys[s + 1], c) - comp(keys[s], c)) / Math.max(1e-12, keys[s + 1].at - keys[s].at));
-  return Math.abs(a - b) <= 0.01 * Math.max(Math.abs(a), Math.abs(b)) + 1e-4 * Math.max(steep(i - 1), steep(i)) + 1e-12;
+  return Math.abs(a - b) <= 0.01 * Math.max(Math.abs(a), Math.abs(b)) + 1e-4 * Math.max(steep(round ? n - 1 : i - 1), steep(round ? 0 : i)) + 1e-12;
 }
 
 /* --- handles changed --- */
@@ -128,13 +130,19 @@ function turned(steep: number, across: number, dv: number, was: number, dragged:
 // Key i's handle on `side` dragged to `to` (its own time and value, component c), no farther across than the stretch.
 // With `together`, the handle on its other side turns with it to stay on one line through the key, as long as it was;
 // without, only this one moves (the handles are broken apart).
-export function handleMoved(keys: Key[], i: number, side: 'in' | 'out', to: Point, c: number, together: boolean): EaseChange[] {
+//
+// `loop` where the keys go round it: the first key and the last are one then, the first one's out-handle and the last
+// one's in-handle the two on either side of it.
+export function handleMoved(keys: Key[], i: number, side: 'in' | 'out', to: Point, c: number, together: boolean, loop: Loop | null = null): EaseChange[] {
   const out = side === 'out', s = out ? i : i - 1, shape = s >= 0 ? shapeOf(keys, s, c) : null;
   if (!shape) return [];
   const dt = keys[s + 1].at - keys[s].at, x = clamp((to.t - keys[s].at) / dt, 0, 1), rise = to.v - comp(keys[i], c);
   const changes = [shaped(keys, s, c, out ? [x, rise, shape[2], shape[3]] : [shape[0], shape[1], x, rise])];
   // The other stretch, which the partner is on.
-  const o = out ? i - 1 : i, other = o >= 0 ? shapeOf(keys, o, c) : null;
+  const round = goesThrough(keys, loop), across = out && round && i === 0, back = !out && round && i === keys.length - 1;
+  const o = across ? keys.length - 2 : back ? 0 : out ? i - 1 : i, other = o >= 0 ? shapeOf(keys, o, c) : null;
+  // Broken apart at the end of a loop, the other one stays as it is drawn, which by itself it would not.
+  if (!together && other && (across || back) && (keys[o].handles || keys[o].ease === 'auto')) changes.push({ i: o, handles: other });
   if (!together || !other) return changes;
   const length = keys[o + 1].at - keys[o].at, dv = comp(keys[o + 1], c) - comp(keys[o], c);
   const steep = out ? steepness(rise, x * dt) : steepness(-rise, (1 - x) * dt);
@@ -201,19 +209,22 @@ const near = (a: number, b: number) => Math.abs(a - b) < KEY_APART;
 // landing where one stays takes its place (app/src/sceneedit.cpp MoveKeys). A stretch with control points of its own
 // whose keys were neighbours before as after keeps its handles as long and as high as they were, from their keys, as
 // keys are moved in an animation program, rather than stretching them with it; within what the format takes.
-export function movedKeys(keys: Key[], at: number[], by: number, dv: number, length: number, colour = false, low = 0): Moved {
+//
+// `still`: the key among them that keeps its time, the one that closes a loop (loops.ts). `scale` takes them to so many
+// times as far from `pivot` first; then the stretches keep their handles as they are written, as parts of them.
+export function movedKeys(keys: Key[], at: number[], by: number, dv: number, length: number, colour = false, low = 0, still: number | null = null, scale?: { times: number; pivot: number }): Moved {
   const moving = keys.map(k => at.some(a => near(a, k.at)));
   const placed = keys.map((k, was) => ({
     was,
     moved: moving[was],
-    key: moving[was] ? { ...k, at: clamp(k.at + by, low, length), v: colour ? k.v : k.v.map(x => x + dv) } : k,
+    key: moving[was] ? { ...k, at: still !== null && near(k.at, still) ? k.at : scale ? movedTo(k.at, by, scale.times, scale.pivot, length, low) : clamp(k.at + by, low, length), v: colour ? k.v : k.v.map(x => x + dv) } : k,
   }));
   const landed = placed.filter(p => p.moved).map(p => p.key.at);
   const kept = placed.filter(p => p.moved || !landed.some(a => near(a, p.key.at))).sort((a, b) => a.key.at - b.key.at || a.was - b.was);
   const shapes: Moved['shapes'] = [];
   for (let j = 0; j + 1 < kept.length; j++) {
     const a = kept[j], b = kept[j + 1];
-    if (a.key.ease !== 'bezier' || !(a.moved || b.moved) || b.was !== a.was + 1) continue;
+    if (scale || a.key.ease !== 'bezier' || !(a.moved || b.moved) || b.was !== a.was + 1) continue;
     const from = shapeOf(keys, a.was)!, dt = keys[b.was].at - keys[a.was].at, dt2 = b.key.at - a.key.at;
     const dv0 = comp(keys[b.was], 0) - comp(keys[a.was], 0), dv2 = comp(b.key, 0) - comp(a.key, 0);
     if (!(dt2 > 0)) continue;
@@ -232,9 +243,13 @@ export function movedKeys(keys: Key[], at: number[], by: number, dv: number, len
 export type Picked = Map<string, number[]>;
 // `colours`: its values are colours, which are not moved up and down.
 // Their time runs from `low`, 0 unless it is an input's, to `length`.
-export interface CurveKeys { id: string; keys: Key[]; length: number; low?: number; colours?: boolean }
+// `loop`: what it goes round, where loops are kept smooth (loops.ts): `keys` are then those edits are reckoned from, whose
+// stretches at the end of the loop are automatic, and the curve is drawn as `drawnKeys` has it.
+export interface CurveKeys { id: string; keys: Key[]; length: number; low?: number; colours?: boolean; loop?: Loop | null }
+export const drawnKeys = (c: CurveKeys): Key[] => (c.loop ? seamed(c.keys, c.loop) : c.keys);
+// `scale`: the keys first taken to so many times as far from a moment of each curve's own time.
 export type CurveOp =
-  | { kind: 'move'; picked: Picked; by: number; dv: number }
+  | { kind: 'move'; picked: Picked; by: number; dv: number; scale?: { times: number; pivots: Map<string, number> } }
   | { kind: 'ease'; changes: ({ id: string; at: number; ease: Ease } & Shape)[] }
   | { kind: 'value'; id: string; at: number; v: number[] }
   | { kind: 'add'; id: string; at: number; v: number[]; ease: Ease }
@@ -242,14 +257,32 @@ export type CurveOp =
 // The curves a change makes, those it changes only, and the control points it changed along the way.
 export interface Applied { after: Map<string, Key[]>; shapes: ({ id: string; at: number } & Shape)[] }
 export function applied(curves: CurveKeys[], op: CurveOp): Applied {
-  const after = new Map<string, Key[]>(), shapes: Applied['shapes'] = [];
+  const made = changed(curves, op);
+  // What the native side makes of the loops among them.
+  for (const [id, keys] of made.after) {
+    const c = curves.find(x => x.id === id)!;
+    if (c.loop) made.after.set(id, kept(c.keys, keys, c.loop));
+  }
+  return made;
+}
+// The keys picked that close a loop, which stay at its end and move in value alone, the first key of theirs with them.
+export function stillOf(curves: CurveKeys[], picked: Picked): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [id, at] of picked) {
+    const c = curves.find(x => x.id === id), end = c?.loop && isClosed(c.keys, c.loop) ? c.keys.at(-1)!.at : null;
+    if (end !== null && at.some(a => near(a, end))) out.set(id, end);
+  }
+  return out;
+}
+function changed(curves: CurveKeys[], op: CurveOp): Applied {
+  const after = new Map<string, Key[]>(), shapes: Applied['shapes'] = [], still = op.kind === 'move' ? stillOf(curves, op.picked) : null;
   const of = (id: string) => after.get(id) ?? curves.find(x => x.id === id)?.keys ?? null;
   switch (op.kind) {
     case 'move':
       for (const c of curves) {
         const at = op.picked.get(c.id);
         if (!at?.length) continue;
-        const m = movedKeys(c.keys, at, op.by, op.dv, c.length, c.colours, c.low);
+        const m = movedKeys(c.keys, at, op.by, op.dv, c.length, c.colours, c.low, still!.get(c.id) ?? null, op.scale && { times: op.scale.times, pivot: op.scale.pivots.get(c.id) ?? 0 });
         after.set(c.id, m.keys);
         m.shapes.forEach(b => shapes.push({ id: c.id, ...b }));
       }
@@ -300,13 +333,13 @@ export function spanOf(curves: CurveKeys[], picked?: Picked): [number, number] |
   for (const c of curves) {
     const at = picked?.get(c.id);
     if (picked && !at?.length) continue;
-    const width = Math.max(1, ...c.keys.map(k => k.v.length));
-    c.keys.forEach((k, i) => {
+    const keys = drawnKeys(c), width = Math.max(1, ...keys.map(k => k.v.length));
+    keys.forEach((k, i) => {
       if (at && !at.some(a => near(a, k.at))) return;
       for (let n = 0; n < width; n++) {
         take(comp(k, n));
         if (c.colours) continue;
-        const h = handlesOf(c.keys, i, n);
+        const h = handlesOf(keys, i, n);
         if (h.in) take(h.in.v);
         if (h.out) take(h.out.v);
       }

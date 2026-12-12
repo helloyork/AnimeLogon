@@ -4,6 +4,7 @@ import { t as tr, type Key } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
 import { boneLabelIn, boneNamed } from './bonetree';
 import { CAMERA, chainsOf, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
+import { SWAY } from './sheet';
 import * as make from './tracks';
 import type { Ease, KeysOf, KeyValue, Shift, TrackRef } from './tracks';
 import { effectLabel, layerName, valueName } from './scenewords';
@@ -53,6 +54,7 @@ export const inputName = (by: string, s: ProjectScene | null = scene()): string 
 // rotation, the camera's zoom; an additive track's weight as what it adds to.
 export function propertyName(id: string, property: string, s: ProjectScene | null = scene()): string {
   if (!id || id === CAMERA) return CAMERA_PROPERTIES[property] ? tr(CAMERA_PROPERTIES[property]) : property;
+  if (property === SWAY) return tr('bones.sway');
   const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
   const dot = property.indexOf('.');
   if (dot > 0) {
