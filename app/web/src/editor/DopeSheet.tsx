@@ -98,6 +98,8 @@ interface KeyDrag {
   ending: boolean;
 }
 interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean; block: Block | null; bar: Bar | null; pointer: { clientX: number; clientY: number } }
+// How near the bottom of the rows, in pixels, a box scrolls them; half as near the top, where a box often begins.
+const EDGE = 16;
 interface EndDrag { kind: 'end'; x0: number; end: End; length: number; moved: boolean }
 type Drag = KeyDrag | BoxDrag | EndDrag;
 
@@ -422,14 +424,15 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       d.hand.to({ times: Math.abs(from) < 1e-6 ? 1 : Math.max(0, (t - d.playhead) / from), guide });
     } else d.hand.to({ by: (t - d.t0) * (d.back ? -1 : 1), guide });
   };
-  // A box drawn past the top or the bottom takes the rows along, while the pointer is there.
+  // A box drawn to the top or the bottom, or past it, takes the rows along, while the pointer is there: the bottom may be
+  // the display's own, which no pointer goes past.
   const scrolling = useRef(0);
   const scrollOn = () => {
     cancelAnimationFrame(scrolling.current);
     const step = () => {
       const d = drag.current, el = scroller.current, c = canvas.current;
       if (d?.kind !== 'box' || !d.moved || !el || !c) return;
-      const r = c.getBoundingClientRect(), past = d.pointer.clientY > r.bottom ? d.pointer.clientY - r.bottom : Math.min(0, d.pointer.clientY - r.top);
+      const r = c.getBoundingClientRect(), past = Math.max(0, d.pointer.clientY - (r.bottom - EDGE)) + Math.min(0, d.pointer.clientY - (r.top + EDGE / 2));
       if (!past) return;
       const was = el.scrollTop;
       el.scrollTop += Math.sign(past) * Math.min(ROW, Math.max(2, Math.abs(past) / 4));
