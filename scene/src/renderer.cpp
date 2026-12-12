@@ -201,6 +201,8 @@ struct Renderer::State {
     std::wstring videoId;
     uint64_t textureBytes = 0;
     uint32_t reduced = 0;
+    static constexpr int kStandsStill = 90;
+    int still = 0;     // how many frames running have been the one before again, up to that many
     FrameKey lastKey;  // empty when the canvas holds no frame that can be handed over again
     // Frames are timed in turn through a few sets of queries, so the main loop reads a frame's
     // time back a few frames later instead of waiting for the card.
@@ -1851,8 +1853,11 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         s.context->CopySubresourceRegion(output, 0, (UINT)(at.x + area.left), (UINT)(at.y + area.top), 0, from.texture.Get(), 0, &box);
         return true;
     };
+    // What drawing worked in is let go of once a scene has stood still for a while; not between two steps of one that
+    // moves a few times a second, which would make it anew for each.
+    s.still = same ? std::min(s.still + 1, State::kStandsStill) : 0;
+    if (!same || s.still == State::kStandsStill) s.chain.Frame();
     if (!same) {
-        s.chain.Frame();
         s.lastKey.Clear();
         s.drawnInto.Reset();
         s.drawnPieces = {};

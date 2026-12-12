@@ -146,6 +146,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor's timeline, the **Still** flag lands on whole and half seconds near them and otherwise on frames, shows its moment while it is dragged, and can be clicked to type the moment.
 - In the Editor, undo names every change of how a value is bound the same way, whether to keys, sound, data, time or the theme's user: Change the binding of “Glow · Range”. Changes made inside a binding to an effect's value are named after the effect.
 - A theme whose picture moves is no longer held at 30 frames a second, or shown as a still picture, because the PC was busy for a moment when the theme was built or imported: frames that come out slow are timed again, and the shorter time counts. A theme already held so is timed again when it is built again.
+- For scene authors, layers that play the same Lottie animation no longer get in each other's way. Before, of two of the same size the second stood still on its first frame, and a layer without a `<slot>` could take the colors another one gives.
 
 ## 1.2.1
 

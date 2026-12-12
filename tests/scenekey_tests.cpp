@@ -422,6 +422,18 @@ TEST(SceneFrameFollowsItsEffects) {
         CHECK(Followed(s, type + "'s " + name + " on a bent layer", kBack + Bent("<bone id=\"hand\" rotation=\"20\"/>" + inside), kWake));
     }
     CHECK(seen.size() == sg::EffectTypes().size());
+    {
+        // One that shows nothing for now, as its mix comes and goes, keeps the room it asks for round the picture, and
+        // with more room the picture's pixels are read from other places.
+        scene::Files library;
+        CHECK(s.Import(kBack + Picture("<effect id=\"e\" type=\"blur\" mix=\"0\"/><wave property=\"e.mix\" amplitude=\"0\" period=\"3\"/>" +
+                                           Driven("e.radius", "0", "0.1"), "rotation=\"17\" scale=\"1.37\""), "", &library));
+        Player one(s, library), other(s, library);
+        Moment m;
+        one.Draw(m);
+        m.in.data.wake = 1;
+        CHECK(one.Draw(m) == other.Draw(m) && one.shaded > 0);
+    }
     sg::Document d;
     std::wstring why;
     for (const std::wstring &wide : sg::EffectTypes()) {
