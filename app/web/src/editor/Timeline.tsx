@@ -77,6 +77,21 @@ export function Timeline({ of }: { of: DockHeld }) {
     localStorage.setItem('editor.timeline.view', on ? 'curves' : 'sheet');
     setCurves(on);
   };
+  // Ctrl+Tab switches between the dope sheet and the curves: in the timeline, and where nothing has the focus, as after a
+  // button of the timeline was clicked, which gives it back.
+  const switchView = (e: KeyboardEvent) => {
+    if (folded || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
+    showCurves(!curves);
+  };
+  const switching = useRef(switchView);
+  switching.current = switchView;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.target === document.body) switching.current(e); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
   // Switched by its key, the keys of the view switched to have the focus, as the other's had.
   useEffect(() => {
     if (!refocus.current) return;
@@ -319,13 +334,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   );
   return (
     <section ref={section} className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}
-      onKeyDown={e => {
-        // Ctrl+Tab switches between the dope sheet and the curves.
-        if (folded || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
-        e.preventDefault();
-        refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
-        showCurves(!curves);
-      }}>
+      onKeyDown={e => switchView(e.nativeEvent)}>
       {!folded && <DockEdge of={of} />}
       <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onClickCapture={giveBack.clicked}
         onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
