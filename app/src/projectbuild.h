@@ -58,6 +58,9 @@ enum class AsScene {
     Other,  // it can be set, places something by the display, or has more layers apart than a picture may
 };
 AsScene BuiltAsScene(const project::Folder &folder, const project::Moment &moment);
+// The project's scene as its theme gets it: without what is hidden, and with only the settings something takes
+// (sceneedit::Built).
+animelogon::scenedraft::State BuiltScene(const project::Folder &folder, const project::Animation &animation);
 
 // The project's theme as whoever gets it has it, for the Workshop. The person's library has nothing of it.
 struct Packed {

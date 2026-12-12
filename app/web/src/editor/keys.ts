@@ -7,6 +7,8 @@ import { areaTool, leaveArea, meshPainted, sizeArea } from './areatool';
 import { boneTool, escapeBones } from './bonetool';
 import { sizeBrush } from './weightbrush';
 import { shapeKey, sizeSculpt } from './shapepointer';
+import { eyeKey } from './eyespointer';
+import { boneLayer } from './rig';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
@@ -25,10 +27,11 @@ export function useKeys() {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
     // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
     // is not the page's. A popover of the panel's (.pop: how a value changes, a color) covers it for every key
-    // but undo and redo, which go on with what was changed in it.
+    // but undo and redo, which go on with what was changed in it. A list that is part of the panel (a layer's shapes,
+    // its eyes) is not over anything.
     let covered = false, popped = false;
     const look = () => {
-      covered = !!document.querySelector('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]');
+      covered = !!document.querySelector('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])');
       popped = !!document.querySelector('.pop[role="dialog"]');
     };
     const key = (e: KeyboardEvent) => {
@@ -102,8 +105,9 @@ export function useKeys() {
         return;
       }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
-      // The vertices of a shape that are picked.
+      // The vertices of a shape that are picked, and the eye that is.
       if (!e.altKey && shapeKey(e)) return;
+      if (!e.altKey && eyeKey(e, boneLayer())) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       const sel = s.sel;

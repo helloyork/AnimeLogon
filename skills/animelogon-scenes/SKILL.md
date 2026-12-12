@@ -112,9 +112,11 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   layer, one for each bone, with ids the rig has; `<shape id weight>`s beside them weigh the rig's shapes
   (0 to 1), up to 16, with ids the rig has.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
-  front. Settings' own `when` may only name other settings.
+  front. Settings' own `when` may only name another toggle or choice, never in a circle.
+- `<tr lang label [detail]/>` inside a setting, a group or an option names it in `zh-Hans`, `zh-Hant`,
+  `en` or `ja`; the app shows the one in its language, else `label`.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
-  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 8 rigs, 16 sounds, 32 settings,
+  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 8 rigs, 16 sounds, 64 settings,
   64 motions a node, bone, shape or camera, 256 keys a `<keys>` and 8192 in all, 64 clips, 512 KB of
   `scene.xml`, 512 MB of textures.
 - At most one `<greeting sounds="a b" volume="0.8"/>`: literal `<sound>` ids and a volume, no `$id`

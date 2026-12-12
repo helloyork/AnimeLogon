@@ -4,7 +4,7 @@
 // with one stop for the keyboard: the arrows go from row to row and fold, F2 renames, Delete deletes. A row
 // is dragged to another place, which a line shows; several layers are selected with Ctrl and Shift.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
-import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, Settings16Regular } from '@fluentui/react-icons';
+import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, People16Regular, Settings16Regular } from '@fluentui/react-icons';
 import { t as tr, tn } from '../i18n';
 import { wallpaperUrl } from '../native';
 import { edit as editTheme } from '../preview';
@@ -12,6 +12,8 @@ import { getState, instOf, layerOf, moveTo, select, setState, stackItem, THEME_S
 import type { SceneLayer } from '../types';
 import { cx, IconButton } from '../ui/controls';
 import { AddMenu } from './AddMenu';
+import { openExposed } from './exposed';
+import { MAX_SETTINGS } from './ExposedList';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { dropLayers, GROUND, layerRows, past, type Box, type Drop, type Row } from './layerrows';
 import { iconOf, ShapePicture } from './Outline';
@@ -244,6 +246,14 @@ export function LayerList() {
         {t.room <= 0 && <p className="inote">{tr('inspector.full')}</p>}
       </div>
       <div className="layers-foot" role="tree" aria-label={tr('layers.theme')}>
+        {/* What the theme leaves to whoever uses it: a list of its own, in place of this one (ExposedList.tsx). */}
+        {scene && (
+          <div role="treeitem" aria-level={1} aria-selected={false} tabIndex={-1} className="lrow" onClick={() => openExposed(true)}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExposed(true); } }}>
+            <span className="fold" /><span className="ic"><People16Regular /></span><span className="nm ellipsis">{tr('exposed.title')}</span>
+            <span className="xtag num">{tr('exposed.count', { n: scene.settings.length, most: MAX_SETTINGS })}</span>
+          </div>
+        )}
         <div role="treeitem" aria-level={1} aria-selected={theme} tabIndex={current === THEME_SETTINGS ? 0 : -1} data-key={THEME_SETTINGS} className={cx('lrow', theme && 'on')} onClick={e => click(e, THEME_SETTINGS)}>
           <span className="fold" /><span className="ic"><Settings16Regular /></span><span className="nm ellipsis">{tr('layers.theme')}</span>
         </div>

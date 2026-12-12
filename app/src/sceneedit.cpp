@@ -91,11 +91,70 @@ Result Refuse(const char *key) { return {nullptr, i18n::Tr(key), {}}; }
 Result Refuse(const char *key, size_t n) { return {nullptr, i18n::Tr(key, {{L"n", std::to_wstring(n)}}), {}}; }
 Result Refuse(const char *key, const std::wstring &n) { return {nullptr, i18n::Tr(key, {{L"n", n}}), {}}; }
 
+// The setting a value or a condition names: "$id", "!$id", "$id=word" or "$id!=word"; empty for any other.
+std::wstring SettingNamed(const std::wstring &value) {
+    const size_t at = value.compare(0, 2, L"!$") == 0 ? 2 : !value.empty() && value[0] == L'$' ? 1 : 0;
+    if (!at) return {};
+    const size_t end = value.find_first_of(L"=!", at);
+    return value.substr(at, end == std::wstring::npos ? std::wstring::npos : end - at);
+}
+bool IsSettingElement(const Element &e) { return e.name != L"group" && e.name != L"tr"; }
+// The settings of a <settings>, in their order, those in its groups too.
+template <class E> std::vector<E *> SettingsIn(E &settings) {
+    std::vector<E *> out;
+    for (auto &c : settings.children) {
+        if (c.name == L"group") {
+            for (auto &in : c.children)
+                if (IsSettingElement(in)) out.push_back(&in);
+        } else if (IsSettingElement(c)) {
+            out.push_back(&c);
+        }
+    }
+    return out;
+}
+// What takes the value of each setting, or is shown by it: the ids of those something outside <settings> names,
+// and of those a setting named so is shown under, however far round.
+std::set<std::wstring> SettingsTaken(const Element &root) {
+    std::set<std::wstring> taken;
+    const Element *settings = nullptr;
+    for (const Element &c : root.children) {
+        if (c.name == L"settings") {
+            settings = &c;
+            continue;
+        }
+        Each(c, [&](const Element &e) {
+            for (const auto &[name, value] : e.attributes)
+                if (const std::wstring named = SettingNamed(value); !named.empty()) taken.insert(named);
+        });
+    }
+    for (bool more = settings != nullptr; more;) {
+        more = false;
+        for (const Element *e : SettingsIn(*settings))
+            if (const std::wstring *when = e->Find(L"when"); when && taken.count(Get(*e, L"id")))
+                more = taken.insert(SettingNamed(*when)).second || more;
+    }
+    return taken;
+}
+// Takes out the settings nothing takes (SettingsTaken), and the groups that are left with none.
+void DropUnusedSettings(Element &root) {
+    const auto at = std::find_if(root.children.begin(), root.children.end(), [](const Element &c) { return c.name == L"settings"; });
+    if (at == root.children.end()) return;
+    const std::set<std::wstring> taken = SettingsTaken(root);
+    const auto unused = [&](const Element &e) { return IsSettingElement(e) && !taken.count(Get(e, L"id")); };
+    auto &list = at->children;
+    for (Element &c : list)
+        if (c.name == L"group") c.children.erase(std::remove_if(c.children.begin(), c.children.end(), unused), c.children.end());
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) {
+        return unused(c) || (c.name == L"group" && std::none_of(c.children.begin(), c.children.end(), IsSettingElement));
+    }), list.end());
+    if (list.empty()) root.children.erase(at);
+}
+
 // A scene being edited: the document's elements, which an edit changes as it likes, and what makes a
 // moment of them again (Done).
 class Scene {
 public:
-    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), names_(m.names), pixels_(m.scene.pixels) {
+    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), eyes(m.eyes), names_(m.names), pixels_(m.scene.pixels) {
         sg::Document d;
         std::wstring why;
         ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
@@ -109,6 +168,8 @@ public:
     project::Chosen chosen;
     project::Clicks clicks;
     std::map<std::wstring, project::MeshSetup> meshes;  // by rig; one of a rig that has gone goes with it (Done)
+    std::map<std::wstring, std::vector<project::Eye>> eyes;  // by layer; a layer's go with it (Done)
+    bool dropSettings = false;  // Done takes out the settings nothing takes, and groups with none in them (Built)
 
     struct At {
         Element *parent = nullptr;
@@ -267,7 +328,10 @@ public:
         if (!sg::Parse(m->scene.document, sg::Mode::Package, &d, &why)) {
             ALOG(L"project: refused: %s", why.c_str());
             const auto says = [&](const wchar_t *words) { return why.find(words) != std::wstring::npos; };
-            return Refuse(says(L"only one keys or drive") ? "project.refused.moved" : says(L"unsuitable kind or range") ? "project.refused.setting_use" : "project.refused.value");
+            return Refuse(says(L"only one keys or drive")      ? "project.refused.moved"
+                          : says(L"unsuitable kind or range") ? "project.refused.setting_use"
+                          : says(L"depend on each other")     ? "project.refused.setting_circle"
+                                                              : "project.refused.value");
         }
         m->scene.pixels = std::move(pixels_);
         // A layer, an effect or a clip that has gone takes its name with it, and a rig those of its chains.
@@ -281,6 +345,8 @@ public:
         if (layers.count(clicks.on)) m->clicks = clicks;
         for (const auto &[rig, mesh] : meshes)
             if (!mesh.Plain() && m->scene.pixels.count(rig) && IsAsset(rig, L"rig")) m->meshes[rig] = mesh;
+        for (const auto &[layer, list] : eyes)
+            if (!list.empty() && layers.count(layer)) m->eyes[layer] = list;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -315,21 +381,7 @@ private:
             break;
         }
         for (auto it = pixels_.begin(); it != pixels_.end();) it = used.count(it->first) ? std::next(it) : pixels_.erase(it);
-        // So with the settings nothing takes its value from.
-        std::set<std::wstring> taken;
-        for (const Element &c : root.children)
-            if (c.name != L"settings")
-                Each(c, [&](const Element &e) {
-                    for (const auto &[name, value] : e.attributes)
-                        // A condition names one as `$id`, `!$id` or `$id=word`.
-                        if (const size_t at = value.compare(0, 2, L"!$") == 0 ? 2 : 1; value.size() >= at && value[at - 1] == L'$')
-                            taken.insert(value.substr(at, value.find(L'=', at) - at));
-                });
-        if (Element *settings = Settings(false)) {
-            auto &list = settings->children;
-            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &e) { return !taken.count(Get(e, L"id")); }), list.end());
-            if (list.empty()) root.children.erase(root.children.begin() + (settings - root.children.data()));
-        }
+        if (dropSettings) DropUnusedSettings(root);
     }
 
     // What there is too much of, or too little, which the reader says only in words for an author.
@@ -559,6 +611,10 @@ Result GiveIds(const Moment &m, const std::set<std::wstring> &taken) {
         Put(&e, L"id", id);
         s.Name(id, s.NameOf(old));
         s.Name(old, L"");
+        if (const auto eyes = s.eyes.find(old); eyes != s.eyes.end()) {
+            s.eyes[id] = eyes->second;
+            s.eyes.erase(old);
+        }
     }
     return s.Done();
 }
@@ -1834,6 +1890,31 @@ Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values)
     return s.Done();
 }
 
+Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(layer);
+    if (!at || at->name != L"layer" || Get(*at, L"source").empty()) return Refuse("project.refused.gone");
+    if (eyes.size() > project::kMostEyes) return Refuse("project.refused.value");
+    // To what a state keeps of them (projectfolder.cpp), so that one read back is the one written; on the picture.
+    const auto keep = [](double &v) { v = std::round(std::clamp(v, 0.0, 1.0) / project::Eye::kUnit) * project::Eye::kUnit; };
+    for (project::Eye &eye : eyes) {
+        for (double &v : eye.box) keep(v);
+        for (auto *points : {&eye.upper, &eye.lash, &eye.lower})
+            for (project::Eye::Point &p : *points) keep(p.x), keep(p.y);
+        for (project::Eye::Point &p : eye.corners) keep(p.x), keep(p.y);
+    }
+    std::stable_sort(eyes.begin(), eyes.end(), [](const project::Eye &a, const project::Eye &b) { return a.corners[0].x < b.corners[0].x; });
+    if (eyes.empty()) s.eyes.erase(layer);
+    else s.eyes[layer] = std::move(eyes);
+    return s.Done();
+}
+
+std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer) {
+    const auto it = m.eyes.find(layer);
+    return it == m.eyes.end() ? std::vector<project::Eye>{} : it->second;
+}
+
 Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks) {
     std::wstring layer, picture, mask;
     bool shared = false;
@@ -1972,55 +2053,204 @@ Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &prop
     return s.Done();
 }
 
+namespace {
+
+// A label a person gives: printable, on one line, as long as the settings app shows; empty when it is not one.
+std::wstring LabelGiven(const std::wstring &given) {
+    const std::wstring label(Trim(given));
+    if (label.empty() || label.size() > skin::kMaxLabel || std::any_of(label.begin(), label.end(), [](wchar_t c) { return c < 32 || c == 127; })) return {};
+    return label;
+}
+// The value of an option as a condition can name it: a-z, 0-9 and '-'.
+bool OptionValue(const std::wstring &v) {
+    return !v.empty() && v.size() <= 32 && std::all_of(v.begin(), v.end(), [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-'; });
+}
+// Puts `words`, the label by language, as the <tr> at the head of `e` in place of those there were; the detail
+// one had for a language stays with it. False when one is not a language or not a label.
+bool PutWords(Element *e, const std::map<std::wstring, std::wstring> &words) {
+    std::map<std::wstring, std::wstring> details;
+    for (const Element &c : e->children)
+        if (c.name == L"tr" && c.Find(L"detail")) details[Get(c, L"lang")] = Get(c, L"detail");
+    std::vector<Element> trs;
+    for (const wchar_t *lang : {L"zh-Hans", L"zh-Hant", L"en", L"ja"}) {
+        const auto it = words.find(lang);
+        if (it == words.end() || Trim(it->second).empty()) continue;
+        const std::wstring label = LabelGiven(it->second);
+        if (label.empty()) return false;
+        Element tr{L"tr", {{L"lang", lang}, {L"label", label}}, {}, 0};
+        if (const auto d = details.find(lang); d != details.end()) Put(&tr, L"detail", d->second);
+        trs.push_back(std::move(tr));
+    }
+    for (const auto &[lang, label] : words)
+        if (!sg::IsLanguage(lang)) return false;
+    auto &list = e->children;
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"tr"; }), list.end());
+    list.insert(list.begin(), trs.begin(), trs.end());
+    return true;
+}
+std::map<std::wstring, std::wstring> WordsOf(const Element &e) {
+    std::map<std::wstring, std::wstring> out;
+    for (const Element &c : e.children)
+        if (c.name == L"tr") out[Get(c, L"lang")] = Get(c, L"label");
+    return out;
+}
+
+// The settings of a scene being edited, and its groups.
+struct SettingList {
+    Element *settings = nullptr;
+    Element *Find(const std::wstring &id) const {
+        if (settings)
+            for (Element *e : SettingsIn(*settings))
+                if (Get(*e, L"id") == id) return e;
+        return nullptr;
+    }
+    Element *Group(const std::wstring &label) const {
+        if (settings)
+            for (Element &c : settings->children)
+                if (c.name == L"group" && Get(c, L"label") == label) return &c;
+        return nullptr;
+    }
+    // Where a setting goes in `into` (the <settings> or a group) to be the `at`th of its settings, -1 for after
+    // the last; at the top, those come before every group.
+    size_t Slot(Element *into, int at) const {
+        size_t seen = 0, after = std::string::npos;
+        for (size_t i = 0; i < into->children.size(); ++i) {
+            const Element &c = into->children[i];
+            if (into == settings && c.name == L"group") {
+                if (after == std::string::npos) after = i;
+                break;
+            }
+            if (!IsSettingElement(c)) continue;
+            if (at >= 0 && (int)seen == at) return i;
+            ++seen;
+            after = i + 1;
+        }
+        if (after != std::string::npos) return after;
+        // None yet: after its words, or at the end.
+        size_t i = 0;
+        while (i < into->children.size() && into->children[i].name == L"tr") ++i;
+        return into == settings ? std::min(i, into->children.size()) : into->children.size();
+    }
+    // Takes a setting out of where it is.
+    Element Take(const std::wstring &id) {
+        for (Element *in : {settings}) {
+            for (size_t i = 0; i < in->children.size(); ++i) {
+                Element &c = in->children[i];
+                if (c.name == L"group") {
+                    for (size_t j = 0; j < c.children.size(); ++j)
+                        if (IsSettingElement(c.children[j]) && Get(c.children[j], L"id") == id) {
+                            Element e = std::move(c.children[j]);
+                            c.children.erase(c.children.begin() + j);
+                            return e;
+                        }
+                } else if (IsSettingElement(c) && Get(c, L"id") == id) {
+                    Element e = std::move(c);
+                    in->children.erase(in->children.begin() + i);
+                    return e;
+                }
+            }
+        }
+        return {};
+    }
+};
+
+// What "$id" stands for at a setting's default: a switch's value for on or off, else the default itself.
+std::wstring LiteralAtDefault(const sg::Setting &s) {
+    if (s.base.kind == skin::SettingKind::Toggle && s.base.options.size() == 2) return s.base.fallback == L"on" ? s.base.options[0].value : s.base.options[1].value;
+    return s.base.fallback;
+}
+// Whether a condition holds while the setting it names has `value`.
+bool HoldsAt(const std::wstring &when, const std::wstring &value) {
+    const bool negate = when.compare(0, 1, L"!") == 0 && when.compare(0, 2, L"!=") != 0;
+    const size_t ne = when.find(L"!="), eq = when.find(L'=');
+    bool holds = value == L"on";
+    if (ne != std::wstring::npos) holds = value != when.substr(ne + 2);
+    else if (eq != std::wstring::npos) holds = value == when.substr(eq + 1);
+    return negate ? !holds : holds;
+}
+
+}  // namespace
+
 Result PutSetting(const Moment &m, const Setting &setting) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
-    const std::wstring label(Trim(setting.label));
-    if (label.empty() || label.size() > 64 || std::any_of(label.begin(), label.end(), [](wchar_t c) { return c < 32 || c == 127; })) return Refuse("project.refused.name");
-    if (!setting.color) {
-        double v = 0;
-        if (!(setting.min < setting.max)) return Refuse("project.refused.setting_range");
-        if (!Number(setting.fallback, &v) || v < setting.min || v > setting.max) return Refuse("project.refused.setting_default");
-    }
-    Element *settings = s.Settings(true);
-    const auto find = [&](const std::wstring &id) {
-        return std::find_if(settings->children.begin(), settings->children.end(), [&](const Element &e) { return Get(e, L"id") == id; });
-    };
+    SettingList list{s.Settings(true)};
     std::wstring id = setting.id;
-    Element e{setting.color ? L"color" : L"number", {}, {}, 0};
     if (id.empty()) {
+        const std::wstring &kind = setting.kind;
+        if (kind != L"number" && kind != L"color" && kind != L"toggle" && kind != L"choice") return Refuse("project.refused.value");
+        if (SettingsIn(*list.settings).size() >= sg::kMaxSettings) return Refuse("project.refused.settings_many", sg::kMaxSettings);
         // By chance, so that one taken away does not give its id, and what a person set for it, to the next.
         do id = L"setting-" + RandomHex(4);
-        while (find(id) != settings->children.end());
-    } else if (const auto at = find(id); at == settings->children.end()) {
-        return Refuse("project.refused.gone");
-    } else if (at->name != e.name) {
-        return Refuse("project.refused.value");
+        while (list.Find(id));
+        Element *into = setting.group.empty() ? list.settings : list.Group(setting.group);
+        if (!into) return Refuse("project.refused.gone");
+        into->children.insert(into->children.begin() + list.Slot(into, -1), Element{kind, {{L"id", id}}, {}, 0});
     }
-    e.attributes = {{L"id", id}, {L"label", label}};
-    if (!setting.color) {
-        Put(&e, L"min", Text(setting.min));
-        Put(&e, L"max", Text(setting.max));
-        Put(&e, L"step", Text(setting.step > 0 ? setting.step : (setting.max - setting.min) / 100));
+    Element *e = list.Find(id);
+    if (!e) return Refuse("project.refused.gone");
+    if (!setting.kind.empty() && setting.kind != e->name) return Refuse("project.refused.value");
+    const std::wstring kind = e->name;
+    if (setting.label) {
+        const std::wstring label = LabelGiven(*setting.label);
+        if (label.empty()) return Refuse("project.refused.setting_name");
+        Put(e, L"label", label);
     }
-    Put(&e, L"default", setting.fallback);
-    if (const auto at = find(id); at != settings->children.end()) *at = std::move(e);
-    else settings->children.push_back(std::move(e));
-    if (setting.on.find(L'/') != std::wstring::npos) {
-        Element *bone = s.Bone(setting.on, true);
-        const bool sway = setting.name.compare(0, 5, L"sway.") == 0;
-        const auto of = [&](Element &e) { return e.name == L"sway"; };
-        if (sway && bone) {
-            const auto at = std::find_if(bone->children.begin(), bone->children.end(), of);
-            bone = at == bone->children.end() ? nullptr : &*at;
+    if (!e->Find(L"label")) return Refuse("project.refused.setting_name");
+    if (setting.words && !PutWords(e, *setting.words)) return Refuse("project.refused.setting_name");
+    if (kind == L"number") {
+        if (setting.min) Put(e, L"min", Text(*setting.min));
+        if (setting.max) Put(e, L"max", Text(*setting.max));
+        double low = 0, high = 0, v = 0;
+        if (!Number(Get(*e, L"min"), &low) || !Number(Get(*e, L"max"), &high) || !(low < high)) return Refuse("project.refused.setting_range");
+        if (setting.step || !e->Find(L"step")) Put(e, L"step", Text(setting.step && *setting.step > 0 ? *setting.step : (high - low) / 100));
+        if (setting.fallback) Put(e, L"default", *setting.fallback);
+        if (!Number(Get(*e, L"default"), &v) || v < low || v > high) return Refuse("project.refused.setting_default");
+    } else if (kind == L"choice" && setting.options) {
+        if (setting.options->empty() || setting.options->size() > skin::kMaxOptions) return Refuse("project.refused.value");
+        std::vector<Element> options;
+        std::set<std::wstring> values;
+        for (const SettingOption &o : *setting.options) {
+            const std::wstring label = LabelGiven(o.label);
+            if (label.empty()) return Refuse("project.refused.setting_name");
+            if (!OptionValue(o.value) || !values.insert(o.value).second) return Refuse("project.refused.value");
+            Element option{L"option", {{L"value", o.value}, {L"label", label}}, {}, 0};
+            if (!PutWords(&option, o.words)) return Refuse("project.refused.setting_name");
+            options.push_back(std::move(option));
         }
-        if (!bone) return Refuse("project.refused.gone");
-        Put(bone, sway ? setting.name.substr(5) : setting.name, L"$" + id);
-    } else if (!setting.on.empty()) {
-        const Scene::At layer = s.Layer(setting.on), at = layer ? layer : s.Effect(setting.on);
-        if (!at) return Refuse("project.refused.gone");
-        if (Fixed({{setting.name, std::nullopt}}, !layer)) return Refuse("project.refused.value");
-        Put(&*at, setting.name, L"$" + id);
+        auto &children = e->children;
+        children.erase(std::remove_if(children.begin(), children.end(), [](const Element &c) { return c.name == L"option"; }), children.end());
+        children.insert(children.end(), options.begin(), options.end());
+        // A default that is no longer one of them is the first.
+        if (!values.count(setting.fallback.value_or(Get(*e, L"default")))) Put(e, L"default", setting.options->front().value);
+    }
+    if (kind != L"number" && setting.fallback) {
+        const std::wstring &v = *setting.fallback;
+        if (kind == L"toggle" && v != L"on" && v != L"off") return Refuse("project.refused.setting_default");
+        if (kind == L"choice" && std::none_of(e->children.begin(), e->children.end(), [&](const Element &o) { return o.name == L"option" && Get(o, L"value") == v; }))
+            return Refuse("project.refused.setting_default");
+        Put(e, L"default", v);
+    }
+    if (!e->Find(L"default")) {
+        if (kind != L"toggle") return Refuse("project.refused.setting_default");
+        Put(e, L"default", L"on");
+    }
+    if (kind == L"choice" && std::none_of(e->children.begin(), e->children.end(), [](const Element &o) { return o.name == L"option"; })) return Refuse("project.refused.value");
+    if (setting.when) {
+        const std::wstring named = SettingNamed(*setting.when);
+        if (!setting.when->empty() && (named.empty() || named == id || !list.Find(named))) return Refuse("project.refused.value");
+        Put(e, L"when", setting.when->empty() ? std::nullopt : setting.when);
+    }
+    // Attributes in the order the format lists them.
+    std::vector<std::pair<std::wstring, std::wstring>> ordered;
+    for (const wchar_t *name : {L"id", L"label", L"detail", L"min", L"max", L"step", L"on", L"off", L"default", L"when"})
+        if (const std::wstring *v = e->Find(name)) ordered.emplace_back(name, *v);
+    e->attributes = std::move(ordered);
+    if (!setting.on.empty()) {
+        const Result done = s.Done();
+        if (!done) return done;
+        const Result placed = PlaceSetting(*done.moment, id, setting.on, setting.name, L"");
+        return placed ? Result{placed.moment, L"", {id}} : placed;
     }
     s.made.push_back(id);
     return s.Done();
@@ -2032,9 +2262,14 @@ Result RemoveSetting(const Moment &m, const std::wstring &id) {
     if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
     const sg::Setting *setting = d.FindSetting(id);
     if (!setting) return Refuse("project.refused.gone");
-    const std::wstring by = L"$" + id, &value = setting->base.fallback;
+    const std::wstring by = L"$" + id, &value = setting->base.fallback, literal = LiteralAtDefault(*setting);
     for (Element &c : s.root.children) {
-        if (c.name == L"settings") continue;
+        if (c.name == L"settings") {
+            // Those shown under it are shown always.
+            for (Element *e : SettingsIn(c))
+                if (SettingNamed(Get(*e, L"when")) == id) Put(e, L"when", std::nullopt);
+            continue;
+        }
         // What it drives takes the value it comes to at the default.
         Each(c, [&](Element &e) {
             for (size_t i = 0; i < e.children.size();) {
@@ -2060,11 +2295,173 @@ Result RemoveSetting(const Moment &m, const std::wstring &id) {
             }
         });
         Each(c, [&](Element &e) {
+            // What it showed or hid is as it was at the default: shown, or hidden as the eye hides it.
+            if (const std::wstring *when = e.Find(L"when"); when && (IsLayer(e) || IsEffect(e)) && SettingNamed(*when) == id) {
+                const bool holds = HoldsAt(*when, value);
+                Put(&e, L"when", std::nullopt);
+                if (!holds) Put(&e, L"hidden", L"true");
+            }
             for (auto &[name, written] : e.attributes)
-                if (written == by) written = value;
+                if (written == by) written = literal;
         });
     }
-    // Nothing takes it any more: it goes with what is not used.
+    SettingList list{s.Settings(true)};
+    list.Take(id);
+    return s.Done();
+}
+
+Result MoveSetting(const Moment &m, const std::wstring &id, const std::wstring &group, int at) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    SettingList list{s.Settings(false)};
+    if (!list.Find(id) || (!group.empty() && !list.Group(group))) return Refuse("project.refused.gone");
+    Element e = list.Take(id);
+    Element *into = group.empty() ? list.settings : list.Group(group);
+    into->children.insert(into->children.begin() + list.Slot(into, at), std::move(e));
+    return s.Done();
+}
+
+Result PutSettingGroup(const Moment &m, const std::wstring &label, const std::wstring &to,
+                       const std::optional<std::map<std::wstring, std::wstring>> &words) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    SettingList list{s.Settings(true)};
+    const std::wstring name = to.empty() ? label : LabelGiven(to);
+    if (name.empty()) return Refuse("project.refused.setting_name");
+    if (name != label && list.Group(name)) return Refuse("project.refused.group_taken");
+    Element *group = nullptr;
+    if (label.empty()) {
+        list.settings->children.push_back({L"group", {{L"label", name}}, {}, 0});
+        group = &list.settings->children.back();
+    } else {
+        group = list.Group(label);
+        if (!group) return Refuse("project.refused.gone");
+        Put(group, L"label", name);
+    }
+    if (words && !PutWords(group, *words)) return Refuse("project.refused.setting_name");
+    return s.Done();
+}
+
+Result RemoveSettingGroup(const Moment &m, const std::wstring &label) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    SettingList list{s.Settings(false)};
+    Element *group = list.Group(label);
+    if (!group) return Refuse("project.refused.gone");
+    std::vector<Element> held;
+    for (Element &c : group->children)
+        if (IsSettingElement(c)) held.push_back(std::move(c));
+    list.settings->children.erase(list.settings->children.begin() + (group - list.settings->children.data()));
+    list.settings->children.insert(list.settings->children.begin() + list.Slot(list.settings, -1), held.begin(), held.end());
+    return s.Done();
+}
+
+Result MoveSettingGroup(const Moment &m, const std::wstring &label, int at) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    SettingList list{s.Settings(false)};
+    Element *group = list.Group(label);
+    if (!group) return Refuse("project.refused.gone");
+    auto &children = list.settings->children;
+    Element taken = std::move(*group);
+    children.erase(children.begin() + (group - children.data()));
+    int seen = 0;
+    size_t i = 0;
+    for (; i < children.size(); ++i)
+        if (children[i].name == L"group" && at >= 0 && seen++ == at) break;
+    children.insert(children.begin() + i, std::move(taken));
+    return s.Done();
+}
+
+namespace {
+// The element and attribute a setting's value is put in for property `name` of `on`: a layer's, an effect's, a
+// bone's, or a bone's sway's ("sway.<name>"). Null when there is none such.
+Element *PlaceIn(Scene &s, const std::wstring &on, const std::wstring &name, bool make, std::wstring *attribute) {
+    *attribute = name;
+    if (on.find(L'/') != std::wstring::npos) {
+        Element *bone = s.Bone(on, make);
+        if (bone && name.compare(0, 5, L"sway.") == 0) {
+            *attribute = name.substr(5);
+            const auto at = std::find_if(bone->children.begin(), bone->children.end(), [](const Element &e) { return e.name == L"sway"; });
+            return at == bone->children.end() ? nullptr : &*at;
+        }
+        return bone;
+    }
+    const Scene::At layer = s.Layer(on), at = layer ? layer : s.Effect(on);
+    return at ? &*at : nullptr;
+}
+}  // namespace
+
+Result PlaceSetting(const Moment &m, const std::wstring &id, const std::wstring &on, const std::wstring &name, const std::wstring &show) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    SettingList list{s.Settings(false)};
+    const Element *setting = list.Find(id);
+    if (!setting) return Refuse("project.refused.gone");
+    if (!name.empty()) {
+        std::wstring attribute;
+        Element *at = PlaceIn(s, on, name, true, &attribute);
+        if (!at) return Refuse("project.refused.gone");
+        if (Fixed({{attribute, std::nullopt}}, IsEffect(*at)) || attribute == L"when" || attribute == L"hidden") return Refuse("project.refused.value");
+        Put(at, attribute, L"$" + id);
+    } else {
+        // Shown only while the switch is on or off, or the choice has that option.
+        const Scene::At layer = s.Layer(on), at = layer ? layer : s.Effect(on);
+        if (!at) return Refuse("project.refused.gone");
+        std::wstring when;
+        if (setting->name == L"toggle" && (show == L"on" || show == L"off")) when = (show == L"on" ? L"$" : L"!$") + id;
+        else if (setting->name == L"choice" &&
+                 std::any_of(setting->children.begin(), setting->children.end(), [&](const Element &o) { return o.name == L"option" && Get(o, L"value") == show; }))
+            when = L"$" + id + L"=" + show;
+        else return Refuse("project.refused.value");
+        Put(&*at, L"when", when);
+    }
+    s.made.push_back(id);
+    return s.Done();
+}
+
+Result UnplaceSetting(const Moment &m, const std::wstring &id, const std::wstring &on, const std::wstring &name, bool drop) {
+    Scene s(m);
+    sg::Document d;
+    if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
+    const sg::Setting *setting = d.FindSetting(id);
+    if (!setting) return Refuse("project.refused.gone");
+    const std::wstring by = L"$" + id, &value = setting->base.fallback;
+    bool found = false;
+    if (name.empty()) {
+        const Scene::At layer = s.Layer(on), at = layer ? layer : s.Effect(on);
+        if (at && SettingNamed(Get(*at, L"when")) == id) Put(&*at, L"when", std::nullopt), found = true;
+    } else {
+        std::wstring attribute;
+        if (Element *at = PlaceIn(s, on, name, false, &attribute); at && Get(*at, attribute.c_str()) == by) Put(at, attribute, LiteralAtDefault(*setting)), found = true;
+        // A drive by it on that property takes the value it comes to at the default.
+        const std::wstring property = on.find(L'/') == std::wstring::npos && s.Effect(on) ? on + L"." + name : name;
+        const Scene::At effect = s.Effect(on);
+        Element *mover = effect ? effect.parent : s.Mover(on, false);
+        for (size_t i = 0; mover && i < mover->children.size(); ++i) {
+            const Element &motion = mover->children[i];
+            if (motion.name != L"drive" || Get(motion, L"by") != by || Get(motion, L"property") != property) continue;
+            double v = 0, from = 0, to = 0;
+            std::wstring comes = Get(motion, L"from");
+            if (Number(value, &v) && Number(comes, &from) && Number(Get(motion, L"to"), &to) && setting->base.max > setting->base.min)
+                comes = Text(from + (to - from) * (v - setting->base.min) / (setting->base.max - setting->base.min));
+            mover->children.erase(mover->children.begin() + i);
+            // An effect's parameter is the effect's ("<effect>.<name>" on its layer); anything else is where it is put.
+            std::wstring attr;
+            Element *at = nullptr;
+            if (const size_t dot = name.find(L'.'); dot != std::wstring::npos && on.find(L'/') == std::wstring::npos)
+                if (const Scene::At fx = s.Effect(name.substr(0, dot))) at = &*fx, attr = name.substr(dot + 1);
+            if (!at) at = PlaceIn(s, on, name, false, &attr);
+            if (at) Put(at, attr, comes);
+            found = true;
+            break;
+        }
+    }
+    if (!found) return Refuse("project.refused.gone");
+    if (drop && !SettingsTaken(s.root).count(id)) {
+        SettingList list{s.Settings(false)};
+        list.Take(id);
+    }
     return s.Done();
 }
 
@@ -2074,7 +2471,15 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
     if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return m.scene;
     bool any = false;
     Each(s.root, [&](const Element &e) { any = any || ((IsLayer(e) || IsEffect(e)) && e.Find(L"hidden")); });
-    if (!any) return m.scene;
+    s.dropSettings = true;
+    if (!any) {
+        // Only the settings nothing takes go, if there are any.
+        Element tidy = s.root;
+        DropUnusedSettings(tidy);
+        if (xml::Write(tidy) == xml::Write(s.root)) return m.scene;
+        const Result done = s.Done();
+        return done ? done.moment->scene : m.scene;
+    }
 
     const sg::Frame rest = sg::AtRest(d);
     const std::vector<sg::Place> places = sg::Places(rest, own, sg::StageOn(d, d.width, d.height, {}));
@@ -2297,6 +2702,33 @@ std::vector<std::pair<std::wstring, std::wstring>> Written(const json::Value &v)
         if (const auto text = ValueOf(value)) out.emplace_back(name, *text);
     return out;
 }
+// {lang: label, ...}
+std::map<std::wstring, std::wstring> WordsOf(const json::Value &v) {
+    std::map<std::wstring, std::wstring> out;
+    for (const auto &[lang, label] : v.Members()) out[lang] = label.Str();
+    return out;
+}
+// A setting as the page sends it (Apply): what it leaves out stays as it is.
+Setting SettingOf(const json::Value &v) {
+    Setting s;
+    s.id = v[L"id"].Str();
+    s.kind = v[L"kind"].Str();
+    if (v[L"label"].IsString()) s.label = v[L"label"].Str();
+    s.fallback = ValueOf(v[L"default"]);
+    for (const auto &[name, to] : {std::pair{L"min", &s.min}, std::pair{L"max", &s.max}, std::pair{L"step", &s.step}})
+        if (v[name].IsNumber()) *to = v[name].Num();
+    if (v[L"words"].IsObject()) s.words = WordsOf(v[L"words"]);
+    if (v[L"options"].IsArray()) {
+        s.options.emplace();
+        for (const json::Value &o : v[L"options"].Items()) s.options->push_back({o[L"value"].Str(), o[L"label"].Str(), WordsOf(o[L"words"])});
+    }
+    // Null or empty for always shown; left out, as it is.
+    if (v.Members().find(L"when") != v.Members().end()) s.when = v[L"when"].Str();
+    s.group = v[L"group"].Str();
+    s.on = v[L"on"].Str();
+    s.name = v[L"name"].Str();
+    return s;
+}
 Motion MotionOf(const json::Value &v) {
     Motion m;
     m.kind = v[L"kind"].Str();
@@ -2483,15 +2915,152 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
     w.EndArray();
 }
 
+// Where a setting is used: `on` (a layer, an effect, "<layer>/<bone>", "" for the camera, a clip's id) takes its value
+// as `name` ("value"), follows it with a motion on property `name` ("drive"), or is shown while it is `show` ("show":
+// "on", "off", an option's value, or one after "!" for any but that); a clip follows it ("clip").
+struct Use {
+    std::wstring setting, on, name, how, show;
+};
+void UsesOf(const Element &e, const std::wstring &on, const std::wstring &prefix, std::vector<Use> *out) {
+    for (const auto &[name, value] : e.attributes) {
+        const std::wstring named = SettingNamed(value);
+        if (named.empty()) continue;
+        if (name == L"when") {
+            const size_t ne = value.find(L"!="), eq = value.find(L'=');
+            const std::wstring show = ne != std::wstring::npos ? L"!" + value.substr(ne + 2) : eq != std::wstring::npos ? value.substr(eq + 1) : value[0] == L'!' ? L"off" : L"on";
+            out->push_back({named, on, L"", L"show", show});
+        } else if (IsMotion(e)) {
+            out->push_back({named, on, Get(e, L"property"), L"drive", L""});
+        } else if (e.name == L"clip") {
+            out->push_back({named, Get(e, L"id"), L"", L"clip", L""});
+        } else {
+            out->push_back({named, on, prefix + name, L"value", L""});
+        }
+    }
+}
+void UsesUnder(const Element &e, const std::wstring &layer, std::vector<Use> *out) {
+    for (const Element &c : e.children) {
+        if (c.name == L"settings" || c.name == L"assets") continue;
+        if (IsLayer(c)) {
+            UsesOf(c, Get(c, L"id"), L"", out);
+            UsesUnder(c, Get(c, L"id"), out);
+        } else if (IsEffect(c)) {
+            UsesOf(c, Get(c, L"id"), L"", out);
+        } else if (IsMotion(c)) {
+            UsesOf(c, layer, L"", out);
+        } else if (c.name == L"bone" || c.name == L"shape") {
+            const std::wstring on = layer + L"/" + Get(c, L"id");
+            UsesOf(c, on, L"", out);
+            for (const Element &in : c.children) UsesOf(in, on, IsMotion(in) ? L"" : in.name + L".", out);
+        } else if (c.name == L"camera" || c.name == L"clips") {
+            for (const Element &in : c.children) UsesOf(in, L"", L"", out);
+        }
+    }
+}
+const wchar_t *KindOf(const sg::Setting &s) {
+    if (s.image) return L"image";
+    switch (s.base.kind) {
+    case skin::SettingKind::Number: return L"number";
+    case skin::SettingKind::Color: return L"color";
+    case skin::SettingKind::Colors: return L"colors";
+    case skin::SettingKind::Toggle: return L"toggle";
+    default: return L"choice";
+    }
+}
+void WriteWords(json::Writer &w, const sg::Translations &words) {
+    w.Key(L"words").BeginObject();
+    for (const auto &[lang, said] : words) w.Member(lang, said.label);
+    w.EndObject();
+}
+// `settings`, in the order the settings app shows them, each with its words, group, condition, range, options, the
+// places that use it and whether the theme built keeps it (`used`); and `settingGroups`, every group in its order.
+void WriteSettings(json::Writer &w, const sg::Document &d) {
+    std::vector<Use> uses;
+    UsesUnder(d.xml, L"", &uses);
+    const std::set<std::wstring> taken = SettingsTaken(d.xml);
+    w.Key(L"settings").BeginArray();
+    for (const sg::Setting &s : d.settings) {
+        w.BeginObject().Member(L"id", s.base.id).Member(L"kind", KindOf(s)).Member(L"label", s.base.label).Member(L"default", s.base.fallback);
+        WriteWords(w, s.words);
+        w.Member(L"group", s.group).Member(L"when", s.when).Member(L"used", taken.count(s.base.id) > 0);
+        if (s.base.kind == skin::SettingKind::Number && !s.image) w.Member(L"min", s.base.min).Member(L"max", s.base.max).Member(L"step", s.base.step);
+        if (s.base.kind == skin::SettingKind::Choice && !s.image) {
+            w.Key(L"options").BeginArray();
+            for (const skin::Option &o : s.base.options) {
+                w.BeginObject().Member(L"value", o.value).Member(L"label", o.label);
+                const auto it = s.optionWords.find(o.value);
+                WriteWords(w, it == s.optionWords.end() ? sg::Translations{} : it->second);
+                w.EndObject();
+            }
+            w.EndArray();
+        }
+        w.Key(L"places").BeginArray();
+        for (const Use &u : uses)
+            if (u.setting == s.base.id) w.BeginObject().Member(L"on", u.on).Member(L"name", u.name).Member(L"how", u.how).Member(L"show", u.show).EndObject();
+        w.EndArray().EndObject();
+    }
+    w.EndArray().Key(L"settingGroups").BeginArray();
+    for (const Element &c : d.xml.children)
+        if (c.name == L"settings")
+            for (const Element &g : c.children)
+                if (g.name == L"group") {
+                    w.BeginObject().Member(L"label", Get(g, L"label")).Key(L"words").BeginObject();
+                    for (const auto &[lang, label] : WordsOf(g)) w.Member(lang, label);
+                    w.EndObject().EndObject();
+                }
+    w.EndArray();
+}
+
 }  // namespace
+
+void WriteEye(json::Writer &w, const project::Eye &eye) {
+    const auto point = [&](const project::Eye::Point &p) { w.BeginArray().Number(p.x).Number(p.y).EndArray(); };
+    w.BeginObject().Key(L"box").BeginArray();
+    for (double v : eye.box) w.Number(v);
+    w.EndArray().Key(L"corners").BeginArray();
+    for (const project::Eye::Point &p : eye.corners) point(p);
+    w.EndArray();
+    for (const auto &[name, points] : {std::pair{L"upper", &eye.upper}, std::pair{L"lash", &eye.lash}, std::pair{L"lower", &eye.lower}}) {
+        w.Key(name).BeginArray();
+        for (const project::Eye::Point &p : *points) point(p);
+        w.EndArray();
+    }
+    w.EndObject();
+}
+
+bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out) {
+    out->clear();
+    if (!v.IsArray() || v.size() > project::kMostEyes) return false;
+    const auto number = [](const json::Value &n, double *to) {
+        *to = n.Num(std::nan(""));
+        return n.IsNumber() && std::isfinite(*to);
+    };
+    const auto point = [&](const json::Value &p, project::Eye::Point *to) { return p.size() == 2 && number(p[0], &to->x) && number(p[1], &to->y); };
+    for (const json::Value &e : v.Items()) {
+        project::Eye eye;
+        bool ok = e[L"box"].size() == 4 && e[L"corners"].size() == 2;
+        for (size_t i = 0; ok && i < 4; ++i) ok = number(e[L"box"][i], &eye.box[i]);
+        for (size_t i = 0; ok && i < 2; ++i) ok = point(e[L"corners"][i], &eye.corners[i]);
+        for (const auto &[name, points] : {std::pair{L"upper", &eye.upper}, std::pair{L"lash", &eye.lash}, std::pair{L"lower", &eye.lower}}) {
+            ok = ok && e[name].size() == (size_t)project::Eye::kPoints;
+            for (size_t i = 0; ok && i < points->size(); ++i) ok = point(e[name][i], &(*points)[i]);
+        }
+        if (!ok) return false;
+        out->push_back(eye);
+    }
+    return true;
+}
 
 // add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}, either with
 // {over} in place of {parent, at}: directly over that item of the theme's stack, "" for the background; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
 // values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
 // height, fill} or with {area, edge} in place of {fill} (AreaOf); maskFill {asset, width, height, fill}; assetRemove
-// {asset}; wear {id, width, height, bytes}: base64, see Worn; setting {id, kind: number|color, label, min, max,
-// step, default, on, name}, a new one without an `id`; settingRemove {id}; drag {ids, from, to, free}; size
+// {asset}; wear {id, width, height, bytes}: base64, see Worn; setting {id, kind: number|color|toggle|choice, label,
+// words: {lang: label}, min, max, step, default, options: [{value, label, words}], when, group, on, name}, a new one
+// without an `id`, and what an existing one leaves out stays; settingRemove {id}; settingMove {id, group, at};
+// settingGroup {label, to, words}; settingGroupRemove {label}; settingGroupMove {label, at}; settingPlace {id, on,
+// name, show}; settingUnplace {id, on, name, drop}; drag {ids, from, to, free}; size
 // {id, handle, from, to, keep, middle, free}; turn {id, from, to, step, free}. In `values` null puts a value
 // back to what it is unwritten. A motion is {kind, property, ...its attributes, keys: [{at, value, ease}]};
 // without an `id` it is the camera's, and a name is the scene's; with "<layer>/<bone>" it is a bone's, as is boneSet's
@@ -2505,6 +3074,8 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
 // clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
+//
+// eyesSet {id, eyes}: a layer's eyes, as WriteEye writes them.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
     const int at = IndexOf(v[L"at"]);
@@ -2528,6 +3099,11 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
     if (what == L"boneSet") return SetBone(m, id, ValuesOf(v[L"values"]));
     if (what == L"meshSet") return SetMesh(m, id, ValuesOf(v[L"values"]));
+    if (what == L"eyesSet") {
+        std::vector<project::Eye> eyes;
+        if (!EyesFrom(v[L"eyes"], &eyes)) return Refuse("project.refused.value");
+        return SetEyes(m, id, std::move(eyes));
+    }
     if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
     if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
     if (what == L"motionRemove") return RemoveMotion(m, id, at);
@@ -2571,12 +3147,14 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         for (const json::Value &k : v[L"keys"].Items()) keys.push_back(Written(k));
         return SetLife(m, id, v[L"property"].Str(), keys);
     }
-    if (what == L"setting") {
-        Setting s{id, v[L"kind"].Str() == L"color", v[L"label"].Str(), v[L"min"].Num(), v[L"max"].Num(), v[L"step"].Num(), {}, v[L"on"].Str(), v[L"name"].Str()};
-        s.fallback = ValueOf(v[L"default"]).value_or(L"");
-        return PutSetting(m, s);
-    }
+    if (what == L"setting") return PutSetting(m, SettingOf(v));
     if (what == L"settingRemove") return RemoveSetting(m, id);
+    if (what == L"settingMove") return MoveSetting(m, id, v[L"group"].Str(), at);
+    if (what == L"settingGroup") return PutSettingGroup(m, v[L"label"].Str(), v[L"to"].Str(), v[L"words"].IsObject() ? std::optional(WordsOf(v[L"words"])) : std::nullopt);
+    if (what == L"settingGroupRemove") return RemoveSettingGroup(m, v[L"label"].Str());
+    if (what == L"settingGroupMove") return MoveSettingGroup(m, v[L"label"].Str(), at);
+    if (what == L"settingPlace") return PlaceSetting(m, id, v[L"on"].Str(), v[L"name"].Str(), v[L"show"].Str());
+    if (what == L"settingUnplace") return UnplaceSetting(m, id, v[L"on"].Str(), v[L"name"].Str(), v[L"drop"].Bool());
     if (what == L"assetRemove") return RemoveAsset(m, asset);
     if (what == L"drag" || what == L"size" || what == L"turn") {
         scenedrag::Drag drag;
@@ -2652,6 +3230,13 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.EndObject();
     }
     w.EndArray();
+    w.Key(L"eyes").BeginObject();
+    for (const auto &[layer, eyes] : m.eyes) {
+        w.Key(layer).BeginArray();
+        for (const project::Eye &eye : eyes) WriteEye(w, eye);
+        w.EndArray();
+    }
+    w.EndObject();
     w.Key(L"chosen");
     if (m.chosen.pixels.empty()) w.Null();
     else w.BeginObject().Member(L"layer", m.chosen.layer).Member(L"pixels", m.chosen.pixels).EndObject();
@@ -2663,15 +3248,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         for (const project::Clicks::Click &c : m.clicks.clicks) w.BeginObject().Member(L"x", c.x).Member(L"y", c.y).Member(L"inside", c.inside).EndObject();
         w.EndArray().EndObject();
     }
-    w.Key(L"settings").BeginArray();
-    for (const sg::Setting &s : d.settings) {
-        const bool number = s.base.kind == skin::SettingKind::Number;
-        if (!number && s.base.kind != skin::SettingKind::Color) continue;
-        w.BeginObject().Member(L"id", s.base.id).Member(L"kind", number ? L"number" : L"color").Member(L"label", s.base.label).Member(L"default", s.base.fallback);
-        if (number) w.Member(L"min", s.base.min).Member(L"max", s.base.max).Member(L"step", s.base.step);
-        w.EndObject();
-    }
-    w.EndArray();
+    WriteSettings(w, d);
 }
 
 void WriteCatalog(json::Writer &w) {

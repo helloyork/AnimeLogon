@@ -271,11 +271,23 @@ export interface ProjectScene {
   // percent across or down the picture.
   assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number; mesh?: MeshSetup }[];
   settings: SceneSetting[];
+  settingGroups?: { label: string; words: Record<string, string> }[];  // every group, empty ones too, in their order
   rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
   shapes?: Record<string, RigShape[]>;  // and the shapes of those that have some
   chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
+  eyes?: Record<string, SceneEye[]>;  // each layer's eyes, by its id, left to right
+}
+// An eye framed on a layer's picture (app/src/projectfolder.h Eye): the box it was framed by, left, top, right and
+// bottom, and its three lines -- the top edge of the upper lashes, their bottom edge, and the lower lid -- each from
+// the left corner through its own points to the right corner. Places are parts of the picture, [x, y].
+export interface SceneEye {
+  box: [number, number, number, number];
+  corners: [number, number][];
+  upper: [number, number][];
+  lash: [number, number][];
+  lower: [number, number][];
 }
 // How a rig's mesh is made (app/src/projectfolder.h MeshSetup): how much closer its points are than by themselves, how far
 // it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
@@ -313,7 +325,7 @@ export interface SceneLayer {
   life?: Record<string, SceneLifeKey[]>;  // particles': their curves over their lives, by what they multiply
 }
 // A key of a curve over particles' lives: how far through it (0 to 1), the multiple (a colour for the colour), how it eases.
-export interface SceneLifeKey { at: string; value: string; ease?: string }
+export interface SceneLifeKey { at: string; value: string; ease?: string; bezier?: string }
 export interface SceneEffect {
   id: string;    // what it was added as, and a number
   name: string;  // the person's, or empty
@@ -363,15 +375,27 @@ export interface SceneMotion {
   keys?: { at: string; value: string; ease?: string; bezier?: string }[];
 }
 // A value left to whoever uses the theme: shown among the theme's settings, under this name.
+// What whoever uses the theme can set (app/src/sceneedit.h Setting). `words`: its label in other languages, by tag
+// (zh-Hans, zh-Hant, en, ja); `group`: the label of the group it is in, empty for none; `when`: shown only while that
+// holds ("$id", "!$id", "$id=value"); `used`: the theme built has it, as something takes its value or shows by it.
 export interface SceneSetting {
   id: string;
-  kind: 'number' | 'color';
+  kind: 'number' | 'color' | 'colors' | 'toggle' | 'choice' | 'image';
   label: string;
   default: string;
+  words?: Record<string, string>;
+  group?: string;
+  when?: string;
+  used?: boolean;
   min?: number;
   max?: number;
   step?: number;
+  options?: { value: string; label: string; words?: Record<string, string> }[];
+  places?: SettingPlace[];
 }
+// Where a setting is used: `on` (a layer, an effect, "<layer>/<bone>", "" for the camera, a clip) takes its value as
+// property `name` ("value"), moves `name` by it ("drive"), or is shown while it is `show` ("show"); a clip follows it.
+export interface SettingPlace { on: string; name: string; how: 'value' | 'drive' | 'show' | 'clip'; show: string }
 // What layers and effects take (app/src/sceneedit.h WriteCatalog), from the tables the reader checks with.
 export interface CatalogAttribute {
   name: string;
@@ -772,11 +796,15 @@ export type FromNative =
   // Answers projectSculpt: what the shape the edits are of would move after them, as a shape of the mesh does above; why
   // they cannot be made, or ''.
   | { type: 'projectOffsets'; seq: number; why: string; shape?: string; moves?: number[] }
+  // Answers projectEyes: the eyes found in the box over a layer's picture; why there are none to be looked for, or ''.
+  | { type: 'projectEyes'; seq: number; why: string; eyes?: SceneEye[] }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
   | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
+  // Answers projectTry: the settings of the theme the project builds, as its page in the library shows them.
+  | { type: 'projectTry'; settings: Setting[] }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string; title: string }  // `title` '' for something that went wrong

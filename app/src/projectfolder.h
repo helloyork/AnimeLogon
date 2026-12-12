@@ -87,6 +87,27 @@ struct MeshSetup {
     }
 };
 
+// An eye framed on a layer's picture (the Editor's eyes, eyefinder.h): the box it was framed by, and its three lines --
+// the top edge of the upper lashes, their bottom edge where they meet the eye, and the lower lid -- each running from
+// the left corner through kPoints points of its own to the right corner, which all three share. Places are parts of the
+// picture's width and height, in whole hundred-thousandths (kUnit), which is what a state keeps of them.
+struct Eye {
+    struct Point {
+        double x = 0, y = 0;
+        bool operator==(const Point &o) const { return x == o.x && y == o.y; }
+    };
+    static constexpr int kPoints = 3;
+    static constexpr double kUnit = 1e-5;
+    std::array<double, 4> box{};  // left, top, right, bottom
+    std::array<Point, 2> corners{};
+    std::array<Point, kPoints> upper{}, lash{}, lower{};
+    bool operator==(const Eye &o) const {
+        return box == o.box && corners == o.corners && upper == o.upper && lash == o.lash && lower == o.lower;
+    }
+};
+// A layer has at most its two eyes, left to right on the picture.
+constexpr size_t kMostEyes = 2;
+
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
 // scene format has only ids; they stay in the project.
 struct Animation {
@@ -95,8 +116,9 @@ struct Animation {
     Chosen chosen;
     Clicks clicks;
     std::map<std::wstring, MeshSetup> meshes;  // a rig's id among the scene's assets -> how its mesh is made; none as by itself
+    std::map<std::wstring, std::vector<Eye>> eyes;  // a layer's id -> its eyes; none for a layer without
     bool operator==(const Animation &o) const {
-        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes;
+        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes;
     }
 };
 using AnimationRef = std::shared_ptr<const Animation>;

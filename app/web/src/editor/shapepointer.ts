@@ -9,6 +9,7 @@ import type { SceneLayer } from '../types';
 import { inBox } from './bonepointer';
 import { boneTool, setBoneTool } from './bonetool';
 import { endAt, endedAt, followPen, penRadius, pressSize, sized, track } from './brush';
+import { pressEyes } from './eyespointer';
 import { meshShown, placesOf, showSculpted } from './MeshMarks';
 import { bend, boneLayer } from './rig';
 import { askSculpt, scene, type Edit } from './scene';
@@ -84,7 +85,7 @@ async function put(s: Stroke) {
 // One dab by the keyboard, or a press that goes nowhere: a push has nowhere to go.
 export function dabShape(layer: string, shape: string, p: Point, size: Size) {
   const t = boneTool(), here = inBox(layer, p, size);
-  if (!here || stroke || t.shaping === 'push' || t.shaping === 'view' || t.shaping === 'vertices') return;
+  if (!here || stroke || t.shaping === 'push' || t.shaping === 'view' || t.shaping === 'vertices' || t.shaping === 'eyes') return;
   void put(stroke = { layer, shape, kind: t.shaping, points: Array.from({ length: PASS }, () => here), sent: false });
 }
 // With Shift a stroke goes straight on from where the last on the same shape ended.
@@ -257,6 +258,8 @@ function pressAxis(layer: string, p: Point, size: Size, event: PointerEvent) {
 // `mark`: what was pressed of the marks, as ShapeMarks.tsx names it: "axis", or "handle <nw|ne|se|sw|turn>".
 export function pressShapes(layer: string | undefined, mark: string | undefined, p: Point, size: Size, event: PointerEvent) {
   const t = boneTool(), shape = t.shape;
+  // The eyes are the layer's picture's, whatever shape is selected.
+  if (layer && t.shaping === 'eyes') return pressEyes(layer, mark, p, size, event);
   if (!layer || !shape || t.shaping === 'view' || event.button !== 0) return;
   if (mark === 'axis') return pressAxis(layer, p, size, event);
   if (t.shaping === 'vertices') return pressVertices(layer, shape, mark, p, size, event);

@@ -14,6 +14,10 @@ import { StageTools } from './BoneView';
 import { Canvas } from './Canvas';
 import { Edge, FoldButton, useColumns, useDock } from './columns';
 import { EffectBrowser } from './EffectBrowser';
+import { openExposed, useExposed } from './exposed';
+import { ExposedList } from './ExposedList';
+import { ExposedPreview } from './ExposedPreview';
+import { ExposedView } from './ExposedView';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
@@ -39,6 +43,10 @@ export function ProjectPage() {
   const p = s.project!, busy = !!s.busy;
   const columns = useColumns(), dock = useDock();
   useKeys();
+  // What the theme leaves to whoever uses it, open in place of the list of layers, the timeline and the panel beside
+  // the stage; closed with another project.
+  const exposing = useExposed().open && !!p.scene;
+  useEffect(() => () => openExposed(false), [p.id]);
   // What is to be added is listed in the right column: folded, it comes back.
   useEffect(() => {
     if ((s.adding || s.browsing) && columns.columns.right.folded) columns.fold('right', false);
@@ -69,7 +77,7 @@ export function ProjectPage() {
           </Menu>
         </div>
       </header>
-      <div className={cx('project', columns.className, dock.dock.folded && 'time-folded')} style={{ ...columns.style, ...dock.style }}>
+      <div className={cx('project', columns.className, dock.dock.folded && 'time-folded', exposing && 'exposing')} style={{ ...columns.style, ...dock.style }}>
         {/* What the pointer does on the stage: one tool is chosen at a time, and what it can be set to goes
             after them. */}
         <div className="toolstrip" data-own-keys>
@@ -77,12 +85,13 @@ export function ProjectPage() {
           <StageTools />
           <FoldButton side="right" of={columns} />
         </div>
-        <LayerList />
+        {exposing ? <ExposedList /> : <LayerList />}
         <div className="middle">
           <Canvas />
         </div>
         <Timeline of={dock} />
-        {s.adding ? <AddPanel /> : s.browsing ? <EffectBrowser /> : <Inspector />}
+        {exposing && <ExposedPreview />}
+        {s.adding ? <AddPanel /> : s.browsing ? <EffectBrowser /> : exposing ? <ExposedView /> : <Inspector />}
         <Edge side="left" of={columns} />
         <Edge side="right" of={columns} />
       </div>

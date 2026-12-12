@@ -531,13 +531,16 @@ text; put text over it with a component.
 
 ```xml
 <settings>
+  <color id="lantern" label="Lantern colour" default="#FFB86B">
+    <tr lang="zh-Hans" label="灯笼颜色"/>
+  </color>
   <group label="Weather">
+    <tr lang="zh-Hans" label="天气"/>
     <toggle id="petals" label="Falling petals" default="on"/>
     <number id="amount" label="Petals a second" min="2" max="40" step="1" default="12" when="$petals"/>
   </group>
-  <color id="lantern" label="Lantern colour" default="#FFB86B"/>
   <choice id="style" label="Time of day" default="day">
-    <option value="day" label="Day"/>
+    <option value="day" label="Day"><tr lang="ja" label="昼"/></option>
     <option value="night" label="Night"/>
   </choice>
 </settings>
@@ -548,8 +551,15 @@ Settings work as in components: `toggle`, `number`, `choice`, `color` and `color
 A toggle's value is `true` or `false` unless it gives `on` and `off`. On top of that:
 
 - `<group label>` shows the settings inside it together in the AnimeLogon app. Groups do not nest.
-- `when="$id"`, `when="$id=value"` or `when="!$id"` on a setting shows it only while another
-  setting says so. It changes only what the app shows, never the scene.
+  The app lists the settings in no group first, then each group, all in the order written.
+- `when="$id"`, `when="!$id"`, `when="$id=value"` or `when="$id!=value"` on a setting shows it
+  only while a toggle or a choice says so, and only while that one is shown itself. It changes
+  only what the app shows, never the scene. Settings shown under each other, however far round,
+  are refused.
+- `<tr lang label [detail]/>` inside a setting, a group or an option gives its name (and
+  a setting's detail) in another language: `lang` is `zh-Hans`, `zh-Hant`, `en` or `ja`, once
+  each. The app shows the one in its own language, else `label`. A label is at most 40
+  characters.
 - A choice's option values can be asset ids, so `source="$outfit"` changes a layer's picture.
 - `<image id label default>` names an image asset the user can replace with one of the picture
   wallpapers in their library. A node whose `source` is `$id` keeps the box the default picture
