@@ -2566,6 +2566,7 @@
   "timeline.later.one": "後面還有 1 個關鍵影格，在 {at} 秒。按一下以顯示",
   "timeline.later.run": "後面還有 {n} 個關鍵影格，最後一個在 {at} 秒。這一段長 {run} 秒，鎖定畫面上會播完；循環播放時 Editor 在 {length} 秒回到開頭。按一下以顯示",
   "timeline.later.run.one": "後面還有 1 個關鍵影格，在 {at} 秒。這一段長 {run} 秒，鎖定畫面上會播完；循環播放時 Editor 在 {length} 秒回到開頭。按一下以顯示",
+  "timeline.held": "已為「{tool}」暫停",
   "tools.area.tip": "繪製效果或圖層的遮罩",
   "tools.cut": "去背",
   "tools.cut.tip": "將畫面的一部分去背為圖層",

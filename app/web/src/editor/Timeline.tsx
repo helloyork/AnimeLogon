@@ -7,14 +7,15 @@
 // wide as the list of layers above it, their keys beside them, and the playhead running down through them.
 // Its top edge is dragged to make it higher or lower; drawn down past its lowest it folds to its line of
 // controls, as it does on a double click and with its button, and folded the ruler is in that line. How it
-// was left is kept (columns.tsx useDock).
+// was left is kept (columns.tsx useDock). While a tool that paints or moves points has stopped the clock
+// (toolhold.ts), the line says which, beside the moment.
 //
 // The moment and the playhead follow the clock on every frame of the page without going through React, so
 // that playing re-renders nothing. The ruler shows the main timeline, and where the clock plays on past its end
 // the stretch of that length it is in; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
 import { ArrowRepeatAll16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { t as tr } from '../i18n';
+import { t as tr, type Key } from '../i18n';
 import { motion, pv, subscribePreview } from '../preview';
 import { useStore } from '../store';
 import type { ProjectScene } from '../types';
@@ -28,7 +29,8 @@ import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
-import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import './toolhold';
 
 // The least room between two numbers on the ruler, in pixels.
 const LABEL_ROOM = 44;
@@ -265,7 +267,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   }
   const pct = (t: number) => `${((t - view.from) / view.span) * 100}%`;
   const label = (t: number) => (every < 1 ? `${+t.toFixed(1)}s` : `${Math.round(t)}s`);
-  const playing = clock.playing, title = tr('timeline.title');
+  const playing = clock.playing, title = tr('timeline.title'), heldFor = timed ? stageHeldFor() : '';
   const ruler = (
     <div ref={strip} className="time-strip" role="slider" tabIndex={timed ? 0 : -1} aria-label={tr('canvas.time')} aria-valuemin={0} aria-valuemax={length}
       aria-disabled={!timed || undefined} onPointerDown={onDown} onKeyDown={onKey} onDoubleClick={() => setZoom(null)}>
@@ -324,6 +326,7 @@ export function Timeline({ of }: { of: DockHeld }) {
             }} />
         )}
         <span className="time-total num" aria-hidden="true">/ {timeText(length)}</span>
+        {heldFor && <span className="time-held" role="status"><Pause16Regular />{tr('timeline.held', { tool: tr(heldFor as Key) })}</span>}
         <IconButton size="sm" className="time-loop" aria-pressed={loop} label={tr('timeline.loop')} icon={<ArrowRepeatAll16Regular />}
           onClick={() => { looping = !loop; localStorage.setItem('editor.loop', looping ? 'on' : 'off'); setLoop(looping); }} />
         {lengthTyped === null ? (

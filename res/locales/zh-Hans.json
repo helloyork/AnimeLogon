@@ -2566,6 +2566,7 @@
   "timeline.later.one": "后面还有 1 个关键帧，在 {at} 秒。单击以显示",
   "timeline.later.run": "后面还有 {n} 个关键帧，最后一个在 {at} 秒。这一段长 {run} 秒，锁屏上会播完；循环播放时 Editor 在 {length} 秒回到开头。单击以显示",
   "timeline.later.run.one": "后面还有 1 个关键帧，在 {at} 秒。这一段长 {run} 秒，锁屏上会播完；循环播放时 Editor 在 {length} 秒回到开头。单击以显示",
+  "timeline.held": "已为「{tool}」暂停",
   "tools.area.tip": "绘制效果或图层的遮罩",
   "tools.cut": "抠图",
   "tools.cut.tip": "将画面的一部分抠出为图层",

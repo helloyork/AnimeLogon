@@ -1,7 +1,7 @@
 // The time of a project's stage (src/editor/stageclock.ts): held, stepped, played on, and how it is written.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FRAMES, onFrame, playStage, seekStage, setStageSpeed, stageClock, stageFor, stageHeld, readTime, stageReach, stageTime, stageToStart, stepStage, timeText } from '../src/editor/stageclock.ts';
+import { FRAMES, holdStageFor, onFrame, playStage, seekStage, setStageSpeed, stageClock, stageFor, stageHeld, stageHeldFor, readTime, stageReach, stageTime, stageToStart, stepStage, timeText } from '../src/editor/stageclock.ts';
 
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
 
@@ -96,4 +96,66 @@ test('another project starts at the start, playing at the usual speed, and the c
   stageFor('f');
   assert.ok(!stageHeld());
   assert.ok(stageTime() < 0.5);
+});
+
+test('a tool taken while it plays holds it at that moment, and put away plays it on from there', async () => {
+  stageFor('g');
+  seekStage(2, true);
+  await wait(50);
+  holdStageFor('scene.area');
+  assert.ok(stageHeld());
+  assert.equal(stageHeldFor(), 'scene.area');
+  const at = stageTime();
+  assert.ok(at > 2 && at < 2.5, `${at}`);
+  await wait(50);
+  assert.equal(stageTime(), at);
+  // Another such tool after it: still held, and said to be by that one.
+  holdStageFor('bones.weights');
+  assert.equal(stageHeldFor(), 'bones.weights');
+  assert.equal(stageTime(), at);
+  // Taken to another moment meanwhile, it plays on from that one.
+  seekStage(5);
+  holdStageFor('');
+  assert.ok(!stageHeld());
+  assert.equal(stageHeldFor(), '');
+  await wait(50);
+  assert.ok(stageTime() > 5, `${stageTime()}`);
+});
+
+test('a tool taken while it is held leaves it held, and so does one put away after pause was pressed', () => {
+  stageFor('h');
+  seekStage(3);
+  holdStageFor('tools.cut');
+  assert.ok(stageHeld());
+  assert.equal(stageHeldFor(), '');
+  holdStageFor('');
+  assert.ok(stageHeld());
+  assert.equal(stageTime(), 3);
+  // Played, the tool taken, play then pause pressed in it: pause is what the person wants.
+  playStage(true);
+  holdStageFor('bones.mesh');
+  playStage(true);
+  assert.ok(!stageHeld());
+  assert.equal(stageHeldFor(), '');
+  playStage(false);
+  holdStageFor('');
+  assert.ok(stageHeld());
+});
+
+test('play pressed while a tool holds it plays, and goes on playing once the tool is put away', async () => {
+  stageFor('i');
+  seekStage(1, true);
+  holdStageFor('bones.shapes');
+  playStage(true);
+  assert.ok(!stageHeld());
+  holdStageFor('');
+  assert.ok(!stageHeld());
+  // Another project opened with such a tool in use starts at the start, held until it is put away.
+  holdStageFor('scene.area');
+  stageFor('j');
+  assert.ok(stageHeld());
+  assert.equal(stageTime(), 0);
+  assert.equal(stageHeldFor(), 'scene.area');
+  holdStageFor('');
+  assert.ok(!stageHeld());
 });
