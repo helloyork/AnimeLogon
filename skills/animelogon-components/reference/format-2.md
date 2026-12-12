@@ -1383,7 +1383,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<toggle>` | `true` or `false` | children: the settings shown under it |
 | `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children, each of which may hold settings shown while it is chosen; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
-| `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); the page shows a gradient editor | `default` is required |
+| `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); two at the same place, as in `"#FF4D8D 50%, #35C4FF 50%"`, make a sharp edge there, and a list of only such edges is bands. The page shows an editor for gradients and bands | `default` is required |
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256, so CSS takes the value in quotes: `style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil}` | |
