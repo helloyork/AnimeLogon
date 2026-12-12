@@ -314,6 +314,15 @@
 }
 .gstop.on { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 0 0 3.5px var(--accent); z-index: 1; }
 .gstop:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* Bands: each is pressed to choose it, and the edges between them are dragged. */
+.gbar.bands { margin: 0; cursor: default; }
+.gband { position: absolute; inset: 0 auto; padding: 0; border: 0; border-radius: var(--r-xs); background: none; cursor: pointer; }
+.gband.on { z-index: 1; box-shadow: 0 0 0 1.5px var(--surface-1), 0 0 0 3.5px var(--accent); }
+.gband:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.gedge { position: absolute; z-index: 2; top: -3px; bottom: -3px; width: 13px; padding: 0; border: 0; background: none; transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
+.gedge::before { content: ''; position: absolute; inset: 0 4px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .35); }
+.gedge:focus-visible { outline: none; }
+.gedge:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
 .gedit { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
 /* The value box holds #RRGGBBAA: nine characters of the mono face, the chip, the gap and the padding. */
 .gedit > .field.mono { flex: 1 0 calc(9ch + 16px + var(--s1) + 20px); min-width: 0; }
