@@ -304,7 +304,6 @@ struct Renderer::State {
     };
     std::vector<Laid> laid;
     ComPtr<ID3D11DepthStencilState> marks, unmarked;  // says what the mesh covers; draws once where nothing is
-    std::map<std::pair<UINT, UINT>, ComPtr<ID3D11DepthStencilView>> stencils;  // by the target's size
     // A scene being made (OpenDraft): its pictures and masks by the parent's numbers, and which of
     // them the document shown names. `pictures` holds the same textures by asset id.
     struct Draft {
@@ -1051,18 +1050,7 @@ struct Renderer::State {
     ID3D11DepthStencilView *StencilFor(const Texture &target) {
         D3D11_TEXTURE2D_DESC desc{};
         target.texture->GetDesc(&desc);
-        const auto size = std::make_pair(desc.Width, desc.Height);
-        if (const auto it = stencils.find(size); it != stencils.end()) return it->second.Get();
-        if (stencils.size() >= 4) stencils.clear();
-        desc.MipLevels = desc.ArraySize = 1;
-        desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-        desc.SampleDesc = {1, 0};
-        desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-        desc.CPUAccessFlags = desc.MiscFlags = 0;
-        ComPtr<ID3D11Texture2D> texture;
-        ComPtr<ID3D11DepthStencilView> view;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)) || FAILED(device->CreateDepthStencilView(texture.Get(), nullptr, &view))) return nullptr;
-        return (stencils[size] = view).Get();
+        return chain.Stencil((int)desc.Width, (int)desc.Height);
     }
     // Draws a bent layer's triangles: `c` says what they show, as for a quad over the picture, `q` carries the
     // layer's box onto the target, and `texel` is a pixel of the picture in the rig's units. Each triangle goes
@@ -1993,7 +1981,6 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
 void Renderer::Trim() {
     if (!s_) return;
     s_->chain.Trim();
-    s_->stencils.clear();
 }
 
 bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why,
@@ -2027,8 +2014,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     if (s.canvas.width != cw || s.canvas.height != ch) {
         // Effect pictures were sized for the old canvas.
         s.effected.clear();
-        s.stencils.clear();
         s.chain.Trim();
+        s.chain.Spare((uint64_t)cw * ch * 4 * 4);
     }
     if (!s.Make(&s.canvas, cw, ch)) return Fail(why, L"cannot allocate the scene canvas");
     // Blurs, glows and rays are soft enough to work at a lower resolution and look the same: half

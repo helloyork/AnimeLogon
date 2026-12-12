@@ -127,6 +127,10 @@ public:
     // the card has no room for it. Like those the effects work in, it is one of a few kept between frames by size.
     Surface *Borrow(int w, int h);
     void Return(Surface *surface);
+    // A stencil for a target of exactly w x h, until the next call of anything here; null when the card has no room for it.
+    ID3D11DepthStencilView *Stencil(int w, int h);
+    // How many bytes of pictures that are no longer drawn into may stay for a while when another is made.
+    void Spare(uint64_t bytes);
     // Makes `kept` a picture for w x h as Borrow would, keeping the one it has if that is already of the size.
     bool Keep(KeptSurface *kept, int w, int h);
     // Says that another frame begins, or goes by without anything to draw: what has been borrowed is back, and pictures

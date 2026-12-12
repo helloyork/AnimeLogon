@@ -1,6 +1,7 @@
 #include "effects.h"
 #include <algorithm>
 #include <cmath>
+#include <dxgi1_3.h>
 #include <list>
 #include "animelogon/text.h"
 // The effects' shaders (shaders/effects*.hlsl), compiled when the program is built.
@@ -97,40 +98,108 @@ struct EffectChain::State {
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
     // Offscreen pictures kept between frames by their size (Surface::Fit): the low-resolution ones effects work in,
-    // taken during one effect and given back after it (busy), those borrowed until they are returned, and those kept
-    // by a KeptSurface. One of exactly the size asked for is taken, never a larger one, so that what is drawn does not
-    // depend on what was drawn before. One that nothing has used for kKept frames goes: soon, as a size that has moved
-    // on leaves a set of large pictures behind, but not at once, as two sizes can take turns within a frame or two.
-    struct Pooled { Surface surface; bool fine = false, busy = false, borrowed = false, kept = false; uint64_t used = 0; };
+    // taken during one effect and given back after it (busy), those borrowed until they are returned, those kept by a
+    // KeptSurface, and the stencils bent layers are drawn with. One of exactly the size asked for is taken, never a
+    // larger one, so that what is drawn does not depend on what was drawn before. One that nothing has used for kKept
+    // frames goes: soon, as a size that has moved on leaves a set of large pictures behind, but not at once, as two
+    // sizes can take turns within a frame or two.
+    struct Pooled {
+        Surface surface;
+        ComPtr<ID3D11DepthStencilView> stencil;
+        bool busy = false, borrowed = false, kept = false;
+        uint64_t used = 0;
+        bool Free() const { return !busy && !borrowed && !kept; }
+        uint64_t Bytes() const { return (uint64_t)surface.width * surface.height * (surface.format == kFine ? 8 : 4); }
+    };
+    static constexpr DXGI_FORMAT kColour = DXGI_FORMAT_B8G8R8A8_UNORM, kStencil = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    static constexpr DXGI_FORMAT kFine = DXGI_FORMAT_R16G16B16A16_FLOAT;  // with more than 256 steps a colour
     std::list<Pooled> pool;
     uint64_t frames = 0;
     static constexpr uint64_t kKept = 8;
-    // Box-sized copies of a picture and its mask for authors' shaders, which read them at their own uv.
-    std::map<std::pair<int, int>, Surface> boxPictures, boxMasks;
+    // How many bytes of pictures no longer drawn into stay when another is made. The pictures of a bent layer with a glow
+    // on a 4K display are 70 MB each, and six of them: three sizes following one another within kKept frames would be
+    // more than scene.exe may hold.
+    uint64_t spare = 0;
 
-    // `fine`: with more than 256 steps a colour.
-    Pooled *Free(int w, int h, bool fine) {
-        const int tw = Surface::Side(w, true), th = Surface::Side(h, true);
+    // Lets go of pictures nothing holds, the longest unused first, until those this frame has not used yet take no more
+    // than `most`; with `all`, of those it has used as well.
+    uint64_t Discard(uint64_t most, bool all = false) {
+        const auto idle = [&](const Pooled &p) { return p.Free() && (all || p.used < frames); };
+        uint64_t bytes = 0, gone = 0;
+        for (const Pooled &p : pool) if (idle(p)) bytes += p.Bytes();
+        while (bytes > most) {
+            auto oldest = pool.end();
+            for (auto it = pool.begin(); it != pool.end(); ++it)
+                if (idle(*it) && (oldest == pool.end() || it->used < oldest->used)) oldest = it;
+            if (oldest == pool.end()) break;
+            bytes -= oldest->Bytes();
+            gone += oldest->Bytes();
+            pool.erase(oldest);
+        }
+        return gone;
+    }
+    // What has been let go of takes its memory until the card is done with the frames that used it. Waits for that, so
+    // that what is made next does not come on top of it.
+    void Settle() {
+        const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
+        ComPtr<ID3D11Query> done;
+        if (FAILED(device->CreateQuery(&event, &done))) { context->Flush(); return; }
+        context->End(done.Get());
+        context->Flush();
+        const ULONGLONG since = GetTickCount64();
+        while (context->GetData(done.Get(), nullptr, 0, 0) == S_FALSE && GetTickCount64() - since < 1500) Sleep(0);
+    }
+    bool Make(Pooled *p, int w, int h, DXGI_FORMAT format) {
+        if (format != kStencil) return p->surface.Fit(device.Get(), w, h, false, format);
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = (UINT)w; d.Height = (UINT)h; d.MipLevels = d.ArraySize = 1;
+        d.Format = format; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &p->surface.texture)) ||
+            FAILED(device->CreateDepthStencilView(p->surface.texture.Get(), nullptr, &p->stencil))) { p->surface = Surface{}; return false; }
+        p->surface.width = w; p->surface.height = h;
+        p->surface.format = format;
+        return true;
+    }
+    // One whose texture is exactly w x h, the one there is or a new one.
+    Pooled *Exactly(int w, int h, DXGI_FORMAT format) {
         for (auto &p : pool)
-            if (!p.busy && !p.borrowed && !p.kept && p.fine == fine && p.surface.width == tw && p.surface.height == th) {
+            if (p.Free() && p.surface.format == format && p.surface.width == w && p.surface.height == h) {
                 p.used = frames;
                 return &p;
             }
+        if (const uint64_t gone = Discard(spare); gone && gone >= spare / 4) Settle();
         pool.emplace_back();
-        Pooled &p = pool.back();
-        p.fine = fine;
-        p.used = frames;
-        if (!p.surface.Fit(device.Get(), w, h, true, fine ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) { pool.pop_back(); return nullptr; }
-        return &p;
+        Pooled *p = &pool.back();
+        p->used = frames;
+        p->busy = true;  // not to be discarded
+        bool made = Make(p, w, h, format);
+        if (!made && Discard(0, true)) {
+            // There is no room: without everything that could be made again there may be.
+            Settle();
+            ComPtr<IDXGIDevice3> dxgi;
+            if (SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
+            made = Make(p, w, h, format);
+        }
+        p->busy = false;
+        if (!made) { pool.pop_back(); return nullptr; }
+        return p;
     }
+    Pooled *Roomy(int w, int h, bool fine) { return Exactly(Surface::Side(w, true), Surface::Side(h, true), fine ? kFine : kColour); }
     Surface *Take(int w, int h, bool fine = false) {
-        Pooled *p = Free(w, h, fine);
+        Pooled *p = Roomy(w, h, fine);
+        if (!p) return nullptr;
+        p->busy = true;
+        return &p->surface;
+    }
+    // A picture of the box alone, and its mask, for authors' shaders, which read them at their own uv.
+    Surface *TakeExactly(int w, int h) {
+        Pooled *p = Exactly(w, h, kColour);
         if (!p) return nullptr;
         p->busy = true;
         return &p->surface;
     }
     Surface *Borrow(int w, int h) {
-        Pooled *p = Free(w, h, false);
+        Pooled *p = Roomy(w, h, false);
         if (!p) return nullptr;
         p->borrowed = true;
         return &p->surface;
@@ -138,10 +207,10 @@ struct EffectChain::State {
     void Return(Surface *surface) {
         for (auto &p : pool) if (&p.surface == surface) p.borrowed = false;
     }
-    // A kept picture let go of stays for kKept frames from now.
+    // A kept picture let go of stays for kKept frames from now, unless its room is needed.
     void Release(Surface *surface) {
         for (auto &p : pool)
-            if (&p.surface == surface) p.kept = false, p.used = frames;
+            if (&p.surface == surface) p.kept = false, p.used = frames ? frames - 1 : 0;
     }
     void Pass(ID3D11PixelShader *shader, const Constants &c, const Surface &target, int w, int h,
               ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
@@ -303,18 +372,18 @@ struct EffectChain::State {
         const auto it = shaders.find(pe.effect->source);
         if (it == shaders.end()) return Fail(why, L"missing effect shader " + pe.effect->source);
         const int W = box.width, H = box.height, M = box.margin;
-        if (boxPictures.size() > 8) boxPictures.clear();
-        if (boxMasks.size() > 8) boxMasks.clear();
-        Surface &only = boxPictures[{W, H}];
-        if (!only.Fit(device.Get(), W, H, false)) return Fail(why, L"cannot allocate an effect picture");
+        Surface *const taken = TakeExactly(W, H);
+        if (!taken) return Fail(why, L"cannot allocate an effect picture");
+        const Surface &only = *taken;
         const D3D11_BOX region{(UINT)M, (UINT)M, 0, (UINT)(M + W), (UINT)(M + H), 1};
         context->CopySubresourceRegion(only.texture.Get(), 0, 0, 0, 0, in.texture.Get(), 0, &region);
         const D3D11_BOX all{0, 0, 0, (UINT)box.Used(true), (UINT)box.Used(false), 1};
         context->CopySubresourceRegion(out.texture.Get(), 0, 0, 0, 0, in.texture.Get(), 0, &all);
         ID3D11ShaderResourceView *maskView = white.Get();
         if (mask) {
-            Surface &m = boxMasks[{W, H}];
-            if (!m.Fit(device.Get(), W, H, false)) return Fail(why, L"cannot allocate an effect picture");
+            Surface *const second = TakeExactly(W, H);
+            if (!second) return Fail(why, L"cannot allocate an effect picture");
+            const Surface &m = *second;
             Constants c;
             Put(c.size, {(float)box.Used(true), (float)box.Used(false), 0, 0});
             Put(c.box, {(float)M, (float)M, (float)W, (float)H});
@@ -486,6 +555,13 @@ bool EffectChain::Chain(const std::vector<sg::PlacedEffect> &effects, const Effe
 Surface *EffectChain::Borrow(int w, int h) { return s_->Borrow(w, h); }
 void EffectChain::Return(Surface *surface) { s_->Return(surface); }
 
+ID3D11DepthStencilView *EffectChain::Stencil(int w, int h) {
+    State::Pooled *p = s_->Exactly(w, h, State::kStencil);
+    return p ? p->stencil.Get() : nullptr;
+}
+
+void EffectChain::Spare(uint64_t bytes) { s_->spare = bytes; }
+
 bool EffectChain::Keep(KeptSurface *kept, int w, int h) {
     auto &s = *s_;
     if (kept->surface_ && kept->chain_ == this && kept->surface_->width == Surface::Side(w, true) && kept->surface_->height == Surface::Side(h, true)) {
@@ -493,7 +569,7 @@ bool EffectChain::Keep(KeptSurface *kept, int w, int h) {
         return true;
     }
     kept->Release();
-    State::Pooled *p = s.Free(w, h, false);
+    State::Pooled *p = s.Roomy(w, h, false);
     if (!p) return false;
     p->kept = true;
     kept->chain_ = this;
@@ -530,8 +606,6 @@ void EffectChain::Frame() {
 void EffectChain::Trim() {
     if (!s_) return;
     s_->pool.remove_if([](const State::Pooled &p) { return !p.kept; });
-    s_->boxPictures.clear();
-    s_->boxMasks.clear();
 }
 
 size_t EffectChain::Pooled() const { return s_ ? s_->pool.size() : 0; }

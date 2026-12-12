@@ -17,6 +17,7 @@
 #include "animelogon/scenestage.h"
 #include "animelogon/text.h"
 #include "animelogon/scenehost.h"
+#include "heldpictures.h"
 #include "project_box.h"
 #include "renderer.h"
 #include "sceneedit.h"
@@ -813,6 +814,56 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
         }
         CHECK(InAnyOrder(s.device.Get(), library, kWidth * 2, kHeight, {}, c.what));
         CHECK(InAnyOrder(s.device.Get(), library, kWidth * 2, kHeight, c.cuts, std::wstring(c.what) + L" in pieces"));
+    }
+}
+
+// The pictures a layer is worked on in are as large as it is on the display, its glow included, and a camera that zooms
+// or a strand that swings makes it another size: the ones of the sizes before must go as the next are made. Were each
+// kept for a few frames whatever it takes, a bent layer with a glow on a 4K display would need more than scene.exe may
+// hold, and the lock screen would fall back to its still picture.
+TEST(SceneOfChangingSizeHoldsHardlyMoreThanOneFrameOfItTakes) {
+    constexpr int w = 480, h = 360, kFrames = 300;
+    Stage s;
+    const std::string shade = "float4 main(float2 uv : TEXCOORD0) : SV_Target { return source.Sample(linearClamp, uv) * mask.Sample(linearClamp, uv).r; }\n";
+    s.Put(L"shade.hlsl", {shade.begin(), shade.end()});
+    const std::string assets = kAssets + "<shader id=\"shade\" kind=\"effect\" file=\"shade.hlsl\"/>";
+    const std::string camera = "<camera><keys duration=\"4\" property=\"scale\" repeat=\"bounce\"><key at=\"0\" value=\"1\"/><key at=\"4\" value=\"2.5\"/></keys></camera>";
+    const struct { const wchar_t *what; std::string body; } cases[]{
+        {L"a bent layer with a glow and a mask", kBack + Layer("<bone id=\"red-1\"><sway strength=\"30\" period=\"4\"/></bone>"
+                                                               "<effect type=\"glow\" threshold=\"0.1\" radius=\"0.08\" strength=\"1.5\" mask=\"tip\"/>") + camera},
+        {L"a bent layer drawn by itself first", kBack + Layer("<bone id=\"red-1\"><sway strength=\"30\" period=\"4\"/></bone><effect type=\"grade\" brightness=\"0.1\"/>",
+                                                              " opacity=\"0.5\"") + camera},
+        {L"an author's effect with a mask", kBack + "<layer id=\"l\" source=\"hair\"><effect source=\"shade\" mask=\"tip\"/></layer>" + camera},
+    };
+    const auto output = s.Output(w, h, false);
+    for (const auto &c : cases) {
+        scene::Files library;
+        std::wstring why;
+        const bool imported = s.Import(Scene(c.body, "", assets, 160, kHeight), &library, &why);
+        if (!imported) std::wprintf(L"    %s: %s\n", c.what, why.c_str());
+        CHECK(imported);
+        if (!imported) continue;
+        // What is held after each of `frames` frames, from the one at `first` on, a tenth of a second between them.
+        const auto drawn = [&](int first, int frames) {
+            const HeldPictures held(s.device.Get());
+            scene::Renderer renderer;
+            CHECK(renderer.Open(s.device.Get(), library, w, h, 0, &why));
+            for (int i = first; i < first + frames; ++i) {
+                scene::Inputs in;
+                in.data.time = i * 0.1;
+                float ms = 0;
+                CHECK(renderer.Draw(in, nullptr, output.Get(), 1, &ms, &why));
+            }
+            return std::make_pair(HeldPictures::most, HeldPictures::made);
+        };
+        uint64_t one = 0;
+        for (int i = 0; i < 80; i += 4) one = std::max(one, drawn(i, 1).first);
+        const auto [most, made] = drawn(0, kFrames);
+        // Four pictures as large as the display may stay besides, and a little for the odd frame between those tried.
+        const uint64_t spare = (uint64_t)w * h * 4 * 4;
+        std::wprintf(L"    %s: one frame takes %llu KB, %d of them %llu KB at most, %llu pictures made\n", c.what, one >> 10, kFrames, most >> 10, made);
+        CHECK(made > 40);  // the size did change
+        CHECK(most <= one + spare + one / 8);
     }
 }
 
