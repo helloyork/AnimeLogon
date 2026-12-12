@@ -17,7 +17,7 @@
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover } from '@fluentui/react-components';
 import { ChevronDown12Regular, ChevronRight12Regular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { t as tr, type Key } from '../i18n';
+import { t as tr, tn, type Key } from '../i18n';
 import { getState, select } from '../store';
 import type { ProjectScene } from '../types';
 import { cx } from '../ui/controls';
@@ -51,6 +51,11 @@ interface End { x: number; y: number; clip: string; pass: Pass; run: Run }
 interface Block { x0: number; x1: number; y: number; clip: string; n?: number; ref: TrackRef }
 // The least room, in pixels, a block has to have for its keys to show in it: for each, and for any.
 const KEY_ROOM = 7, KEYS_ROOM = 26;
+// At a row's right end, where keys of its first run lie past what shows: how many, the last one's moment, and the
+// longest run they are in, which may be longer than the main timeline (keys on the main timeline lie within it).
+interface Later { y: number; count: number; last: number; run: number }
+// How wide the mark of keys further on is, and the room it takes hold of.
+const LATER = 14;
 
 interface KeyDrag {
   kind: 'keys';
@@ -104,7 +109,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   const scroller = useRef<HTMLElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<Drag | null>(null), hits = useRef<Hit[]>([]), ends = useRef<End[]>([]), blocks = useRef<Block[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
+  const drag = useRef<Drag | null>(null), hits = useRef<Hit[]>([]), ends = useRef<End[]>([]), blocks = useRef<Block[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
   // What painting reads: the latest of everything, whatever render it came with.
   const now = useRef({ rows, view, s, open, sel: k.selected, size });
   now.current = { rows, view, s, open, sel: k.selected, size };
@@ -159,6 +164,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     hits.current = [];
     ends.current = [];
     blocks.current = [];
+    later.current = [];
     // What is selected, by track and by the key's time to a tenth of a millisecond (as the native side writes them).
     const chosenAt = new Map([...sel].map(([key, v]) => [key, new Set(v.at.map(a => Math.round(a * 1e4)))]));
     const isChosen = (ref: TrackRef, a: number) => !!chosenAt.get(trackKey(ref))?.has(Math.round(a * 1e4));
@@ -180,8 +186,9 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       }
       g.fillStyle = i.grid;
       g.fillRect(0, y + ROW - 1, w, 1);
-      // Every key under it, one mark for each moment.
+      // Every key under it, one mark for each moment; and those of its first run that lie past what shows.
       const marks = new Map<number, Hit>();
+      const further: Later = { y: mid + top, count: 0, last: 0, run: 0 };
       for (const ref of row.of) {
         const t = all.get(trackKey(ref));
         if (!t) continue;
@@ -193,6 +200,14 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
           continue;
         }
         const keys = keysOfMotion(t.motion, s), passes = passesIn(along, tFrom, tTo);
+        const firstRun = passesIn(along, 0, Infinity, 1)[0];
+        if (firstRun) for (const key of keys) {
+          const time = timeOf(firstRun, key.at);
+          if (time <= tTo) continue;
+          further.count++;
+          further.last = Math.max(further.last, time);
+          if (!along.main && !along.open) further.run = Math.max(further.run, along.length);
+        }
         // Its keys show in a block where each has room; of a narrow one, the block alone says when it plays.
         let shows = true;
         if (row.kind === 'track' && !along.main && !along.open) {
@@ -251,6 +266,18 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         g.globalAlpha = 1;
         hits.current.push({ ...m, y: m.y + top });
       }
+      if (further.count) {
+        // A point to the right at the row's end, in the colour of the keys it stands for.
+        const x = w - LATER / 2 - 2;
+        g.fillStyle = row.kind === 'track' ? i.key : i.summary;
+        g.beginPath();
+        g.moveTo(x - 4, mid - 5);
+        g.lineTo(x + 4, mid);
+        g.lineTo(x - 4, mid + 5);
+        g.closePath();
+        g.fill();
+        later.current.push(further);
+      }
     }
     // A clip's end dragged: where it would be.
     if (d?.kind === 'end' && d.moved) {
@@ -286,6 +313,15 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     return best;
   };
   const blockAt = (x: number, y: number) => blocks.current.find(b => x >= b.x0 - 2 && x <= b.x1 + 2 && Math.abs(b.y - y) <= ROW / 2) ?? null;
+  const laterAt = (x: number, y: number) => (x >= now.current.size.w - LATER - 4 ? later.current.find(l => Math.abs(l.y - y) <= ROW / 2) ?? null : null);
+  // What is said over a row's mark of keys further on: where they are, and of a run longer than the main timeline, that
+  // it plays through on the lock screen though the Editor's loop comes round before.
+  const sayAt = (x: number, y: number) => {
+    const length = now.current.s.length || 12, l = laterAt(x, y), seconds = (t: number) => +t.toFixed(2);
+    if (!l) return '';
+    return l.run > length ? tn('timeline.later.run', l.count, { at: seconds(l.last), run: seconds(l.run), length: seconds(length) })
+      : tn('timeline.later', l.count, { at: seconds(l.last) });
+  };
   const endAt = (x: number, y: number) => ends.current.find(e => Math.abs(e.x - x) <= 4 && Math.abs(e.y + scroller.current!.scrollTop - y) <= ROW / 2) ?? null;
   const timeAtX = (x: number) => tOf(now.current.view, x - PAD);
 
@@ -293,8 +329,14 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     if (e.button !== 0) return;
     const c = e.currentTarget;
     c.focus();
-    const { x, y } = point(e), h = hitAt(x, y), end = !h && endAt(x, y);
+    const { x, y } = point(e), l = laterAt(x, y), h = !l && hitAt(x, y), end = !l && !h && endAt(x, y);
     const sel = keying().selected;
+    if (l) {
+      // The keys further on brought into view, from the start: as far as the furthest, with the room past it the ruler
+      // leaves, no further than the sheet goes.
+      onView({ ...now.current.view, from: 0, span: Math.min(most, Math.max(now.current.view.span, l.last * 1.05)) });
+      return;
+    }
     if (end) {
       drag.current = { kind: 'end', x0: x, end, length: end.run.length, moved: false };
     } else if (h) {
@@ -314,8 +356,9 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   const move = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
     if (!d) {
-      const { x, y } = point(e);
-      e.currentTarget.style.cursor = !hitAt(x, y) && endAt(x, y) ? 'ew-resize' : hitAt(x, y) || blockAt(x, y) ? 'pointer' : '';
+      const { x, y } = point(e), c = e.currentTarget, said = sayAt(x, y);
+      c.style.cursor = laterAt(x, y) ? 'pointer' : !hitAt(x, y) && endAt(x, y) ? 'ew-resize' : hitAt(x, y) || blockAt(x, y) ? 'pointer' : '';
+      if (c.title !== said) c.title = said;
       return;
     }
     const { x, y } = point(e);
