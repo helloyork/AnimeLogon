@@ -890,6 +890,17 @@ TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSoundAndGlows) {
         std::printf("    %ls: %zu faint without glow, %zu with; %zu bright\n", size, faint, glowing, bright);
         CHECK(glowing > faint * 3 / 2 && bright > 200);
     }
+    // The line is as wide as its stroke says, in em: four times as wide, some four times as many
+    // pixels lit. (Its stroke is the spectrum's own, not SVG's colour of the same name.)
+    {
+        const std::wstring line = L"shape=\"ring\" mode=\"line\" inner=\"0.5\" bands=\"48\" floor=\"0.2\"";
+        CHECK(draw(line + L" stroke=\"0.03\"", L"width: 4em"));
+        const size_t thin = count(300);
+        CHECK(draw(line + L" stroke=\"0.12\"", L"width: 4em"));
+        const size_t wide = count(300);
+        std::printf("    stroke 0.03: %zu bright, 0.12: %zu\n", thin, wide);
+        CHECK(thin > 200 && wide > thin * 3);
+    }
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

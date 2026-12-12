@@ -82,6 +82,7 @@ Changes merged into the develop branch for the next release.
 
 ### Fixed
 
+- **Line width** of the ring spectrum's **Line** now changes how wide the line is, and **Line width** and **Area opacity** of **Performance chart** change its charts. Before, they had no effect.
 - A layer of a scene placed by the **Screen** rather than the stage is where it belongs in the still picture too: before the scene starts on the lock screen, behind the sign-in box and in the theme library, on a display of any shape. Before, on a 21:9 display only a strip of it showed at the top, and on an upright one none of it. The still is drawn for each shape of display the theme is shown on.
 - When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.

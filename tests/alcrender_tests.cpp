@@ -480,6 +480,12 @@ TEST(alcrender_charts_take_a_list_or_words) {
         const std::vector<float> &kept = chart->item->series;
         CHECK(kept.size() == skin::kMaxSeries && kept.front() == 10.0f && kept.back() == (float)(skin::kMaxSeries + 9));
     }
+    // A chart's stroke-width and fill-opacity, and a spectrum's stroke, are their own: the line's width
+    // and the fill's opacity, not SVG's properties of the same names for CSS.
+    r = Render(L"<div><chart values=\"1 2\" stroke-width=\"0.2\" fill-opacity=\"0.7\"/><spectrum stroke=\"0.15\"/></div>");
+    const skin::Box *drawn = boxes::First(r, L"chart"), *bands = boxes::First(r, L"spectrum");
+    CHECK(drawn && drawn->item && drawn->item->strokeWidth == 0.2f && drawn->item->fillOpacity == 0.7f);
+    CHECK(bands && bands->item && bands->item->audio.stroke == 0.15f);
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
     CHECK(reads(L"<div><chart values={System.gpuHistory}/></div>").machine);
 }
