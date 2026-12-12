@@ -104,7 +104,7 @@ interface EndDrag { kind: 'end'; x0: number; end: End; length: number; moved: bo
 type Drag = KeyDrag | BoxDrag | EndDrag;
 
 // The colours of what is drawn, as the page's theme has them.
-interface Ink { key: string; chosen: string; summary: string; line: string; band: string; part: string; grid: string; text: string }
+interface Ink { key: string; chosen: string; summary: string; line: string; band: string; part: string; grid: string; text: string; under: string }
 // A custom property holds what was written (`color-mix(...)`, `var(...)`), which a canvas does not take; a colour set
 // from it on an element nobody sees comes back worked out.
 function inkOf(el: HTMLElement): Ink {
@@ -118,7 +118,7 @@ function inkOf(el: HTMLElement): Ink {
   };
   const ink = {
     key: v('--key') || '#e8a33a', chosen: v('--accent') || '#4a8af4', summary: v('--text-3') || '#888', line: v('--key-line') || 'rgba(232,163,58,.5)',
-    band: v('--row-holder') || 'rgba(127,127,127,.12)', part: v('--row-part') || 'rgba(127,127,127,.06)', grid: v('--border') || 'rgba(127,127,127,.2)', text: v('--text-2') || '#aaa', 
+    band: v('--row-holder') || 'rgba(127,127,127,.12)', part: v('--row-part') || 'rgba(127,127,127,.06)', grid: v('--border') || 'rgba(127,127,127,.2)', text: v('--text-2') || '#aaa', under: v('--bg-stage') || '#181818', 
   };
   probe.remove();
   return ink;
@@ -663,8 +663,19 @@ function sayBar(g: CanvasRenderingContext2D, i: Ink, said: string, from: number,
   let text = said;
   while (text && g.measureText(text === said ? text : text + '…').width > room) text = text.slice(0, -1);
   if (text.length < Math.min(4, said.length)) return;
+  const shown = text === said ? text : text.trimEnd() + '…';
+  // The line from key to key is left out behind the words.
+  if (xs.length) {
+    const wide = g.measureText(shown).width + 8;
+    g.fillStyle = i.under;
+    g.fillRect(best[0] + 6, mid - 2, wide, 4);
+    g.fillStyle = i.chosen;
+    g.globalAlpha = 0.14;
+    g.fillRect(best[0] + 6, mid - 2, wide, 4);
+    g.globalAlpha = 1;
+  }
   g.fillStyle = i.text;
-  g.fillText(text === said ? text : text.trimEnd() + '…', best[0] + 10, mid + 4);
+  g.fillText(shown, best[0] + 10, mid + 4);
 }
 
 // A key's mark, by how the curve runs from it: a circle for an automatic ease, a square for a step, a rounded diamond for
