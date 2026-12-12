@@ -939,7 +939,8 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     Colors eye = on;
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            if (const Spot &s = spot(x, y); open(x, y) > 0 || (nearly(x, y) > 0 && s.v > s.lash)) eye(x, y) = seen(x, y);
+            // Where no lashes lie over it nothing else makes up for another colour, and the skin there is not whole.
+            if (const Spot &s = spot(x, y); open(x, y) > 0 || (nearly(x, y) > 0 && s.v > s.lash) || lashes(x, y) <= 0) eye(x, y) = seen(x, y);
     // Under the edge of the lashes it is what it is right below them, not all that flows in there: that edge is in part
     // the eye, which is taken out of it again.
     const auto edge = [&](const Spot &s) { return s.beyond <= 0 && s.v > s.upper && s.v <= s.lash ? Step(kEdge, kEdge - 1, s.lash - s.v) : 0.0; };
@@ -1030,12 +1031,17 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
                     const Color &mark = inks[s.lid], &below = eye(x, y);
                     double along = 0, length = 0;
                     for (int i = 0; i < 3; ++i) along += (c[i] - below[i]) * (mark[i] - below[i]), length += (mark[i] - below[i]) * (mark[i] - below[i]);
-                    const double share = std::max(Step(0.1, 1, along / std::max(length, 1e-4)), Least(c, under));
+                    // Of a colour that is neither, nor one into the other, it is a line in the lashes, and stays theirs.
+                    const double at = std::clamp(along / std::max(length, 1e-4), 0.0, 1.0);
+                    Color blend;
+                    for (int i = 0; i < 3; ++i) blend[i] = (float)(below[i] + at * (mark[i] - below[i]));
+                    const double other = Step(0.1, 0.3, Apart(c, blend) / std::max(std::sqrt(length), 0.1));
+                    const double share = std::max({Step(0.1, 1, at), other, Least(c, under)});
                     part = std::min(part, share + (1 - share) * (1 - last));
                 }
             }
-            // Nothing along the lower lid, which goes another way.
-            if (lashes(x, y) > 0) part = std::max(part, Least(c, under));
+            // Nothing along the lower lid, which goes another way; above, also where the pressed eyelid begins over them.
+            if (lashes(x, y) > 0 || s.v <= s.lash) part = std::max(part, Least(c, under));
             if (part <= 0) {
                 ink(x, y) = c;
                 continue;
