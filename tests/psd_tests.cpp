@@ -2,6 +2,7 @@
 // files the test writes itself, of every kind the reader takes and refuses, decoded and made a project's
 // scene; and the same files cut short and damaged at random, which must be refused or read, never read past.
 #include "check.h"
+#include "blendref.h"
 
 #include <windows.h>
 
@@ -782,8 +783,8 @@ TEST(PsdDrawsWhatTheSceneCannotSayIntoPixelsAndSaysSo) {
     shade.blend = "mul ";
     d.layers.push_back(shade);
     // A blend mode the scene has not, over a layer it is then drawn into: the left half of it.
-    TLayer light = Solid("light", {0, 0, 32, 16}, {255, 255, 255});
-    light.blend = "over";
+    TLayer light = Solid("light", {0, 0, 32, 16}, {30, 30, 30});
+    light.blend = "fsub";
     d.layers.push_back(light);
     TLayer adjust;
     adjust.name = "curves";
@@ -801,10 +802,10 @@ TEST(PsdDrawsWhatTheSceneCannotSayIntoPixelsAndSaysSo) {
     CHECK(skin && skin->width == 32 && skin->height == 32 && lit2 && lit2->width == 16);
     CHECK(Attr(m.scene.nodes[2], L"blend").empty());
     if (!skin || !lit2) return;
-    // Multiplied: 200 * 100 / 255 = 78; and overlaid with white, twice that.
+    // Multiplied: 200 * 100 / 255 = 78; and 30 taken from that.
     const auto shaded = At(*skin, 20, 5), lit = At(*lit2, 5, 5);
     CHECK(std::abs(shaded[2] - 78) <= 1 && std::abs(shaded[1] - 59) <= 1 && shaded[3] == 255);
-    CHECK(std::abs(lit[2] - 156) <= 1 && std::abs(lit[1] - 118) <= 1 && lit[3] == 255);
+    CHECK(std::abs(lit[2] - 48) <= 1 && std::abs(lit[1] - 29) <= 1 && lit[3] == 255);
     std::wstring all;
     for (const std::wstring &n : m.made.notes) all += n + L"\n";
     CHECK(m.made.notes.size() == 3);
@@ -818,8 +819,8 @@ TEST(PsdModesInGroupsAreWorkedOutWithWhatPhotoshopPutsUnderThem) {
         TDoc d;
         d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));
         d.layers.push_back(Divider());
-        d.layers.push_back(Solid("difference", {0, 0, 8, 8}, {255, 255, 255}));
-        d.layers.back().blend = "diff";
+        d.layers.push_back(Solid("subtract", {0, 0, 8, 8}, {50, 50, 50}));
+        d.layers.back().blend = "fsub";
         TLayer group = GroupEnd("faded", through ? "pass" : "norm");
         group.opacity = 128;
         d.layers.push_back(group);
@@ -833,11 +834,87 @@ TEST(PsdModesInGroupsAreWorkedOutWithWhatPhotoshopPutsUnderThem) {
         const sd::Pixels *p = PixelsOf(m, g.children[0]);
         CHECK(p && Attr(g.children[0], L"blend").empty());
         if (!p) continue;
-        // White less the sky under the group; with nothing under it in a group of its own, white.
+        // The sky under the group less 50; with nothing under it in a group of its own, its own colour.
         const auto c = At(*p, 2, 2);
-        if (through) CHECK(std::abs(c[2] - 155) <= 1 && std::abs(c[1] - 105) <= 1 && std::abs(c[0] - 55) <= 1);
-        else CHECK(c[2] == 255 && c[1] == 255 && c[0] == 255);
+        if (through) CHECK(std::abs(c[2] - 50) <= 1 && std::abs(c[1] - 100) <= 1 && std::abs(c[0] - 150) <= 1);
+        else CHECK(c[2] == 50 && c[1] == 50 && c[0] == 50);
     }
+}
+
+// Every mode the scene has stays a mode, on layers and on groups, with the layer's own colours and nothing to say.
+TEST(PsdModesTheSceneHasStayModes) {
+    const std::pair<const char *, const wchar_t *> modes[]{
+        {"dark", L"darken"}, {"mul ", L"multiply"}, {"idiv", L"color-burn"}, {"lbrn", L"linear-burn"}, {"lite", L"lighten"}, {"scrn", L"screen"},
+        {"div ", L"color-dodge"}, {"lddg", L"add"}, {"over", L"overlay"}, {"sLit", L"soft-light"}, {"hLit", L"hard-light"}, {"vLit", L"vivid-light"},
+        {"lLit", L"linear-light"}, {"diff", L"difference"}, {"smud", L"exclusion"}, {"hue ", L"hue"}, {"sat ", L"saturation"}, {"colr", L"color"},
+        {"lum ", L"luminosity"}};
+    for (const auto &[key, name] : modes) {
+        TDoc d;
+        d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));
+        TLayer one = Solid("one", {0, 0, 8, 8}, {90, 60, 30});
+        one.blend = key;
+        one.opacity = 128;
+        d.layers.push_back(one);
+        d.layers.push_back(Divider());
+        d.layers.push_back(Solid("two", {8, 8, 16, 16}, {10, 20, 30}));
+        d.layers.push_back(GroupEnd("group", key));
+        Made m;
+        MakeIt(Write(d), &m);
+        CHECK(m.ok && m.scene.nodes.size() == 3 && m.made.notes.empty());
+        if (!m.ok || m.scene.nodes.size() != 3) continue;
+        CHECK(Attr(m.scene.nodes[1], L"blend") == name && Attr(m.scene.nodes[2], L"blend") == name);
+        const sd::Pixels *p = PixelsOf(m, m.scene.nodes[1]);
+        CHECK(p && At(*p, 2, 2) == (std::array<int, 4>{30, 60, 90, 255}));
+    }
+}
+
+// Where Photoshop treats a layer's fill or its mask otherwise than a scene treats opacity, the layer's colours are made
+// to come out as Photoshop has them.
+TEST(PsdFillAndMasksComeOutAsInPhotoshop) {
+    const auto made = [](const char *key, Rgba above, uint8_t fill, int mask, uint8_t opacity, Made *m, std::array<int, 4> *c) {
+        TDoc d;
+        d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));
+        TLayer l = Solid("one", {0, 0, 8, 8}, above);
+        l.blend = key;
+        l.fill = fill;
+        l.opacity = opacity;
+        if (mask >= 0) {
+            l.masked = true;
+            l.maskRect = {0, 0, 8, 8};
+            l.mask = [mask](int, int) { return (uint8_t)mask; };
+        }
+        d.layers.push_back(l);
+        MakeIt(Write(d), m);
+        if (!m->ok || m->scene.nodes.size() != 2) return false;
+        const sd::Pixels *p = PixelsOf(*m, m->scene.nodes[1]);
+        if (p) *c = At(*p, 2, 2);
+        return p != nullptr;
+    };
+    Made m;
+    std::array<int, 4> c{};
+    // Half filled, a colour is half as far from the one that changes nothing: middle grey, or white.
+    CHECK(made("lLit", {255, 128, 0}, 128, -1, 255, &m, &c) && std::abs(c[2] - 191) <= 1 && std::abs(c[1] - 128) <= 1 && std::abs(c[0] - 64) <= 1);
+    CHECK(Attr(m.scene.nodes[1], L"opacity").empty());
+    CHECK(made("lbrn", {255, 128, 0}, 128, -1, 128, &m, &c) && c[2] == 255 && std::abs(c[1] - 191) <= 1 && std::abs(c[0] - 127) <= 1);
+    CHECK(std::abs(Num(m.scene.nodes[1], L"opacity") - 128 / 255.0) < .002);
+    // In the others fill is opacity.
+    CHECK(made("over", {255, 128, 0}, 128, -1, 255, &m, &c) && c[2] == 255 && std::abs(Num(m.scene.nodes[1], L"opacity") - 128 / 255.0) < .002);
+    // Seen half by its mask, a dodge or a burn shows half of what it makes, whole or faint.
+    const int sky[3] = {200, 150, 100};  // blue first, as the pixels are
+    for (const char *key : {"div ", "idiv"})
+        for (const int opacity : {255, 100}) {
+            if (!made(key, {120, 200, 90}, 255, 128, (uint8_t)opacity, &m, &c)) { CHECK(false); continue; }
+            const std::string name = *key == 'd' ? "color-dodge" : "color-burn";
+            CHECK(Attr(m.scene.nodes[1], L"blend") == FromUtf8(name));
+            const blendref::Rgb below{sky[0] / 255.0, sky[1] / 255.0, sky[2] / 255.0};
+            const blendref::Rgb all = blendref::Blended(name, below, {90 / 255.0, 200 / 255.0, 120 / 255.0}, opacity / 255.0);
+            const blendref::Rgb is = blendref::Blended(name, below, {c[0] / 255.0, c[1] / 255.0, c[2] / 255.0}, c[3] / 255.0 * opacity / 255);
+            for (int k = 0; k < 3; ++k) {
+                const double want = below[k] + 128 / 255.0 * (all[k] - below[k]);
+                if (std::abs(is[k] - want) * 255 > 2) std::printf("    %s at %d, colour %d: %.1f, not %.1f\n", name.c_str(), opacity, k, is[k] * 255, want * 255);
+                CHECK(std::abs(is[k] - want) * 255 <= 2);
+            }
+        }
 }
 
 // A group passing through that is made one picture, here for lying deeper than a scene may, keeps what the modes in
@@ -1081,6 +1158,13 @@ void Lay(const Made &m, const std::vector<sg::Node> &nodes, double unitX, double
                 d[3] = s[3] + d[3] * (1 - s[3]);
             } else if (blend == L"multiply") {
                 for (int k = 0; k < 3; ++k) d[k] = s[k] * d[k] + d[k] * (1 - s[3]);
+                d[3] = s[3] + d[3] * (1 - s[3]);
+            } else if (!blend.empty()) {
+                if (s[3] <= 0) continue;
+                const double ab = d[3];
+                const auto of = [](const float *q) { return blendref::Rgb{q[0] / std::max(q[3], 1e-6f), q[1] / std::max(q[3], 1e-6f), q[2] / std::max(q[3], 1e-6f)}; };
+                const blendref::Rgb over = blendref::Blended(ToUtf8(blend), of(d), of(s), s[3]);
+                for (int k = 0; k < 3; ++k) d[k] = (float)(s[k] * (1 - ab) + ab * over[k]);
                 d[3] = s[3] + d[3] * (1 - s[3]);
             } else {
                 for (int k = 0; k < 4; ++k) d[k] = s[k] + d[k] * (1 - s[3]);

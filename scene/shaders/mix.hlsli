@@ -38,7 +38,8 @@ float3 Mixed(int mode, float3 b, float3 s) {
     case kOverlay: return HardLight(s, b);
     case kSoftLight: return SoftLight(b, s);
     case kHardLight: return HardLight(b, s);
-    case kVividLight: return s <= .5 ? Burn(b, 1 - 2 * s) : Dodge(b, 2 * s - 1);
+    // White and black themselves come out so whatever is below, black and white too.
+    case kVividLight: return s <= 1e-4 ? 0 : s >= 1 - 1e-4 ? 1 : s <= .5 ? Burn(b, 1 - 2 * s) : Dodge(b, 2 * s - 1);
     case kLinearLight: return saturate(b + 2 * s - 1);
     case kExclusion: return b + s - 2 * b * s;
     case kHue: return AsBright(AsSaturated(s, Spread(b)), Bright(b));

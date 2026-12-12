@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -26,10 +27,23 @@ constexpr uint64_t kMostWork = 24ull << 30;
 // Photoshop's modes the scene draws with, by the scene's name for them; null for one it has not.
 const wchar_t *SceneBlend(uint32_t key) {
     if (key == kNormal || key == kPass) return L"";
-    if (key == psd::Key("mul ")) return L"multiply";
-    if (key == psd::Key("scrn")) return L"screen";
-    if (key == psd::Key("lddg")) return L"add";
+    static constexpr std::pair<uint32_t, const wchar_t *> kModes[] = {
+        {psd::Key("dark"), L"darken"}, {psd::Key("mul "), L"multiply"}, {psd::Key("idiv"), L"color-burn"}, {psd::Key("lbrn"), L"linear-burn"},
+        {psd::Key("lite"), L"lighten"}, {psd::Key("scrn"), L"screen"}, {psd::Key("div "), L"color-dodge"}, {psd::Key("lddg"), L"add"},
+        {psd::Key("over"), L"overlay"}, {psd::Key("sLit"), L"soft-light"}, {psd::Key("hLit"), L"hard-light"}, {psd::Key("vLit"), L"vivid-light"},
+        {psd::Key("lLit"), L"linear-light"}, {psd::Key("diff"), L"difference"}, {psd::Key("smud"), L"exclusion"}, {psd::Key("hue "), L"hue"},
+        {psd::Key("sat "), L"saturation"}, {psd::Key("colr"), L"color"}, {psd::Key("lum "), L"luminosity"}};
+    for (const auto &[k, name] : kModes) if (k == key) return name;
     return nullptr;
+}
+
+constexpr uint32_t kDodge = psd::Key("div "), kBurn = psd::Key("idiv"), kDifference = psd::Key("diff");
+// The modes in which a fainter colour works more weakly, rather than its outcome showing less.
+bool Weakens(uint32_t key) { return key == kDodge || key == kBurn || key == kDifference; }
+// The colour that changes nothing in a mode whose fill takes the layer's colours towards it; below 0 in the others,
+// where fill is opacity once more (and in `lddg`, whose black changes nothing, the two come to the same).
+float NeutralOf(uint32_t key) {
+    return key == psd::Key("lbrn") ? 1 : key == psd::Key("vLit") || key == psd::Key("lLit") ? 0.5f : -1;
 }
 
 // One thing drawn into a picture.
@@ -39,6 +53,7 @@ struct Op {
     std::vector<Op> inside;
     uint32_t blend = kNormal;
     float opacity = 1;
+    float neutral = 0, fill = 1;  // its colours are taken from `neutral`, its mode's (NeutralOf), as far as `fill`
     bool clip = false;  // put down only where there is something already: a clipping mask
 };
 
@@ -87,7 +102,10 @@ struct Notes {
     }
 };
 
-float OpacityOf(const psd::Layer &l, bool fill) { return l.opacity / 255.0f * (fill ? l.fill / 255.0f : 1.0f); }
+float OpacityOf(const psd::Layer &l, bool fill) { return l.opacity / 255.0f * (fill && NeutralOf(l.blend) < 0 ? l.fill / 255.0f : 1.0f); }
+void Filled(const psd::Layer &l, Op *op) {
+    if (NeutralOf(l.blend) >= 0) op->neutral = NeutralOf(l.blend), op->fill = l.fill / 255.0f;
+}
 
 // What a list of items draws, each as one thing put down: for a group drawn whole.
 std::vector<Op> OpsOf(const std::vector<Item> &items) {
@@ -152,6 +170,8 @@ public:
                 if (l.kind == psd::Kind::Group) {
                     op.whole = true;
                     op.inside = OpsOf(Items(l.children, {}));
+                } else {
+                    Filled(l, &op);
                 }
                 b.ops.push_back(std::move(op));
                 notes.Add(Note::Clipped, l.name);
@@ -183,6 +203,7 @@ public:
                 it.opacity = OpacityOf(l, true);
                 Op op;
                 op.layer = &l;
+                Filled(l, &op);
                 it.ops.push_back(op);
             }
             out.push_back(std::move(it));
@@ -326,14 +347,14 @@ void Blend(uint32_t key, const float b[3], const float s[3], float out[3]) {
     case psd::Key("smud"): each([](float x, float y) { return x + y - 2 * x * y; }); break;
     case psd::Key("lbrn"): each([](float x, float y) { return std::max(0.0f, x + y - 1); }); break;
     case psd::Key("lddg"): each([](float x, float y) { return std::min(1.0f, x + y); }); break;
-    case psd::Key("vLit"): each([](float x, float y) { return y <= 0.5f ? Burn(x, 2 * y) : Dodge(x, 2 * (y - 0.5f)); }); break;
+    case psd::Key("vLit"): each([](float x, float y) { return y <= 0 ? 0 : y >= 1 ? 1 : y <= 0.5f ? Burn(x, 2 * y) : Dodge(x, 2 * (y - 0.5f)); }); break;
     case psd::Key("lLit"): each([](float x, float y) { return std::clamp(x + 2 * y - 1, 0.0f, 1.0f); }); break;
     case psd::Key("pLit"): each([](float x, float y) { return y <= 0.5f ? std::min(x, 2 * y) : std::max(x, 2 * y - 1); }); break;
     case psd::Key("hMix"): each([](float x, float y) { return x + y >= 1 ? 1.0f : 0.0f; }); break;
     case psd::Key("fsub"): each([](float x, float y) { return std::max(0.0f, x - y); }); break;
     case psd::Key("fdiv"): each([](float x, float y) { return y <= 0 ? 1.0f : std::min(1.0f, x / y); }); break;
-    case psd::Key("dkCl"): for (int k = 0; k < 3; ++k) out[k] = (s[0] + s[1] + s[2] < b[0] + b[1] + b[2] ? s : b)[k]; break;
-    case psd::Key("lgCl"): for (int k = 0; k < 3; ++k) out[k] = (s[0] + s[1] + s[2] > b[0] + b[1] + b[2] ? s : b)[k]; break;
+    case psd::Key("dkCl"): for (int k = 0; k < 3; ++k) out[k] = (Lum(s) < Lum(b) ? s : b)[k]; break;
+    case psd::Key("lgCl"): for (int k = 0; k < 3; ++k) out[k] = (Lum(s) > Lum(b) ? s : b)[k]; break;
     case psd::Key("hue "): {
         float t[3];
         SetSat(s, Sat(b), t);
@@ -350,6 +371,17 @@ void Blend(uint32_t key, const float b[3], const float s[3], float out[3]) {
     case psd::Key("lum "): SetLum(b, Lum(s), out); break;
     default: for (int k = 0; k < 3; ++k) out[k] = s[k]; break;
     }
+}
+
+// What a colour `s` that covers `a` makes of an opaque one, its cover taken in.
+void Over(uint32_t key, const float b[3], const float s[3], float a, float out[3]) {
+    if (Weakens(key)) {
+        for (int k = 0; k < 3; ++k)
+            out[k] = key == kDodge ? Dodge(b[k], s[k] * a) : key == kBurn ? Burn(b[k], 1 - a * (1 - s[k])) : std::fabs(b[k] - s[k] * a);
+        return;
+    }
+    Blend(key, b, s, out);
+    for (int k = 0; k < 3; ++k) out[k] = b[k] + a * (out[k] - b[k]);
 }
 
 // `p` put down on `canvas`, which grows to hold it unless it is clipped.
@@ -375,19 +407,15 @@ void Put(psd::Picture *canvas, const psd::Picture &p, uint32_t blend, float opac
             const float as = from[3] / 255.0f * opacity, ab = to[3] / 255.0f;
             if (as <= 0 || (clip && ab <= 0)) continue;
             const float cs[3] = {from[2] / 255.0f, from[1] / 255.0f, from[0] / 255.0f}, cb[3] = {to[2] / 255.0f, to[1] / 255.0f, to[0] / 255.0f};
-            float mixed[3] = {cs[0], cs[1], cs[2]};
-            if (!normal && ab > 0) {
-                float blended[3];
-                Blend(blend, cb, cs, blended);
-                for (int k = 0; k < 3; ++k) mixed[k] = (1 - ab) * cs[k] + ab * blended[k];
-            }
-            float out[3], ao;
+            // What it makes of what is there, and where nothing is, its own colour.
+            float over[3], out[3], ao = ab;
+            if (normal) for (int k = 0; k < 3; ++k) over[k] = cb[k] + as * (cs[k] - cb[k]);
+            else Over(blend, cb, cs, as, over);
             if (clip) {
-                ao = ab;
-                for (int k = 0; k < 3; ++k) out[k] = as * mixed[k] + (1 - as) * cb[k];
+                for (int k = 0; k < 3; ++k) out[k] = over[k];
             } else {
                 ao = as + ab * (1 - as);
-                for (int k = 0; k < 3; ++k) out[k] = (as * mixed[k] + ab * (1 - as) * cb[k]) / ao;
+                for (int k = 0; k < 3; ++k) out[k] = ((1 - ab) * as * cs[k] + ab * over[k]) / ao;
             }
             to[0] = (uint8_t)std::lround(std::clamp(out[2], 0.0f, 1.0f) * 255);
             to[1] = (uint8_t)std::lround(std::clamp(out[1], 0.0f, 1.0f) * 255);
@@ -424,8 +452,8 @@ void Fade(psd::Picture *canvas, const psd::Picture &to, float amount, const psd:
 }
 
 // The colours `p` makes, in `mode`, over what is under it, as colours of its own: put down as normal over that
-// it looks as Photoshop draws it, and it stays so when what is under it moves.
-void Bake(psd::Picture *p, const psd::Picture &under, uint32_t mode) {
+// it looks as Photoshop draws it, and it stays so when what is under it moves. `opacity` is the layer's own.
+void Bake(psd::Picture *p, const psd::Picture &under, uint32_t mode, float opacity) {
     for (int y = p->at.top; y < p->at.bottom; ++y)
         for (int x = p->at.left; x < p->at.right; ++x) {
             uint8_t *to = &p->bgra[((size_t)(y - p->at.top) * p->at.width() + (x - p->at.left)) * 4];
@@ -435,8 +463,54 @@ void Bake(psd::Picture *p, const psd::Picture &under, uint32_t mode) {
             if (ab <= 0 || !to[3]) continue;
             const float cs[3] = {to[2] / 255.0f, to[1] / 255.0f, to[0] / 255.0f}, cb[3] = {from[2] / 255.0f, from[1] / 255.0f, from[0] / 255.0f};
             float blended[3];
-            Blend(mode, cb, cs, blended);
+            if (Weakens(mode)) {
+                // The colours that, covering as much as these and shown at the layer's opacity, come to what the mode
+                // makes; where none are bright or dark enough for that, they cover more.
+                Over(mode, cb, cs, to[3] / 255.0f * opacity, blended);
+                float cover = to[3] / 255.0f;
+                for (int k = 0; k < 3 && opacity > 0; ++k) {
+                    const float change = blended[k] - cb[k], room = change > 0 ? 1 - cb[k] : cb[k];
+                    if (room > 0) cover = std::max(cover, std::min(1.0f, std::fabs(change) / room / opacity));
+                }
+                to[3] = (uint8_t)std::lround(cover * 255);
+                for (int k = 0; k < 3; ++k) blended[k] = cb[k] + (opacity > 0 ? (blended[k] - cb[k]) / (cover * opacity) : 0);
+            } else {
+                Blend(mode, cb, cs, blended);
+            }
             for (int k = 0; k < 3; ++k) to[2 - k] = (uint8_t)std::lround(std::clamp((1 - ab) * cs[k] + ab * blended[k], 0.0f, 1.0f) * 255);
+        }
+}
+
+// Photoshop fades what a dodge or a burn made by the layer's mask, while a scene's layer, which has the mask in its
+// transparency, dodges by less there. So `p`, which has `masks` in it already, is given the colours that make of what is
+// under it now what Photoshop makes.
+void FadeByMasks(psd::Picture *p, const psd::Picture &under, uint32_t mode, float opacity, const std::vector<psd::Plane> &masks) {
+    if (opacity <= 0) return;
+    for (int y = p->at.top; y < p->at.bottom; ++y)
+        for (int x = p->at.left; x < p->at.right; ++x) {
+            float m = 1;
+            for (const psd::Plane &mask : masks) {
+                const bool in = y >= mask.at.top && y < mask.at.bottom && x >= mask.at.left && x < mask.at.right;
+                m *= (in ? mask.values[(size_t)(y - mask.at.top) * mask.at.width() + (x - mask.at.left)] : mask.outside) / 255.0f;
+            }
+            uint8_t *to = &p->bgra[((size_t)(y - p->at.top) * p->at.width() + (x - p->at.left)) * 4];
+            const bool in = y >= under.at.top && y < under.at.bottom && x >= under.at.left && x < under.at.right;
+            const uint8_t *from = in ? &under.bgra[((size_t)(y - under.at.top) * under.at.width() + (x - under.at.left)) * 4] : nullptr;
+            if (m <= 0 || m >= 1 || !to[3] || !from || !from[3]) continue;
+            const float was = std::min(1.0f, to[3] / 255.0f / m);  // what it covers without its masks
+            float strength[3], cover = to[3] / 255.0f;
+            for (int k = 0; k < 3; ++k) {
+                // A burn is a dodge of the colours' opposites.
+                const float b = mode == kDodge ? from[k] / 255.0f : 1 - from[k] / 255.0f, s = mode == kDodge ? to[k] / 255.0f : 1 - to[k] / 255.0f;
+                const float wanted = b + m * (Dodge(b, was * s * opacity) - b);
+                strength[k] = wanted > 0 && b > 0 ? std::min(1.0f, (1 - b / wanted) / opacity) : was * s * m;
+                cover = std::max(cover, strength[k]);
+            }
+            to[3] = (uint8_t)std::lround(cover * 255);
+            for (int k = 0; k < 3; ++k) {
+                const float s = std::min(1.0f, strength[k] * 255 / std::max<float>(to[3], 1));
+                to[k] = (uint8_t)std::lround((mode == kDodge ? s : 1 - s) * 255);
+            }
         }
 }
 
@@ -543,11 +617,24 @@ public:
                     return;
                 }
                 if (p.at.empty()) drewNothing.push_back(op.layer);
+                if (op.fill < 1)
+                    for (size_t i = 0; i < p.bgra.size(); ++i)
+                        if (i % 4 != 3) p.bgra[i] = (uint8_t)std::lround(op.neutral * 255 + op.fill * (p.bgra[i] - op.neutral * 255));
                 done_ += WorkOfLayer(*op.layer);
                 if (progress_) progress_(0.05 + 0.85 * std::min(1.0, (double)done_ / all_));
             }
             Put(canvas, p, op.blend, op.opacity, op.clip);
         }
+    }
+    // The masks of `layers`, those that have one.
+    std::vector<psd::Plane> Masks(std::vector<const psd::Layer *> layers) {
+        std::vector<psd::Plane> out;
+        for (const psd::Layer *l : layers) {
+            if (failed || !l || !l->mask.present || l->mask.disabled) continue;
+            out.emplace_back();
+            if (!psd::DecodeMask(bytes_, size_, d_, *l, grid_, &out.back(), cancel_)) failed = true;
+        }
+        return out;
     }
     void Mask(const psd::Layer &group, psd::Picture *p) {
         if (failed || p->at.empty() || !group.mask.present || group.mask.disabled) return;
@@ -769,6 +856,11 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
                         if (!drawer.failed) Unmix(&p, over, *under);
                     }
                     for (const psd::Layer *g : it.masks) drawer.Mask(*g, &p);
+                    if (it.blend == kDodge || it.blend == kBurn) {
+                        std::vector<const psd::Layer *> masks = it.masks;
+                        if (!it.ops.empty()) masks.push_back(it.ops[0].layer);
+                        FadeByMasks(&p, *under, it.blend, it.opacity, drawer.Masks(std::move(masks)));
+                    }
                     if (drawer.failed) break;
                     Trim(&p);
                     if (p.at.empty()) continue;
@@ -776,7 +868,7 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
                     uint32_t mode = it.blend;
                     if (!blend || (apart && !b.blend.empty())) {
                         if (blend) planner.notes.Add(Note::FadedGroup, it.name);
-                        Bake(&p, *under, it.blend);
+                        Bake(&p, *under, it.blend, it.opacity);
                         mode = kNormal;
                         b.blend.clear();
                     }
