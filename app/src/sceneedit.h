@@ -9,6 +9,7 @@
 // is bent by the same rig.
 #pragma once
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -211,6 +212,35 @@ project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer);
 // layer that shows no picture, and for more than a pair. They are kept on the picture and to what a state keeps.
 Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes);
 std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer);
+// What the eyes of a layer are made of now, in a word: its picture and the lines. EyeParts::from says what it was when
+// they were made.
+std::wstring EyesOfNow(const Moment &m, const std::wstring &layer);
+
+// The closing eyes of a layer (project::EyeParts): what eyemaker.h made of them, kept by these names among the project's
+// pixels. The first time they come as a group just over the layer and attached to its mesh, its layers the eye, the skin
+// and the lashes, with a clip in which they blink; made again, only the pictures and the rigs are others, and whatever the
+// person did to the layers, their tracks and the clip stays. Going over to shapes of the layer's own rig (`whole`, which
+// Bend has put into it by then) or back, the tracks go along. `was` is the scene before all this.
+struct EyesMade {
+    std::wstring layer;
+    bool whole = false;
+    std::wstring eye, skin, lashes, skinRig, lashesRig;
+    std::array<double, 4> part{};      // where on the layer's picture they lie: left, top, right, bottom
+    std::vector<std::wstring> shapes;  // the rigs' shapes, one for each eye
+    std::wstring finer;                // a mask for the mesh of the layer's own rig (project::MeshSetup::finer), or empty
+    project::EyeStyle style;
+    std::wstring repair;
+    int repairX = 0, repairY = 0;
+};
+Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const scenedrag::Canvas &canvas);
+// `ids` with the closing eyes of each layer in them, which go where it goes, where they are beside it.
+std::vector<std::wstring> WithEyes(const Moment &m, const std::vector<std::wstring> &ids);
+// The closing eyes follow the layer they are made of in what attaching them does not do: they are hidden and seen through
+// as it is once that changes, and the effects that push or colour the layer where the eyes are work on them too. `reaches`
+// says whether a mask, by the name of its pixels, lets anything through there: [left, top, right, bottom] of the picture.
+using Reaching = std::function<bool(const std::wstring &pixels, const std::array<double, 4> &part)>;
+Result FollowEyes(const Moment &m, const Moment &was, const Reaching &reaches);
+
 // An eye as the page has it, and back: {box: [left, top, right, bottom], corners: [[x, y], [x, y]], upper, lash and
 // lower: Eye::kPoints of [x, y] each}. EyesFrom is false for anything else, or for more than a pair.
 void WriteEye(json::Writer &w, const project::Eye &eye);

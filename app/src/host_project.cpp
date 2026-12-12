@@ -197,6 +197,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectSculpt(m, seq);
     } else if (op == L"projectEyes") {
         ProjectEyes(m, seq);
+    } else if (op == L"projectEyesMake") {
+        ProjectEyesMake(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {

@@ -194,6 +194,10 @@ export function stepOf(op: string, a: Args): string {
       const first = edits.find(e => e.do !== 'maskAdd' && e.do !== 'maskFill') ?? edits[0];
       return first ? editName(first, edits) : '';
     }
+    case 'projectEyesMake': {
+      const of = str(a.layer), name = nameOf(of);
+      return said(a.stroke ? 'step.eyes_repair' : a.clear ? 'step.eyes_repair_clear' : getState().project?.scene?.lids?.[of] ? 'step.eyes_remake' : 'step.eyes_make', name);
+    }
     case 'projectPicture': return tr(a.asset ? 'step.replace' : 'step.picture');
     case 'projectBrush': case 'projectPick': case 'projectShape':
       return a.chosen ? tr('step.selection') : said(a.mesh ? 'step.mesh' : areaStep(str(a.on)), nameOf(str(a.on)));

@@ -99,6 +99,9 @@ struct Made {
     std::vector<std::pair<std::wstring, std::wstring>> named;
 };
 
+// A rig taken as it is, with the bones and chains the one before it had.
+Made Same(animelogon::rig::Rig rig);
+
 // Edits as the page sends them, made together or not at all; none at all makes the same bones' mesh and
 // weights anew, for a picture that has changed. Joints are counted from 0, a chain's root, and a bone has the
 // number of the joint it begins at.
@@ -174,5 +177,7 @@ std::string Held(const std::string &document, const std::wstring &layer, double 
 // The scene with `layer` showing the shape `shape` of its rig at its whole weight, and none of the others, whatever
 // moves them: a shape is edited as it is at its whole weight (rigpaint.h).
 std::string Shown(const std::string &document, const std::wstring &layer, const std::wstring &shape);
+// The scene with the shapes `ids` of `layers` at one weight, whatever moves them.
+std::string Weighed(const std::string &document, const std::vector<std::wstring> &layers, const std::vector<std::wstring> &ids, double weight);
 
 }  // namespace app::rigedit

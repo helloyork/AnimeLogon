@@ -718,9 +718,29 @@ bool Projects::TooMuch(const project::Animation &next) const {
     return all > scenedraft::kMaxVideoBytes && (!now || all > bytes(*now));
 }
 
+bool Projects::Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const {
+    const auto [it, unknown] = open_->reaches.try_emplace({pixels, part}, true);
+    const scenedraft::PixelsRef mask = unknown ? open_->folder->Get(pixels) : nullptr;
+    if (!mask || mask->format != scenedraft::Format::Mask) return it->second;
+    const int left = std::clamp((int)(part[0] * mask->width), 0, mask->width), right = std::clamp((int)std::ceil(part[2] * mask->width), 0, mask->width);
+    it->second = false;
+    for (int y = std::max(0, (int)(part[1] * mask->height)); y < std::min(mask->height, (int)std::ceil(part[3] * mask->height)) && !it->second; ++y) {
+        const uint8_t *row = &mask->bytes[(size_t)y * mask->width];
+        // A part in two hundred and fifty-five is nothing that is seen.
+        it->second = std::any_of(row + left, row + std::max(left, right), [](uint8_t v) { return v > 1; });
+    }
+    return it->second;
+}
+
 bool Projects::Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
                    const std::vector<std::wstring> *stack) {
-    const sceneedit::Result r = stack ? result : Apart(result);
+    sceneedit::Result r = stack ? result : Apart(result);
+    // Eyes that close go with the layer they were made of.
+    if (r && open_->now.animation && !r.moment->lids.empty()) {
+        sceneedit::Result followed = sceneedit::FollowEyes(*r.moment, *open_->now.animation, [this](const std::wstring &pixels, const std::array<double, 4> &part) { return Reaches(pixels, part); });
+        if (followed) r.moment = followed.moment;
+        else r = std::move(followed);
+    }
     if (!r) {
         *why = r.why;
         return false;
@@ -759,6 +779,7 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
         const json::Value &over = edit[L"over"];
         std::vector<std::wstring> moving;
         for (const json::Value &id : edit[L"ids"].Items()) moving.push_back(id.Str());
+        moving = sceneedit::WithEyes(*all.moment, moving);
         const auto moves = [&moving](const std::wstring &id) { return std::find(moving.begin(), moving.end(), id) != moving.end(); };
         // Where in the scene the place in the stack is: under the next layer over it that stays.
         std::wstring under = over.Str().empty() ? stack.front() : over.Str();
@@ -828,6 +849,17 @@ bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::
     if (!again || !r) return Set(library, r, made, why);
     open_->now.animation = r.moment;
     return true;
+}
+
+bool Projects::PutEyes(Library &library, const sceneedit::EyesMade &eyes, const rigedit::Made *rig, const std::wstring &kept, const scenedrag::Canvas &canvas,
+                       std::vector<std::wstring> *made, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
+    Take(library);
+    const sceneedit::Moment &was = *open_->now.animation;
+    const sceneedit::Result bent = rig ? sceneedit::Bend(was, eyes.layer, kept, *rig, canvas) : sceneedit::Result{open_->now.animation, L"", {}};
+    if (!bent) return Set(library, bent, made, why);
+    return Set(library, sceneedit::PutEyes(*bent.moment, was, eyes, canvas), made, why);
 }
 
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,

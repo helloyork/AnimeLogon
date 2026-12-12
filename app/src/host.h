@@ -666,9 +666,13 @@ private:
     void ProjectSculpt(const json::Value &m, int seq);
     // The eyes in a box the person drew over a layer's picture (eyefinder.h), for them to set the lines from.
     void ProjectEyes(const json::Value &m, int seq);
+    // Makes the closing eyes of a layer (eyemaker.h), on the rig's thread.
+    void ProjectEyesMake(const json::Value &m, int seq);
+    static void MakeEyes(RigJob &job, project::Folder &folder);
     // The rig file `name` read, the last one asked for kept.
     std::shared_ptr<const animelogon::rig::Rig> RigOf(const std::wstring &name);
     std::wstring shapeOf_;
+    double lidsAt_ = -1;  // how far the eyes of the tool's layer are shown closed, 0 to 1, or below 0 for as the scene has them
     struct {
         project::AnimationRef of;  // what it was made from: once the project is another, it is done with
         std::wstring asset, name;
@@ -679,6 +683,7 @@ private:
     struct {
         animelogon::scenedraft::StateRef of;
         std::wstring layer, shape, live;
+        double lids = -1;
         animelogon::scenedraft::StateRef scene;
     } shaped_;
 

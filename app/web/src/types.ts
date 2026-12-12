@@ -278,6 +278,7 @@ export interface ProjectScene {
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
   eyes?: Record<string, SceneEye[]>;  // each layer's eyes, by its id, left to right
+  lids?: Record<string, SceneEyeLids>;  // and what closes them, once made
 }
 // An eye framed on a layer's picture (app/src/projectfolder.h Eye): the box it was framed by, left, top, right and
 // bottom, and its three lines -- the top edge of the upper lashes, their bottom edge, and the lower lid -- each from
@@ -289,6 +290,9 @@ export interface SceneEye {
   lash: [number, number][];
   lower: [number, number][];
 }
+// The closing eyes made of a layer (app/src/projectfolder.h EyeParts) and the style they have: a group of layers, or with
+// `whole` shapes of the layer's own rig. `old`: the picture or the lines are others now. `repaired`: skin was painted.
+export interface SceneEyeLids { whole: boolean; group: string; old: boolean; closed: number; thickness: number; curve: number; strands: boolean; repaired: boolean }
 // How a rig's mesh is made (app/src/projectfolder.h MeshSetup): how much closer its points are than by themselves, how far
 // it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
 // masks of where its points lie closer still and of what no swaying bone moves, empty for none. `effects`: how far the

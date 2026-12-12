@@ -532,29 +532,147 @@ double HeightOf(const Pixels &picture, const Eye &eye) {
     return LidOf(lines, std::atan2(b[1] - a[1], b[0] - a[0]), {}, &lid) ? lid.height : 0;
 }
 
-bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style, Made *out, std::wstring *why) {
+namespace {
+
+// The lids of the eyes, in the picture's pixels. Null for lines that make no eye.
+bool LidsOf(const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style, std::vector<Lid> *lids, std::vector<Lines> *lines) {
+    for (const Eye &eye : eyes) lines->push_back(LinesOf(picture, eye));
+    // The lids go down the face: square to the line through both eyes, or through the corners of the only one.
+    const Place a = lines->size() > 1 ? (*lines)[0].middle : (*lines)[0].lash.front(), b = lines->size() > 1 ? (*lines)[1].middle : (*lines)[0].lash.back();
+    const double tilt = std::atan2(b[1] - a[1], b[0] - a[0]);
+    lids->resize(lines->size());
+    for (size_t i = 0; i < lids->size(); ++i)
+        if (!LidOf((*lines)[i], tilt, style, &(*lids)[i])) return false;
+    // Two eyes do not reach into one another.
+    if (lids->size() == 2) {
+        const double apart = std::hypot(b[0] - a[0], b[1] - a[1]) + (*lids)[1].from - (*lids)[0].to;
+        for (Lid &l : *lids) l.beside = std::clamp(l.beside, 1.0, std::max(1.0, 0.45 * apart));
+    }
+    return true;
+}
+
+// Paints a stroke on what was painted before, which grows to hold it. `face` is the skin as it is with that, its top left
+// corner at X, Y of the picture.
+void Paint(const Stroke &stroke, const Colors &face, int X, int Y, Repair *repair) {
+    if (stroke.points.empty()) return;
+    const int w = face.w, h = face.h;
+    {
+        const int x0 = repair->Any() ? std::min(repair->x, X) : X, y0 = repair->Any() ? std::min(repair->y, Y) : Y;
+        const int x1 = repair->Any() ? std::max(repair->x + repair->paint.width, X + w) : X + w, y1 = repair->Any() ? std::max(repair->y + repair->paint.height, Y + h) : Y + h;
+        if (!repair->Any() || x0 != repair->x || y0 != repair->y || x1 - x0 != repair->paint.width || y1 - y0 != repair->paint.height) {
+            Pixels grown{Format::Color, x1 - x0, y1 - y0, std::vector<uint8_t>((size_t)(x1 - x0) * (y1 - y0) * 4)};
+            for (int y = 0; y < repair->paint.height; ++y)
+                std::copy_n(&repair->paint.bytes[(size_t)y * repair->paint.width * 4], (size_t)repair->paint.width * 4,
+                            &grown.bytes[((size_t)(y + repair->y - y0) * grown.width + repair->x - x0) * 4]);
+            *repair = {x0, y0, std::move(grown)};
+        }
+    }
+    const Color one = face.Between(stroke.from.first - X, stroke.from.second - Y);
+    const double dx = stroke.from.first - stroke.points[0].first, dy = stroke.from.second - stroke.points[0].second;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const double px = X + x + 0.5, py = Y + y + 0.5;
+            double away = std::hypot(px - stroke.points[0].first, py - stroke.points[0].second);
+            for (size_t i = 0; i + 1 < stroke.points.size(); ++i) {
+                const auto &a = stroke.points[i], &b = stroke.points[i + 1];
+                const double ux = b.first - a.first, uy = b.second - a.second, length = ux * ux + uy * uy;
+                const double t = length > 0 ? std::clamp(((px - a.first) * ux + (py - a.second) * uy) / length, 0.0, 1.0) : 0;
+                away = std::min(away, std::hypot(px - a.first - t * ux, py - a.second - t * uy));
+            }
+            const double inside = stroke.radius * (1 - std::clamp(stroke.softness, 0.0, 1.0));
+            const double part = stroke.strength * (stroke.softness > 0 ? Step(stroke.radius, std::min(inside, stroke.radius - 0.5), away) : std::clamp(stroke.radius - away + 0.5, 0.0, 1.0));
+            if (part <= 0) continue;
+            const Color c = stroke.clone ? face.Between(px + dx - X, py + dy - Y) : one;
+            uint8_t *to = &repair->paint.bytes[((size_t)(Y + y - repair->y) * repair->paint.width + X + x - repair->x) * 4];
+            const double was = to[3] / 255.0, now = part + was * (1 - part);
+            for (int i = 0; i < 3; ++i) to[i] = (uint8_t)std::lround(std::clamp((c[i] * part + to[i] / 255.0 * was * (1 - part)) / now, 0.0, 1.0) * 255);
+            to[3] = (uint8_t)std::lround(now * 255);
+        }
+}
+// Lays what was painted over the skin.
+void Over(const Repair &repair, int X, int Y, Colors *face, Plane *painted) {
+    for (int y = 0; y < face->h; ++y)
+        for (int x = 0; x < face->w; ++x) {
+            const int rx = X + x - repair.x, ry = Y + y - repair.y;
+            if (rx < 0 || ry < 0 || rx >= repair.paint.width || ry >= repair.paint.height) continue;
+            const uint8_t *from = &repair.paint.bytes[((size_t)ry * repair.paint.width + rx) * 4];
+            const float part = from[3] / 255.0f;
+            for (int i = 0; i < 3; ++i) (*face)(x, y)[i] += (from[i] / 255.0f - (*face)(x, y)[i]) * part;
+            (*painted)(x, y) = std::max((*painted)(x, y), part);
+        }
+}
+
+}  // namespace
+
+std::vector<rig::Shape> Shapes(const rig::Mesh &mesh, const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style) {
+    std::vector<Lid> lids;
+    std::vector<Lines> lines;
+    std::vector<rig::Shape> out;
+    if (picture.width < 1 || picture.height < 1 || eyes.empty() || eyes.size() > project::kMostEyes || !LidsOf(picture, eyes, style, &lids, &lines)) return out;
+    const double across = (double)mesh.width / picture.width, down = (double)mesh.height / picture.height;
+    for (size_t i = 0; i < lids.size(); ++i) {
+        const Lid &l = lids[i];
+        rig::Shape shape;
+        shape.id = kOnFigure[i];
+        // The skin above gives way as far as to the brow, about as high again as the eye is open.
+        const double above = 1.2 * l.height + l.band + 4, below = l.Below();
+        for (size_t n = 0; n < mesh.vertices.size(); ++n) {
+            const auto [u, v] = l.In(mesh.vertices[n].x / across, mesh.vertices[n].y / down);
+            const double aside = Step(1, 0, l.Beyond(u) / std::max(l.beside, 1.0));
+            if (aside <= 0) continue;
+            const double at = std::clamp(u, l.from, l.to), upper = l.At(l.upper, at), lash = l.At(l.lash, at), lower = l.At(l.lower, at), closed = l.At(l.closed, at);
+            const double band = (lash - upper) * style.thickness, thin = 0.06 * (lower - lash);
+            double to = v;
+            if (v <= upper - above || v >= lower + below) continue;
+            if (v < upper) to = v + (closed - band - upper) * Step(1, 0, (upper - v) / above);
+            else if (v < lash) to = closed - (lash - v) * style.thickness;
+            else if (v < lower) to = closed + (v - lash) / std::max(lower - lash, 1e-6) * thin;
+            else to = v + (closed + thin - lower) * Step(1, 0, (v - lower) / below);
+            const Place p = l.Out(u, v + (to - v) * aside);
+            const rig::Shape::Move m{(uint16_t)n, (int16_t)std::lround(std::clamp(p[0] * across - mesh.vertices[n].x, -1.0 * rig::kUnits, 1.0 * rig::kUnits)),
+                                     (int16_t)std::lround(std::clamp(p[1] * down - mesh.vertices[n].y, -1.0 * rig::kUnits, 1.0 * rig::kUnits))};
+            if (m.x || m.y) shape.moves.push_back(m);
+        }
+        if (!shape.moves.empty()) out.push_back(std::move(shape));
+    }
+    return out;
+}
+
+Pixels Round(const Pixels &picture, const std::vector<Eye> &eyes) {
+    // A quarter of the picture's size says where well enough.
+    const int w = std::max(1, picture.width / 4), h = std::max(1, picture.height / 4);
+    Pixels p{Format::Mask, w, h, std::vector<uint8_t>((size_t)w * h)};
+    for (const Eye &eye : eyes) {
+        double left = 1, top = 1, right = 0, bottom = 0;
+        for (const auto *line : {&eye.upper, &eye.lash, &eye.lower})
+            for (const Eye::Point &q : *line) left = std::min(left, q.x), right = std::max(right, q.x), top = std::min(top, q.y), bottom = std::max(bottom, q.y);
+        for (const Eye::Point &q : eye.corners) left = std::min(left, q.x), right = std::max(right, q.x), top = std::min(top, q.y), bottom = std::max(bottom, q.y);
+        left *= w, right *= w, top *= h, bottom *= h;
+        const double room = 0.25 * (right - left) + 2;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const double off = std::hypot(std::max({0.0, left - x - 0.5, x + 0.5 - right}), std::max({0.0, top - y - 0.5, y + 0.5 - bottom}));
+                uint8_t &to = p.bytes[(size_t)y * w + x];
+                to = std::max(to, (uint8_t)std::lround(255 * Step(2 * room, room, off)));
+            }
+    }
+    return p;
+}
+
+bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style, Made *out, std::wstring *why, Repair *repair, const Stroke *stroke) {
     const auto fail = [&](const wchar_t *s) {
         if (why) *why = s;
         return false;
     };
     if (!animelogon::scenedraft::Valid(picture) || picture.format != Format::Color || eyes.empty() || eyes.size() > project::kMostEyes) return fail(L"no eyes to make");
     std::vector<Lines> lines;
-    for (const Eye &eye : eyes) lines.push_back(LinesOf(picture, eye));
-    // The lids go down the face: square to the line through both eyes, or through the corners of the only one.
-    const Place a = lines.size() > 1 ? lines[0].middle : lines[0].lash.front(), b = lines.size() > 1 ? lines[1].middle : lines[0].lash.back();
-    const double tilt = std::atan2(b[1] - a[1], b[0] - a[0]);
-    std::vector<Lid> lids(lines.size());
+    std::vector<Lid> lids;
+    if (!LidsOf(picture, eyes, style, &lids, &lines)) return fail(L"the eye's lines have no length or no height");
     double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9, widest = 0;
     for (size_t i = 0; i < lids.size(); ++i) {
-        if (!LidOf(lines[i], tilt, style, &lids[i])) return fail(L"the eye's lines have no length or no height");
         for (const auto *line : {&lines[i].upper, &lines[i].lash, &lines[i].lower})
             for (const Place &p : *line) left = std::min(left, p[0]), top = std::min(top, p[1]), right = std::max(right, p[0]), bottom = std::max(bottom, p[1]);
         widest = std::max(widest, lids[i].width);
-    }
-    // Two eyes do not reach into one another.
-    if (lids.size() == 2) {
-        const double apart = std::hypot(b[0] - a[0], b[1] - a[1]) + lids[1].from - lids[0].to;
-        for (Lid &l : lids) l.beside = std::clamp(l.beside, 1.0, std::max(1.0, 0.45 * apart));
     }
 
     // Everything is worked out on the part of the picture round the eyes.
@@ -784,6 +902,19 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     }
     for (size_t i = 0; i < face.at.size(); ++i)
         if (hole.at[i] <= 0) face.at[i] = seen.at[i];
+    // And what the person painted on it.
+    Plane painted(w, h);
+    const Colors plain = face;
+    if (repair && repair->Any()) Over(*repair, X, Y, &face, &painted);
+    if (repair && stroke) {
+        Paint(*stroke, face, X, Y, repair);
+        face = plain;
+        Over(*repair, X, Y, &face, &painted);
+    }
+    // What was painted over above the eye goes with the lashes, so that the open eye is still as it was.
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (const Spot &s = spot(x, y); painted(x, y) > 0 && (s.beyond > 0 || s.v <= s.lash)) lashes(x, y) = std::max(lashes(x, y), painted(x, y)), hole(x, y) = 1;
 
     // The eye goes on past the lids: near the lower one as it is painted, so that nothing shows where it ends.
     Plane open(w, h), inner(w, h);

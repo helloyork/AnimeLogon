@@ -273,6 +273,12 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
+    sg::Size Box(const std::wstring &id) const {
+        const Rest now(d_, c_, attachments_);
+        const int at = now.IndexOf(id);
+        return at < 0 || !now.places[at].sized ? sg::Size{} : now.places[at].box;
+    }
+
     Refusal Cover(const sg::Document &before, const std::wstring &id, const std::wstring &over, Point from, Point to) {
         const Rest was(before, c_, attachments_);
         const int at = was.IndexOf(over);
@@ -609,6 +615,12 @@ Refusal Follow(sg::Document *document, const sg::Document &before, const Canvas 
     if (const Refusal r = Making(&next, canvas, &before).Follow(before, then); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
+}
+
+sg::Size Box(const sg::Document &document, const Canvas &canvas, const std::wstring &id) {
+    if (!(canvas.width > 0 && canvas.height > 0)) return {};
+    sg::Document d = document;
+    return Making(&d, canvas).Box(id);
 }
 
 Refusal Cover(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id, const std::wstring &over, Point from, Point to) {

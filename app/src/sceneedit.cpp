@@ -11,6 +11,7 @@
 #include "animelogon/scenegraph.h"
 #include "animelogon/scenestage.h"
 #include "animelogon/secure.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "animelogon/xml.h"
 
@@ -29,6 +30,12 @@ constexpr double kStageSide = 1080;
 constexpr int kMaxWorn = 256;
 // What the ids of layers cut out of a picture begin with ("cut-1"), which names them (DefaultName).
 constexpr const wchar_t *kCut = L"cut";
+// And those of the closing eyes ("eyes-1", "eyeball-1"; PutEyes): their group and its layers.
+constexpr const wchar_t *kEyes = L"eyes", *kEyeParts[3] = {L"eyeball", L"eyelid", L"lashes"};
+// What ends the ids of the effects the closing eyes have from their layer, after the id each has there (FollowEyes).
+constexpr const wchar_t *kFollows = L"-eyes";
+// What gives their group its layer's box ("bounds-1"; Frame).
+constexpr const wchar_t *kBounds = L"bounds";
 // What an area of a particles layer's is called when it is where they are born: "<layer>#emit" (sceneedit.h AreaId).
 constexpr const wchar_t *kEmitArea = L"#emit";
 
@@ -155,7 +162,7 @@ void DropUnusedSettings(Element &root) {
 // moment of them again (Done).
 class Scene {
 public:
-    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), eyes(m.eyes), names_(m.names), pixels_(m.scene.pixels) {
+    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), eyes(m.eyes), lids(m.lids), names_(m.names), pixels_(m.scene.pixels) {
         sg::Document d;
         std::wstring why;
         ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
@@ -170,6 +177,7 @@ public:
     project::Clicks clicks;
     std::map<std::wstring, project::MeshSetup> meshes;  // by rig; one of a rig that has gone goes with it (Done)
     std::map<std::wstring, std::vector<project::Eye>> eyes;  // by layer; a layer's go with it (Done)
+    std::map<std::wstring, project::EyeParts> lids;             // by layer too; and with the group they are (Done)
     bool dropSettings = false;  // Done takes out the settings nothing takes, and groups with none in them (Built)
 
     struct At {
@@ -352,6 +360,8 @@ public:
             if (!mesh.Plain() && m->scene.pixels.count(rig) && IsAsset(rig, L"rig")) m->meshes[rig] = mesh;
         for (const auto &[layer, list] : eyes)
             if (!list.empty() && layers.count(layer)) m->eyes[layer] = list;
+        for (const auto &[layer, parts] : lids)
+            if (layers.count(layer) && (parts.whole() || layers.count(parts.group))) m->lids[layer] = parts;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -559,6 +569,8 @@ std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
     if (dash == std::wstring::npos || !ParseInt(std::wstring_view(id).substr(dash + 1), &n)) return id;
     const std::wstring stem = id.substr(0, dash);
     if (stem == kCut && kind == L"layer") return n > 1 ? i18n::Tr("project.layer.cut") + L" " + std::to_wstring(n) : i18n::Tr("project.layer.cut");
+    for (const wchar_t *part : {kEyes, kEyeParts[0], kEyeParts[1], kEyeParts[2], kBounds})
+        if (stem == part) return n > 1 ? i18n::Tr("project.layer." + ToUtf8(stem)) + L" " + std::to_wstring(n) : i18n::Tr("project.layer." + ToUtf8(stem));
     if (stem != kind) return id;
     return i18n::Tr("project.layer." + ToUtf8(kind), {{L"n", std::to_wstring(n)}});
 }
@@ -670,6 +682,12 @@ Result GiveIds(const Moment &m, const std::set<std::wstring> &taken) {
             s.eyes[id] = eyes->second;
             s.eyes.erase(old);
         }
+        if (const auto parts = s.lids.find(old); parts != s.lids.end()) {
+            s.lids[id] = parts->second;
+            s.lids.erase(old);
+        }
+        for (auto &[layer, parts] : s.lids)
+            if (parts.group == old) parts.group = id;
     }
     return s.Done();
 }
@@ -700,7 +718,16 @@ Result AddParticles(const Moment &m, const std::wstring &preset, const Place &pl
     return AddLayer(s, {L"particles", {{L"id", s.NewId(L"particles")}, {L"preset", preset}}, {}, 0}, place);
 }
 
-Result Remove(const Moment &m, const std::vector<std::wstring> &ids, const scenedrag::Canvas &canvas) {
+Result Remove(const Moment &m, const std::vector<std::wstring> &given, const scenedrag::Canvas &canvas) {
+    // The closing eyes go with the layer they are made of, and with them the clips nothing else is in.
+    const std::vector<std::wstring> ids = WithEyes(m, given);
+    std::set<std::wstring> blinks;
+    {
+        Scene s(m);
+        for (const auto &[layer, parts] : m.lids)
+            if (const Scene::At at = std::find(ids.begin(), ids.end(), parts.group) != ids.end() ? s.Layer(parts.group) : Scene::At{})
+                Each(*at, [&](const Element &e) { if (IsMotion(e) && e.Find(L"clip")) blinks.insert(Get(e, L"clip")); });
+    }
     std::set<std::wstring> going;
     {
         Scene s(m);
@@ -716,6 +743,12 @@ Result Remove(const Moment &m, const std::vector<std::wstring> &ids, const scene
         // One in a group removed before it has gone with that group.
         if (const Scene::At at = s.Layer(id)) at.parent->children.erase(at.parent->children.begin() + at.index);
         else if (Scene fresh(m); !fresh.Layer(id)) return Refuse("project.refused.gone");
+    }
+    Each(s.root, [&](const Element &e) { if (IsMotion(e)) blinks.erase(Get(e, L"clip")); });
+    if (Element *clips = blinks.empty() ? nullptr : s.Clips(false)) {
+        auto &list = clips->children;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return blinks.count(Get(c, L"id")) > 0; }), list.end());
+        if (list.empty()) s.root.children.erase(s.root.children.begin() + (clips - s.root.children.data()));
     }
     return s.Done();
 }
@@ -757,7 +790,8 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
     return s.Done();
 }
 
-Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place, const scenedrag::Canvas &canvas) {
+Result Move(const Moment &m, const std::vector<std::wstring> &given, const Place &place, const scenedrag::Canvas &canvas) {
+    const std::vector<std::wstring> ids = WithEyes(m, given);
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const std::set<std::wstring> moving(ids.begin(), ids.end());
@@ -801,7 +835,8 @@ Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &
     return Carried(s.Done(), m, canvas, ids, false);
 }
 
-Result Group(const Moment &m, const std::vector<std::wstring> &ids) {
+Result Group(const Moment &m, const std::vector<std::wstring> &given) {
+    const std::vector<std::wstring> ids = WithEyes(m, given);
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const std::set<std::wstring> in(ids.begin(), ids.end());
@@ -2060,6 +2095,318 @@ Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::
 std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer) {
     const auto it = m.eyes.find(layer);
     return it == m.eyes.end() ? std::vector<project::Eye>{} : it->second;
+}
+
+std::wstring EyesOfNow(const Moment &m, const std::wstring &layer) {
+    std::wstring of, pixels;
+    const auto eyes = m.eyes.find(layer);
+    if (eyes == m.eyes.end() || !PictureUnder(m, {layer}, &of, &pixels)) return {};
+    std::wstring text = pixels;
+    const auto add = [&](const project::Eye::Point &p) { text += Format(L" %lld %lld", std::llround(p.x / project::Eye::kUnit), std::llround(p.y / project::Eye::kUnit)); };
+    for (const project::Eye &eye : eyes->second) {
+        for (const project::Eye::Point &p : eye.corners) add(p);
+        for (const auto *line : {&eye.upper, &eye.lash, &eye.lower})
+            for (const project::Eye::Point &p : *line) add(p);
+    }
+    return Sha256Of(text.data(), text.size() * sizeof(wchar_t)).substr(0, 16);
+}
+
+std::vector<std::wstring> WithEyes(const Moment &m, const std::vector<std::wstring> &ids) {
+    std::vector<std::wstring> all = ids;
+    if (m.lids.empty()) return all;
+    Scene s(m);
+    for (const std::wstring &id : ids) {
+        const auto parts = m.lids.find(id);
+        if (parts == m.lids.end() || parts->second.whole() || std::find(all.begin(), all.end(), parts->second.group) != all.end()) continue;
+        const Scene::At layer = s.Layer(id), group = s.Layer(parts->second.group);
+        if (layer && group && layer.parent == group.parent) all.push_back(parts->second.group);
+    }
+    return all;
+}
+
+namespace {
+
+// A blink: the weight of a closing shape over a clip's time, shut quickly and opened less so; and two one after the other.
+Element Blink(const std::wstring &clip, bool twice) {
+    Element e{L"keys", {{L"property", L"weight"}, {L"clip", clip}}, {}, 0};
+    const auto key = [&](const wchar_t *at, const wchar_t *value, const wchar_t *ease) {
+        Element k{L"key", {{L"at", at}, {L"value", value}}, {}, 0};
+        if (ease) k.attributes.emplace_back(L"ease", ease);
+        e.children.push_back(std::move(k));
+    };
+    key(L"0", L"0", L"smooth"), key(L"0.12", L"1", nullptr), key(L"0.18", L"1", L"smooth"), key(L"0.36", L"0", twice ? L"smooth" : nullptr);
+    if (twice) key(L"0.5", L"1", nullptr), key(L"0.56", L"1", L"smooth"), key(L"0.76", L"0", nullptr);
+    return e;
+}
+
+}  // namespace
+
+namespace {
+
+// The layers of a group with numbers of their own, and how far across and down they reach: its box, where it has no size.
+sg::Size ReachOf(const Element &group) {
+    sg::Size most;
+    for (const Element &c : group.children) {
+        double x = 0, y = 0, w = 0, h = 0;
+        if (!IsLayer(c) || !Number(Get(c, L"width"), &w) || !Number(Get(c, L"height"), &h)) continue;
+        Number(Get(c, L"x"), &x), Number(Get(c, L"y"), &y);
+        most = {std::max(most.w, x + w), std::max(most.h, y + h)};
+    }
+    return most;
+}
+
+// Effects work on the box of what they are on, so the eyes' group has that of their layer while it has some of that one's:
+// by a fill as large, which shows nothing. Without it the group is as large as the eyes reach.
+void Frame(Scene &s, Element *group, const project::EyeParts &parts, bool whole) {
+    auto &list = group->children;
+    const auto is = [](const Element &c) { return c.name == L"fill" && Get(c, L"id").compare(0, wcslen(kBounds), kBounds) == 0; };
+    const auto there = std::find_if(list.begin(), list.end(), is);
+    if ((there != list.end()) == whole || parts.width <= 0) return;
+    const sg::Size before = ReachOf(*group);
+    if (!whole) {
+        list.erase(there);
+    } else {
+        const auto first = std::find_if(list.begin(), list.end(), IsLayer);
+        list.insert(first, Element{L"fill", {{L"id", s.NewId(kBounds)}, {L"width", Text(parts.width)}, {L"height", Text(parts.height)}, {L"color", L"#00000000"}, {L"opacity", L"0"}}, {}, 0});
+    }
+    // One made another size since has that size for what was in it.
+    const sg::Size now = ReachOf(*group);
+    double w = 0, h = 0;
+    if (before.w > 0 && before.h > 0 && Number(Get(*group, L"width"), &w) && Number(Get(*group, L"height"), &h)) {
+        Put(group, L"width", Text(w * now.w / before.w));
+        Put(group, L"height", Text(h * now.h / before.h));
+    }
+}
+
+}  // namespace
+
+Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const scenedrag::Canvas &canvas) {
+    Scene s(m), old(was);
+    if (!s.ok() || !old.ok()) return s.Broken();
+    if (const Scene::At at = s.Layer(made.layer); !at || at->name != L"layer" || Get(*at, L"rig").empty()) return Refuse("project.refused.gone");
+    const auto before = was.lids.find(made.layer);
+    const bool again = before != was.lids.end();
+    project::EyeParts parts = again ? before->second : project::EyeParts{};
+
+    // What moves each eye's shape, as it is now: of the lashes, which has the same as the skin unless the person said
+    // otherwise, or of the layer itself. Each shape of the scene made anew gets it.
+    const auto weighs = [&](const std::wstring &layer, const std::wstring &shape) -> std::optional<Element> {
+        const Element *e = layer.empty() ? nullptr : old.Bone(layer + L"/" + std::wstring(Scene::kShape) + shape, false);
+        return e ? std::optional(*e) : std::nullopt;
+    };
+    const bool other = again && parts.whole() != made.whole;
+    std::wstring blink, twice;
+    const auto closing = [&](Element *layer, size_t eye) {
+        const std::wstring &id = made.shapes[eye];
+        auto &list = layer->children;
+        const auto mine = std::find_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"shape" && Get(c, L"id") == id; });
+        if (again && !other && (int)eye < parts.count) return;  // as it is, if only with nothing said of it
+        Element e{L"shape", {{L"id", id}}, {}, 0};
+        if (other && (int)eye < parts.count) {
+            const std::wstring then = made.whole ? std::wstring(eye ? L"right" : L"left") : eye ? L"blink-right" : L"blink-left";
+            if (const auto moved = weighs(made.whole ? parts.lashes : made.layer, then)) {
+                e = *moved;
+                Put(&e, L"id", id);
+                // An additive track is known by its id, which nothing else has.
+                std::map<std::wstring, std::wstring> tracks;
+                for (Element &c : e.children)
+                    if (const std::wstring track = IsMotion(c) ? Get(c, L"id") : L""; !track.empty()) {
+                        long long n = 0;
+                        ParseInt(std::wstring_view(s.NewId(L"track")).substr(6), &n);
+                        tracks[track] = L"track-" + std::to_wstring(n + (long long)tracks.size());
+                    }
+                for (Element &c : e.children) {
+                    if (const auto now = tracks.find(Get(c, L"id")); now != tracks.end()) Put(&c, L"id", now->second);
+                    const std::wstring property = Get(c, L"property");
+                    if (const auto now = tracks.find(property.substr(0, property.find(L'.'))); now != tracks.end()) Put(&c, L"property", now->second + property.substr(property.find(L'.')));
+                }
+            }
+        } else if (!blink.empty()) {
+            e.children.push_back(Blink(blink, false));
+            if (!twice.empty()) {
+                Element add = Blink(twice, true);
+                add.attributes.insert(add.attributes.begin() + 1, {{L"add", L"true"}, {L"id", s.NewId(L"track")}});
+                e.children.push_back(std::move(add));
+            }
+        }
+        if (mine != list.end()) *mine = std::move(e);
+        else list.push_back(std::move(e));
+    };
+    // The first eyes, and one more than there were, blink: in a clip of their own, or the one the others do in.
+    if (again && !other) {
+        if (const auto first = weighs(parts.whole() ? made.layer : parts.lashes, parts.whole() ? L"blink-left" : L"left"))
+            for (const Element &c : first->children)
+                if (IsMotion(c) && c.Find(L"clip") && s.Clip(Get(c, L"clip"))) (c.Find(L"add") ? twice : blink) = Get(c, L"clip");
+    } else if (!again) {
+        const auto clip = [&](const char *name, const wchar_t *length, const wchar_t *delay, const wchar_t *gap) {
+            const std::wstring id = s.NewId(L"clip");
+            s.Clips(true)->children.push_back({L"clip", {{L"id", id}, {L"length", length}, {L"delay", delay}, {L"gap", gap}}, {}, 0});
+            s.Name(id, i18n::Tr(name));
+            return id;
+        };
+        blink = clip("eyes.clip", L"0.36", L"2", L"2-6");
+        twice = clip("eyes.clip_twice", L"0.76", L"11", L"14-30");
+    }
+
+    // Called what they are, unless the person has a name for them.
+    const auto call = [&](const std::wstring &rig, size_t eye) {
+        const std::wstring of = rig + L"/" + std::wstring(Scene::kShape) + made.shapes[eye];
+        if (s.NameOf(of).empty()) s.Name(of, i18n::Tr(made.shapes.size() < 2 ? "eyes.shape" : eye ? "eyes.shape_right" : "eyes.shape_left"));
+    };
+
+    if (made.whole) {
+        if (again && !parts.whole())
+            if (const Scene::At group = s.Layer(parts.group)) group.parent->children.erase(group.parent->children.begin() + group.index);
+        parts.group = parts.eye = parts.skin = parts.lashes = L"";
+        for (size_t i = 0; i < made.shapes.size(); ++i) closing(&*s.Layer(made.layer), i);
+        const std::wstring rig = Get(*s.Layer(made.layer), L"rig");
+        if (!made.finer.empty()) s.meshes[rig].finer = made.finer;
+        for (size_t i = 0; i < made.shapes.size(); ++i) call(rig, i);
+        s.made.push_back(made.layer);
+    } else {
+        const bool fresh = parts.whole() || !s.Layer(parts.group);
+        if (fresh) {
+            const Scene::At at = s.Layer(made.layer);
+            Element group{L"group", {{L"id", s.NewId(kEyes)}, {L"attach", made.layer}}, {}, 0};
+            // Hidden and seen through as the layer is.
+            for (const wchar_t *name : {L"opacity", L"hidden", L"when"})
+                if (const std::wstring *value = at->Find(name)) Put(&group, name, *value);
+            parts.group = Get(group, L"id");
+            std::wstring *const ids[3] = {&parts.eye, &parts.skin, &parts.lashes};
+            for (int i = 0; i < 3; ++i) {
+                *ids[i] = s.NewId(kEyeParts[i]);
+                group.children.push_back({L"layer", {{L"id", *ids[i]}}, {}, 0});
+            }
+            at.parent->children.insert(at.parent->children.begin() + at.index + 1, std::move(group));
+        }
+        // Placed in the units of the layer's box, as that is now.
+        sg::Document now;
+        if (!sg::Parse(m.scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
+        const sg::Size box = scenedrag::Box(now, canvas, made.layer);
+        if (box.w <= 0 || box.h <= 0) return Refuse("project.refused.value");
+        {
+            Element *group = &*s.Layer(parts.group);
+            for (const wchar_t *name : {L"x", L"y", L"width", L"height"}) Put(group, name, std::nullopt);
+            Frame(s, group, parts, false);
+        }
+        parts.width = box.w, parts.height = box.h;
+        const std::wstring *const pictures[3] = {&made.eye, &made.skin, &made.lashes}, *const rigs[3] = {nullptr, &made.skinRig, &made.lashesRig};
+        const std::wstring *const ids[3] = {&parts.eye, &parts.skin, &parts.lashes};
+        for (int i = 0; i < 3; ++i) {
+            // One the person has taken out stays out.
+            if (!s.Layer(*ids[i])) continue;
+            const auto keep = [&](const wchar_t *attribute, const wchar_t *kind, const wchar_t *folder, const std::wstring &pixels) {
+                const std::wstring asset = Get(*s.Layer(*ids[i]), attribute);
+                if (!asset.empty() && s.Uses(asset) == 1) return s.SetPixels(asset, pixels), asset;
+                const std::wstring own = s.AddAsset(kind, folder, pixels);
+                Put(&*s.Layer(*ids[i]), attribute, own);
+                return own;
+            };
+            keep(L"source", L"image", L"pictures", *pictures[i]);
+            Change(&*s.Layer(*ids[i]), {{L"x", Text(box.w * made.part[0])}, {L"y", Text(box.h * made.part[1])},
+                                        {L"width", Text(box.w * (made.part[2] - made.part[0]))}, {L"height", Text(box.h * (made.part[3] - made.part[1]))}});
+            if (!rigs[i]) continue;
+            const std::wstring rig = keep(L"rig", L"rig", L"rigs", *rigs[i]);
+            // Its points lie along the lids: it is never made anew but with the eyes.
+            s.meshes[rig].locked = true;
+            auto &list = s.Layer(*ids[i])->children;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) {
+                return c.name == L"shape" && (Get(c, L"id") == L"left" || Get(c, L"id") == L"right") && std::find(made.shapes.begin(), made.shapes.end(), Get(c, L"id")) == made.shapes.end();
+            }), list.end());
+            for (size_t eye = 0; eye < made.shapes.size(); ++eye) {
+                closing(&*s.Layer(*ids[i]), eye);
+                call(rig, eye);
+            }
+        }
+        s.made.push_back(parts.group);
+    }
+    parts.from = EyesOfNow(m, made.layer);
+    parts.count = (int)made.shapes.size();
+    parts.style = made.style;
+    parts.repair = made.repair, parts.repairX = made.repairX, parts.repairY = made.repairY;
+    s.lids[made.layer] = parts;
+    return s.Done();
+}
+
+Result FollowEyes(const Moment &m, const Moment &was, const Reaching &reaches) {
+    const Result same{std::make_shared<Moment>(m), L"", {}};
+    if (std::all_of(m.lids.begin(), m.lids.end(), [](const auto &l) { return l.second.whole(); })) return same;
+    Scene s(m), old(was);
+    if (!s.ok()) return s.Broken();
+    bool changed = false;
+    for (const auto &[layer, parts] : m.lids) {
+        const Scene::At of = parts.whole() ? Scene::At{} : s.Layer(layer), group = of ? s.Layer(parts.group) : Scene::At{};
+        if (!group) continue;
+        const Element from = *of;
+        Element to = *group;
+        const auto motions = [](const Element &e, const auto &is) {
+            std::vector<Element> out;
+            for (const Element &c : e.children)
+                if (IsMotion(c) && is(Get(c, L"property"))) out.push_back(c);
+            return out;
+        };
+        const auto follow = [](std::vector<Element> list) {
+            for (Element &c : list)
+                if (const std::wstring id = Get(c, L"id"); !id.empty()) Put(&c, L"id", id + kFollows);
+            return list;
+        };
+        const auto text = [](const std::vector<Element> &list) {
+            std::string out;
+            for (const Element &e : list) out += xml::Write(e);
+            return out;
+        };
+        // Seen as the layer is, once that changes: until then the person may have the eyes otherwise.
+        const Scene::At before = old.ok() && was.lids.count(layer) ? old.Layer(layer) : Scene::At{};
+        if (before)
+            for (const wchar_t *name : {L"opacity", L"hidden", L"when"})
+                if (Get(*before, name) != Get(from, name)) Put(&to, name, from.Find(name) ? std::optional(*from.Find(name)) : std::nullopt);
+        const auto fades = [](const std::wstring &property) { return property == L"opacity"; };
+        if (const auto now = motions(from, fades); before ? text(now) != text(motions(*before, fades)) : !now.empty()) {
+            auto &list = to.children;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return IsMotion(c) && fades(Get(c, L"property")); }), list.end());
+            const auto own = follow(now);
+            list.insert(list.end(), own.begin(), own.end());
+        }
+        // Its effects, in their order, before any of the group's own. What spreads light past the outline is the layer's alone.
+        std::array<double, 4> part{1, 1, 0, 0};
+        if (const auto eyes = m.eyes.find(layer); eyes != m.eyes.end())
+            for (const project::Eye &eye : eyes->second) {
+                const double w = eye.corners[1].x - eye.corners[0].x;
+                const auto take = [&](const project::Eye::Point &p) {
+                    part = {std::min(part[0], p.x - 0.2 * w), std::min(part[1], p.y - 0.2 * w), std::max(part[2], p.x + 0.2 * w), std::max(part[3], p.y + 0.2 * w)};
+                };
+                for (const project::Eye::Point &p : eye.corners) take(p);
+                for (const auto *line : {&eye.upper, &eye.lash, &eye.lower})
+                    for (const project::Eye::Point &p : *line) take(p);
+            }
+        std::vector<Element> effects, moves;
+        for (const Element &e : from.children) {
+            if (!IsEffect(e)) continue;
+            const std::wstring type = Get(e, L"type"), id = Get(e, L"id"), mask = Get(e, L"mask");
+            if (id.empty() || Get(e, L"hidden") == L"true" || type == L"glow" || type == L"rays" || type == L"blur") continue;
+            if (const auto pixels = m.scene.pixels.find(mask); !mask.empty() && pixels != m.scene.pixels.end() && !reaches(pixels->second, part)) continue;
+            effects.push_back(e);
+            Put(&effects.back(), L"id", id + kFollows);
+            for (Element c : follow(motions(from, [&](const std::wstring &property) { return property.compare(0, id.size() + 1, id + L".") == 0; }))) {
+                Put(&c, L"property", id + kFollows + Get(c, L"property").substr(id.size()));
+                moves.push_back(std::move(c));
+            }
+        }
+        const auto followed = [](const std::wstring &id) { const std::wstring_view end = kFollows; return id.size() > end.size() && id.compare(id.size() - end.size(), end.size(), end) == 0; };
+        std::vector<Element> rest;
+        for (const Element &c : to.children) {
+            const std::wstring property = Get(c, L"property");
+            if (IsEffect(c) ? !followed(Get(c, L"id")) : !IsMotion(c) || !followed(property.substr(0, property.find(L'.')))) rest.push_back(c);
+        }
+        const auto layers = std::find_if(rest.begin(), rest.end(), [](const Element &c) { return IsLayer(c) || IsEffect(c) || IsMotion(c); });
+        rest.insert(rest.insert(layers, effects.begin(), effects.end()) + effects.size(), moves.begin(), moves.end());
+        to.children = std::move(rest);
+        Frame(s, &to, parts, !effects.empty());
+        if (xml::Write(to) == xml::Write(*group)) continue;
+        *group = std::move(to);
+        changed = true;
+    }
+    return changed ? s.Done() : same;
 }
 
 Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks) {
@@ -3469,6 +3816,14 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.Key(layer).BeginArray();
         for (const project::Eye &eye : eyes) WriteEye(w, eye);
         w.EndArray();
+    }
+    w.EndObject();
+    // What closes them: the layers, or shapes of the layer's own rig; `old` once the picture or a line is another.
+    w.Key(L"lids").BeginObject();
+    for (const auto &[layer, parts] : m.lids) {
+        w.Key(layer).BeginObject().Member(L"whole", parts.whole()).Member(L"group", parts.group).Member(L"old", parts.from != EyesOfNow(m, layer));
+        w.Member(L"closed", parts.style.closed).Member(L"thickness", parts.style.thickness).Member(L"curve", parts.style.curve).Member(L"strands", parts.style.strands);
+        w.Member(L"repaired", !parts.repair.empty()).EndObject();
     }
     w.EndObject();
     w.Key(L"chosen");
