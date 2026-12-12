@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "animelogon/text.h"
 
 #include "framepixels.h"
+#include "pace.h"
 
 using namespace animelogon;
 
@@ -86,6 +88,24 @@ TEST(FramePiecesKeepTheirCoverAndTheirLight) {
                 CHECK(over[count * 4] == 0xA5 && light[count * 4] == 0xA5);
                 if (!any) CHECK(light[0] == 0xA5);
             }
+}
+
+// The next frame of what is drawn in steps is asked for once the next step has begun, not a step's length later,
+// which falls within the same step now and then.
+TEST(FramesAreAskedForOncePerStep) {
+    for (const int rate : {15, 30, 60})
+        for (const double took : {2.0, 9.0}) {
+            double asked = 12345.6;
+            long long last = -1;
+            int missed = 0;
+            for (int i = 0; i < 1000; ++i) {
+                const long long step = (long long)std::floor((asked + took) * rate / 1000);
+                if (last >= 0) missed += step != last + 1;
+                last = step;
+                asked += app::Pace::Next(asked, asked + took, rate);
+            }
+            CHECK(missed == 0);
+        }
 }
 
 TEST(FramesSayWhereEachPartLies) {

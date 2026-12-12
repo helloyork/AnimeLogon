@@ -3244,6 +3244,7 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
             return;
         }
         const size_t bytes = (size_t)made->width * made->height * 4;
+        if (!bytes) return;  // nothing of it shows: sent as a bitmap of nothing
         made->written = at && bytes <= size;
         // The memory is made by the window's thread, which copies this one frame into it.
         if (!made->written) made->pixels.resize(bytes);
@@ -3251,7 +3252,8 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
         made->took = Pace::Now() - from;
     };
     ComPtr<ICoreWebView2Deferral> deferral;
-    const bool waits = SUCCEEDED(args->GetDeferral(&deferral));
+    // Without one it cannot be answered later: the page asks again.
+    if (FAILED(args->GetDeferral(&deferral))) return;
     ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
     auto answer = [this, request, deferral, made, memory, key = ask.key, instance = ask.instance, width = ask.width, height = ask.height, shared, body = ask.body,
                    pace = kept.pace, asked] {
@@ -3260,7 +3262,8 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
         Heading heading;
         heading.type = L"image/bmp";
         heading.shared = body;
-        heading.more = L"\r\nCache-Control: no-store\r\nX-Live-Next: " + std::to_wstring(d.next) + BlendHeader(d.blend);
+        heading.more = L"\r\nCache-Control: no-store\r\nX-Live-Next: " +
+                       std::to_wstring(d.rate > 0 ? Pace::Next(asked, Pace::Now(), d.rate) : d.next) + BlendHeader(d.blend);
         if (!env_) {
         } else if (!d.drawn) {
             env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
@@ -3301,21 +3304,9 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
             }
         }
         if (response) request->put_Response(response.Get());
-        if (deferral) deferral->Complete();
-        if (d.drawn && !d.same) pace->Frame(d.picture ? made->width : 0, made->height, asked, made->took);
+        deferral->Complete();
+        if (d.drawn && !d.same) pace->Frame(made->width, made->height, asked, made->took);
     };
-    if (!waits) {
-        // Drawn on the panels' thread all the same, where their views belong, and waited for.
-        const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        Panels().Run(0, [draw = std::move(draw), done] {
-            draw();
-            SetEvent(done);
-            return std::vector<uint8_t>();
-        });
-        WaitForSingleObject(done, INFINITE);
-        CloseHandle(done);
-        return answer();
-    }
     const uint64_t id = ++asked_;
     drawnThen_[id] = std::move(answer);
     Panels().Run(id, [draw = std::move(draw)] {

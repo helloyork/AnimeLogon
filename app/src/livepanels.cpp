@@ -161,7 +161,7 @@ std::function<LivePanels::Drawn()> LivePanels::Ask(const std::wstring &stream, c
         preview.SetRate(rate);
         if (!preview.Step(data, audio, width, height, fresh ? nullptr : &d.same, fresh ? nullptr : &d.patch)) return d;
         d.drawn = true;
-        if (preview.Moving()) d.next = std::max(1, 1000 / rate);
+        if (preview.Moving()) d.next = std::max(1, 1000 / rate), d.rate = rate;
         d.picture = &preview.Latest();
         d.where = preview.Where();
         d.glasses = preview.Glasses();

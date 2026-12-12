@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -37,6 +38,13 @@ public:
         LARGE_INTEGER c{};
         QueryPerformanceCounter(&c);
         return c.QuadPart / frequency;
+    }
+    // For what is drawn in steps of a `rate`-th of a second of that counter: in how many milliseconds after `asked` the
+    // next step has just begun, as seen at `now`. Asked for a step's length after the last instead, one would now and
+    // then be asked for within the same step, show nothing new and leave a step out.
+    static int Next(double asked, double now, int rate) {
+        const double step = 1000.0 / rate;
+        return (int)std::ceil((std::floor(now / step) + 1) * step - asked) + 1;
     }
     // One was sent, asked for at `asked` (Now), and took `made` milliseconds off the window's thread.
     void Frame(UINT width, UINT height, double asked, double made) {

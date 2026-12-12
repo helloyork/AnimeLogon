@@ -88,6 +88,7 @@ public:
     struct Drawn {
         bool drawn = false, same = false;
         int next = kLiveIdleMs;
+        int rate = 0;  // while it moves: the steps a second it is drawn at (LivePreview::SetRate)
         const animelogon::Picture *picture = nullptr;
         RECT where{}, patch{};
         std::vector<animelogon::SkinView::Glass> glasses;
