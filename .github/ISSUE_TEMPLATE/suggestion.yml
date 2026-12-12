@@ -1,0 +1,28 @@
+# suggestion.zh-CN.yml is this form in Chinese: the same fields in the same order, with the same ids.
+name: Suggest a feature
+description: Suggest something new, or an improvement to what is there.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: What it is about
+      multiple: true
+      options:
+        - Lock screen or sign-in screen
+        - Wallpapers
+        - Components
+        - Shittim plug-in
+        - Settings app
+        - Editor
+        - Component or plug-in development
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Your suggestion
+      placeholder: What AnimeLogon should do, and when you would use it.
+    validations:
+      required: true
