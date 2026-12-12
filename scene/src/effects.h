@@ -39,7 +39,7 @@ struct Surface {
         while (step * 16 <= n) step *= 2;
         return (n + step - 1) / step * step;
     }
-    // Makes the texture that size, keeping the one there is if it already is.
+    // Makes the texture that size, empty, keeping the one there is if it already is.
     bool Fit(ID3D11Device *device, int w, int h, bool room = true, DXGI_FORMAT pixels = DXGI_FORMAT_B8G8R8A8_UNORM);
 };
 

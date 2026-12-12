@@ -502,6 +502,22 @@ TEST(SceneBentLayerIsAFunctionOfTheMoment) {
     CHECK(Furthest(s.Frame(one, kWidth, kHeight, 3), s.Frame(other, kWidth, kHeight, 0)) == 0);
 }
 
+// A frame is drawn again when nothing in it but how much of a shape shows has changed.
+TEST(SceneShapeMovesByItself) {
+    Stage s;
+    s.Put(L"rigs/hair.rig", ShapedRig());
+    const std::string lean = "<shape id=\"lean\"><keys property=\"weight\"><key at=\"0\" value=\"0\"/><key at=\"2\" value=\"1\"/></keys></shape>";
+    for (const std::string &body : {Layer(lean), "<group><effect type=\"grade\" brightness=\"0.05\"/>" + Layer(lean) + "</group>"}) {
+        scene::Files library;
+        scene::Renderer one, other;
+        std::wstring why;
+        CHECK(s.Import(Scene(body), &library, &why) && one.Open(s.device.Get(), library, kWidth, kHeight, 0, &why) &&
+              other.Open(s.device.Get(), library, kWidth, kHeight, 0, &why));
+        const Shot first = s.Frame(one, kWidth, kHeight, 0), later = s.Frame(one, kWidth, kHeight, 1.5);
+        CHECK(Furthest(first, later) > 20 && Furthest(s.Frame(other, kWidth, kHeight, 1.5), later) == 0 && Furthest(s.Frame(one, kWidth, kHeight, 0), first) == 0);
+    }
+}
+
 TEST(SceneRigsAreImportedAndImportedAgain) {
     Stage s;
     const std::string xml = Scene(Layer("<bone id=\"red-1\"><sway/></bone>"));
@@ -602,6 +618,38 @@ std::vector<uint8_t> Drawn(ID3D11Device *device, scene::Renderer &renderer, int 
     context->Unmap(staging.Get(), 0);
     return out;
 }
+// While it lives, the device's new textures that can be drawn into hold something else every time, as they may: a new
+// texture's pixels are whatever was in the memory it is given. Most often that is nothing, and only now and then, when
+// the machine is busy, a picture let go of a moment ago, so that what reads pixels nothing has drawn is seldom seen.
+struct Littered {
+    using Create = HRESULT(STDMETHODCALLTYPE *)(ID3D11Device *, const D3D11_TEXTURE2D_DESC *, const D3D11_SUBRESOURCE_DATA *, ID3D11Texture2D **);
+    static inline Create create = nullptr;
+    static inline unsigned made = 0;
+    static HRESULT STDMETHODCALLTYPE Make(ID3D11Device *device, const D3D11_TEXTURE2D_DESC *d, const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D **out) {
+        const HRESULT hr = create(device, d, data, out);
+        if (FAILED(hr) || !out || data || !(d->BindFlags & D3D11_BIND_RENDER_TARGET)) return hr;
+        ComPtr<ID3D11RenderTargetView> target;
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        const float none = std::nanf("");  // which a half float can be, and a byte takes as 0
+        const float litter[4][4]{{none, none, none, none}, {1, .3f, .7f, 1}, {60000, 60000, -60000, 60000}, {0, 1, 0, .5f}};
+        CHECK(SUCCEEDED(device->CreateRenderTargetView(*out, nullptr, &target)));
+        if (target) context->ClearRenderTargetView(target.Get(), litter[made++ % 4]);
+        return hr;
+    }
+    // The device's own table of methods, and a copy of it with that one in place of CreateTexture2D, its sixth.
+    ID3D11Device *device;
+    void **own, *changed[96];
+    explicit Littered(ID3D11Device *d) : device(d), own(*reinterpret_cast<void ***>(d)) {
+        std::copy(own, own + std::size(changed), changed);
+        create = reinterpret_cast<Create>(changed[5]);
+        changed[5] = reinterpret_cast<void *>(&Make);
+        *reinterpret_cast<void ***>(device) = changed;
+    }
+    ~Littered() { *reinterpret_cast<void ***>(device) = own; }
+    Littered(const Littered &) = delete;
+    Littered &operator=(const Littered &) = delete;
+};
 // Whether two drawings of a moment are the same to the bit, saying how they differ when not.
 bool Same(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, const std::wstring &what, double time) {
     if (!a.empty() && a == b) return true;
@@ -730,6 +778,8 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                       {L"l"}};
     std::vector<Case> all(std::begin(cases), std::end(cases));
     all.push_back(shaped);
+    // Nor may what a new texture holds before anything is drawn into it show in them.
+    const Littered littered(s.device.Get());
     for (const Case &c : all) {
         scene::Files library;
         std::wstring why;

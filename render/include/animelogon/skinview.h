@@ -30,15 +30,25 @@
 namespace animelogon {
 
 // A panel may hang past the edges of its display -- what lies beyond is simply not on it -- but
-// at least this much of its box stays on the display in each direction, so that it is never lost
-// and can always be grabbed back on the settings page (app/web/src/editor/geometry.ts keeps the
-// same rule).
+// at least this much of it stays on the display in each direction: of its box, or for a format 2
+// panel longer than the display, of the display. So it is never lost and can always be grabbed back
+// on the settings page (app/web/src/editor/keepon.ts keeps the same rules).
 constexpr float kPanelStaysOn = 0.25f;
+
+// How many times as large as its display a format 2 panel may be in each direction: a ring of a
+// spectrum far larger than the screen behind a figure, cut off by the screen's edges. A larger one
+// is drawn smaller to fit. It is made that large by a theme or a person (skin::Panel::grown): at its
+// component's own size it is drawn smaller to fit between its margins, a spectrum within the display's
+// width, as it always has been, and so it is at any size across a display taller than wide.
+constexpr float kPanelLargest = 4.0f;
 
 // How far to move a panel whose box runs from `lo` to `hi` along one direction of a display
 // `limit` pixels long so that it keeps to that rule, in whole pixels so that its text stays on the
-// pixel grid: 0 when it already does. A box at least as long as the display is centred on it.
-float PanelShift(float lo, float hi, float limit);
+// pixel grid: 0 when it already does. A format 1 panel's box at least as long as the display is
+// centred on it. A format 2 panel's (`large`) is placed where its anchor and offsets put it however
+// large it is, a quarter of the display covered, unless it is as long as the display -- up to a pixel
+// longer, as a spectrum or a band across the whole display is -- which is centred on it.
+float PanelShift(float lo, float hi, float limit, bool large = false);
 
 // The shape of display a theme is taken to be made for: a panel never reaches further past the left
 // or right edge of a narrower display than it would past that edge of one of this shape and the same
@@ -339,6 +349,9 @@ public:
     // The GPU memory its panels' elements drawn apart take besides the panels' own bitmaps
     // (Built::Apart's above, Built::assembled), in every slot, in bytes (tests, measurements).
     size_t ApartBytes() const;
+    // The GPU memory its panels' own bitmaps take (Built::text, under), in every slot, in bytes
+    // (tests, measurements).
+    size_t PanelBytes() const;
 
 private:
     // A panel laid out for one display.
