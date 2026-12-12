@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "animelogon/settings.h"
 
@@ -138,6 +139,23 @@ void LivePreview::Show(const skin::PreviewPlacement &placement, int part, bool l
 
 bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, Picture *out,
                        RECT *where, bool *same, RECT *patch) {
+    if (!Step(data, audio, width, height, same, patch)) return false;
+    if (same && *same) return true;
+    *where = lastWhere_;
+    if (!patch || IsRectEmpty(patch)) {
+        *out = last_;
+        return true;
+    }
+    out->width = (UINT)(patch->right - patch->left);
+    out->height = (UINT)(patch->bottom - patch->top);
+    out->bgra.resize((size_t)out->width * out->height * 4);
+    for (UINT y = 0; y < out->height; ++y)
+        memcpy(out->bgra.data() + (size_t)y * out->width * 4, last_.bgra.data() + (((size_t)patch->top + y) * last_.width + patch->left) * 4,
+               (size_t)out->width * 4);
+    return true;
+}
+
+bool LivePreview::Step(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, bool *same, RECT *patch) {
     if (same) *same = false;
     if (patch) *patch = RECT{};
     if (!width || !height || !shown_ || !Ready()) return false;
@@ -205,8 +223,6 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
         bottom = std::clamp((LONG)std::ceil(reach.bottom), top, (LONG)height);
     }
     if (right - left < 1 || bottom - top < 1) {
-        *out = Picture{};
-        *where = RECT{};
         last_ = Picture{};
         lastWhere_ = RECT{};
         given_ = true;
@@ -216,7 +232,7 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
     shared_->context->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, target_.Get(), 0, &box);
     D3D11_MAPPED_SUBRESOURCE map{};
     if (FAILED(shared_->context->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-    Picture frame;
+    Picture &frame = next_;
     frame.width = (UINT)(right - left);
     frame.height = (UINT)(bottom - top);
     frame.bgra.resize((size_t)frame.width * frame.height * 4);
@@ -254,24 +270,10 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
                 if (l < r) x0 = std::min(x0, l), x1 = std::max(x1, r);
             }
             // Only where the part is well short of the whole: past that, the whole is as cheap.
-            if ((uint64_t)(x1 - x0) * (y1 - y0) * 5 <= (uint64_t)frame.width * frame.height * 3) {
-                out->width = (UINT)(x1 - x0);
-                out->height = (UINT)(y1 - y0);
-                out->bgra.resize((size_t)out->width * out->height * 4);
-                for (LONG y = y0; y < y1; ++y)
-                    memcpy(out->bgra.data() + (size_t)(y - y0) * out->width * 4, frame.bgra.data() + y * row + (size_t)x0 * 4,
-                           (size_t)out->width * 4);
-                *patch = RECT{x0, y0, x1, y1};
-                *where = at;
-                last_ = std::move(frame);
-                given_ = true;
-                return true;
-            }
+            if ((uint64_t)(x1 - x0) * (y1 - y0) * 5 <= (uint64_t)frame.width * frame.height * 3) *patch = RECT{x0, y0, x1, y1};
         }
     }
-    *out = frame;
-    *where = at;
-    last_ = std::move(frame);
+    std::swap(last_, next_);
     lastWhere_ = at;
     given_ = true;
     return true;

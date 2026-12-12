@@ -227,8 +227,9 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // covers the whole display. A frame is asked for when the last one says (X-Live-Next): a step of the
 // components' frame rate cap while the panel moves (thirty a second at most), a few times a second
 // while it does not, when the answer is empty unless something in it changed; and a frame is often
-// only the part that changed (X-Part-Patch), put over the last on a canvas. Nothing is asked for while
-// the page is hidden. `query` gives the display's size (w=&h=) and, for the lock-screen preview,
+// only the part that changed (X-Part-Patch), put over the last on a canvas. Its pixels come through memory
+// shared with the page (X-Part-Shared, sharedMemory below), which is kept from frame to frame, and which the
+// request names; where memory cannot be shared, as bitmaps. Nothing is asked for while the page is hidden. `query` gives the display's size (w=&h=) and, for the lock-screen preview,
 // lock=1, for the library's picture library=1. `first` is a picture already fetched, shown until the
 // next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
@@ -254,7 +255,7 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
   const [blend, setBlend] = useState<Blend>();
   useEffect(() => {
     // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
-    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false;
+    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false, read = 0;
     // Where the canvas goes and what it shows change together, in the same paint.
     const place = (box: string) => {
       const el = canvas.current;
@@ -278,26 +279,40 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
       asking = true;
       again = false;
       try {
-        const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
+        const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${webview ? `&shared=1&memory=${read}` : ''}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         if (!active) return;
         const said = Number(response.headers.get('X-Live-Next'));
         if (response.status === 200) {
-          // Decoded before it is put on the canvas, so that it never shows half there.
-          const picture = await createImageBitmap(await response.blob());
+          const [token, width, height] = response.headers.get('X-Part-Shared')?.split(',').map(Number) ?? [];
+          const memory = token ? await sharedMemory(token) : null;
+          if (token && !memory) throw new Error('no shared memory');
+          if (token && token !== read) {
+            readShared(token, 1);
+            // Gone meanwhile, and what it read before let go of already.
+            if (!active) return readShared(token, -1);
+            if (read) readShared(read, -1);
+            read = token;
+          }
+          // Decoded before it is put on the canvas, so that it never shows half there. From memory it is read at
+          // once: the native side writes the next there only when it is asked for it.
+          const picture = memory ? new ImageData(new Uint8ClampedArray(memory, 0, width * height * 4), width, height) : await createImageBitmap(await response.blob());
           const el = canvas.current, g = el?.getContext('2d');
-          if (!active || !el || !g) return picture.close();
+          const put = (x: number, y: number) => {
+            if (picture instanceof ImageData) return g!.putImageData(picture, x, y);
+            g!.clearRect(x, y, picture.width, picture.height);
+            g!.drawImage(picture, x, y);
+            picture.close();
+          };
+          if (!active || !el || !g) return picture instanceof ImageData ? undefined : picture.close();
           const patch = response.headers.get('X-Part-Patch');
           if (patch && !fresh) {
-            const [x0, y0, x1, y1] = patch.split(',').map(Number);
-            g.clearRect(x0, y0, x1 - x0, y1 - y0);
-            g.drawImage(picture, x0, y0);
+            const [x0, y0] = patch.split(',').map(Number);
+            put(x0, y0);
           } else {
             if (el.width !== picture.width) el.width = picture.width;
             if (el.height !== picture.height) el.height = picture.height;
-            g.clearRect(0, 0, el.width, el.height);
-            g.drawImage(picture, 0, 0);
+            put(0, 0);
           }
-          picture.close();
           place(response.headers.get('X-Part-Box') || '0,0,0,0');
           const glassText = response.headers.get('X-Part-Glass') || '';
           if (glassText !== glassSaid) {
@@ -350,6 +365,7 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
       active = false;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
+      if (read) readShared(read, -1);
     };
   }, [theme, part, query]);
   return (

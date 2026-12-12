@@ -22,10 +22,10 @@ Aside<T>::~Aside() {
     {
         std::lock_guard<std::mutex> hold(m_);
         stop_ = true;
-        queue_.clear();
     }
     cv_.notify_all();
     for (std::thread &t : threads_) t.join();
+    // Those queued go only now: what they hold may be in use by the one being made until it ends.
 }
 
 template <class T>

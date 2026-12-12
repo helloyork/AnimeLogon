@@ -24,12 +24,12 @@ public:
     // The newest finished frame, for a page that asks again and again: while a change of the values is
     // being drawn, the one before it, never nothing. Null until the first, and once it has failed.
     // `fresh` says whether it is a new one since the last call; its `current`, that it shows the values
-    // and the moment given last. It waits for nothing, so a frame asked for is had a call later. It is
-    // this preview's own until the next call. Not for a preview that shows a still picture instead
-    // (Still): that one has only Frame.
+    // and the moment given last. It waits for nothing, so a frame asked for is had a call later. Its
+    // pixels are not touched again while the caller holds it, so that another thread may read them. Not
+    // for a preview that shows a still picture instead (Still): that one has only Frame.
     // One that has drawn nothing in kFirstFrameMs since it was first asked has failed.
     static constexpr unsigned long long kFirstFrameMs = 30000;
-    const plugin::Layers *Newest(const Inputs &inputs, bool running, bool *fresh, std::wstring *why);
+    std::shared_ptr<const plugin::Layers> Newest(const Inputs &inputs, bool running, bool *fresh, std::wstring *why);
     bool Still() const;
     bool Failed(std::wstring *why) const;
 private:

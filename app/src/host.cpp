@@ -58,6 +58,7 @@
 #include "diagnostics.h"
 #include "exporter.h"
 #include "fonts.h"
+#include "framepixels.h"
 #include "lockscreen.h"
 #include "machinefeed.h"
 #include "placesearch.h"
@@ -511,6 +512,12 @@ Host::Host(bool editor) : editor_(editor), library_(projects_), pictures_(librar
     monitors_ = Displays();
     card_ = library_.settings().render.gpu;
     gpu::MainDisplayAdapter(&cardDisplay_);
+    live_.DrawAside([this](std::function<void()> job) {
+        Panels().Run(0, [job = std::move(job)] {
+            job();
+            return std::vector<uint8_t>();
+        });
+    });
     // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
     // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
     // in this person's own directory for the next start -- but not by a window run as an administrator,
@@ -701,6 +708,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         live_.Idle();
+        for (auto it = panelMemory_.begin(); it != panelMemory_.end();)
+            it = GetTickCount64() - it->second.used > 5000 ? panelMemory_.erase(it) : std::next(it);
         // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
         // does, and so do a web wallpaper's and a plugin's sound there (WebFrame, the plugin's
         // frames). Told to the page as it changes: its music fades, and it says why it is silent.
@@ -905,6 +914,12 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kDrawn:
         Answered(drawing_.get());
         return 0;
+    case kFramed:
+        Answered(framing_.get());
+        return 0;
+    case kPaneled:
+        Answered(paneling_.get());
+        return 0;
     case kEffectThumbs:
         EffectThumbsMade();
         return 0;
@@ -961,6 +976,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
         if (controller_) controller_->Close();
+        // The panels' views go on the thread that draws them, or here once it has ended.
+        live_.Forget();
+        paneling_.reset();
         PostQuitMessage(0);
         return 0;
     }
@@ -1008,6 +1026,7 @@ void Host::BrowserEnded() {
 }
 
 void Host::StartBrowser() {
+    pixelsUnshared_ = false;
     if (!browserAsked_) browserAsked_ = GetTickCount64();
     // The Editor's browser is its own: one profile's windows all have the language and the card the first
     // of them was started with, which the settings may have changed since.
@@ -1831,83 +1850,6 @@ constexpr size_t kSharedBodyBytes = 1u << 20;
 // copy, and handed to the page at once; a larger one on a thread of its own, handed over once this thread is free.
 constexpr size_t kCopiedHereBytes = 4u << 20;
 
-// The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
-// straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
-// ApplyBrightness's rounding). `opaque` takes every pixel as wholly opaque.
-void Straight(const uint8_t *from, UINT width, const RECT &box, uint8_t *to, float brightness, bool opaque) {
-    uint8_t table[256];
-    for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
-    for (LONG y = box.top; y < box.bottom; ++y) {
-        const uint8_t *p = from + ((size_t)y * width + box.left) * 4;
-        for (LONG x = box.left; x < box.right; ++x, p += 4, to += 4) {
-            const unsigned a = opaque ? 255 : p[3];
-            if (a == 255) {
-                to[0] = table[p[2]];
-                to[1] = table[p[1]];
-                to[2] = table[p[0]];
-            } else if (a) {
-                to[0] = table[std::min(255u, (p[2] * 255u + a / 2) / a)];
-                to[1] = table[std::min(255u, (p[1] * 255u + a / 2) / a)];
-                to[2] = table[std::min(255u, (p[0] * 255u + a / 2) / a)];
-            } else {
-                to[0] = to[1] = to[2] = 0;
-            }
-            to[3] = (uint8_t)a;
-        }
-    }
-}
-
-// A scene's piece as two pictures a page can lay over another, each rows of straight R G B A at `brightness`: at `over`
-// its light as far as it covers, and at `light` what it gives beyond that, opaque, to be added. Whether there is any of that.
-// Several of these are made for every frame, most of their pixels empty: those are passed over two at a time, the colours
-// come from a table, and `light` is written only when there is any.
-bool Split(const scene::PiecePixels &piece, float brightness, uint8_t *over, uint8_t *light) {
-    // By cover and light, the straight colour.
-    static const std::vector<uint8_t> straight = [] {
-        std::vector<uint8_t> t(256 * 256);
-        for (unsigned a = 1; a < 256; ++a)
-            for (unsigned v = 0; v < 256; ++v) t[a * 256 + v] = (uint8_t)((std::min(v, a) * 255 + a / 2) / a);
-        return t;
-    }();
-    uint8_t table[256];
-    for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
-    const uint8_t *const from = piece.bgra.data(), *const end = from + piece.bgra.size();
-    const auto empty = [end](const uint8_t *p) {
-        uint64_t two = 1;
-        if (end - p >= 8) memcpy(&two, p, 8);
-        return two == 0;
-    };
-    bool any = false;
-    for (const uint8_t *p = from; p < end;) {
-        if (empty(p)) {
-            memset(over, 0, 8);
-            p += 8;
-            over += 8;
-            continue;
-        }
-        const uint8_t a = p[3], r = table[p[2]], g = table[p[1]], b = table[p[0]], *const row = straight.data() + a * 256;
-        over[0] = row[r];
-        over[1] = row[g];
-        over[2] = row[b];
-        over[3] = a;
-        any |= r > a || g > a || b > a;
-        p += 4;
-        over += 4;
-    }
-    if (!any) return false;
-    for (const uint8_t *p = from; p < end; p += 4, light += 4) {
-        for (int c = 0; c < 3; ++c) light[c] = (uint8_t)std::max(0, table[p[2 - c]] - p[3]);
-        light[3] = 255;
-    }
-    return true;
-}
-
-// Where a part of a frame `width` x `height` goes, in fractions of it, as JSON.
-std::wstring BoxJson(const RECT &r, UINT width, UINT height) {
-    return Format(L"[%.5f,%.5f,%.5f,%.5f]", (double)r.left / width, (double)r.top / height, (double)r.right / width,
-                  (double)r.bottom / height);
-}
-
 }  // namespace
 
 bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, UINT asked, const std::wstring &query,
@@ -2034,7 +1976,11 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         return true;
     }
     entry->sent = true;
-    if (SharedFrame(id, query, *f, credential, entry, bytes, headers)) return true;
+    // Its memory is the program's own until the next call, and is read before this returns.
+    if (SharedFrame(id, query, std::shared_ptr<const plugin::Layers>(std::shared_ptr<void>(), f), credential, entry, headers)) {
+        *bytes = std::exchange(frameAside_, {}).make();
+        return true;
+    }
     const UINT fw = (UINT)f->width, fh = (UINT)f->height;
     const auto box = [&](const RECT &r) {
         return Format(L"%.5f,%.5f,%.5f,%.5f", (double)r.left / fw, (double)r.top / fh, (double)r.right / fw, (double)r.bottom / fh);
@@ -2179,7 +2125,8 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     }
     // Until the page has drawn, and between its frames, the page asks again shortly; the still shows.
     bool fresh = false;
-    plugin::Layers frame;
+    const auto taken = std::make_shared<plugin::Layers>();
+    plugin::Layers &frame = *taken;
     if (!entry->web->Pixels(&frame.back, &frame.width, &frame.height, &fresh, &why) || !fresh) {
         bytes->clear();
         *headers = kSameFrame;
@@ -2197,7 +2144,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     // Through memory shared with the page, as a plugin's frames go (SharedFrame says why): a frame of a
     // large window's lock-screen preview is some fifteen megabytes, which a resource response and a
     // bitmap's decoding would take several frames' time over.
-    if (SharedFrame(id, query, frame, false, entry, bytes, headers)) {
+    if (SharedFrame(id, query, taken, false, entry, headers)) {
         if (!regionsHeader.empty()) *headers += L"\r\n" + regionsHeader;
         return true;
     }
@@ -2216,86 +2163,54 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
 // the page lays its components between (media.tsx ScenePiece). The page
 // reads it while it handles the response and asks for the next frame only after, and this writes into
 // it only while answering one.
-bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
-                       std::vector<uint8_t> *bytes, std::wstring *headers, bool looked) {
-    if (entry->unshared || f.width <= 0 || f.height <= 0) return false;
-    const UINT fw = (UINT)f.width, fh = (UINT)f.height;
-    const UINT64 plane = (UINT64)fw * fh * 4;
+// What is put there is made of the frame on a thread of its own (framepixels.h), from which the answer comes: at the
+// size of a display it takes some ten milliseconds, sixty times a second, which the window and the components'
+// pictures would wait for.
+bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const std::shared_ptr<const plugin::Layers> &f, bool credential, SceneEntry *entry,
+                       std::wstring *headers, bool looked) {
+    if (entry->unshared || f->width <= 0 || f->height <= 0) return false;
     const theme::Theme t = library_.Edited(id);
-    const std::vector<Screen> wall = ParamSize(query, L"h", 0, 2400) == 0 ? Wall(fw, fh) : std::vector<Screen>();
-    const float brightness = looked ? 1.0f : t.brightness;
-    // Blurred, a frame and its pieces are blurred together, after they are darkened.
-    const bool together = !looked && t.blur > 0.0f && !f.pieces.empty();
-    std::vector<uint8_t> back;
-    std::vector<scene::PiecePixels> pieces;
-    if (together) {
-        back = f.back;
-        pieces = f.pieces;
-        ApplyBrightness(back.data(), back.size() / 4, 4, brightness);
-        for (scene::PiecePixels &p : pieces) ApplyBrightness(p.bgra.data(), p.bgra.size() / 4, 4, brightness);
-        BlurFrame(&back, &pieces, fw, fh, t.blur, wall);
+    FrameLook look;
+    look.brightness = t.brightness;
+    look.blur = t.blur;
+    if (ParamSize(query, L"h", 0, 2400) == 0) look.wall = Wall((UINT)f->width, (UINT)f->height);
+    look.has = looked;
+    look.characters = credential;
+    const size_t wanted = FrameRoom(*f, look);
+    // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
+    if (entry->shared.size < wanted && !SharePixels(wanted, (size_t)f->width * f->height * 4, &entry->shared)) {
+        entry->unshared = true;
+        return false;
     }
-    const std::vector<scene::PiecePixels> &over = together ? pieces : f.pieces;
-    UINT64 wanted = plane * 2;
-    for (const scene::PiecePixels &p : over) wanted += p.bgra.size() * 2;
-    if (!entry->shared || entry->sharedBytes < wanted) {
-        // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
-        wanted = (wanted + plane - 1) / plane * plane;
-        ComPtr<ICoreWebView2Environment12> env;
-        ComPtr<ICoreWebView2_17> view;
-        ComPtr<ICoreWebView2SharedBuffer> buffer;
-        BYTE *at = nullptr;
-        const int token = ++sharedTokens_;
-        const std::wstring said = Format(L"{\"sceneFrames\":%d}", token);
-        if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(wanted, &buffer)) ||
-            FAILED(buffer->get_Buffer(&at)) || !at ||
-            FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
-            entry->unshared = true;
-            ALOG(L"preview: memory cannot be shared with the page -- frames go as bitmaps");
-            return false;
-        }
-        entry->shared = buffer;
-        entry->sharedPixels = at;
-        entry->sharedBytes = wanted;
-        entry->sharedToken = token;
-    }
-    std::wstring json;
-    if (credential) {
-        // The characters over nothing, cut to where they are, for the page to lay over its sketch.
-        const RECT r = Visible(f.back.data(), fw, fh);
-        Straight(f.back.data(), fw, r, entry->sharedPixels, 1.0f, false);
-        json = Format(L"{\"token\":%d,\"width\":%ld,\"height\":%ld,\"box\":", entry->sharedToken, r.right - r.left, r.bottom - r.top) +
-               BoxJson(r, fw, fh) + L",\"front\":null}";
-    } else {
-        // The frame at the theme's brightness and blur, as the logon screen draws it, each display of
-        // a wall on its own (OnResource does as much to a bitmap).
-        const RECT whole{0, 0, (LONG)fw, (LONG)fh};
-        Straight(together ? back.data() : f.back.data(), fw, whole, entry->sharedPixels, together ? 1.0f : brightness, true);
-        if (!looked && !together) BlurWallpaper(entry->sharedPixels, fw, fh, t.blur, wall);
-        json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"pieces\":[", entry->sharedToken, fw, fh);
-        // Each piece, and what it gives beyond what it covers, where in the frame they go.
-        UINT64 at = plane;
-        for (const scene::PiecePixels &p : over) {
-            const bool light = Split(p, together ? 1.0f : brightness, entry->sharedPixels + at, entry->sharedPixels + at + p.bgra.size());
-            json += Format(L"%s{\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld,\"offset\":%llu,\"light\":%lld}", &p == over.data() ? L"" : L",", p.area.left, p.area.top,
-                           p.area.right - p.area.left, p.area.bottom - p.area.top, at, light ? (long long)(at + p.bgra.size()) : -1ll);
-            at += p.bgra.size() * 2;
-        }
-        json += L"],\"front\":";
-        if (f.front.empty()) {
-            json += L"null}";
-        } else {
-            // The characters again, alone, for the page to lay over the components: as dark as the
-            // theme's brightness makes the frame under them, and not blurred (presenter.cpp).
-            const RECT r = Visible(f.front.data(), fw, fh);
-            Straight(f.front.data(), fw, r, entry->sharedPixels + plane, t.brightness, false);
-            json += Format(L"{\"offset\":%llu,\"width\":%ld,\"height\":%ld,\"box\":", plane, r.right - r.left, r.bottom - r.top) +
-                    BoxJson(r, fw, fh) + L"}}";
-        }
-    }
-    const std::string utf8 = ToUtf8(json);
-    bytes->assign(utf8.begin(), utf8.end());
+    if (!entry->pace || !entry->pace->Of((UINT)f->width, (UINT)f->height)) entry->pace = std::make_shared<Pace>(L"the wallpaper of " + id);
+    frameAside_.pace = entry->pace;
+    frameAside_.width = (UINT)f->width, frameAside_.height = (UINT)f->height;
+    frameAside_.memory = entry->shared;
+    frameAside_.make = [f, look = std::move(look), at = entry->shared.at, token = entry->shared.token] {
+        const std::string said = LayFrame(*f, look, token, at);
+        return std::vector<uint8_t>(said.begin(), said.end());
+    };
     *headers = kSharedFrame;
+    return true;
+}
+
+bool Host::SharePixels(size_t size, size_t step, SharedBody *out) {
+    if (pixelsUnshared_ || !env_ || !view_) return false;
+    size = (size + step - 1) / step * step;
+    ComPtr<ICoreWebView2Environment12> env;
+    ComPtr<ICoreWebView2_17> view;
+    SharedBody made;
+    made.token = ++sharedTokens_;
+    made.size = size;
+    const std::wstring said = Format(L"{\"sceneFrames\":%d}", made.token);
+    if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(size, &made.buffer)) ||
+        FAILED(made.buffer->get_Buffer(&made.at)) || !made.at ||
+        FAILED(view->PostSharedBufferToScript(made.buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+        pixelsUnshared_ = true;
+        ALOG(L"preview: memory cannot be shared with the page -- frames go as bitmaps");
+        return false;
+    }
+    *out = std::move(made);
     return true;
 }
 
@@ -2309,13 +2224,14 @@ bool Host::StillFrame(const std::wstring &id, UINT width, UINT height, const std
         pictures_.PlacedParts(t, id, division, width, height, ParamSize(query, L"h", 0, 2400) == 0 ? Wall(width, height) : std::vector<Screen>());
     if (!parts) return false;
     // The page has it: each change of a component asks for it again.
-    if (entry->stillSent == parts && entry->shared && Param(query, L"fresh") != L"1") {
+    if (entry->stillSent == parts && entry->shared.at && Param(query, L"fresh") != L"1") {
         const std::string same = "{\"same\":true}";
         bytes->assign(same.begin(), same.end());
         *headers = kSharedFrame;
         return true;
     }
-    plugin::Layers f;
+    const auto given = std::make_shared<plugin::Layers>();
+    plugin::Layers &f = *given;
     f.width = (int)width;
     f.height = (int)height;
     f.back = parts->back.bgra;
@@ -2332,7 +2248,7 @@ bool Host::StillFrame(const std::wstring &id, UINT width, UINT height, const std
         }
         f.pieces.push_back(std::move(piece));
     }
-    if (!SharedFrame(id, query, f, false, entry, bytes, headers, true)) return false;
+    if (!SharedFrame(id, query, given, false, entry, headers, true)) return false;
     entry->stillSent = parts;
     return true;
 }
@@ -2371,7 +2287,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     if (entry->hears && motion) SceneSound(entry, time, false, &input.data);
     std::wstring why;
     bool fresh = false;
-    const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
+    const std::shared_ptr<const plugin::Layers> f = entry->preview->Newest(input, motion, &fresh, &why);
     // Said once it has drawn: a renderer whose process was made but stopped at once says only that it stopped.
     if (entry->opened && f) {
         ALOG(L"preview: scene %s's renderer runs, its first frame %llu ms after it was asked for", entry->wallpaper.id.c_str(),
@@ -2396,7 +2312,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     entry->sent = true;
     // A scene has no parts to drag: its settings are all the user changes.
     *bounds = L"[]";
-    if (!SharedFrame(id, query, *f, false, entry, bytes, headers)) {
+    if (!SharedFrame(id, query, f, false, entry, headers)) {
         *bytes = WholeBitmap(*f);
         *pictureBytes = bytes->size();
     }
@@ -2550,6 +2466,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         path.resize(q);
     }
 
+    // The page asks for a large picture to come through shared memory (ShareBody) with this header.
+    const auto shareable = [&request] {
+        ComPtr<ICoreWebView2HttpRequestHeaders> asked;
+        BOOL there = FALSE;
+        return SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &there)) && there;
+    };
     std::vector<uint8_t> body;
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
@@ -3042,6 +2964,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // X-Part-Blend: what it is laid over the wallpaper with, also with a 204.
         // X-Part-Patch: "left,top,right,bottom" in the frame's pixels, when the picture is only the part
         // of the frame that changed since the last one sent, to be put there over it.
+        // With `shared=1` its pixels go through memory the page keeps, `memory` being the one it has (0: none
+        // yet), and X-Part-Shared says "token,width,height": rows of straight R G B A (PanelLater).
         const size_t slash = path.find(L'/', 7);
         const std::wstring part = slash == std::wstring::npos ? L"" : path.substr(slash + 1, path.size() - slash - 1 - 4);
         const size_t dot = part.rfind(L".p");
@@ -3064,29 +2988,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     }
                     moment = LockMoment{liveLockData_, AccountName()};
                 }
-                RECT where{};
-                bool same = false;
-                int next = kLiveIdleMs;
-                std::vector<SkinView::Glass> glass;
-                RECT patch{};
-                skin::Blend blend = skin::Blend::Normal;
-                if (h >= 16 && live_.Frame(lock ? L"lock" : library ? L"library" : L"stage", library_.Edited(id), instance, panel, w, h,
-                                           moment ? &*moment : nullptr, !lock && !library, &p, &where,
-                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch, &blend)) {
-                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next) + BlendHeader(blend);
-                    liveSame = same;
-                    // Only the part that changed, where it goes in the frame given last.
-                    if (!same && !IsRectEmpty(&patch))
-                        liveHeaders += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", patch.left, patch.top, patch.right, patch.bottom);
-                    if (!same) {
-                        body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
-                        partBox = Format(L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
-                                         (double)where.right / w, (double)where.bottom / h);
-                        std::vector<Glass> glasses;
-                        for (const SkinView::Glass &g : glass)
-                            glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
-                        glassHeader = GlassHeader(glasses, w, h);
-                    }
+                const std::wstring stream = lock ? L"lock" : library ? L"library" : L"stage";
+                if (h >= 16) {
+                    PanelAsk ask;
+                    ask.draw = live_.Ask(stream, library_.Edited(id), instance, panel, w, h, moment ? &*moment : nullptr, !lock && !library,
+                                         Param(query, L"fresh") == L"1");
+                    ask.instance = instance;
+                    ask.key = stream + L"/" + part;
+                    ask.width = w, ask.height = h;
+                    ask.shared = Param(query, L"shared") == L"1";
+                    ask.body = shareable();
+                    ask.token = _wtoi(Param(query, L"memory").c_str());
+                    if (ask.draw) return PanelLater(args, std::move(ask));
                 }
             }
         }
@@ -3138,10 +3051,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) +
         (glassHeader.empty() ? L"" : L"\r\nX-Part-Glass: " + glassHeader) + liveHeaders;
-    // The page asks for a large picture to come through shared memory (ShareBody) with this header.
-    ComPtr<ICoreWebView2HttpRequestHeaders> asked;
-    BOOL shareable = FALSE;
-    heading.shared = SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &shareable)) && shareable;
+    heading.shared = shareable();
+    if (frameAside_.make) return FrameLater(args, heading, std::exchange(frameAside_, {}));
     if (later) return AnswerLater(args, heading, std::move(later), laterBytes);
     if (drawLater) return DrawLater(args, heading, std::move(drawLater), drawKey);
     if (bmp) {
@@ -3278,6 +3189,137 @@ void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const H
     answering_->Run(id, std::move(make));
 }
 
+void Host::FrameLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, FrameAside frame) {
+    Waiting w;
+    w.args = args;
+    w.heading = heading;
+    w.frame = std::move(frame.memory);
+    if (FAILED(args->GetDeferral(&w.deferral))) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(frame.make()));
+    if (!framing_) framing_ = std::make_unique<Answering>(hwnd_, kFramed);
+    const uint64_t id = ++asked_;
+    const auto took = std::make_shared<double>(0);
+    w.then = [pace = frame.pace, took, asked = Pace::Now(), width = frame.width, height = frame.height] { pace->Frame(width, height, asked, *took); };
+    waiting_[id] = std::move(w);
+    framing_->Run(id, [make = std::move(frame.make), took] {
+        const double from = Pace::Now();
+        std::vector<uint8_t> said = make();
+        *took = Pace::Now() - from;
+        return said;
+    });
+}
+
+// A panel that moves may be as large as the display, thirty times a second: as a response's body each of its frames
+// held the window's thread for some 40 to 100 ms, and the wallpaper's frames with it. It is drawn on a thread of its
+// own and goes through memory shared with the page, which keeps it, as a wallpaper's frames do (SharedFrame); the
+// response says where the frame goes and what it is, and the page puts it on a canvas before it asks for the next.
+void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk ask) {
+    struct Made {
+        LivePanels::Drawn drawn;
+        UINT width = 0, height = 0;   // of what is sent: the whole panel, or the part that changed
+        bool written = false;         // into the memory
+        std::vector<uint8_t> pixels;  // what is sent, as the memory takes it or as a bitmap, when it is not
+        double took = 0;
+    };
+    const auto made = std::make_shared<Made>();
+    PanelMemory &kept = panelMemory_[ask.key];
+    kept.used = GetTickCount64();
+    // The page has none, or another: it was opened again, or its process ended.
+    if (ask.shared && kept.memory.token != ask.token) kept.memory = {};
+    if (!kept.pace) kept.pace = std::make_shared<Pace>(L"panel " + ask.key);
+    const SharedBody memory = kept.memory;
+    const double asked = Pace::Now();
+    const bool shared = ask.shared && !pixelsUnshared_;
+    std::function<void()> draw = [made, draw = std::move(ask.draw), at = memory.at, size = memory.size, shared] {
+        const double from = Pace::Now();
+        made->drawn = draw();
+        const LivePanels::Drawn &d = made->drawn;
+        if (!d.drawn || d.same) return;
+        const Picture &whole = *d.picture;
+        const RECT part = IsRectEmpty(&d.patch) ? RECT{0, 0, (LONG)whole.width, (LONG)whole.height} : d.patch;
+        made->width = (UINT)(part.right - part.left);
+        made->height = (UINT)(part.bottom - part.top);
+        if (!shared) {
+            made->pixels = AlphaBmp(whole.bgra.data(), whole.width, whole.height, part);
+            made->took = Pace::Now() - from;
+            return;
+        }
+        const size_t bytes = (size_t)made->width * made->height * 4;
+        if (!bytes) return;  // nothing of it shows: sent as a bitmap of nothing
+        made->written = at && bytes <= size;
+        // The memory is made by the window's thread, which copies this one frame into it.
+        if (!made->written) made->pixels.resize(bytes);
+        Straight(whole.bgra.data(), whole.width, part, made->written ? at : made->pixels.data(), 1.0f, false);
+        made->took = Pace::Now() - from;
+    };
+    ComPtr<ICoreWebView2Deferral> deferral;
+    // Without one it cannot be answered later: the page asks again.
+    if (FAILED(args->GetDeferral(&deferral))) return;
+    ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
+    auto answer = [this, request, deferral, made, memory, key = ask.key, instance = ask.instance, width = ask.width, height = ask.height, shared, body = ask.body,
+                   pace = kept.pace, asked] {
+        const LivePanels::Drawn &d = made->drawn;
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        Heading heading;
+        heading.type = L"image/bmp";
+        heading.shared = body;
+        heading.more = L"\r\nCache-Control: no-store\r\nX-Live-Next: " +
+                       std::to_wstring(d.rate > 0 ? Pace::Next(asked, Pace::Now(), d.rate) : d.next) + BlendHeader(d.blend);
+        if (!env_) {
+        } else if (!d.drawn) {
+            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+        } else if (d.same) {
+            env_->CreateWebResourceResponse(nullptr, 204, L"No Content", (L"Content-Type: " + heading.type + heading.more).c_str(), &response);
+        } else {
+            // Only the part that changed, where it goes in the frame given last.
+            if (!IsRectEmpty(&d.patch)) heading.more += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", d.patch.left, d.patch.top, d.patch.right, d.patch.bottom);
+            heading.more += Format(L"\r\nX-Part-Box: %.5f,%.5f,%.5f,%.5f", (double)d.where.left / width, (double)d.where.top / height,
+                                   (double)d.where.right / width, (double)d.where.bottom / height);
+            std::vector<Glass> glasses;
+            for (const SkinView::Glass &g : d.glasses)
+                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+            if (const std::wstring glass = GlassHeader(glasses, width, height); !glass.empty()) heading.more += L"\r\nX-Part-Glass: " + glass;
+            SharedBody in = memory;
+            if (shared && !made->written && !made->pixels.empty()) {
+                // A panel's reach changes a little as it moves: in steps, so that this is seldom.
+                if (SharePixels(made->pixels.size() + made->pixels.size() / 8, 64 * 1024, &in)) {
+                    std::memcpy(in.at, made->pixels.data(), made->pixels.size());
+                    panelMemory_[key].memory = in;
+                    made->written = true;
+                } else {
+                    // As a bitmap then, this one and those after it, which no longer find memory to be had.
+                    made->drawn.drawn = false;
+                }
+            }
+            if (made->written) {
+                heading.type = L"text/plain";
+                heading.more += Format(L"\r\nX-Part-Shared: %d,%u,%u", in.token, made->width, made->height);
+                made->pixels.assign(1, '1');
+                heading.shared = false;
+            }
+            if (made->drawn.drawn) {
+                if (made->pixels.empty()) made->pixels = AlphaBmp(nullptr, 0, 0, RECT{});
+                Answer(request.Get(), heading, std::make_shared<const std::vector<uint8_t>>(std::move(made->pixels)));
+            } else {
+                env_->CreateWebResourceResponse(nullptr, 503, L"Not Shared", L"", &response);
+            }
+        }
+        if (response) request->put_Response(response.Get());
+        deferral->Complete();
+        if (d.drawn && !d.same) pace->Frame(made->width, made->height, asked, made->took);
+    };
+    const uint64_t id = ++asked_;
+    drawnThen_[id] = std::move(answer);
+    Panels().Run(id, [draw = std::move(draw)] {
+        draw();
+        return std::vector<uint8_t>();
+    });
+}
+
+Answering &Host::Panels() {
+    if (!paneling_) paneling_ = std::make_unique<Answering>(hwnd_, kPaneled);
+    return *paneling_;
+}
+
 void Host::DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
                      const std::wstring &key) {
     Waiting w;
@@ -3311,6 +3353,7 @@ void Host::Answered(Answering *from) {
             Answer(w.args.Get(), w.heading, body);
         }
         w.deferral->Complete();
+        if (w.then) w.then();
     }
 }
 

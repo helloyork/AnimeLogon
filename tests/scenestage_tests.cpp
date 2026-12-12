@@ -674,7 +674,7 @@ TEST(LiveStageShowsWhatIsEdited) {
     const auto middle = [&] {
         bool fresh = false;
         for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
-            const plugin::Layers *f = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
+            const std::shared_ptr<const plugin::Layers> f = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
             if (!f || !fresh || !f->current || f->width != width) continue;
             const uint8_t *at = &f->back[((size_t)(height / 2) * width + width / 2) * 4];
             return std::array<int, 3>{at[0], at[1], at[2]};
@@ -684,6 +684,10 @@ TEST(LiveStageShowsWhatIsEdited) {
     const std::array<int, 3> red{0, 0, 255};
     show();
     const auto picture = middle();
+    // A frame still being read, on another thread, stays as it is while newer ones come.
+    bool fresh = false;
+    const std::shared_ptr<const plugin::Layers> held = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
+    const std::vector<uint8_t> was = held ? held->back : std::vector<uint8_t>();
     CHECK(picture[0] >= 0 && picture != red && stage.Under(.5, .5) == std::vector<std::wstring>{L"layer-1"});
     json::Value places;
     CHECK(json::Parse(stage.Places(), &places) && places[L"fill-1"][L"now"].size() == 8 && places[L"layer-1"][L"rest"][(size_t)4].Num() == 1);
@@ -696,6 +700,7 @@ TEST(LiveStageShowsWhatIsEdited) {
     std::fill(painted->bytes.begin(), painted->bytes.end(), (uint8_t)255);
     stage.Paint(L"mask-1", painted, all);
     CHECK(middle() == red);
+    CHECK(!was.empty() && held->back == was);
     if (const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, stage.ProcessId())) {
         TerminateProcess(process, 1);
         CloseHandle(process);
@@ -721,7 +726,7 @@ TEST(LiveStageShowsWhatIsEdited) {
     const auto said = [&] {
         bool fresh = false;
         for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
-            const plugin::Layers *f = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
+            const std::shared_ptr<const plugin::Layers> f = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
             if (!f || !f->current) continue;
             const uint8_t *at = &f->back[((size_t)(height / 2) * width + width / 2) * 4];
             return std::array<int, 3>{at[0], at[1], at[2]};
@@ -773,7 +778,7 @@ TEST(WornPicturesHaveNoRim) {
         stage.Show(app::project::SceneOf(page.projects.now().animation), [&](const std::wstring &name) { return page.projects.folder()->Get(name); });
         bool fresh = false;
         for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
-            const plugin::Layers *f = stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
+            const std::shared_ptr<const plugin::Layers> f = stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
             if (!f || !fresh || !f->current || f->width != 320) continue;
             int least = 255, most = 0;
             for (size_t i = 0; i < 320 * 180; ++i) least = std::min<int>(least, f->back[i * 4 + 1]), most = std::max<int>(most, f->back[i * 4 + 1]);

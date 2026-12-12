@@ -160,6 +160,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, undo names every change of how a value is bound the same way, whether to keys, sound, data, time or the theme's user: Change the binding of “Glow · Range”. Changes made inside a binding to an effect's value are named after the effect.
 - A theme whose picture moves is no longer held at 30 frames a second, or shown as a still picture, because the PC was busy for a moment when the theme was built or imported: frames that come out slow are timed again, and the shorter time counts. A theme already held so is timed again when it is built again.
 - For scene authors, layers that play the same Lottie animation no longer get in each other's way. Before, of two of the same size the second stood still on its first frame, and a layer without a `<slot>` could take the colors another one gives.
+- In the Editor, on a theme's page and in the lock screen preview, a spectrum, a turning record or another moving component no longer slows down when it is large, and no longer slows the wallpaper down with it. A ring spectrum as large as a 2560 × 1440 display now moves at 30 frames a second in the lock screen preview, where it moved at 3 to 6.
 
 ## 1.2.1
 

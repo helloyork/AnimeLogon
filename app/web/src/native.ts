@@ -101,19 +101,22 @@ function sharedBody(token: number): Promise<ArrayBuffer | null> {
   });
 }
 
-// The body of a picture, by whichever way it comes; null if it is not there.
+// Asks for a picture whose body may come either way, and takes that body from the answer; null if it is not there.
+export const askBody = (url: string) => fetch(url, { cache: 'no-store', headers: webview ? { 'X-Share-Body': '1' } : undefined });
+export async function bodyOf(response: Response): Promise<Blob | null> {
+  if (!response.ok) return null;
+  const said = response.headers.get('X-Shared-Body')?.split(' ').map(Number);
+  if (!said) return await response.blob();
+  const buffer = await sharedBody(said[0]);
+  if (!buffer) return null;
+  // A copy of its own, so that the memory goes at once.
+  const blob = new Blob([new Uint8Array(buffer, 0, Math.min(said[1], buffer.byteLength))], { type: response.headers.get('X-Shared-Type') ?? '' });
+  webview?.releaseBuffer(buffer);
+  return blob;
+}
 export async function fetchBody(url: string): Promise<Blob | null> {
   try {
-    const response = await fetch(url, { cache: 'no-store', headers: webview ? { 'X-Share-Body': '1' } : undefined });
-    if (!response.ok) return null;
-    const said = response.headers.get('X-Shared-Body')?.split(' ').map(Number);
-    if (!said) return await response.blob();
-    const buffer = await sharedBody(said[0]);
-    if (!buffer) return null;
-    // A copy of its own, so that the memory goes at once.
-    const blob = new Blob([new Uint8Array(buffer, 0, Math.min(said[1], buffer.byteLength))], { type: response.headers.get('X-Shared-Type') ?? '' });
-    webview?.releaseBuffer(buffer);
-    return blob;
+    return await bodyOf(await askBody(url));
   } catch {
     return null;
   }

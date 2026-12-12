@@ -315,7 +315,7 @@ void Host::KeepProjectPicture() {
     Picture p;
     const theme::Theme t = library_.Edited(id);
     // Its scene as the stage showed it last.
-    if (const plugin::Layers *f = ProjectAnimated(id) ? stage_.Last() : nullptr) {
+    if (const std::shared_ptr<const plugin::Layers> f = ProjectAnimated(id) ? stage_.Last() : nullptr) {
         auto parts = std::make_shared<Parts>(PartsOf(f->width, f->height, f->back, f->pieces));
         if (parts->pieces.size() != DivisionOf(library_, id, t).cuts.size()) {
             for (const Picture &piece : parts->pieces) layers::LayOver(parts->back.bgra.data(), piece.bgra.data(), piece.bgra.size() / 4);

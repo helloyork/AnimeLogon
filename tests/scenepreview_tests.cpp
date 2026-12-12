@@ -69,7 +69,7 @@ TEST(ScenePreviewGoesOnWhileASettingIsDragged) {
                 in.data.day = t / 86400000;
                 bool fresh = false;
                 const double asked = now();
-                const plugin::Layers *l = p.Newest(in, moving, &fresh, &why);
+                const std::shared_ptr<const plugin::Layers> l = p.Newest(in, moving, &fresh, &why);
                 slowest = std::max(slowest, now() - asked);
                 // Once there was a frame there always is one.
                 CHECK(l || !first);

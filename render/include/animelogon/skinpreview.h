@@ -116,6 +116,10 @@ public:
     // `out` is the whole frame. False when nothing can be drawn (or nothing has been shown).
     bool Draw(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, Picture *out, RECT *where,
               bool *same = nullptr, RECT *patch = nullptr);
+    // The same without a copy: the whole of the frame is Latest, and where it was Where, until the next is drawn.
+    bool Step(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, bool *same = nullptr, RECT *patch = nullptr);
+    const Picture &Latest() const { return last_; }
+    const RECT &Where() const { return lastWhere_; }
     // What it draws on can no longer be used (PreviewDevice::Stale): it draws nothing more, and another is to
     // be shown what it showed.
     bool Stale() const { return shared_ && shared_->Stale(); }
@@ -150,6 +154,7 @@ private:
     // The whole of the frame last given, and where it was, which the next is told apart from.
     Picture last_;
     RECT lastWhere_{};
+    Picture next_;  // the memory the next is read back into, last_'s of the frame before
 };
 
 }  // namespace animelogon
