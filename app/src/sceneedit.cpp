@@ -1478,6 +1478,14 @@ Result SetLength(const Moment &m, double length, bool fit) {
     return s.Done();
 }
 
+Result SetStill(const Moment &m, double still) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(still) || still < 0 || still > 3600) return Refuse("project.refused.value");
+    Put(&s.root, L"still", Text(still));
+    return s.Done();
+}
+
 Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property) {
     Scene s(m);
     sg::Document d;
@@ -2226,7 +2234,16 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
             for (size_t i = 0; i < n.motions.size() && i < there->motions.size(); ++i) {
                 const sg::Motion &to = n.motions[i], &from = there->motions[i];
                 const Scene::At motion = MotionAt(&*at, (int)i);
-                if (!motion || to.property != from.property || to.kind != from.kind || to.keys.size() != from.keys.size()) continue;
+                if (!motion || to.property != from.property || to.kind != from.kind) continue;
+                // A key made where the drag set the property at a moment (scenedrag::Drag::at): the one at a time the
+                // keys there were did not have.
+                if (to.keys.size() == from.keys.size() + 1 && to.keys.size() == motion->children.size() + 1) {
+                    size_t made = 0;
+                    while (made < from.keys.size() && std::abs(to.keys[made].at - from.keys[made].at) < 1e-9) ++made;
+                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}, {L"ease", L"auto"}}, {}, 0};
+                    motion->children.insert(motion->children.begin() + made, std::move(key));
+                }
+                if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
@@ -2460,7 +2477,7 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // keysMove {keys: [{...track, at: [...]}], shift, scale, pivot, value}, reckoned from the scene when the gesture began
 // as a drag is; keysEase {keys, ease, bezier}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
-// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; bake {id, property}. rename takes a
+// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
@@ -2506,6 +2523,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"clipSet") return SetClip(m, v[L"clip"].Str(), ValuesOf(v[L"values"]), v[L"fit"].Bool());
     if (what == L"clipRemove") return RemoveClip(m, v[L"clip"].Str(), v[L"fit"].Bool());
     if (what == L"sceneLength") return SetLength(m, NumberOr(v[L"length"], std::nan("")), v[L"fit"].Bool());
+    if (what == L"sceneStill") return SetStill(m, NumberOr(v[L"still"], std::nan("")));
     if (what == L"bake") return Bake(m, id, v[L"property"].Str());
     if (what == L"maskAdd" || what == L"maskFill") {
         const bool add = what == L"maskAdd";
@@ -2545,6 +2563,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         drag.middle = v[L"middle"].Bool();
         drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
         drag.free = v[L"free"].Bool();
+        if (v[L"at"].IsNumber()) drag.at = std::max(0.0, v[L"at"].Num());
         return Drag(m, with.before ? *with.before : m, with.canvas, drag);
     }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());

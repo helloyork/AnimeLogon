@@ -14,6 +14,7 @@ import { restackFor } from './stacking';
 import { stageTimed } from './Timeline';
 import { stageToStart, stepStage } from './stageclock';
 import { undoRedo } from './tools';
+import { keyTracks } from './keying';
 
 // Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete,
 // the arrow keys and the stage's time (Home, comma, period) act on the picture, never on a control in the panel
@@ -77,6 +78,15 @@ export function useKeys() {
           e.preventDefault();
           return;
         }
+      }
+      // K: a key frame at the playhead for the value whose control has the focus in the panel, else for the tracks of
+      // the dope sheet (keying.ts keyTracks); on the dope sheet itself it is the sheet's.
+      if (!typing && !mod && !e.altKey && k === 'k' && s.project?.scene && !target.closest?.('.timeline')) {
+        const mark = markOf(target);
+        if (mark) { if (!mark.disabled && mark.getAttribute('aria-pressed') !== 'true') mark.click(); }
+        else keyTracks();
+        e.preventDefault();
+        return;
       }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
@@ -156,4 +166,11 @@ export function useKeys() {
       document.removeEventListener('keydown', key);
     };
   }, []);
+}
+
+// The key frame mark of the panel's row that `el` is in, if it has one (scenefields.tsx KeyMark): a row is its mark,
+// its label and its control, in that order.
+function markOf(el: HTMLElement): HTMLButtonElement | null {
+  const mark = el.closest?.('.scene-props > .pctl')?.previousElementSibling?.previousElementSibling;
+  return mark instanceof HTMLButtonElement && mark.classList.contains('key-mark') ? mark : null;
 }

@@ -288,6 +288,12 @@ Frame EvaluateAll(const Document &document, const Values &values, const Inputs &
 // Every node as it is without its motions, the camera too: as it is written, except that a property set by
 // keys has the first one's value, and one driven by data the value it starts `from`.
 Frame AtRest(const Document &document, const Values &values = {});
+// Where the `index`-th of `motions`, a <keys> of the layer or bone `holder` ("<layer>/<bone>", or empty for the camera),
+// is at the scene's time t, as Evaluate places it: seconds into the main timeline, its clip's run or its own; false for
+// keys along an input, which no time places.
+bool KeysAlong(const Document &document, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along);
+// A <keys>' value at a point along it (KeysAlong), as Evaluate works it out between its keys.
+std::array<float, 4> KeysValue(const Document &document, const Values &values, const Motion &keys, double along, size_t width);
 
 // --- Rigs ------------------------------------------------------------------------------------
 // The document's rigs by asset id, as rig::Read gave them.

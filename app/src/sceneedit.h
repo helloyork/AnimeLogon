@@ -177,6 +177,8 @@ Result SetClip(const Moment &m, const std::wstring &clip, const Values &values, 
 Result RemoveClip(const Moment &m, const std::wstring &clip, bool fit);
 // The main timeline's length in seconds; `fit` as PutInClip's, for the tracks that follow it.
 Result SetLength(const Moment &m, double length, bool fit);
+// The moment of the scene, in seconds, its still picture and thumbnail are taken at: 0 to an hour.
+Result SetStill(const Moment &m, double still);
 
 // Everything that moves a property without keys made keys, in one step. A drive becomes keys along its input, the
 // lowest of its range at its `from` and the highest at its `to`. Waves and wanders become keys over the main timeline

@@ -1,0 +1,420 @@
+// The dope sheet's model, as plain data (DopeSheet.tsx draws it; named apart from it, as Windows does not tell the two names apart): where the keys of a track lie on the scene's time
+// (the main timeline over and over, a clip's runs, a run of the track's own), what a track's value is at a moment,
+// the rows the sheet lists, and keys selected. The time a track's keys are written in is its own ("local"): seconds
+// into the main timeline, the clip or its own run; the sheet shows them on the scene's time, where a clip's run may
+// come round many times, and with rests between its runs that are worked out as the renderer works them out
+// (common/src/scenegraph.cpp Local), so that what the sheet shows is when the stage shows it.
+import type { ProjectScene, SceneLayer, SceneMotion } from '../types';
+import { KEY_APART, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
+
+/* --- the renderer's pseudo-random numbers (scenegraph.cpp Hash and Unit), in 32-bit unsigned arithmetic --- */
+export function hash(a: number, b: number): number {
+  a >>>= 0;
+  b >>>= 0;
+  let h = (Math.imul(a, 0x9e3779b1) ^ ((b + 0x7f4a7c15 + ((a << 6) >>> 0) + (a >>> 2)) >>> 0)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+export const unit = (seed: number, k: number) => hash(seed, Math.imul(k, 2654435761 | 0) >>> 0) / 4294967296;
+const fold = (seed: number, text: string) => {
+  for (let i = 0; i < text.length; i++) seed = hash(seed, text.charCodeAt(i));
+  return seed;
+};
+// A clip's rests come from its id and its `seed`, wherever it is written.
+export const clipSeed = (id: string, seed = 0) => hash(fold(0xc11b5eed, id), Math.trunc(seed));
+// What a layer's, a bone's or the camera's motions draw their numbers from: the layer's id, and the bone's.
+export function saltOf(holder: string): number {
+  if (!holder || holder === '#camera') return hash(0xca3e1a00, 0);
+  const slash = holder.indexOf('/');
+  const layer = fold(0x51a7e000, slash > 0 ? holder.slice(0, slash) : holder);
+  return slash > 0 ? fold(hash(layer, 0xb0e5), holder.slice(slash + 1)) : layer;
+}
+// A motion's own numbers: its holder's, the property it moves and how many motions of that property come before it.
+export function motionSeed(holder: string, motions: SceneMotion[], index: number): number {
+  const m = motions[index];
+  let nth = 1;
+  for (let j = 0; j < index; j++) nth += +(motions[j].property === m.property);
+  return hash(fold(saltOf(holder), m.property), nth);
+}
+
+/* --- what a track's keys run along --- */
+export type Repeat = 'once' | 'loop' | 'bounce';
+// Seconds: `length` of a run, repeated as `repeat` says after `delay`, resting `gapMin` to `gapMax` between runs.
+// `main` for the main timeline's, `clip` the clip's id.
+export interface Run { length: number; repeat: Repeat; delay: number; gapMin: number; gapMax: number; seed: number; main?: boolean; clip?: string }
+export type Along = Run | { input: string };
+export const isInput = (a: Along): a is { input: string } => 'input' in a;
+
+function gapOf(text: string | undefined): [number, number] {
+  if (!text) return [0, 0];
+  const dash = text.indexOf('-', 1), low = +(dash < 0 ? text : text.slice(0, dash));
+  const high = dash < 0 ? low : +text.slice(dash + 1);
+  return [Number.isFinite(low) ? low : 0, Number.isFinite(high) ? high : 0];
+}
+const repeatOf = (r: string | undefined): Repeat => (r === 'once' || r === 'bounce' ? r : 'loop');
+export function alongOf(t: Track, s: Pick<ProjectScene, 'length' | 'clips' | 'layers' | 'camera'>): Along {
+  const m = t.motion;
+  if (m.by) return { input: m.by };
+  if (m.clip) {
+    const c = s.clips.find(x => x.id === m.clip);
+    if (c?.by) return { input: c.by };
+    const [gapMin, gapMax] = gapOf(c?.gap);
+    return { length: +(c?.length ?? 1) || 1, repeat: repeatOf(c?.repeat), delay: +(c?.delay ?? 0) || 0, gapMin, gapMax, seed: clipSeed(m.clip, +(c?.seed ?? 0) || 0), clip: m.clip };
+  }
+  if (m.duration && +m.duration > 0) {
+    const [gapMin, gapMax] = gapOf(m.gap);
+    return { length: +m.duration, repeat: repeatOf(m.repeat), delay: +(m.delay ?? 0) || 0, gapMin, gapMax, seed: motionSeed(t.ref.id, motionsOf(s, t.ref.id), t.at) };
+  }
+  return mainRun(s.length);
+}
+export const mainRun = (length: number): Run => ({ length: length || 12, repeat: 'loop', delay: 0, gapMin: 0, gapMax: 0, seed: 0, main: true });
+// The motions of a layer, a bone ("<layer>/<bone>") or the camera.
+export function motionsOf(s: Pick<ProjectScene, 'layers' | 'camera'>, holder: string): SceneMotion[] {
+  if (!holder || holder === '#camera') return s.camera.motions;
+  const slash = holder.indexOf('/'), id = slash > 0 ? holder.slice(0, slash) : holder;
+  const layer = findIn(s.layers, id);
+  if (!layer) return [];
+  return slash > 0 ? layer.bones?.find(b => b.id === holder.slice(slash + 1))?.motions ?? [] : layer.motions;
+}
+function findIn(layers: SceneLayer[], id: string): SceneLayer | undefined {
+  for (const l of layers) {
+    if (l.id === id) return l;
+    const inner = l.layers && findIn(l.layers, id);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+// Where a run is at the scene's moment t (scenegraph.cpp Local): held at its start before its delay; without rests
+// repeated as asked; with rests, each run played once (bounce: there and back) and then resting at its start.
+export function localAt(r: Run, t: number): number {
+  t -= r.delay;
+  const length = r.length;
+  if (t <= 0 || length <= 0) return 0;
+  const run = r.repeat === 'bounce' ? 2 * length : length;
+  const back = (u: number) => (r.repeat === 'bounce' && u > length ? 2 * length - u : u);
+  if (r.gapMax <= 0) {
+    if (r.repeat === 'once') return Math.min(t, length);
+    return back(t % run);
+  }
+  const mid = (r.gapMin + r.gapMax) / 2, half = (r.gapMax - r.gapMin) / 2, slot = run + mid;
+  const k = Math.floor(t / slot), start = k * slot + half * unit(r.seed, k);
+  return t >= start && t < start + run ? back(t - start) : 0;
+}
+
+// A run as it is shown on the scene's time: from `start` to `end`, its keys at start + at, or going back (a bounce's
+// second half) at end - at. `n` counts them from the first.
+export interface Pass { start: number; end: number; back: boolean; n: number }
+// The passes of a run that show between `from` and `to`, at most `most`.
+export function passesIn(r: Run, from: number, to: number, most = 400): Pass[] {
+  const out: Pass[] = [], L = r.length;
+  if (L <= 0) return out;
+  const bounce = r.repeat === 'bounce', run = bounce ? 2 * L : L;
+  const put = (start: number, n: number) => {
+    if (start + L >= from && start <= to) out.push({ start, end: start + L, back: false, n });
+    if (bounce && start + run >= from && start + L <= to) out.push({ start: start + L, end: start + run, back: true, n });
+  };
+  if (r.gapMax <= 0 && r.repeat === 'once') {
+    put(r.delay, 0);
+    return out;
+  }
+  const mid = (r.gapMin + r.gapMax) / 2, half = (r.gapMax - r.gapMin) / 2, slot = r.gapMax > 0 ? run + mid : run;
+  const startOf = (k: number) => r.delay + k * slot + (r.gapMax > 0 ? half * unit(r.seed, k) : 0);
+  // From the first that may reach `from`: a run starts at most half of the rests late.
+  let k = Math.max(0, Math.floor((from - r.delay - run - half) / slot));
+  for (; startOf(k) <= to && out.length < most; k++) put(startOf(k), k);
+  return out;
+}
+// Where a key at `at` of a pass is on the scene's time.
+export const timeOf = (p: Pass, at: number) => (p.back ? p.end - at : p.start + at);
+
+/* --- a track's value at a moment --- */
+export interface Key { at: number; v: number[]; ease: string; bezier: number[] }
+const HEX = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
+// A value as numbers: a colour's components from 0 to 1, a number alone; a setting's default where one is written.
+export function numbers(value: string, s?: Pick<ProjectScene, 'settings'>): number[] {
+  if (value.startsWith('$')) {
+    const set = s?.settings?.find(x => x.id === value.slice(1));
+    if (set) return numbers(set.default, s);
+  }
+  const hex = HEX.exec(value.trim());
+  if (hex) {
+    const n = parseInt(hex[1], 16), a = hex[2] ? parseInt(hex[2], 16) : 255;
+    return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, a / 255];
+  }
+  const parts = value.trim().split(/\s+/).map(Number).filter(Number.isFinite);
+  return parts.length ? parts : [0];
+}
+// Numbers as a value of the kind `like` is: a colour like a colour, else as numbers rounded to 5 places.
+export function written(v: number[], like: string): string {
+  if (HEX.test(like.trim()) || (like.startsWith('$') && v.length === 4)) {
+    const c = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0');
+    return `#${c(v[0])}${c(v[1])}${c(v[2])}`.toUpperCase() + (v.length > 3 && Math.round(v[3] * 255) < 255 ? c(v[3]).toUpperCase() : '');
+  }
+  return v.map(x => String(+x.toFixed(5))).join(' ');
+}
+export function keysOfMotion(m: SceneMotion, s?: Pick<ProjectScene, 'settings'>): Key[] {
+  return (m.keys ?? []).map(k => ({ at: +k.at, v: numbers(k.value, s), ease: k.ease || 'linear', bezier: (k.bezier ?? '').split(/[\s,]+/).filter(Boolean).map(Number) }));
+}
+function ease01(k: Key, u: number): number {
+  switch (k.ease) {
+    case 'smooth': return u * u * (3 - 2 * u);
+    case 'in': return u * u;
+    case 'out': return 1 - (1 - u) * (1 - u);
+    case 'step': return u < 1 ? 0 : 1;
+    case 'bezier': {
+      const [x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1] = k.bezier;
+      const bx = (s: number) => 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+      const by = (s: number) => 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
+      let lo = 0, hi = 1, s = u;
+      for (let i = 0; i < 40; i++) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
+      return by(s);
+    }
+    default: return u;
+  }
+}
+// An automatic ease's slope at key i: flat at the ends and where the values turn, never past a key (Fritsch, Carlson).
+function slope(keys: Key[], i: number, c: number): number {
+  if (i === 0 || i + 1 >= keys.length) return 0;
+  const p = keys[i - 1], k = keys[i], n = keys[i + 1];
+  const before = (k.v[c] - p.v[c]) / (k.at - p.at), after = (n.v[c] - k.v[c]) / (n.at - k.at);
+  if (before * after <= 0) return 0;
+  const s = (n.v[c] - p.v[c]) / (n.at - p.at), most = 3 * Math.min(Math.abs(before), Math.abs(after));
+  return Math.min(most, Math.max(-most, s));
+}
+// The keys' value at local time t (scenegraph.cpp KeysAt): held before the first and after the last; between two,
+// eased as the earlier one says.
+export function keysAt(keys: Key[], t: number): number[] {
+  if (!keys.length) return [0];
+  let a = 0;
+  for (let i = 0; i < keys.length; i++) if (keys[i].at <= t) a = i;
+  let b = a;
+  for (let i = 0; i < keys.length; i++) if (keys[i].at > t) { b = i; break; }
+  const ka = keys[a], kb = keys[b], width = Math.max(ka.v.length, kb.v.length);
+  const va = (c: number) => ka.v[c] ?? 0, vb = (c: number) => kb.v[c] ?? 0;
+  if (ka.ease === 'auto' && b !== a && kb.at > ka.at) {
+    const dt = kb.at - ka.at, u = Math.min(1, Math.max(0, (t - ka.at) / dt)), u2 = u * u, u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = 3 * u2 - 2 * u3, h11 = u3 - u2;
+    return Array.from({ length: width }, (_, c) => h00 * va(c) + h10 * dt * slope(keys, a, c) + h01 * vb(c) + h11 * dt * slope(keys, b, c));
+  }
+  const u = b === a || kb.at <= ka.at ? 0 : ease01(ka, Math.min(1, Math.max(0, (t - ka.at) / (kb.at - ka.at))));
+  return Array.from({ length: width }, (_, c) => va(c) + (vb(c) - va(c)) * u);
+}
+// A track's value at the scene's moment t, written as its keys are; along an input, at its first key.
+export function valueAt(t: Track, s: ProjectScene, time: number): string {
+  const keys = keysOfMotion(t.motion, s), like = t.motion.keys?.[0]?.value ?? '0';
+  const along = alongOf(t, s);
+  return written(isInput(along) ? keys[0]?.v ?? [0] : keysAt(keys, localAt(along, time)), like);
+}
+// Where the scene's moment t is in a track's own time; null along an input.
+export const localOf = (t: Track, s: ProjectScene, time: number): number | null => {
+  const along = alongOf(t, s);
+  return isInput(along) ? null : localAt(along, time);
+};
+
+/* --- the rows --- */
+// A row of the sheet: a layer's, the camera's, an effect's or a bone's (`holder`, `part`), which show the keys of all
+// the tracks under them in one line, or a track's. Each says the tracks whose keys it shows.
+export interface SheetRow {
+  key: string;
+  kind: 'holder' | 'part' | 'track';
+  depth: number;
+  label: string;
+  holder: string;     // the layer, '#camera'
+  of: TrackRef[];
+  open?: boolean;     // a holder's or a part's: whether the rows under it show
+  added?: boolean;    // a track that adds to what sets its property
+}
+export interface Names {
+  holder: (id: string) => string;
+  property: (id: string, property: string) => string;
+  effect: (layer: string, effect: string) => string;
+  bone: (layer: string, bone: string) => string;
+}
+export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
+
+// The layers that have tracks, as the list of layers shows them (the topmost first, a group before what it holds),
+// and the camera last.
+export function animated(s: ProjectScene): string[] {
+  const has = new Set(tracksOf(s).map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id)));
+  const out: string[] = [];
+  const walk = (layers: SceneLayer[]) => {
+    for (const l of [...layers].reverse()) {
+      if (has.has(l.id)) out.push(l.id);
+      if (l.layers) walk(l.layers);
+    }
+  };
+  walk(s.layers);
+  if (has.has('#camera')) out.push('#camera');
+  return out;
+}
+// What is shown for the layers selected: each, and inside a group each layer in it that has tracks.
+export function shownFor(s: ProjectScene, selected: string[]): string[] {
+  const out: string[] = [], all = animated(s);
+  for (const id of selected) {
+    if (out.includes(id)) continue;
+    out.push(id);
+    const group = id !== '#camera' ? findIn(s.layers, id) : undefined;
+    if (group?.layers) {
+      const inner = new Set<string>();
+      const walk = (layers: SceneLayer[]) => layers.forEach(l => { inner.add(l.id); if (l.layers) walk(l.layers); });
+      walk(group.layers);
+      for (const a of all) if (inner.has(a) && !out.includes(a)) out.push(a);
+    }
+  }
+  return out;
+}
+
+// The rows for these holders, in that order; what is in `closed` (by row key) shows its own row only.
+export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names): SheetRow[] {
+  const all = tracksOf(s), rows: SheetRow[] = [];
+  for (const holder of holders) {
+    const camera = holder === '#camera', layer = camera ? undefined : findIn(s.layers, holder);
+    if (!camera && !layer) continue;
+    const mine = all.filter(t => t.ref.id === holder || (!camera && t.ref.id.startsWith(holder + '/')));
+    const key = 'h:' + holder, open = !closed.has(key);
+    rows.push({ key, kind: 'holder', depth: 0, label: names.holder(holder), holder, of: mine.map(t => t.ref), open });
+    if (!open) continue;
+    const track = (t: Track, depth: number): SheetRow => ({
+      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, of: [t.ref], added: !!t.ref.track,
+      label: names.property(t.ref.id, t.ref.property),
+    });
+    const effects = layer?.effects ?? [];
+    const effectOf = (t: Track) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
+    // Its own properties, then each effect's, then each bone's.
+    for (const t of mine) if (t.ref.id === holder && !effectOf(t)) rows.push(track(t, 1));
+    for (const e of effects) {
+      const its = mine.filter(t => effectOf(t) === e);
+      if (!its.length) continue;
+      const k = `p:${holder}|${e.id}`, o = !closed.has(k), label = names.effect(holder, e.id);
+      rows.push({ key: k, kind: 'part', depth: 1, label, holder, of: its.map(t => t.ref), open: o });
+      // Under the effect's own row, its values go by their names alone.
+      if (o) its.forEach(t => { const r = track(t, 2); if (r.label.startsWith(label + ' · ')) r.label = r.label.slice(label.length + 3); rows.push(r); });
+    }
+    const bones = [...new Set(mine.filter(t => t.ref.id !== holder).map(t => t.ref.id))];
+    for (const b of bones) {
+      const its = mine.filter(t => t.ref.id === b), k = `p:${b}`, o = !closed.has(k);
+      rows.push({ key: k, kind: 'part', depth: 1, label: names.bone(holder, b.slice(holder.length + 1)), holder, of: its.map(t => t.ref), open: o });
+      if (o) its.forEach(t => rows.push(track(t, 2)));
+    }
+  }
+  return rows;
+}
+
+/* --- keys selected --- */
+// By track, the times of its keys that are selected, as written (its own time).
+export type Selection = Map<string, { ref: TrackRef; at: number[] }>;
+export const isSelected = (sel: Selection, ref: TrackRef, at: number) => !!sel.get(trackKey(ref))?.at.some(a => Math.abs(a - at) < KEY_APART);
+export function selectKeys(sel: Selection, keys: { ref: TrackRef; at: number }[], how: 'only' | 'add' | 'toggle' | 'remove'): Selection {
+  const out: Selection = how === 'only' ? new Map() : new Map([...sel].map(([k, v]) => [k, { ref: v.ref, at: [...v.at] }]));
+  for (const { ref, at } of keys) {
+    const k = trackKey(ref), was = out.get(k), has = !!was?.at.some(a => Math.abs(a - at) < KEY_APART);
+    if (how === 'remove' || (how === 'toggle' && has)) {
+      if (was) was.at = was.at.filter(a => Math.abs(a - at) >= KEY_APART);
+      if (was && !was.at.length) out.delete(k);
+    } else if (!has) {
+      if (was) was.at.push(at);
+      else out.set(k, { ref, at: [at] });
+    }
+  }
+  for (const v of out.values()) v.at.sort((a, b) => a - b);
+  return out;
+}
+export const selectedCount = (sel: Selection) => [...sel.values()].reduce((n, v) => n + v.at.length, 0);
+export const keysOfSelection = (sel: Selection): KeysOf[] => [...sel.values()].map(v => ({ ...v.ref, at: v.at }));
+// What is left of a selection once the scene has changed: the keys still there, each matched to the nearest one
+// within `near` seconds of where it was expected (`moved` says where).
+export function keepSelection(sel: Selection, s: ProjectScene, moved: (ref: TrackRef, at: number) => number = (_, a) => a, near = KEY_APART): Selection {
+  const out: Selection = new Map(), tracks = tracksOf(s);
+  for (const [k, v] of sel) {
+    const t = tracks.find(x => trackKey(x.ref) === k);
+    if (!t) continue;
+    const ats = (t.motion.keys ?? []).map(x => +x.at), kept: number[] = [];
+    for (const a of v.at) {
+      const want = moved(v.ref, a);
+      let best = -1, d = near;
+      ats.forEach((x, i) => { if (Math.abs(x - want) <= d) { d = Math.abs(x - want); best = i; } });
+      if (best >= 0 && !kept.includes(ats[best])) kept.push(ats[best]);
+    }
+    if (kept.length) out.set(k, { ref: t.ref, at: kept.sort((a, b) => a - b) });
+  }
+  return out;
+}
+
+// Where a key moved by a drag lands, as the native side places it (sceneedit.cpp MoveKeys): scaled about `pivot`,
+// shifted by `by`, within its run.
+export const movedTo = (at: number, by: number, scale: number, pivot: number, length: number) =>
+  Math.min(length, Math.max(0, pivot + (at - pivot) * scale + by));
+
+// How far keys may be moved together (sceneedit.cpp MoveKeys holds them as a wall holds a drag): by no more than keeps
+// every one of them within its track's run, each given with the times of its keys and its run's length.
+export function shiftRoom(tracks: { at: number[]; length: number }[]): [number, number] {
+  let low = -Infinity, high = Infinity;
+  for (const t of tracks) {
+    if (!t.at.length) continue;
+    low = Math.max(low, -Math.min(...t.at));
+    high = Math.min(high, t.length - Math.max(...t.at));
+  }
+  return [Math.min(0, low) || 0, Math.max(0, high)];  // || 0: no -0
+}
+// And scaled about each track's `pivot` by no more than keeps them in it.
+export function scaleRoom(tracks: { at: number[]; length: number; pivot: number }[]): number {
+  let most = Infinity;
+  for (const t of tracks)
+    for (const a of t.at) {
+      if (a > t.pivot + 1e-9) most = Math.min(most, (t.length - t.pivot) / (a - t.pivot));
+      else if (a < t.pivot - 1e-9) most = Math.min(most, t.pivot / (t.pivot - a));
+    }
+  return Math.max(1, most);
+}
+
+/* --- copied keys --- */
+// Keys copied: each track's, with times from the earliest of them all, their values and eases as written.
+export interface Copied { holder: string; tracks: { ref: TrackRef; keys: { at: number; value: string; ease?: Ease; bezier?: string }[] }[] }
+export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
+  const tracks = tracksOf(s), out: Copied['tracks'] = [];
+  let first = Infinity;
+  for (const v of sel.values()) {
+    const t = tracks.find(x => trackKey(x.ref) === trackKey(v.ref));
+    if (!t) continue;
+    const keys = (t.motion.keys ?? []).filter(k => v.at.some(a => Math.abs(a - +k.at) < KEY_APART))
+      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}) }));
+    if (!keys.length) continue;
+    first = Math.min(first, keys[0].at);
+    out.push({ ref: v.ref, keys });
+  }
+  if (!out.length) return null;
+  out.forEach(t => t.keys.forEach(k => { k.at = +(k.at - first).toFixed(4); }));
+  const holders = [...new Set(out.map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id || '#camera')))];
+  return { holder: holders.length === 1 ? holders[0] : '', tracks: out };
+}
+// Copied keys put on the tracks they came from, or, where they all came from one layer and `onto` is another,
+// on that one's same properties; from `at(track)` (the playhead in each track's own time) on.
+export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => number | null): { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] {
+  const out: { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] = [];
+  const other = c.holder && onto && onto !== c.holder && onto !== '#camera' && c.holder !== '#camera';
+  for (const t of c.tracks) {
+    // Additive tracks are their layer's own: they go back where they came from.
+    const ref: TrackRef = other && !t.ref.track ? { id: onto! + t.ref.id.slice(c.holder.length), property: t.ref.property } : t.ref;
+    const from = at(ref);
+    if (from === null) continue;
+    for (const k of t.keys) out.push({ ref, key: { ...k, at: +(from + k.at).toFixed(4) } });
+  }
+  return out;
+}
+
+/* --- the sheet's time and pixels --- */
+// What part of the scene's time shows: from `from`, `span` seconds across `width` pixels.
+export interface View { from: number; span: number; width: number }
+export const xOf = (v: View, t: number) => ((t - v.from) / v.span) * v.width;
+export const tOf = (v: View, x: number) => v.from + (x / Math.max(1, v.width)) * v.span;
+// Zoomed by `by` (above 1 nearer) about the moment under x, never before 0 nor less than a tenth of a second across.
+export function zoomed(v: View, by: number, x: number, most: number): View {
+  const at = tOf(v, x), span = Math.min(most, Math.max(0.1, v.span / by));
+  const from = Math.max(0, at - (x / Math.max(1, v.width)) * span);
+  return { ...v, from, span };
+}

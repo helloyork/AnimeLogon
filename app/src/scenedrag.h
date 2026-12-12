@@ -11,6 +11,7 @@
 // just so that nothing but the layer moves. Only what fills such a group goes on filling it.
 #pragma once
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,10 @@ struct Drag {
     // A layer that fills what it is in (a background, nearly always) stays as it is unless this says
     // that it gets a place and a size of its own.
     bool free = false;
+    // The scene's moment at which a property set by keys is set: the key there changes, or one is made there from what
+    // the keys come to at that moment, and the other keys stay. Not a number: the keys all move together, as the
+    // property would without them.
+    double at = std::numeric_limits<double>::quiet_NaN();
 };
 
 enum class Refusal {

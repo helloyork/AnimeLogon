@@ -116,6 +116,7 @@ function editName(e: Args, all: Args[]): string {
     case 'clipSet': return said('step.clip_set', clipName(str(e.clip)));
     case 'clipRemove': return said('step.clip_remove', clipName(str(e.clip)));
     case 'sceneLength': return tr('step.length');
+    case 'sceneStill': return tr('step.still');
     case 'bake': return tr('step.bake', what(e));
   }
   return '';
