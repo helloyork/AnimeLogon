@@ -25,11 +25,12 @@ interface Clock {
   since: number;   // performance.now() when it was last set
   speed: number;
   reach: number;   // the furthest moment it has been taken to or played to since the start
-  loop: number;    // where it comes round to the start while playing, and the furthest it is taken to; 0 for never
+  from: number;    // where it starts, and what it comes round to: 0, or where a run of the clip open begins (clipview.ts)
+  loop: number;    // how long after that it comes round while playing, and is taken to at most; 0 for never
   tool: string;    // the tool in use that holds it, '' for none
   resume: boolean; // whether it plays again when that tool is put away: it was playing when the tool was taken
 }
-let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: 0, tool: '', resume: false };
+let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop: 0, tool: '', resume: false };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -43,7 +44,7 @@ function set(change: Partial<Clock>) {
 // The moment now, in seconds.
 export function stageTime() {
   let t = clock.playing ? clock.at + ((performance.now() - clock.since) / 1000) * clock.speed : clock.at;
-  if (clock.loop > 0 && clock.playing && t >= clock.loop) t %= clock.loop;
+  if (clock.loop > 0 && clock.playing && t >= clock.from + clock.loop) t = clock.from + ((t - clock.from) % clock.loop);
   if (t > clock.reach) clock.reach = t;
   return t;
 }
@@ -57,15 +58,17 @@ export const stageReach = () => Math.max(clock.reach, stageTime());
 export function stageFor(project: string) {
   if (project !== clock.project) {
     const { loop, tool } = clock;
-    clock = { project, playing: !tool, at: 0, since: performance.now(), speed: 1, reach: 0, loop, tool, resume: !!tool };
+    clock = { project, playing: !tool, at: 0, since: performance.now(), speed: 1, reach: 0, from: 0, loop, tool, resume: !!tool };
   }
 }
-// Played round from `seconds` back to the start, and taken no further than that; or, with 0, played on for ever.
-export function loopStage(seconds: number) {
-  if (seconds === clock.loop) return;
+// Played round `seconds` from `from`, and taken no further than that; or, with 0, played on for ever.
+export function loopStage(seconds: number, from = 0) {
+  if (seconds === clock.loop && from === clock.from) return;
   const t = stageTime();
-  set({ loop: seconds, at: seconds > 0 ? Math.min(t, seconds) : t, since: performance.now() });
+  set({ from, loop: seconds, at: seconds > 0 ? Math.max(from, Math.min(t, from + seconds)) : t, since: performance.now() });
 }
+// Has the moment shown asked for again, where something else that it is drawn with has changed.
+export const askStage = () => listeners.forEach(f => f());
 
 // Played or held by the person: a tool that holds it no longer plays it again when it is put away.
 export function playStage(on: boolean) {
@@ -83,9 +86,11 @@ export function holdStageFor(tool: string) {
 }
 // The tool that holds it, while that tool is what stopped it playing.
 export const stageHeldFor = () => (!clock.playing && clock.resume ? clock.tool : '');
+// The tool in use that holds it, whether it was playing or not; '' for none.
+export const stageTool = () => clock.tool;
 // Held at `t` (seconds, not before 0), or playing on from it when `play`.
 export function seekStage(t: number, play = false) {
-  const at = Math.max(0, clock.loop > 0 ? Math.min(t, clock.loop) : t);
+  const at = clock.loop > 0 ? Math.max(clock.from, Math.min(t, clock.from + clock.loop)) : Math.max(0, t);
   set({ playing: play, at, since: performance.now(), reach: at === 0 ? 0 : Math.max(clock.reach, at) });
 }
 // The nearest frame's moment to `t`.
@@ -93,7 +98,7 @@ export const onFrame = (t: number) => Math.max(0, Math.round(t * FRAMES) / FRAME
 // `frames` frames on from the frame nearest the moment now (back where it is less than 0), held there.
 export const stepStage = (frames: number) => seekStage((Math.round(stageTime() * FRAMES) + frames) / FRAMES);
 // Back to the start, playing still if it was.
-export const stageToStart = () => seekStage(0, clock.playing);
+export const stageToStart = () => seekStage(clock.from, clock.playing);
 export function setStageSpeed(speed: number) {
   if (speed > 0 && speed !== clock.speed) set({ speed, at: stageTime(), since: performance.now() });
 }

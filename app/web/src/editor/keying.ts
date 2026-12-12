@@ -6,10 +6,12 @@ import { useEffect, useReducer, useSyncExternalStore } from 'react';
 import { t as tr } from '../i18n';
 import { toast } from '../store';
 import type { ProjectScene } from '../types';
-import { alongOf, copyKeys, isInput, keepSelection, localAt, mainRun, pasted, trackKey, valueAt, type Copied, type Selection } from './sheet';
+import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview';
+import { cutAt } from './curves';
+import { alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lieOf, localAt, mainRun, pasted, trackKey, valueAlong, valueAt, type Copied, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
 import { stageTime, useStageClock } from './stageclock';
-import { keyNear, keyRemove, keySet, trackOf, type Ease, type Track, type TrackRef } from './tracks';
+import { keyNear, keyRemove, keySet, trackClip, trackOf, type Ease, type Track, type TrackRef } from './tracks';
 
 /* --- a small store --- */
 interface Keying {
@@ -45,19 +47,35 @@ const trackOfKey = (s: ProjectScene, key: string) => {
 };
 
 /* --- the playhead in a track's own time --- */
-// Where the playhead is in the time of the track (or, where it has none yet, of the main timeline, where a new one
-// goes); null for keys along an input. The end of the main timeline is its own end, not its start again.
+// Where the playhead is in the time of the track, or, where it has none yet, of what the timeline shows, where a new one
+// goes; null for keys along an input, unless a clip that follows it is open, whose playhead that is. The end of the main
+// timeline is its own end, not its start again.
 export function playheadIn(t: Track | null, s: ProjectScene, time = stageTime()): number | null {
+  if (!t && openNow(s)) return headNow(s);
   const along = t ? alongOf(t, s) : mainRun(s.length);
-  if (isInput(along)) return null;
+  if (isInput(along)) return inputHeld(along.input, s);
   const at = along.main && time <= along.length + 1e-9 ? time : localAt(along, time);
   return +at.toFixed(4);
 }
 
+// A track's value where the playhead is in it, written as its keys are.
+export function valueNow(t: Track, s: ProjectScene, time = stageTime()): string {
+  const along = alongOf(t, s), held = isInput(along) ? inputHeld(along.input, s) ?? inputReal(along.input, s) : null;
+  return held === null ? valueAt(t, s, time) : valueAlong(t, s, held);
+}
+
 /* --- keys added and taken away --- */
+// How a key put at `at` of a track goes on to the next: automatically; but in a stretch shaped by handles (curves.ts)
+// nothing is said of it, and the native side cuts the stretch in two there, so that the curve keeps its shape.
+export const newEase = (t: Track, s: ProjectScene, at: number): { ease?: Ease } => (cutAt(keysOfMotion(t.motion, s), at) >= 0 ? {} : { ease: 'auto' });
 // The tracks the dope sheet shows (DopeSheet.tsx), for K where the focus is not on it.
 let shown: TrackRef[] = [];
 export const setShownTracks = (refs: TrackRef[]) => { shown = refs; };
+// What is done to whole tracks is done to: those picked by their names or their blocks, else those with keys selected.
+export function tracksActedOn(s: ProjectScene): TrackRef[] {
+  const { picked, selected } = state;
+  return picked.length ? picked.map(k => trackOfKey(s, k)?.ref).filter((r): r is TrackRef => !!r) : [...selected.values()].map(v => v.ref);
+}
 // K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
 // the dope sheet shows.
 export function keyTracks() {
@@ -73,7 +91,7 @@ export function keysHere(refs: TrackRef[], s: ProjectScene | null = scene()): Ed
   for (const ref of refs) {
     const t = trackOf(s, ref), at = t && playheadIn(t, s);
     if (!t || at === null) continue;
-    out.push(keySet(ref, { at, value: valueAt(t, s, stageTime()), ...(keyNear(t.motion, at) < 0 ? { ease: 'auto' as Ease } : {}) }));
+    out.push(keySet(ref, { at, value: valueNow(t, s), ...(keyNear(t.motion, at) < 0 ? newEase(t, s, at) : {}) }));
   }
   return out;
 }
@@ -81,6 +99,13 @@ export function addKeysHere(refs: TrackRef[]) {
   const edits = keysHere(refs);
   if (edits.length) void edit(edits);
   return edits.length > 0;
+}
+// A property's first key, at the playhead: on the main timeline, or in the clip open. A new track begins on the main
+// timeline, which the moment may be past the end of, so it goes into the clip with a key at 0, which then goes.
+export function firstKey(ref: TrackRef, s: ProjectScene, value: string | number): Edit[] {
+  const at = playheadIn(null, s) ?? 0, open = openNow(s), key = (a: number) => keySet(ref, { at: a, value, ease: 'auto' });
+  if (!open) return [key(at)];
+  return [key(0), trackClip(ref, open.clip), ...(Math.abs(at) < 0.001 ? [] : [key(at), keyRemove(ref, [0])])];
 }
 // A key at the playhead of `ref` with `value` (what the property is there now), or the one there taken away.
 export function toggleKey(ref: TrackRef, value: string | number) {
@@ -90,7 +115,7 @@ export function toggleKey(ref: TrackRef, value: string | number) {
   if (at === null) return;
   const here = t ? keyNear(t.motion, at) : -1;
   if (t && here >= 0) void edit([keyRemove(ref, [+t.motion.keys![here].at])]);
-  else void edit([keySet(ref, { at, value, ease: 'auto' })]);
+  else void edit(t ? [keySet(ref, { at, value, ...newEase(t, s, at) })] : firstKey(ref, s, value));
 }
 // A value set in the panel or on the stage for a property that has keys: a key at the playhead, where automatic keying
 // is on or one is there already; null where it is neither, which is said once in a while.
@@ -99,7 +124,7 @@ export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null
   const s = scene(), t = s && trackOf(s, ref), at = t && s ? playheadIn(t, s) : null;
   if (!t || at === null) return null;
   const there = keyNear(t.motion, at) >= 0;
-  if (state.auto || there) return [keySet(ref, { at, value, ...(there ? {} : { ease: 'auto' as Ease }) })];
+  if (state.auto || there) return [keySet(ref, { at, value, ...(there ? {} : newEase(t, s, at)) })];
   if (performance.now() - toldAt > 3000) {
     toldAt = performance.now();
     toast(tr('keys.not_here'));
@@ -108,8 +133,13 @@ export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null
 }
 
 // What a drag, a resize or a turn on the stage adds to say that with automatic keying on, a property set by keys is set
-// at the playhead: the key there changes, or one is made there (sceneedit.cpp, scenedrag::Drag::at).
-export const keyedAt = (): { at?: number } => (state.auto ? { at: +stageTime().toFixed(4) } : {});
+// at the playhead: the key there changes, or one is made there (sceneedit.cpp, scenedrag::Drag::at); along an input that
+// is held while a clip that follows it is open, at that.
+export function keyedAt(): { at?: number; along?: { by: string; at: number } } {
+  if (!state.auto) return {};
+  const open = openNow();
+  return { at: +stageTime().toFixed(6), ...(open?.input ? { along: { by: open.input, at: headNow() } } : {}) };
+}
 
 /* --- copying --- */
 let copied: Copied | null = null;
@@ -127,7 +157,7 @@ export function pasteHere(onto: string | null) {
   const time = stageTime();
   // Those that would fall past the end of their run are left out.
   const room = (ref: TrackRef) => {
-    const t = trackOf(s, ref), along = t ? alongOf(t, s) : mainRun(s.length);
+    const t = trackOf(s, ref), along = t ? lieOf(t, s, openNow(s)) : mainRun(s.length);
     return isInput(along) ? 0 : along.length;
   };
   const keys = pasted(copied, onto, ref => playheadIn(trackOf(s, ref), s, time)).filter(k => k.key.at <= room(k.ref) + 1e-6);
@@ -145,15 +175,15 @@ export function pasteHere(onto: string | null) {
   });
 }
 
-// The playhead's moment, for what shows a value there: drawn again when the clock is taken somewhere, and a few times a
-// second while it plays (`on`: only while there is something that changes with it).
+// The playhead's moment, for what shows a value there: drawn again when the clock is taken somewhere, or the playhead
+// of a clip open, and a few times a second while either plays (`on`: only while there is something that changes with it).
 export function usePlayhead(on: boolean): number {
-  const clock = useStageClock();
+  const clock = useStageClock(), clip = useClipView();
   const [, tick] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
-    if (!on || !clock.playing) return;
+    if (!on || !(clock.playing || clip.sweep)) return;
     const timer = window.setInterval(tick, 150);
     return () => window.clearInterval(timer);
-  }, [on, clock.playing]);
+  }, [on, clock.playing, clip.sweep]);
   return stageTime();
 }

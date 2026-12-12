@@ -222,6 +222,19 @@ TEST(SceneGraphReadsBlendModesAndAnEffectsMix) {
         const std::string moved = "<effect id=\"e\" " + kind + " mix=\"0\"/><keys property=\"e.mix\" duration=\"4\"><key at=\"0\" value=\"0\"/><key at=\"4\" value=\"1\"/></keys>";
         CHECK(effects(moved) == std::vector<float>{0} && effects(moved, 1) == std::vector<float>{.25f});
     }
+    // Keys shape it as they shape any value: up and back between two of the same, through handles or in a clip.
+    const std::string bulge = "<key at=\"0\" value=\"0.2\" ease=\"bezier\" handles=\"0.3333 0.4 0.6667 0.4\"/><key at=\"2\" value=\"0.2\"/></keys>";
+    const std::vector<float> up = effects("<effect id=\"e\" type=\"blur\"/><keys property=\"e.mix\" duration=\"2\">" + bulge, 1);
+    CHECK(up.size() == 1 && Near(up[0], .5));
+    const std::string clip = "<clips><clip id=\"c\" length=\"2\"/></clips>";
+    CHECK(sg::Parse("<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\" length=\"8\">" + clip + "<fill color=\"#102030\"><effect id=\"e\" type=\"blur\" mix=\"0\"/>"
+                    "<keys property=\"e.mix\" clip=\"c\">" + bulge + "</fill></scene>", sg::Mode::Package, &d, &why));
+    for (const double time : {1., 3., 5.}) {
+        sg::Inputs in;
+        in.time = time;
+        const sg::Frame f = sg::Evaluate(d, {}, in);
+        CHECK(f.nodes[0].effects.size() == 1 && Near(f.nodes[0].effects[0].mix, .5));
+    }
     // It stays between none and all, however far a motion takes it.
     CHECK(effects("<effect id=\"e\" type=\"blur\"/><wave property=\"e.mix\" amplitude=\"1\" period=\"4\"/>", 1) == std::vector<float>{1});
     for (const char *wrong : {"mix=\"1.5\"", "mix=\"-0.1\"", "mix=\"half\""})

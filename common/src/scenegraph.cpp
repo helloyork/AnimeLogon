@@ -191,6 +191,7 @@ const Prop kKey[] = {
     {L"value", Type::Vector, 0, 0, nullptr, false, L""},
     {L"ease", Type::Enum, 0, 0, kEases, false, L"linear"},
     {L"bezier", Type::Vector, 0, 0, nullptr, false, L""},
+    {L"handles", Type::Vector, 0, 0, nullptr, false, L""},
 };
 const Prop &KeysProp(const wchar_t *name) {
     for (const Prop &p : kKeys) if (!wcscmp(p.name, name)) return p;
@@ -805,6 +806,47 @@ public:
         return true;
     }
 
+    // How a key goes on to the next: its ease, and with ease="bezier" the two control points, as `bezier` or as
+    // `handles` (Key).
+    bool ReadEase(const xml::Element &k, Key *key) {
+        for (const auto &[a, v] : k.attributes) {
+            if (a == L"at" || a == L"value") continue;
+            if (a == L"ease") {
+                const int i = IndexOf(kEases, v);
+                if (i < 0) return Fail(k, L"invalid ease");
+                key->ease = (Ease)i;
+            } else if (a == L"bezier" || a == L"handles") {
+                const bool handles = a == L"handles";
+                const auto w = Words(v);
+                std::array<double, 4> n{};
+                if (w.size() != 4) return Fail(k, a + L" takes four numbers");
+                for (size_t i = 0; i < 4; ++i)
+                    if (!Number(w[i], &n[i]) || (i % 2 == 0 ? n[i] < 0 || n[i] > 1 : std::abs(n[i]) > (handles ? kBig : 10))) return Fail(k, L"invalid " + a);
+                if (handles) key->handles = n;
+                else for (size_t i = 0; i < 4; ++i) key->bezier[i] = (float)n[i];
+            } else return Fail(k, L"unknown attribute " + a);
+        }
+        const bool bezier = k.Find(L"bezier") != nullptr;
+        if (bezier && key->handles) return Fail(k, L"a key takes bezier or handles, not both");
+        if ((key->ease == Ease::Bezier) != (bezier || key->handles)) return Fail(k, L"ease=\"bezier\" goes with a bezier or a handles attribute");
+        return true;
+    }
+    // Handles are amounts of the value they move: the keys at both their ends are one number each.
+    bool HandlesMoveNumbers(const xml::Element &e, const Prop &target, const std::vector<Key> &list) {
+        const auto one = [&](const std::wstring &value) {
+            if (target.type == Type::Number) return true;
+            if (target.type != Type::Vector || value.empty()) return false;
+            double n = 0;
+            if (value[0] != L'$') return Number(value, &n);
+            const Setting *s = FindSetting(value.substr(1));
+            return s && !s->image && s->base.kind == skin::SettingKind::Number;
+        };
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].handles && !(one(list[i].value) && (i + 1 == list.size() || one(list[i + 1].value))))
+                return Fail(e.children[i], L"handles shape one number; several, or a colour, take bezier");
+        return true;
+    }
+
     // A motion of a node, of a bone, of a shape, or with none of them of the camera.
     bool ReadMotion(const xml::Element &e, const Node *node, std::vector<Motion> *out, const Bone *bone = nullptr, const Shape *shape = nullptr) {
         Motion m; m.line = e.line;
@@ -909,20 +951,10 @@ public:
                 last = key.at;
                 if (!Value(k.line, target, *value)) return false;
                 key.value = *value;
-                for (const auto &[a, v] : k.attributes) {
-                    if (a == L"at" || a == L"value") continue;
-                    if (a == L"ease") { const int i = IndexOf(kEases, v); if (i < 0) return Fail(k, L"invalid ease"); key.ease = (Ease)i; }
-                    else if (a == L"bezier") {
-                        const auto w = Words(v);
-                        double n[4];
-                        if (w.size() != 4) return Fail(k, L"bezier takes four numbers");
-                        for (int i = 0; i < 4; ++i) if (!Number(w[i], &n[i]) || ((i % 2 == 0) && (n[i] < 0 || n[i] > 1)) || std::abs(n[i]) > 10) return Fail(k, L"invalid bezier");
-                        for (int i = 0; i < 4; ++i) key.bezier[i] = (float)n[i];
-                    } else return Fail(k, L"unknown attribute " + a);
-                }
-                if ((key.ease == Ease::Bezier) != (k.Find(L"bezier") != nullptr)) return Fail(k, L"ease=\"bezier\" goes with a bezier attribute");
+                if (!ReadEase(k, &key)) return false;
                 m.keys.push_back(std::move(key));
             }
+            if (!HandlesMoveNumbers(e, target, m.keys)) return false;
         } else if (!e.children.empty()) return Fail(e, L"only keys hold children");
         if ((m.kind == MotionKind::Wave || m.kind == MotionKind::Wander) && (!numeric || m.amplitude.empty() || m.period.empty()))
             return Fail(e, L"wave and wander move a number by an amplitude over a period");
@@ -1185,24 +1217,10 @@ public:
                 return Fail(k, L"over-life keys go in order from 0 to 1");
             if (!Value(k.line, target, *value)) return false;
             key.value = *value;
-            for (const auto &[a, v] : k.attributes) {
-                if (a == L"at" || a == L"value") continue;
-                if (a == L"ease") {
-                    const int i = IndexOf(kEases, v);
-                    if (i < 0) return Fail(k, L"invalid ease");
-                    key.ease = (Ease)i;
-                } else if (a == L"bezier") {
-                    const auto w = Words(v);
-                    double b[4];
-                    if (w.size() != 4) return Fail(k, L"bezier takes four numbers");
-                    for (int i = 0; i < 4; ++i)
-                        if (!Number(w[i], &b[i]) || ((i % 2 == 0) && (b[i] < 0 || b[i] > 1)) || std::abs(b[i]) > 10) return Fail(k, L"invalid bezier");
-                    for (int i = 0; i < 4; ++i) key.bezier[i] = (float)b[i];
-                } else return Fail(k, L"unknown attribute " + a);
-            }
-            if ((key.ease == Ease::Bezier) != (k.Find(L"bezier") != nullptr)) return Fail(k, L"ease=\"bezier\" goes with a bezier attribute");
+            if (!ReadEase(k, &key)) return false;
             m.keys.push_back(std::move(key));
         }
+        if (!HandlesMoveNumbers(e, target, m.keys)) return false;
         n->lives.push_back(std::move(m));
         return true;
     }
@@ -1449,6 +1467,18 @@ bool Holds(const Document &d, const Values &values, const Inputs &in, const std:
     return c.negate ? !result : result;
 }
 
+// Where along a cubic whose x goes from 0 to 1 by way of x1 and x2 its x is u: the cubic's own parameter, 0 to 1.
+double ParameterAt(double x1, double x2, double u) {
+    auto bx = [&](double s) { return 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s; };
+    double lo = 0, hi = 1, s = u;
+    for (int i = 0; i < 40; ++i) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
+    return s;
+}
+// The value a part `u` of the way from a key at `from` to one at `to`, whose stretch has `handles` (Key).
+double Between(const std::array<double, 4> &handles, double from, double to, double u) {
+    const double s = ParameterAt(handles[0], handles[2], u), r = 1 - s;
+    return r * r * r * from + 3 * r * r * s * (from + handles[1]) + 3 * r * s * s * (to + handles[3]) + s * s * s * to;
+}
 double Ease01(const Key &k, double u) {
     switch (k.ease) {
     case Ease::Linear: return u;
@@ -1458,12 +1488,8 @@ double Ease01(const Key &k, double u) {
     case Ease::Step: return u < 1 ? 0 : 1;
     case Ease::Bezier: {
         // Solve x(s) = u on the cubic from (0,0) to (1,1) through the two control points, then take y(s).
-        const double x1 = k.bezier[0], y1 = k.bezier[1], x2 = k.bezier[2], y2 = k.bezier[3];
-        auto bx = [&](double s) { return 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s; };
-        auto by = [&](double s) { return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s; };
-        double lo = 0, hi = 1, s = u;
-        for (int i = 0; i < 40; ++i) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
-        return by(s);
+        const double y1 = k.bezier[1], y2 = k.bezier[3], s = ParameterAt(k.bezier[0], k.bezier[2], u);
+        return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
     }
     }
     return u;
@@ -1546,6 +1572,11 @@ struct Evaluator {
                 out[c] = (float)(h00 * va[c] + h10 * dt * Slope(m, a, c) + h01 * vb[c] + h11 * dt * Slope(m, b, c));
             return out;
         }
+        if (ka.handles && b != a && kb.at > ka.at) {
+            // Only where the values are one number (HandlesMoveNumbers).
+            out[0] = (float)Between(*ka.handles, va[0], vb[0], std::clamp((t - ka.at) / (kb.at - ka.at), 0.0, 1.0));
+            return out;
+        }
         const double u = b == a || kb.at <= ka.at ? 0 : Ease01(ka, std::clamp((t - ka.at) / (kb.at - ka.at), 0.0, 1.0));
         for (size_t c = 0; c < width; ++c) out[c] = (float)(va[c] + (vb[c] - va[c]) * u);
         return out;
@@ -1594,6 +1625,8 @@ struct Evaluator {
                     const double u2 = u * u, u3 = u2 * u;
                     out[i][c] = (float)((2 * u3 - 3 * u2 + 1) * v[a][c] + (u3 - 2 * u2 + u) * dt * slope(a, c) + (3 * u2 - 2 * u3) * v[b][c] +
                                         (u3 - u2) * dt * slope(b, c));
+                } else if (ka.handles) {
+                    out[i][c] = (float)Between(*ka.handles, v[a][c], v[b][c], u);
                 } else {
                     out[i][c] = (float)(v[a][c] + (v[b][c] - v[a][c]) * Ease01(ka, u));
                 }
@@ -2046,6 +2079,26 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
+double InputNumber(const Inputs &in, const std::wstring &name, bool *known) {
+    bool is = false;
+    const double v = DataNumber(in, name, &is);
+    if (known) *known = is;
+    return v;
+}
+void SetInputNumber(Inputs *in, const std::wstring &name, double v) {
+    static const std::wstring kSound[] = {L"audio.level", L"audio.bass", L"audio.mid", L"audio.treble"};
+    if (name == L"time") in->time = v;
+    else if (name == L"clock.day") in->day = v;
+    else if (name == L"wake") in->wake = v;
+    else if (name == L"date.month") in->month = (int)std::lround(std::clamp(v, 1.0, 12.0));
+    else if (name == L"battery.level") in->battery = v;
+    else if (name == L"media.progress") in->progress = v;
+    else
+        // However smoothed it is followed.
+        for (size_t i = 0; i < std::size(kSound); ++i)
+            if (name == kSound[i]) in->audio[i] = in->audioSmoothed[0][i] = in->audioSmoothed[1][i] = v;
+}
+
 bool KeysAlong(const Document &d, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along) {
     if (index >= motions.size()) return false;
     const Motion &m = motions[index];
@@ -2080,6 +2133,18 @@ std::array<float, 4> KeysValue(const Document &d, const Values &values, const Mo
     const Inputs none;
     Evaluator ev{d, values, none};
     return ev.KeysAt(keys, along, std::min<size_t>(width, 4));
+}
+
+HandleHalves CutHandles(const std::array<double, 4> &handles, double change, double u) {
+    u = std::clamp(u, 1e-9, 1 - 1e-9);
+    const double s = ParameterAt(handles[0], handles[2], u);
+    // De Casteljau's construction at that parameter: the control points of the cubic's two parts, and the point between.
+    struct At { double x, v; };
+    const auto mid = [s](At a, At b) { return At{a.x + (b.x - a.x) * s, a.v + (b.v - a.v) * s}; };
+    const At p0{0, 0}, p1{handles[0], handles[1]}, p2{handles[2], change + handles[3]}, p3{1, change};
+    const At a = mid(p0, p1), b = mid(p1, p2), c = mid(p2, p3), ab = mid(a, b), bc = mid(b, c), on = mid(ab, bc);
+    const auto part = [](double x) { return std::clamp(x, 0.0, 1.0); };
+    return {{part(a.x / u), a.v, part(ab.x / u), ab.v - on.v}, {part((bc.x - u) / (1 - u)), bc.v - on.v, part((c.x - u) / (1 - u)), c.v - change}};
 }
 
 bool CheckRigs(const Document &d, const Rigs &rigs, std::wstring *why) {
@@ -2240,8 +2305,13 @@ bool KeysSpan(const Document &d, const Motion &m, Span *out) {
         if (i == 0) value = a;
         else value.Take(a);
         // Between two keys the eased fraction stays within 0..1 and the heights of a bezier's control points,
-        // which may reach past them. An automatic ease never goes past either key.
-        if (i + 1 < m.keys.size() && m.keys[i].ease == Ease::Bezier) {
+        // which may reach past them; with handles the value stays within the keys' and its control points'. An
+        // automatic ease never goes past either key.
+        if (i + 1 < m.keys.size() && m.keys[i].handles) {
+            if (!SpanOf(d, m.keys[i + 1].value, &b)) return false;
+            const double out = (*m.keys[i].handles)[1], in = (*m.keys[i].handles)[3];
+            for (const double v : {a.lo + out, a.hi + out, b.lo + in, b.hi + in}) value.Take(v);
+        } else if (i + 1 < m.keys.size() && m.keys[i].ease == Ease::Bezier) {
             if (!SpanOf(d, m.keys[i + 1].value, &b)) return false;
             const double y1 = m.keys[i].bezier[1], y2 = m.keys[i].bezier[3];
             for (const double u : {std::min({0.0, y1, y2}), std::max({1.0, y1, y2})})
@@ -2600,6 +2670,7 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
         if (std::wstring(p.name) == L"at") return L"number";
         if (std::wstring(p.name) == L"value") return L"a value of the property, or its `$id`";
         if (std::wstring(p.name) == L"bezier") return L"four numbers, `x1 y1 x2 y2`; the x 0 to 1";
+        if (std::wstring(p.name) == L"handles") return L"four numbers, `x1 v1 x2 v2`; the x 0 to 1";
     }
     switch (p.type) {
     case Type::Number: return p.lo <= -kBig && p.hi >= kBig ? L"number" : L"number, " + Short(p.lo) + L" to " + Short(p.hi);

@@ -4,7 +4,7 @@
 // into the main timeline, the clip or its own run; the sheet shows them on the scene's time, where a clip's run may
 // come round many times, and with rests between its runs that are worked out as the renderer works them out
 // (common/src/scenegraph.cpp Local), so that what the sheet shows is when the stage shows it.
-import type { ProjectScene, SceneLayer, SceneMotion } from '../types';
+import type { ProjectScene, SceneClip, SceneLayer, SceneMotion } from '../types';
 import { KEY_APART, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
 
 /* --- the renderer's pseudo-random numbers (scenegraph.cpp Hash and Unit), in 32-bit unsigned arithmetic --- */
@@ -44,8 +44,9 @@ export function motionSeed(holder: string, motions: SceneMotion[], index: number
 /* --- what a track's keys run along --- */
 export type Repeat = 'once' | 'loop' | 'bounce';
 // Seconds: `length` of a run, repeated as `repeat` says after `delay`, resting `gapMin` to `gapMax` between runs.
-// `main` for the main timeline's, `clip` the clip's id.
-export interface Run { length: number; repeat: Repeat; delay: number; gapMin: number; gapMax: number; seed: number; main?: boolean; clip?: string }
+// `main` for the main timeline's, `clip` the clip's id; `open` for that clip's own time, where the clip is open on the
+// timeline (lieOf), which may run along an input from `low`.
+export interface Run { length: number; repeat: Repeat; delay: number; gapMin: number; gapMax: number; seed: number; main?: boolean; clip?: string; open?: boolean; low?: number }
 export type Along = Run | { input: string };
 export const isInput = (a: Along): a is { input: string } => 'input' in a;
 
@@ -59,17 +60,18 @@ const repeatOf = (r: string | undefined): Repeat => (r === 'once' || r === 'boun
 export function alongOf(t: Track, s: Pick<ProjectScene, 'length' | 'clips' | 'layers' | 'camera'>): Along {
   const m = t.motion;
   if (m.by) return { input: m.by };
-  if (m.clip) {
-    const c = s.clips.find(x => x.id === m.clip);
-    if (c?.by) return { input: c.by };
-    const [gapMin, gapMax] = gapOf(c?.gap);
-    return { length: +(c?.length ?? 1) || 1, repeat: repeatOf(c?.repeat), delay: +(c?.delay ?? 0) || 0, gapMin, gapMax, seed: clipSeed(m.clip, +(c?.seed ?? 0) || 0), clip: m.clip };
-  }
+  if (m.clip) return clipRun(s.clips.find(x => x.id === m.clip) ?? { id: m.clip, name: '' });
   if (m.duration && +m.duration > 0) {
     const [gapMin, gapMax] = gapOf(m.gap);
     return { length: +m.duration, repeat: repeatOf(m.repeat), delay: +(m.delay ?? 0) || 0, gapMin, gapMax, seed: motionSeed(t.ref.id, motionsOf(s, t.ref.id), t.at) };
   }
   return mainRun(s.length);
+}
+// What a clip's keys run along: its runs on the scene's time, or its input.
+export function clipRun(c: SceneClip): Along {
+  if (c.by) return { input: c.by };
+  const [gapMin, gapMax] = gapOf(c.gap);
+  return { length: +(c.length ?? 1) || 1, repeat: repeatOf(c.repeat), delay: +(c.delay ?? 0) || 0, gapMin, gapMax, seed: clipSeed(c.id, +(c.seed ?? 0) || 0), clip: c.id };
 }
 export const mainRun = (length: number): Run => ({ length: length || 12, repeat: 'loop', delay: 0, gapMin: 0, gapMax: 0, seed: 0, main: true });
 // The motions of a layer, a bone ("<layer>/<bone>") or the camera.
@@ -88,6 +90,28 @@ function findIn(layers: SceneLayer[], id: string): SceneLayer | undefined {
   }
   return undefined;
 }
+
+/* --- a clip open on the timeline --- */
+// Its own time, which the timeline shows in place of the scene's: from `low` to `high`, seconds into its run or what its
+// `input` is ('' for none), and the steps the playhead and dragged keys go by.
+export interface Open { clip: string; low: number; high: number; input: string; step: number }
+// The lowest and the highest of an input (sceneedit.cpp InputSpan): a setting's range, a month, else 0 to 1.
+export function spanOfInput(by: string, s: Pick<ProjectScene, 'settings'>): [number, number] {
+  if (by === 'date.month') return [1, 12];
+  const set = by.startsWith('$') ? s.settings?.find(x => x.id === by.slice(1)) : undefined;
+  return set && set.min !== undefined && set.max !== undefined && set.min < set.max ? [set.min, set.max] : [0, 1];
+}
+// The time of day goes by five minutes, other inputs by a hundredth of their range, seconds by the frame.
+export function openOf(s: Pick<ProjectScene, 'clips' | 'settings'>, clip: string): Open | null {
+  const c = s.clips.find(x => x.id === clip);
+  if (!c) return null;
+  if (!c.by) return { clip, low: 0, high: +(c.length ?? 1) || 1, input: '', step: 1 / 30 };
+  const [low, high] = spanOfInput(c.by, s);
+  return { clip, low, high, input: c.by, step: c.by === 'clock.day' ? 1 / 288 : (high - low) / 100 };
+}
+// What the timeline draws a track's keys along: those of the open clip once, on its own time; else as alongOf says.
+export const lieOf = (t: Track, s: Parameters<typeof alongOf>[1], open: Open | null): Along =>
+  open && t.motion.clip === open.clip ? { length: open.high, low: open.low, repeat: 'once', delay: 0, gapMin: 0, gapMax: 0, seed: 0, clip: open.clip, open: true } : alongOf(t, s);
 
 // Where a run is at the scene's moment t (scenegraph.cpp Local): held at its start before its delay; without rests
 // repeated as asked; with rests, each run played once (bounce: there and back) and then resting at its start.
@@ -133,7 +157,9 @@ export function passesIn(r: Run, from: number, to: number, most = 400): Pass[] {
 export const timeOf = (p: Pass, at: number) => (p.back ? p.end - at : p.start + at);
 
 /* --- a track's value at a moment --- */
-export interface Key { at: number; v: number[]; ease: string; bezier: number[] }
+// `bezier` and `handles` are an ease="bezier"'s control points in the two forms the format has (curves.ts says how they
+// differ); a key with handles has no `bezier`.
+export interface Key { at: number; v: number[]; ease: string; bezier: number[]; handles?: number[] }
 const HEX = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
 // A value as numbers: a colour's components from 0 to 1, a number alone; a setting's default where one is written.
 export function numbers(value: string, s?: Pick<ProjectScene, 'settings'>): number[] {
@@ -157,8 +183,18 @@ export function written(v: number[], like: string): string {
   }
   return v.map(x => String(+x.toFixed(5))).join(' ');
 }
-export function keysOfMotion(m: SceneMotion, s?: Pick<ProjectScene, 'settings'>): Key[] {
-  return (m.keys ?? []).map(k => ({ at: +k.at, v: numbers(k.value, s), ease: k.ease || 'linear', bezier: (k.bezier ?? '').split(/[\s,]+/).filter(Boolean).map(Number) }));
+// A key as written, its control points as numbers.
+export function keyOf(k: { at: string; value: string; ease?: string; bezier?: string; handles?: string }, s?: Pick<ProjectScene, 'settings'>): Key {
+  const four = (text: string) => text.split(/[\s,]+/).filter(Boolean).map(Number);
+  return { at: +k.at, v: numbers(k.value, s), ease: k.ease || 'linear', bezier: four(k.bezier ?? ''), ...(k.handles ? { handles: four(k.handles) } : {}) };
+}
+export const keysOfMotion = (m: SceneMotion, s?: Pick<ProjectScene, 'settings'>): Key[] => (m.keys ?? []).map(k => keyOf(k, s));
+// Where along a cubic whose x goes from 0 to 1 by way of x1 and x2 its x is u (scenegraph.cpp ParameterAt).
+export function parameterAt(x1: number, x2: number, u: number): number {
+  const bx = (s: number) => 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+  let lo = 0, hi = 1, s = u;
+  for (let i = 0; i < 40; i++) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
+  return s;
 }
 function ease01(k: Key, u: number): number {
   switch (k.ease) {
@@ -167,12 +203,8 @@ function ease01(k: Key, u: number): number {
     case 'out': return 1 - (1 - u) * (1 - u);
     case 'step': return u < 1 ? 0 : 1;
     case 'bezier': {
-      const [x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1] = k.bezier;
-      const bx = (s: number) => 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
-      const by = (s: number) => 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
-      let lo = 0, hi = 1, s = u;
-      for (let i = 0; i < 40; i++) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
-      return by(s);
+      const [x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1] = k.bezier, s = parameterAt(x1, x2, u);
+      return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
     }
     default: return u;
   }
@@ -201,14 +233,19 @@ export function keysAt(keys: Key[], t: number): number[] {
     const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = 3 * u2 - 2 * u3, h11 = u3 - u2;
     return Array.from({ length: width }, (_, c) => h00 * va(c) + h10 * dt * slope(keys, a, c) + h01 * vb(c) + h11 * dt * slope(keys, b, c));
   }
+  if (ka.handles && b !== a && kb.at > ka.at) {
+    const [x1, up, x2, down] = ka.handles, s = parameterAt(x1, x2, Math.min(1, Math.max(0, (t - ka.at) / (kb.at - ka.at)))), r = 1 - s;
+    return Array.from({ length: width }, (_, c) => r * r * r * va(c) + 3 * r * r * s * (va(c) + up) + 3 * r * s * s * (vb(c) + down) + s * s * s * vb(c));
+  }
   const u = b === a || kb.at <= ka.at ? 0 : ease01(ka, Math.min(1, Math.max(0, (t - ka.at) / (kb.at - ka.at))));
   return Array.from({ length: width }, (_, c) => va(c) + (vb(c) - va(c)) * u);
 }
-// A track's value at the scene's moment t, written as its keys are; along an input, at its first key.
+// A track's value at a point of its own time, written as its keys are.
+export const valueAlong = (t: Track, s: ProjectScene, at: number): string => written(keysAt(keysOfMotion(t.motion, s), at), t.motion.keys?.[0]?.value ?? '0');
+// And at the scene's moment t; along an input, at its first key.
 export function valueAt(t: Track, s: ProjectScene, time: number): string {
-  const keys = keysOfMotion(t.motion, s), like = t.motion.keys?.[0]?.value ?? '0';
   const along = alongOf(t, s);
-  return written(isInput(along) ? keys[0]?.v ?? [0] : keysAt(keys, localAt(along, time)), like);
+  return valueAlong(t, s, isInput(along) ? +(t.motion.keys?.[0]?.at ?? 0) : localAt(along, time));
 }
 // Where the scene's moment t is in a track's own time; null along an input.
 export const localOf = (t: Track, s: ProjectScene, time: number): number | null => {
@@ -228,6 +265,7 @@ export interface SheetRow {
   of: TrackRef[];
   open?: boolean;     // a holder's or a part's: whether the rows under it show
   added?: boolean;    // a track that adds to what sets its property
+  clip?: string;      // the clip a track is in
 }
 export interface Names {
   holder: (id: string) => string;
@@ -238,9 +276,9 @@ export interface Names {
 export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
 
 // The layers that have tracks, as the list of layers shows them (the topmost first, a group before what it holds),
-// and the camera last.
-export function animated(s: ProjectScene): string[] {
-  const has = new Set(tracksOf(s).map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id)));
+// and the camera last; with `clip`, those that have tracks in it.
+export function animated(s: ProjectScene, clip = ''): string[] {
+  const has = new Set(tracksOf(s).filter(t => !clip || t.motion.clip === clip).map(t => (t.ref.id.includes('/') ? t.ref.id.slice(0, t.ref.id.indexOf('/')) : t.ref.id)));
   const out: string[] = [];
   const walk = (layers: SceneLayer[]) => {
     for (const l of [...layers].reverse()) {
@@ -269,9 +307,10 @@ export function shownFor(s: ProjectScene, selected: string[]): string[] {
   return out;
 }
 
-// The rows for these holders, in that order; what is in `closed` (by row key) shows its own row only.
-export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names): SheetRow[] {
-  const all = tracksOf(s), rows: SheetRow[] = [];
+// The rows for these holders, in that order; what is in `closed` (by row key) shows its own row only. With `clip`, of
+// the tracks in it alone.
+export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names, clip = ''): SheetRow[] {
+  const all = tracksOf(s).filter(t => !clip || t.motion.clip === clip), rows: SheetRow[] = [];
   for (const holder of holders) {
     const camera = holder === '#camera', layer = camera ? undefined : findIn(s.layers, holder);
     if (!camera && !layer) continue;
@@ -280,7 +319,7 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     rows.push({ key, kind: 'holder', depth: 0, label: names.holder(holder), holder, of: mine.map(t => t.ref), open });
     if (!open) continue;
     const track = (t: Track, depth: number): SheetRow => ({
-      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, of: [t.ref], added: !!t.ref.track,
+      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, of: [t.ref], added: !!t.ref.track, ...(t.motion.clip ? { clip: t.motion.clip } : {}),
       label: names.property(t.ref.id, t.ref.property),
     });
     const effects = layer?.effects ?? [];
@@ -346,35 +385,37 @@ export function keepSelection(sel: Selection, s: ProjectScene, moved: (ref: Trac
 }
 
 // Where a key moved by a drag lands, as the native side places it (sceneedit.cpp MoveKeys): scaled about `pivot`,
-// shifted by `by`, within its run.
-export const movedTo = (at: number, by: number, scale: number, pivot: number, length: number) =>
-  Math.min(length, Math.max(0, pivot + (at - pivot) * scale + by));
+// shifted by `by`, within its run, which is from `low` to `length`.
+export const movedTo = (at: number, by: number, scale: number, pivot: number, length: number, low = 0) =>
+  Math.min(length, Math.max(low, pivot + (at - pivot) * scale + by));
 
 // How far keys may be moved together (sceneedit.cpp MoveKeys holds them as a wall holds a drag): by no more than keeps
-// every one of them within its track's run, each given with the times of its keys and its run's length.
-export function shiftRoom(tracks: { at: number[]; length: number }[]): [number, number] {
+// every one of them within its track's run, each given with the times of its keys and its run's length (and, along an
+// input, its low end).
+export function shiftRoom(tracks: { at: number[]; length: number; low?: number }[]): [number, number] {
   let low = -Infinity, high = Infinity;
   for (const t of tracks) {
     if (!t.at.length) continue;
-    low = Math.max(low, -Math.min(...t.at));
+    low = Math.max(low, (t.low ?? 0) - Math.min(...t.at));
     high = Math.min(high, t.length - Math.max(...t.at));
   }
   return [Math.min(0, low) || 0, Math.max(0, high)];  // || 0: no -0
 }
 // And scaled about each track's `pivot` by no more than keeps them in it.
-export function scaleRoom(tracks: { at: number[]; length: number; pivot: number }[]): number {
+export function scaleRoom(tracks: { at: number[]; length: number; pivot: number; low?: number }[]): number {
   let most = Infinity;
   for (const t of tracks)
     for (const a of t.at) {
       if (a > t.pivot + 1e-9) most = Math.min(most, (t.length - t.pivot) / (a - t.pivot));
-      else if (a < t.pivot - 1e-9) most = Math.min(most, t.pivot / (t.pivot - a));
+      else if (a < t.pivot - 1e-9) most = Math.min(most, (t.pivot - (t.low ?? 0)) / (t.pivot - a));
     }
   return Math.max(1, most);
 }
 
 /* --- copied keys --- */
 // Keys copied: each track's, with times from the earliest of them all, their values and eases as written.
-export interface Copied { holder: string; tracks: { ref: TrackRef; keys: { at: number; value: string; ease?: Ease; bezier?: string }[] }[] }
+export interface Copied { holder: string; tracks: { ref: TrackRef; keys: CopiedKey[] }[] }
+type CopiedKey = { at: number; value: string; ease?: Ease; bezier?: string; handles?: string };
 export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
   const tracks = tracksOf(s), out: Copied['tracks'] = [];
   let first = Infinity;
@@ -382,7 +423,7 @@ export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
     const t = tracks.find(x => trackKey(x.ref) === trackKey(v.ref));
     if (!t) continue;
     const keys = (t.motion.keys ?? []).filter(k => v.at.some(a => Math.abs(a - +k.at) < KEY_APART))
-      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}) }));
+      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}), ...(k.handles ? { handles: k.handles } : {}) }));
     if (!keys.length) continue;
     first = Math.min(first, keys[0].at);
     out.push({ ref: v.ref, keys });
@@ -394,8 +435,8 @@ export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
 }
 // Copied keys put on the tracks they came from, or, where they all came from one layer and `onto` is another,
 // on that one's same properties; from `at(track)` (the playhead in each track's own time) on.
-export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => number | null): { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] {
-  const out: { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] = [];
+export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => number | null): { ref: TrackRef; key: CopiedKey }[] {
+  const out: { ref: TrackRef; key: CopiedKey }[] = [];
   const other = c.holder && onto && onto !== c.holder && onto !== '#camera' && c.holder !== '#camera';
   for (const t of c.tracks) {
     // Additive tracks are their layer's own: they go back where they came from.

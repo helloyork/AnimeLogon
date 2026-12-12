@@ -247,6 +247,81 @@ TEST(SceneAutomaticEaseIsSmoothAndStaysWithinTheKeys) {
     CHECK(Near(most.at(L"sky.png"), 2));
 }
 
+namespace {
+// The eased part of a stretch as an ease="bezier" with `bezier` has always been worked out, to hold it to that.
+double CssEase(const float (&b)[4], double u) {
+    const double x1 = b[0], y1 = b[1], x2 = b[2], y2 = b[3];
+    double lo = 0, hi = 1, s = u;
+    for (int i = 0; i < 40; ++i) {
+        s = (lo + hi) / 2;
+        if (3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s < u) lo = s;
+        else hi = s;
+    }
+    return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
+}
+}  // namespace
+
+// Control points with heights of their own (`handles`) bulge between two keys of the same value, and say the same curve
+// as `bezier` where the value changes; `bezier` is worked out to the bit as it was, flat between equal keys.
+TEST(SceneHandlesBulgeBetweenKeysOfTheSameValue) {
+    const auto layer = [](const std::string &keys) { return Scene(kSky + "<layer id=\"a\" source=\"sky\">" + Keys(" duration=\"8\" repeat=\"once\"", keys) + "</layer>"); };
+    sg::Document d;
+    CHECK(Read(layer("<key at=\"0\" value=\"5\" ease=\"bezier\" handles=\"0.3333 8 0.6667 8\"/><key at=\"2\" value=\"5\"/>"), &d));
+    CHECK(Near(X(d, L"a", 0), 5) && Near(X(d, L"a", 1), 11) && Near(X(d, L"a", 0.5), X(d, L"a", 1.5)) && Near(X(d, L"a", 2), 5) && Near(X(d, L"a", 7), 5));
+    // The same table is in app/web/test/curves.test.mjs, of the curve the Editor draws.
+    CHECK(Read(layer("<key at=\"0\" value=\"100\" ease=\"bezier\" handles=\"0.25 60 0.6 -20\"/><key at=\"2\" value=\"100\" ease=\"bezier\" handles=\"0 40 0.9 80\"/>"
+                     "<key at=\"3\" value=\"160\" ease=\"bezier\" bezier=\"0.3 -0.5 0.2 1.6\"/><key at=\"5\" value=\"40\"/>"), &d));
+    const double table[][2] = {{0, 100.0000}, {0.4, 122.3986}, {0.8, 117.4840}, {1.2, 105.4898}, {1.6, 97.3017}, {2, 100.0000}, {2.4, 169.3694},
+                               {2.8, 190.0192}, {3.2, 168.9584}, {3.6, 100.7759}, {4, 43.4915}, {4.4, 27.2561}, {4.8, 32.3535}};
+    for (const auto &[t, v] : table) CHECK(Near(X(d, L"a", t), v));
+    // Both ways of saying one curve.
+    sg::Document parts, amounts;
+    CHECK(Read(layer("<key at=\"0\" value=\"10\" ease=\"bezier\" bezier=\"0.2 1.4 0.7 -0.3\"/><key at=\"8\" value=\"60\"/>"), &parts));
+    CHECK(Read(layer("<key at=\"0\" value=\"10\" ease=\"bezier\" handles=\"0.2 70 0.7 -65\"/><key at=\"8\" value=\"60\"/>"), &amounts));
+    bool same = true, asBefore = true;
+    for (double t = 0; t <= 8; t += 0.1) {
+        same = same && std::abs(X(parts, L"a", t) - X(amounts, L"a", t)) < 1e-4;
+        const float from = 10, to = 60;
+        asBefore = asBefore && (float)X(parts, L"a", t) == (float)(from + (to - from) * CssEase({0.2f, 1.4f, 0.7f, -0.3f}, std::clamp(t / 8, 0.0, 1.0)));
+    }
+    CHECK(same && asBefore);
+    CHECK(Read(layer("<key at=\"0\" value=\"5\" ease=\"bezier\" bezier=\"0.2 9 0.7 9\"/><key at=\"8\" value=\"5\"/>"), &d) && X(d, L"a", 3) == 5);
+    // Cut in two, the curve is as it was.
+    const sg::HandleHalves h = sg::CutHandles({0.2, 70, 0.7, -65}, 50, 0.3);
+    const double at = 8 * 0.3, v = X(amounts, L"a", at);
+    const auto words = [](const std::array<double, 4> &n) { return Text("%.9f %.9f %.9f %.9f", n[0], n[1], n[2], n[3]); };
+    sg::Document halves;
+    CHECK(Read(layer("<key at=\"0\" value=\"10\" ease=\"bezier\" handles=\"" + words(h.before) + "\"/>" +
+                     Text("<key at=\"%.6f\" value=\"%.6f\" ease=\"bezier\" handles=\"", at, v) + words(h.after) + "\"/><key at=\"8\" value=\"60\"/>"), &halves));
+    bool uncut = true;
+    for (double t = 0; t <= 8; t += 0.1) uncut = uncut && Near(X(halves, L"a", t), X(amounts, L"a", t), 1e-3);
+    CHECK(uncut);
+    // Over a particle's life, the same.
+    const auto life = [&](const std::string &keys, const char *property = "size") { return Scene("<particles id=\"p\"><over-life property=\"" + std::string(property) + "\">" + keys + "</over-life></particles>"); };
+    CHECK(Read(life("<key at=\"0\" value=\"1\" ease=\"bezier\" handles=\"0.3333 2 0.6667 2\"/><key at=\"1\" value=\"1\"/>"), &d));
+    const sg::Frame f = sg::Evaluate(d, {}, {});
+    const auto &size = f.nodes.at(0).life.at(L"size");
+    CHECK(Near(size.front()[0], 1) && Near(size.back()[0], 1) && Near(size[size.size() / 2][0], 2.5, 2e-3));
+    // How far a picture reaches takes in the handles.
+    sg::Document scaled;
+    CHECK(Read(Scene(kSky + "<layer id=\"a\" source=\"sky\"><keys property=\"scale\" duration=\"3\"><key at=\"0\" value=\"1\" ease=\"bezier\" handles=\"0.3 1.5 0.7 0\"/>"
+                            "<key at=\"3\" value=\"1\"/></keys></layer>"), &scaled));
+    const auto most = sg::MostScreenPixels(scaled, [](const std::wstring &) { return sg::Size{1920, 1080}; }, {{1920, 1080}});
+    CHECK(Near(most.at(L"sky.png"), 2.5));
+    // What is refused: both forms, a form without its ease, times past the stretch, a word, too few; a colour.
+    for (const char *bad : {"ease=\"bezier\" bezier=\"0 0 1 1\" handles=\"0 0 1 1\"", "handles=\"0 0 1 1\"", "ease=\"auto\" handles=\"0 0 1 1\"", "ease=\"bezier\"",
+                            "ease=\"bezier\" handles=\"-0.1 0 1 1\"", "ease=\"bezier\" handles=\"0 0 1.1 1\"", "ease=\"bezier\" handles=\"0 up 1 1\"",
+                            "ease=\"bezier\" handles=\"0 0 1\"", "ease=\"bezier\" handles=\"0 200000 1 0\""}) {
+        const std::string keys = "<key at=\"0\" value=\"1\" " + std::string(bad) + "/><key at=\"1\" value=\"1\"/>";
+        CHECK(!Parses("<fill id=\"a\">" + Keys("", keys) + "</fill>"));
+        sg::Document p;
+        CHECK(!sg::Parse(life(keys), sg::Mode::Package, &p, nullptr));
+    }
+    sg::Document p;
+    CHECK(!sg::Parse(life("<key at=\"0\" value=\"#FFFFFF\" ease=\"bezier\" handles=\"0 0 1 1\"/><key at=\"1\" value=\"#000000\"/>", "color"), sg::Mode::Package, &p, nullptr));
+    CHECK(!Parses("<fill id=\"a\"><keys property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"bezier\" handles=\"0 0 1 1\"/><key at=\"1\" value=\"#000000\"/></keys></fill>"));
+}
+
 // Additive keys add their value, each times its weight, to what the property is otherwise: as written, or as the keys
 // or drive that set it make it. Waves and wanders add after, whatever order they are written in.
 TEST(SceneAdditiveKeysAddTimesTheirWeight) {
@@ -343,7 +418,7 @@ TEST(SceneTimelineIsInTheAttributeTable) {
     for (const sg::AttributeInfo &a : sg::AttributeTable())
         if (a.element == L"scene" || a.element == L"clip" || a.element == L"keys" || a.element == L"key") seen.insert(a.element + L"." + a.name);
     for (const wchar_t *name : {L"scene.length", L"clip.length", L"clip.gap", L"clip.by", L"clip.seed", L"keys.clip", L"keys.by", L"keys.add",
-                                L"keys.weight", L"keys.duration", L"key.ease"})
+                                L"keys.weight", L"keys.duration", L"key.ease", L"key.handles"})
         CHECK(seen.count(name) == 1);
     for (const sg::AttributeInfo &a : sg::AttributeTable())
         if (a.element == L"key" && a.name == L"ease") CHECK(std::find(a.words.begin(), a.words.end(), L"auto") != a.words.end());
@@ -544,6 +619,24 @@ TEST(SceneAutomaticEaseIsDrawnWhereItSays) {
         CHECK(Same(eased, placed, L"the automatic ease"));
     }
     CHECK(X(doc, L"l", 1) > 10 && X(doc, L"l", 1) < 30 && X(doc, L"l", 5) > 0 && X(doc, L"l", 5) < 100);
+}
+
+// So are handles between two keys of the same value: out to the side and back, where it is flat without them.
+TEST(SceneHandlesAreDrawnWhereTheySay) {
+    Drawer d;
+    const auto stage = [](const char *shape) {
+        return Stage(" length=\"4\"", std::string("<layer id=\"l\" source=\"m\" y=\"20\"><keys property=\"x\"><key at=\"0\" value=\"10\" ease=\"bezier\" ") + shape +
+                                           "/><key at=\"4\" value=\"10\"/></keys></layer>");
+    };
+    const std::string bulging = stage("handles=\"0.3 80 0.7 80\""), flat = stage("bezier=\"0.3 5 0.7 5\"");
+    sg::Document doc;
+    CHECK(Read(bulging, &doc) && Near(X(doc, L"l", 2), 70));
+    const auto still = d.Draw(Stage("", "<layer source=\"m\" y=\"20\" x=\"10\"/>"), Times({0}));
+    for (const double t : {0.5, 2.0, 3.3}) {
+        const auto placed = d.Draw(Stage("", Text("<layer source=\"m\" y=\"20\" x=\"%.9g\"/>", X(doc, L"l", t))), Times({t}));
+        CHECK(Same(d.Draw(bulging, Times({t})), placed, L"handles"));
+        CHECK(Same(d.Draw(flat, Times({t})), still, L"a bezier between equal keys"));
+    }
 }
 
 // --- Format 2 written as format 3 ---------------------------------------------------------------------------------

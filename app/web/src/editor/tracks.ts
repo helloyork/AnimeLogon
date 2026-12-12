@@ -12,7 +12,8 @@ export interface TrackRef { id: string; property: string; track?: string }
 export interface KeysOf extends TrackRef { at: number[] }
 // A key: where it is, what it is there (a number, or a colour #RRGGBB), how the curve runs from it to the next.
 export type Ease = 'linear' | 'smooth' | 'in' | 'out' | 'step' | 'auto' | 'bezier';
-export interface KeyValue { at: number; value?: string | number; ease?: Ease; bezier?: string }
+// With "bezier", its control points as `bezier` or as `handles` (curves.ts).
+export interface KeyValue { at: number; value?: string | number; ease?: Ease; bezier?: string; handles?: string }
 // How keys move together, as a drag moves them from where they were when it began: by `by` seconds, scaled by
 // `scale` about the moment `pivot`, their values by `value`. The native side holds them within their track's run
 // and what the property takes.

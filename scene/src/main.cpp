@@ -1,6 +1,7 @@
 #include "childside.h"
 #include "renderer.h"
 #include "protocol.h"
+#include "trial.h"
 #include "animelogon/gpulost.h"
 #include "animelogon/lottiebake.h"
 #include <d3d11_1.h>
@@ -149,27 +150,25 @@ int wmain(int argc, wchar_t **argv) {
         D3D11_TEXTURE2D_DESC td{}; output->GetDesc(&td); td.MiscFlags = 0;
         if (FAILED(device->CreateTexture2D(&td, nullptr, &trial))) return fail(L"cannot allocate trial frame");
     }
-    for (int i = 0; measure && i < 32 && !command->stop; ++i) {
-        Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/32;
-        if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true, room, &pieces)) return fail(why);
-        samples.push_back(cost);
-    }
-    if (measure && samples.empty()) return 0;
-    status->milliseconds = samples.empty() ? cost : P95(samples);
-    if (measure && status->milliseconds > 8) fps = 30;
-    if (measure && status->milliseconds > 16) scale = std::max(.5f, std::sqrt(16/status->milliseconds));
-    while (measure && scale < 1) {
-        samples.clear();
-        for (int i = 0; i < 16 && !command->stop; ++i) {
-            Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/16;
-            if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true, room, &pieces)) return fail(why);
-            samples.push_back(cost);
-        }
-        if (samples.empty()) return 0;
-        status->milliseconds = P95(samples);
-        if (status->milliseconds <= 16.f) break;
-        if (scale <= .5f) { fps = 0; break; }
-        scale = std::max(.5f, std::min(scale*.8f, scale*std::sqrt(16/status->milliseconds)));
+    status->milliseconds = cost;
+    if (measure) {
+        // Frames spread over what the scene shows of its motion, at a scale.
+        bool drawn = true;
+        const auto time = [&](float at, int frames, float *milliseconds) {
+            samples.clear();
+            for (int i = 0; i < frames && !command->stop; ++i) {
+                Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/frames;
+                if (!renderer.Draw(in, nullptr, trial.Get(), at, &cost, &why, true, room, &pieces)) return drawn = false;
+                samples.push_back(cost);
+            }
+            if (samples.empty()) return false;
+            *milliseconds = P95(samples);
+            return true;
+        };
+        Trial found;
+        if (!RunTrial(time, [&] { if (!command->stop) Sleep(200); }, &found)) return drawn ? 0 : fail(why);
+        status->milliseconds = found.milliseconds;
+        scale = found.scale; fps = found.fps;
     }
     trial.Reset();
     status->scale = scale; status->fps = fps;

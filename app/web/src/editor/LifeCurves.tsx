@@ -7,11 +7,12 @@ import { useState } from 'react';
 import { t as tr } from '../i18n';
 import type { SceneLayer, SceneLifeKey } from '../types';
 import { Button } from '../ui/controls';
-import { bezierText, type CurveOp, type Picked } from './curves';
+import { applied, shapeText, type Bezier, type CurveOp, type Handles, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, keptPicks, type Curve, type CurveHost } from './CurveCanvas';
 import { ToggleField } from './fields';
 import { edit, theCatalog, type Edit } from './scene';
-import { keysAt, numbers, shiftRoom, written, type Key } from './sheet';
+import { keyOf, keysAt, shiftRoom, written, type Key } from './sheet';
+import type { Ease } from './tracks';
 
 const LIVES = ['size', 'opacity', 'color'] as const;
 type Life = (typeof LIVES)[number];
@@ -38,14 +39,13 @@ function firstKeys(layer: SceneLayer, p: Life): SceneLifeKey[] {
 }
 // Keys as the curve editor takes them, and back as the format writes them: times within a life, values within what
 // the format takes, eases as they are.
-const asKeys = (keys: SceneLifeKey[]): Key[] =>
-  keys.map(k => ({ at: +k.at, v: numbers(k.value), ease: k.ease || 'linear', bezier: (k.bezier ?? '').split(/[\s,]+/).filter(Boolean).map(Number) }));
+const asKeys = (keys: SceneLifeKey[]): Key[] => keys.map(k => keyOf(k));
 function asLife(keys: Key[], p: Life): SceneLifeKey[] {
   return keys.map(k => ({
     at: String(+Math.min(1, Math.max(0, k.at)).toFixed(4)),
     value: p === 'color' ? written(k.v, '#FFFFFF') : String(+Math.min(MOST[p], Math.max(0, k.v[0] ?? 0)).toFixed(4)),
     ...(k.ease && k.ease !== 'linear' ? { ease: k.ease } : {}),
-    ...(k.ease === 'bezier' ? { bezier: bezierText([k.bezier[0] ?? 0.25, k.bezier[1] ?? 0.1, k.bezier[2] ?? 0.25, k.bezier[3] ?? 1]) } : {}),
+    ...(k.ease === 'bezier' ? shapeText(k.handles ? { handles: k.handles as Handles } : { bezier: [0.25, 0.1, 0.25, 1].map((or, n) => k.bezier[n] ?? or) as Bezier }) : {}),
   }));
 }
 
@@ -79,8 +79,9 @@ function LifeCurve({ layer, p, colour }: { layer: SceneLayer; p: Life; colour: s
     const ats = curve.keys.map(k => k.at), gaps = [ats[0], ...ats.slice(1).map((a, i) => a - ats[i]), 1 - ats[ats.length - 1]];
     const g = gaps.indexOf(Math.max(...gaps));
     const at = +(g === 0 ? ats[0] / 2 : g === ats.length ? (ats[ats.length - 1] + 1) / 2 : (ats[g - 1] + ats[g]) / 2).toFixed(3);
-    const list = [...curve.keys, { at, v: keysAt(curve.keys, at), ease: curve.keys.every(k => k.ease === 'auto') ? 'auto' : curve.keys[Math.max(0, g - 1)].ease, bezier: [] }];
-    void put(asLife(list.sort((a, b) => a.at - b.at), p)).then(a => { if (a.ok) setPicked(new Map([[p, [at]]])); });
+    const like = curve.keys.every(k => k.ease === 'auto') ? 'auto' : curve.keys[Math.max(0, g - 1)].ease;
+    const list = applied([curve], { kind: 'add', id: p, at, v: keysAt(curve.keys, at), ease: like as Ease }).after.get(p)!;
+    void put(asLife(list, p)).then(a => { if (a.ok) setPicked(new Map([[p, [at]]])); });
   };
   return (
     <div className="life">

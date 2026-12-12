@@ -203,7 +203,16 @@ So a wave can sway what keys move, and additive keys can shake what a drive sets
 
 - **`<keys>`**: keys go in order of `at`, along what the keys follow (see Time): seconds, or the
   values of an input. A key's `ease` shapes the way from it to the next key: `linear` (default),
-  `smooth`, `in`, `out`, `step` (holds, then jumps), `bezier` with `bezier="x1 y1 x2 y2"`, or `auto`.
+  `smooth`, `in`, `out`, `step` (holds, then jumps), `bezier`, or `auto`.
+  **`bezier`** goes through two control points, written in one of two ways. `handles="x1 v1 x2 v2"`
+  gives their heights in the property's own value: the first is `x1` of the way to the next key and
+  `v1` above this key's value, the second `x2` of the way and `v2` above the next key's. So one
+  stretch can rise and come back between two keys of the same value, as a breath does:
+  `<key at="0" value="0" ease="bezier" handles="0.35 8 0.65 8"/><key at="4" value="0"/>` rises
+  6, three quarters of 8. `bezier="x1 y1 x2 y2"` gives them as CSS's `cubic-bezier` does, as parts
+  of the change from this value to the next (`y` from -10 to 10): between two keys of the same value
+  it is flat. The Editor writes `handles`. They shape keys of one number; colours, and a shader's
+  parameters of several numbers, take `bezier`.
   **`auto`** makes a smooth curve through the keys, as an animation program's automatic tangents do:
   at each key it keeps the slope between the keys either side, so there is no corner there, but it
   is flat at the first and last key and where the values turn, and never goes past either key of a
@@ -519,7 +528,7 @@ or `color` is multiplied by as it goes through its life. Each `<key>`'s `at` is 
 0 at its birth and 1 at its end, and its `value` a multiple: a number for the size (0 to 100) and the
 opacity (0 to 1), a colour for the colour, which multiplies each channel of `color` and its alpha.
 Before the first key and after the last the value holds; between keys it eases as `<keys>` do
-(`ease`, `bezier`, `auto`). One curve for each of the three at most, each with 1 to 32 keys, and not
+(`ease`, with `handles` or `bezier`, and `auto`). One curve for each of the three at most, each with 1 to 32 keys, and not
 beside the older `size-end`, `opacity-end` or `color-end` of the same value: a curve takes their place.
 
 ```xml

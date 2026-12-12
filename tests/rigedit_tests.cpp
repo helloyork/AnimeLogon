@@ -1289,3 +1289,17 @@ TEST(ProjectLocksAMesh) {
     CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"locked":false,"detail":null}})", 3) && page.Now() == plain);
     CHECK(page.Undo() && page.Now() == set);
 }
+
+// Bones held part of the way back to rest: their keys' values and how far their handles reach, not when.
+TEST(BonesHeldKeepTheTimesOfTheirHandles) {
+    const std::string head = "<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\"><assets><image id=\"sky\" file=\"sky.png\"/><rig id=\"r\" file=\"rigs/r.rig\"/></assets>"
+                             "<layer id=\"l\" source=\"sky\" rig=\"r\"><bone id=\"b\"><keys property=\"rotation\"><key at=\"0\" value=\"10\" ease=\"bezier\" handles=\"0.2 20 0.8 -30\"/>"
+                             "<key at=\"2\" value=\"10\"/></keys></bone></layer></scene>";
+    sg::Document d;
+    std::wstring why;
+    CHECK(sg::Parse(edit::Held(head, L"l", 0.5), sg::Mode::Package, &d, &why));
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    if (d.nodes.empty() || d.nodes[0].bones.empty()) { CHECK(false); return; }
+    const sg::Key &k = d.nodes[0].bones[0].motions[0].keys[0];
+    CHECK(k.value == L"5" && k.handles && *k.handles == (std::array<double, 4>{0.2, 10, 0.8, -15}));
+}
