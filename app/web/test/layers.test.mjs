@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dropEffectAt } from '../src/editor/effectstack.ts';
 import { dropLayers, layerRows } from '../src/editor/layerrows.ts';
-import { inside, picks, pointAt, quadOf, snapBox, snapPoint, within } from '../src/editor/scenesnap.ts';
+import { cutEdges, inside, picks, pointAt, quadOf, snapBox, snapPoint, within } from '../src/editor/scenesnap.ts';
 
 const layer = (id, kind = 'layer', more = {}) => ({ id, kind, name: id, named: false, attributes: {}, mask: '', effects: [], motions: [], ...more });
 const effect = id => ({ id, type: 'wave', name: '', mask: '', params: {} });
@@ -141,4 +141,18 @@ test('a box is drawn to the nearest side or middle, and to no line too far away'
   const corner = snapPoint({ x: 997, y: 303 }, true, true, [stage], 6);
   assert.deepEqual([corner.dx, corner.dy, corner.lines.length], [3, -3, 2]);
   assert.equal(snapPoint({ x: 997, y: 303 }, false, true, [stage], 6).dx, 0);
+});
+
+test('a box larger than the view is closed by dashes along the view\'s edges, and one in view by none', () => {
+  const seen = { left: 0, top: 0, right: 100, bottom: 100 };
+  assert.deepEqual(cutEdges(quadOf([0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9], 100, 100), seen), []);
+  // Past the view on the left, top and bottom: only its right side is in view, as with a cut-out layer pushed in.
+  const wide = cutEdges(quadOf([-0.5, -0.2, 0.8, -0.2, 0.8, 1.2, -0.5, 1.2], 100, 100), seen);
+  const sorted = wide.map(l => [l.x1, l.y1, l.x2, l.y2].map(Math.round)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  assert.deepEqual(sorted, [[0, 0, 80, 0], [0, 100, 0, 0], [80, 100, 0, 100]]);
+  // Wholly out of view: nothing to close.
+  assert.deepEqual(cutEdges(quadOf([2, 2, 3, 2, 3, 3, 2, 3], 100, 100), seen), []);
+  // Turned, past one corner: one stretch along each edge it crosses.
+  const turned = cutEdges(quadOf([0.5, -0.3, 1.3, 0.5, 0.5, 1.3, -0.3, 0.5], 100, 100), seen);
+  assert.equal(turned.length, 4);
 });

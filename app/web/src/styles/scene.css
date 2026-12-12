@@ -220,6 +220,9 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .scene-marks .dark { stroke: rgba(0, 0, 0, .45); stroke-width: 3; }
 .scene-marks .light { stroke: rgba(255, 255, 255, .85); stroke-width: 1.25; }
 .scene-marks .sel { stroke: var(--accent); stroke-width: 1.5; }
+/* Along the view's edge where a selected box goes on past it (SceneMarks): dashed, as the box is not there. */
+.scene-marks .cut line { stroke-dasharray: 6 5; }
+.scene-marks .cut .light { stroke: var(--accent); stroke-width: 1.5; }
 .scene-marks .handle { left: -5px; top: -5px; pointer-events: auto; touch-action: none; will-change: transform; }
 .scene-marks .handle.turn { left: -6px; top: -6px; }
 .scene-marks .point { width: 20px; height: 20px; left: -10px; top: -10px; border: 2px solid #fff; border-radius: 50%; background: radial-gradient(circle, #fff 0 2.5px, rgba(0, 0, 0, .25) 3px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; }
@@ -375,6 +378,14 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 /* What a click there does. */
 .brush-pen > .sign { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(#fff, #fff) center / 6px 1.5px no-repeat, linear-gradient(#fff, #fff) center / 1.5px 6px no-repeat, var(--accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
 .brush-pen.less > .sign { background: #fff linear-gradient(#111, #111) center / 6px 1.5px no-repeat; }
+/* What a weight stroke does, on the ring's lower right, in the colours of the weights it leaves (BoneWeights.tsx). */
+.brush-pen > .does { position: absolute; left: calc(var(--r) * .7 - 9px); top: calc(var(--r) * .7 - 9px); width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .55); color: #fff; font: 600 14px/18px var(--font, sans-serif); text-align: center; }
+.brush-pen[data-does="raise"] > .does { background: #d93a2b; }
+.brush-pen[data-does="raise"] > .does::after { content: '+'; }
+.brush-pen[data-does="lower"] > .does { background: #2f5fd0; }
+.brush-pen[data-does="lower"] > .does::after { content: '\2212'; }
+.brush-pen[data-does="smooth"] > .does { background: #6b6b74; }
+.brush-pen[data-does="smooth"] > .does::after { content: '\223C'; }
 
 /* --- areas being made --- */
 .stage.areas-on { cursor: none; touch-action: none; }

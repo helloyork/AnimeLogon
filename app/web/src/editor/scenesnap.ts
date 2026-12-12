@@ -27,6 +27,40 @@ export const inside = (q: Quad, p: Point) => {
 };
 export const pointAt = (q: Quad, u: number, v: number): Point => ({ x: q[0].x + (q[1].x - q[0].x) * u + (q[3].x - q[0].x) * v, y: q[0].y + (q[1].y - q[0].y) * u + (q[3].y - q[0].y) * v });
 
+// Where a box reaches past what is seen of the stage, `seen`: the stretches of the edges of `seen` that the box
+// continues beyond, so that a box larger than the view (a cut-out layer with its margin, pushed in by the camera)
+// is still seen as a box rather than as one of its sides. None while it is all in view, or none of it is.
+export function cutEdges(q: Quad, seen: Span): Line[] {
+  if (q.every(p => p.x >= seen.left && p.x <= seen.right && p.y >= seen.top && p.y <= seen.bottom)) return [];
+  // The box clipped to `seen`, one side of it at a time (it is convex).
+  let poly: Point[] = q;
+  const sides: [(p: Point) => number, (a: Point, b: Point) => Point][] = [
+    [p => p.x - seen.left, (a, b) => mix(a, b, (seen.left - a.x) / (b.x - a.x))],
+    [p => seen.right - p.x, (a, b) => mix(a, b, (seen.right - a.x) / (b.x - a.x))],
+    [p => p.y - seen.top, (a, b) => mix(a, b, (seen.top - a.y) / (b.y - a.y))],
+    [p => seen.bottom - p.y, (a, b) => mix(a, b, (seen.bottom - a.y) / (b.y - a.y))],
+  ];
+  for (const [inOf, cross] of sides) {
+    const out: Point[] = [];
+    poly.forEach((b, i) => {
+      const a = poly[(i + poly.length - 1) % poly.length], ina = inOf(a) >= 0, inb = inOf(b) >= 0;
+      if (ina !== inb) out.push(cross(a, b));
+      if (inb) out.push(b);
+    });
+    poly = out;
+    if (poly.length < 3) return [];
+  }
+  // Of the clipped outline, the stretches that lie along the view's edges.
+  const near = (v: number, w: number) => Math.abs(v - w) < 0.5;
+  const along = (a: Point, b: Point) => [seen.left, seen.right].some(x => near(a.x, x) && near(b.x, x)) || [seen.top, seen.bottom].some(y => near(a.y, y) && near(b.y, y));
+  const lines: Line[] = [];
+  poly.forEach((b, i) => {
+    const a = poly[(i + poly.length - 1) % poly.length];
+    if (along(a, b) && Math.hypot(b.x - a.x, b.y - a.y) > 1) lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+  });
+  return lines;
+}
+
 /* --- picking --- */
 // What a click on `layers`, the topmost first, picks, one of each: a group as a whole, unless it was gone into:
 // then what is directly in it. Outside the group gone into, what is picked is as if it had not been.

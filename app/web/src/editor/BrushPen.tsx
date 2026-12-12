@@ -17,14 +17,18 @@ interface Props {
   softness?: number;                    // without one, it is full only at its middle
   less: (p: Point | null) => boolean;   // whether a press there takes away
   press: (p: Point, other: boolean) => void;
+  // What a stroke does, beside the ring, in the colour it paints: so a brush is not taken for the cross a line is
+  // drawn with in the bone tool's other modes.
+  does?: () => 'raise' | 'lower' | 'smooth';
 }
-export function BrushPen({ layer, stage, label, picks = false, size, softness, less, press }: Props) {
+export function BrushPen({ layer, stage, label, picks = false, size, softness, less, press, does }: Props) {
   const pen = useRef<HTMLButtonElement>(null), keys = useRef<Point | null>(null);
   const draw = () => {
     const el = pen.current, p = penAt() ?? keys.current, r = picks ? 0 : penRadius(layer, stage, size);
     if (!el) return;
     el.classList.toggle('there', !!penAt());
     el.classList.toggle('less', less(p));
+    if (does) el.dataset.does = does();
     el.style.setProperty('--r', `${r.toFixed(1)}px`);
     el.style.setProperty('--full', `${(r * (1 - (softness ?? 1))).toFixed(1)}px`);
     if (p) el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
@@ -52,6 +56,7 @@ export function BrushPen({ layer, stage, label, picks = false, size, softness, l
         pointPen(null);
       }}>
       {picks ? <span className="sign" /> : softness !== undefined && <span className="full" />}
+      {does && <span className="does" />}
       <svg className="middle" viewBox="-8.5 -8.5 17 17" aria-hidden="true">
         {['dark', 'light'].map(c => <path key={c} className={c} d={picks ? 'M-7.5 0H-3M3 0H7.5M0 -7.5V-3M0 3V7.5M0 0H0' : 'M-3.5 0H3.5M0 -3.5V3.5'} />)}
       </svg>

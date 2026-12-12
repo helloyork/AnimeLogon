@@ -55,7 +55,18 @@ function nameOf(id: string, property = ''): string {
   if (fx) return effectLabel(fx.layer, fx.effect);
   return getState().open?.instances.find(i => i.id === id)?.label ?? id;
 }
-const movedBy = (e: Args) => str((e.motion as Args | undefined)?.property);
+// What a motion moves: an effect's value is the effect's, as exposing it to the theme's user is (`setting`'s `on`),
+// though the motion is kept on its layer; anything else is the layer's or the bone's that keeps it.
+function moverName(id: string, at: unknown, motion: unknown): string {
+  let property = str((motion as Args | undefined)?.property);
+  if (!property && typeof at === 'number') {
+    const layer = findLayer(id)?.layer;
+    property = layer?.motions[at]?.property ?? '';
+  }
+  const dot = property.indexOf('.'), layer = dot > 0 && !id.includes('/') ? findLayer(id)?.layer : undefined;
+  const effect = layer?.effects.find(x => x.id === property.slice(0, dot));
+  return layer && effect ? effectLabel(layer, effect) : nameOf(id, property);
+}
 const settingName = (id: string) => scene()?.settings?.find(x => x.id === id)?.label || id;
 // Keys: of a track, "the X of Sea"; several, counted.
 const what = (e: Args) => ({ name: nameOf(str(e.id), str(e.property)), what: propertyName(str(e.id), str(e.property)) });
@@ -106,8 +117,8 @@ function editName(e: Args, all: Args[]): string {
     case 'motionAdd':
       // The camera's slow moves are added as several of them at once.
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
-      return said('step.change', nameOf(id, movedBy(e)));
-    case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id, movedBy(e)));
+      return said('step.change', moverName(id, e.at, e.motion));
+    case 'motionSet': case 'motionRemove': return said('step.change', moverName(id, e.at, e.motion));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
     case 'eyesSet': return said('step.eyes', nameOf(id));
     case 'meshSet': {

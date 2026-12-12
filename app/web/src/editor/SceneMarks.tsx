@@ -8,12 +8,19 @@ import { cx } from '../ui/controls';
 import { HorizonMarks } from './HorizonMarks';
 import { unwritten, chosen, effectInfo, effectOf, findLayer, isGround } from './scene';
 import { boxOf, fills, handlePoint, HANDLES, nowDoing, onPlaces, type Size } from './scenepointer';
-import { mix, pointAt, spanOf, type Quad } from './scenesnap';
+import { cutEdges, mix, pointAt, spanOf, type Line, type Quad } from './scenesnap';
 import { valueName } from './scenewords';
 
 const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
 const POINTS: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
 const points = (q: Quad) => q.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+// Each line twice, dark under light, to be seen on any picture.
+const lines = (ls: Line[]) => ls.flatMap(l => ['dark', 'light'].map(c => {
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  line.setAttribute('class', c);
+  for (const [k, n] of Object.entries(l)) line.setAttribute(k, String(n));
+  return line;
+}));
 
 export function SceneMarks({ width, height }: Size) {
   const s = useStore();
@@ -35,6 +42,11 @@ export function SceneMarks({ width, height }: Size) {
     shape('.hov', over ? boxOf(over, size, true) : null);
     ids.forEach(id => shape(`[data-sel="${CSS.escape(id)}"]`, boxOf(id, size)));
     const q = single ? boxOf(ids[0], size) : null;
+    // Where a selected box goes on past what is seen of the stage, dashes along the view's edge close it.
+    const well = el.closest('.well')?.getBoundingClientRect(), at = el.getBoundingClientRect();
+    const seen = well && { left: well.left - at.left + 1, top: well.top - at.top + 1, right: well.right - at.left - 1, bottom: well.bottom - at.top - 1 };
+    const cut: Line[] = seen ? ids.flatMap(id => { const b = boxOf(id, size); return b ? cutEdges(b, seen) : []; }) : [];
+    el.querySelector<SVGGElement>('.cut')!.replaceChildren(...lines(cut));
     const put = (e: HTMLElement, x: number, y: number) => { e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; };
     if (q) {
       const turn = (Math.atan2(q[1].y - q[0].y, q[1].x - q[0].x) * 180) / Math.PI;
@@ -59,13 +71,8 @@ export function SceneMarks({ width, height }: Size) {
         put(dot, p.x, p.y);
       }
     }
-    const d = nowDoing(), lines = el.querySelector<SVGGElement>('.lines')!;
-    lines.replaceChildren(...(d?.lines ?? []).flatMap(l => ['dark', 'light'].map(c => {
-      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-      line.setAttribute('class', c);
-      for (const [k, n] of Object.entries(l)) line.setAttribute(k, String(n));
-      return line;
-    })));
+    const d = nowDoing();
+    el.querySelector<SVGGElement>('.lines')!.replaceChildren(...lines(d?.lines ?? []));
     const why = el.querySelector<HTMLElement>('.why')!;
     why.hidden = !d?.why;
     if (d?.why) {
@@ -85,6 +92,7 @@ export function SceneMarks({ width, height }: Size) {
       <svg aria-hidden="true">
         <polygon className="hov dark" /><polygon className="hov light" />
         {ids.map(id => <g key={id}><polygon data-sel={id} className="dark" /><polygon data-sel={id} className="sel" /></g>)}
+        <g className="cut" />
         <g className="lines" />
       </svg>
       {single && HANDLES.map(h => <span key={h} data-layer-handle={h} className="handle" />)}
