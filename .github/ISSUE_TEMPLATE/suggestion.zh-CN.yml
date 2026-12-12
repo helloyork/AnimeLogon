@@ -1,0 +1,28 @@
+# The Chinese counterpart of suggestion.yml: the same fields in the same order, with the same ids.
+name: 功能建议
+description: 建议新增功能或改进现有功能。
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关部分
+      multiple: true
+      options:
+        - 锁屏界面或登录界面
+        - 壁纸
+        - 组件
+        - Shittim 插件
+        - 设置程序
+        - Editor
+        - 组件或插件开发
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 建议内容
+      placeholder: 希望 AnimeLogon 做什么，在什么情况下会用到。
+    validations:
+      required: true

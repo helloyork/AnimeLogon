@@ -1,0 +1,69 @@
+# bug-report.zh-CN.yml is this form in Chinese: the same fields in the same order, with the same ids.
+name: Report a problem
+description: Something in AnimeLogon or a plug-in fails or does not work as expected.
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where the problem is
+      multiple: true
+      options:
+        - Lock screen
+        - Sign-in screen (entering the password or PIN)
+        - Settings app
+        - Editor
+        - Installing, updating or uninstalling
+        - Component or plug-in development
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: wallpaper
+    attributes:
+      label: Wallpaper type
+      multiple: true
+      options:
+        - Picture
+        - Video
+        - Web
+        - Animated picture (scene)
+        - Shittim plug-in
+        - Another plug-in
+        - Not related to the wallpaper
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AnimeLogon version
+      placeholder: 1.2.1, for example; see Settings › About
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plug-in name and version, if you use one
+      placeholder: Shittim 2.1.1, for example; see Settings › Plug-ins
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens
+      placeholder: What you did, what happened and what you expected. Screenshots and recordings help.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic information
+      description: After the problem occurs, choose Export… under Settings › About › Diagnostic information, and drag the .zip file here. Attachments are public.
