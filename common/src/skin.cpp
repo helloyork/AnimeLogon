@@ -2002,9 +2002,12 @@ bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
         double at = 0;
         const std::wstring place = item.substr(item.find_first_not_of(L' ', space), std::wstring::npos);
         if (!ParseRgba(item.substr(0, space), &s.color) || !ParseNumber(place.substr(0, place.size() - 1), &at) || at < 0 ||
-            at > 100 || (!stops.empty() && at / 100.0 < stops.back().at))
+            at > 100)
             return false;
+        // Compared as they are kept: a place given twice, where one colour ends and the next begins, is
+        // the same place both times.
         s.at = (float)(at / 100.0);
+        if (!stops.empty() && s.at < stops.back().at) return false;
         stops.push_back(s);
         if (stops.size() > 8) return false;
         if (end == text.size()) break;

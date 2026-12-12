@@ -319,6 +319,16 @@ TEST(SpectrumReadsStereoAsLoudOnASurroundDevice) {
 
 // A spectrum's colours: one to eight, each at its place along the gradient.
 TEST(SpectrumColoursAreStopsAlongAGradient) {
+    // Two colours may be at one place, whichever it is: one ends there and the other begins.
+    for (int at = 0; at <= 1000; ++at) {
+        const std::wstring place = std::to_wstring(at / 10) + L"." + std::to_wstring(at % 10) + L"%";
+        std::vector<skin::Stop> both;
+        if (!skin::ParseStops(L"#FF0000 " + place + L", #0000FF " + place, &both) || both.size() != 2 || both[0].at != both[1].at) {
+            std::printf("  refused at %ls\n", place.c_str());
+            CHECK(false);
+            break;
+        }
+    }
     std::vector<skin::Stop> stops;
     CHECK(skin::ParseStops(L"#FF0000 0%, #00FF0080 50%,#0000FF 100%", &stops) && stops.size() == 3);
     CHECK(stops[0].color == 0xFFFF0000 && stops[1].color == 0x8000FF00 && stops[1].at == 0.5f && stops[2].at == 1.0f);

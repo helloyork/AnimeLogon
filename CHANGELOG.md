@@ -100,6 +100,7 @@ Changes merged into the develop branch for the next release.
 
 ### Fixed
 
+- Two colors of a gradient can be dragged to the same place anywhere on its bar, which gives a sharp edge between them. At about half of the places, 33% among them, the whole gradient went back to its default.
 - On a theme's page and in the Editor, zooming the stage with Ctrl and the wheel or a touchpad's pinch keeps the point under the pointer where it is, at any zoom and any display scaling; before, it slipped away, most of all when zooming out or near the stage's edges. Ctrl and + or − zoom about the pointer too while it is over the stage. The stage can be zoomed out to 20 %, where a component far larger than the screen shows whole, and moved until only a strip of it is left in view; Ctrl+0 shows it whole again.
 - **Line width** of the ring spectrum's **Line** now changes how wide the line is, and **Line width** and **Area opacity** of **Performance chart** change its charts. Before, they had no effect.
 - A layer of a scene placed by the **Screen** rather than the stage is where it belongs in the still picture too: before the scene starts on the lock screen, behind the sign-in box and in the theme library, on a display of any shape. Before, on a 21:9 display only a strip of it showed at the top, and on an upright one none of it. The still is drawn for each shape of display the theme is shown on.
