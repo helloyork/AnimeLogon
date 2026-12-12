@@ -152,9 +152,11 @@ these three too, where Photoshop's layer masks fade the outcome.
   emitter's are first drawn over one another, then blended as one picture.
 - **Components between the layers.** A theme can have components under a layer. What a mode makes of the layers below is
   exact there too, but a component is drawn by another program and its colours are not known: the layer lets
-  through as much of it, in one amount for all colours, as makes a white one come out as bright as it should. A
-  white clock under a `multiply` or `overlay` layer is right, or nearly; a coloured one is tinted less than it would be,
-  and `difference` and the like do not invert it.
+  through as much of it, in one amount for all colours, as makes a white one come out as bright as it should,
+  and no more than the darkened layers leave room for. A white clock under a `multiply`, `soft-light` or `hard-light`
+  layer is right, or nearly; a coloured one is tinted less than it would be; `difference` and `exclusion` do not invert it;
+  and where `color-burn`, `linear-burn`, `vivid-light` or `difference` makes the layers nearly black, it nearly goes. Put
+  such layers under the components.
 
 ## The camera
 
