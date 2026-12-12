@@ -196,6 +196,24 @@ Result SetStill(const Moment &m, double still);
 // a wander fades at the end into how it began.
 Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property);
 
+// --- Loops that come round smoothly ---
+// What goes round - the main timeline, a clip or a track's own run that loops - comes to its end as it began when the
+// last key of a track is at the end and has the first one's value. Where its first key is at the start as well, the
+// curve may go through the end at the slope it has there, as an automatic ease does at any other key: an ease="auto"
+// is flat at the ends of its keys (scenegraph.cpp Slope), so the stretches before the end and after the start are then
+// written with the `handles` that make it so.
+//
+// `m` with those stretches written "auto" again, so that edits find every automatic ease as one; `m` itself where
+// there is none.
+MomentRef LoopsOpened(const MomentRef &m);
+// The scene an edit came to, its tracks that changed kept round as they were: the last key follows the first, or the
+// first the last where that is the one that was set; a key at the end that was moved away is there again, but not one
+// deleted alone, which leaves the track open. A track that had one key or none, and has more now, gets its last key
+// unless it was given one. Then what goes through the end is made so (above). `now` is the scene before the edit, as
+// which tracks it did not change are left, and `from` the one the edit reckoned its keys from: `now`, or the scene
+// before the gesture where it moves them (MoveKeys). The scene as it is where the keys would be too many.
+MomentRef LoopsKept(const MomentRef &edited, const MomentRef &now, const MomentRef &from);
+
 // How a bone, "<layer>/<bone>", is held: "rotation" ...; and how it sways: "sway.strength" ... A value for "sway"
 // itself makes it sway; without one it no longer does, and what moves the sway goes with it.
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values);

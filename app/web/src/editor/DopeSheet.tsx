@@ -4,37 +4,43 @@
 // native side as they can (scene.ts liveEdits) and never through React's state while the drag lasts.
 //
 // On the canvas: a key is pressed to select it (Shift adds, Ctrl adds or takes away), dragged to move every key
-// selected (on frames; Ctrl leaves them off), dragged with Shift to scale them about the playhead; dragged from where
-// there is no key, a box selects the keys in it. A double click on a track adds a key there. The right button eases
-// the keys selected, copies, pastes and deletes them; Delete deletes them, Ctrl+C and Ctrl+V copy them and paste them
-// at the playhead, the arrow keys move them a frame (ten with Shift). Ctrl with the wheel zooms about the pointer, Shift
+// selected (landing as snapping.ts says; Ctrl leaves that off), dragged with Shift to scale them about the playhead;
+// dragged from where there is no key, a box selects the keys in it, further down or up as the pointer goes past the
+// edge. A double click on a track adds a key there. The right button eases the keys selected, copies, pastes, takes them
+// to the playhead and deletes them; Delete deletes them, Ctrl+A selects every key of the tracks listed, Ctrl+C and Ctrl+V
+// copy them and paste them at the playhead, the arrow keys move them a frame (ten with Shift). Ctrl with the wheel zooms about the pointer, Shift
 // with it goes along the time.
 //
 // On the main timeline a clip is a block each time it plays, with its keys in it where there is room for them. A block is
 // pressed to pick its track, and opened by a double click; its first run's end is dragged to change the clip's length,
 // spreading its keys with it (Alt keeps them where they are). A clip that follows an input is one block across the row.
+// What moves a value without keys (a wave, the sound, data, a sway) is a bar across its row that says what it is; pressed,
+// it opens what the value is bound to (TrackBinding.tsx).
+//
 // With a clip open (clipview.ts) the rows are the tracks in it, and its keys lie on its own time.
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover } from '@fluentui/react-components';
-import { ChevronDown12Regular, ChevronRight12Regular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { t as tr, tn, type Key } from '../i18n';
-import { getState, select } from '../store';
+import { getState } from '../store';
 import type { ProjectScene } from '../types';
-import { cx } from '../ui/controls';
 import {
-  isInput, isSelected, keysOfMotion, keysOfSelection, lieOf, movedTo, passesIn, scaleRoom, selectKeys, shiftRoom, timeOf, trackKey, tOf, valueAlong, xOf,
+  isInput, isSelected, keysOfSelection, lieOf, passesIn, selectKeys, timeOf, trackKey, tracksByKey, tOf, valueAlong, xOf,
   type Open, type Pass, type Run, type SheetRow, type View,
 } from './sheet';
-import { ClipTag, clipColour, ClipItems, rowTracks } from './ClipBar';
-import { headNow, inputText, openClip, snapHead } from './clipview';
+import { clipColour, ClipItems, rowTracks } from './ClipBar';
+import { headNow, inputText, openClip } from './clipview';
+import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys, shiftSelected } from './keydrag';
 import { clipName, inputName } from './keyframes';
-import { copySelected, hasCopied, keepSheet, keyTracks, keying, newEase, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
-import { pickBone } from './posing';
-import { CAMERA, edit, effectPart, findLayer, isGround, liveEdits, scene, selectedLayer, type Edit } from './scene';
-import { FRAMES, onFrame } from './stageclock';
-import { clipSet, keyRemove, keysEase, keySet, keysMove, tracksOf, type Ease, type KeysOf, type Track, type TrackRef } from './tracks';
+import { copySelected, hasCopied, keepSheet, keyTracks, keying, newEase, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
+import { closingAt, lengthSet, plainKeys, useSmoothLoops } from './loops';
+import { edit, scene, selectedLayer } from './scene';
+import { snapAt, snapFrame } from './snapping';
+import { frameRate } from './stageclock';
+import { TrackBinding, type Opened } from './TrackBinding';
+import { followRow, ROW, TrackNames } from './TrackNames';
+import { autosText } from './trackvalue';
+import { keyRemove, keysEase, keySet, type Ease, type TrackRef } from './tracks';
 
-export const ROW = 24;
 // The room left at either end of the time, as the ruler leaves it.
 export const PAD = 12;
 // How near the pointer must be to a key, in pixels, to take it.
@@ -50,6 +56,8 @@ interface Hit { x: number; y: number; time: number; keys: { ref: TrackRef; at: n
 interface End { x: number; y: number; clip: string; pass: Pass; run: Run }
 // A clip's block, or the one of a clip that follows an input: pressed it picks its track, double-clicked it opens.
 interface Block { x0: number; x1: number; y: number; clip: string; n?: number; ref: TrackRef }
+// The bar of what moves a value without keys.
+interface Bar { x0: number; x1: number; y: number; ref: TrackRef }
 // The least room, in pixels, a block has to have for its keys to show in it: for each, and for any.
 const KEY_ROOM = 7, KEYS_ROOM = 26;
 // At a row's right end, where keys of its first run lie past what shows: how many, the last one's moment, and the
@@ -84,20 +92,19 @@ interface KeyDrag {
   back: boolean;         // taken where its run goes back
   scale: boolean;        // with Shift: scaled about the playhead
   playhead: number;      // where the playhead is on what shows
-  before: ProjectScene;  // the scene as the drag began, which what is drawn is reckoned from
-  keys: KeysOf[];
-  by: number;
-  times: number;         // the scale
-  live: ReturnType<typeof liveEdits> | null;
+  hand: ReturnType<typeof moveSelected>;
+  others: number[] | null;  // the moments it may land on, of keys that stay
+  begun: boolean;
   ending: boolean;
-  room: { low: number; high: number; most: number };  // how far they may be moved and scaled
 }
-interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean; block: Block | null }
+interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean; block: Block | null; bar: Bar | null; pointer: { clientX: number; clientY: number } }
+// How near the bottom of the rows, in pixels, a box scrolls them; half as near the top, where a box often begins.
+const EDGE = 16;
 interface EndDrag { kind: 'end'; x0: number; end: End; length: number; moved: boolean }
 type Drag = KeyDrag | BoxDrag | EndDrag;
 
 // The colours of what is drawn, as the page's theme has them.
-interface Ink { key: string; chosen: string; summary: string; line: string; band: string; part: string; grid: string; text: string }
+interface Ink { key: string; chosen: string; summary: string; line: string; band: string; part: string; grid: string; text: string; under: string }
 // A custom property holds what was written (`color-mix(...)`, `var(...)`), which a canvas does not take; a colour set
 // from it on an element nobody sees comes back worked out.
 function inkOf(el: HTMLElement): Ink {
@@ -111,7 +118,7 @@ function inkOf(el: HTMLElement): Ink {
   };
   const ink = {
     key: v('--key') || '#e8a33a', chosen: v('--accent') || '#4a8af4', summary: v('--text-3') || '#888', line: v('--key-line') || 'rgba(232,163,58,.5)',
-    band: v('--row-holder') || 'rgba(127,127,127,.12)', part: v('--row-part') || 'rgba(127,127,127,.06)', grid: v('--border') || 'rgba(127,127,127,.2)', text: v('--text-2') || '#aaa',
+    band: v('--row-holder') || 'rgba(127,127,127,.12)', part: v('--row-part') || 'rgba(127,127,127,.06)', grid: v('--border') || 'rgba(127,127,127,.2)', text: v('--text-2') || '#aaa', under: v('--bg-stage') || '#181818', 
   };
   probe.remove();
   return ink;
@@ -129,14 +136,13 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   const scroller = useRef<HTMLElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<Drag | null>(null), hits = useRef<Hit[]>([]), ends = useRef<End[]>([]), blocks = useRef<Block[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
+  const [bound, setBound] = useState<Opened | null>(null);
+  const drag = useRef<Drag | null>(null), hits = useRef<Hit[]>([]), ends = useRef<End[]>([]), blocks = useRef<Block[]>([]), bars = useRef<Bar[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
   // What painting reads: the latest of everything, whatever render it came with.
   const now = useRef({ rows, view, s, open, sel: k.selected, size });
   now.current = { rows, view, s, open, sel: k.selected, size };
-  const tracks = useMemo(() => new Map(tracksOf(s).map(t => [trackKey(t.ref), t])), [s]);
-  setShownTracks(rows.filter(r => r.kind === 'track').map(r => r.of[0]));
-  const tracksRef = useRef(tracks);
-  tracksRef.current = tracks;
+  useSmoothLoops();
+  setShownTracks(rows.flatMap(r => (r.kind === 'track' ? r.of : [])));
 
   useLayoutEffect(() => {
     const a = area.current, el = (scroller.current = a?.parentElement ?? null);
@@ -159,7 +165,8 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     return () => scheme.removeEventListener('change', changed);
   }, []);
   // Keys selected that are gone are let go of; while a drag lasts or settles, what it moved is followed by the drag.
-  useEffect(() => { if (!drag.current) keepSheet(s); }, [s]);
+  useEffect(() => { if (!keysMoving()) keepSheet(s); }, [s]);
+  useEffect(() => onKeysMoving(() => repaint()), []);
 
   /* --- painting --- */
   const paint = () => {
@@ -168,9 +175,8 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     const c = canvas.current, el = scroller.current;
     if (!c || !el) return;
     const { rows, view, open, sel, size } = now.current, d = drag.current;
-    const keyDrag = d?.kind === 'keys' ? d : null;
-    const s = keyDrag?.before ?? now.current.s;
-    const all = keyDrag ? new Map(tracksOf(s).map(t => [trackKey(t.ref), t])) : tracksRef.current;
+    // Keys moved along the time, here or by the range over the ruler: drawn from the scene as that began.
+    const moving = keysMoving(), s = moving?.before ?? now.current.s, all = tracksByKey(s);
     const dpr = window.devicePixelRatio || 1, w = size.w, h = size.h;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
@@ -184,18 +190,11 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     hits.current = [];
     ends.current = [];
     blocks.current = [];
+    bars.current = [];
     later.current = [];
     // What is selected, by track and by the key's time to a tenth of a millisecond (as the native side writes them).
     const chosenAt = new Map([...sel].map(([key, v]) => [key, new Set(v.at.map(a => Math.round(a * 1e4)))]));
     const isChosen = (ref: TrackRef, a: number) => !!chosenAt.get(trackKey(ref))?.has(Math.round(a * 1e4));
-    // Where a key selected is drawn while it is dragged: as the native side will put it (sheet.ts movedTo).
-    const pivots = new Map<string, number>();
-    const at = (t: Track, a: number, run: Run) => {
-      if (!keyDrag || !isChosen(t.ref, a)) return a;
-      const key = trackKey(t.ref);
-      if (!pivots.has(key)) pivots.set(key, pivotOf(t, keyDrag.before, keyDrag.playhead));
-      return movedTo(a, keyDrag.by, keyDrag.times, pivots.get(key)!, run.length, run.low);
-    };
     // The rows that show.
     const first = Math.max(0, Math.floor(top / ROW)), last = Math.min(rows.length - 1, Math.floor((top + h) / ROW));
     for (let r = first; r <= last; r++) {
@@ -206,6 +205,17 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       }
       g.fillStyle = i.grid;
       g.fillRect(0, y + ROW - 1, w, 1);
+      // What moves it without keys, to the end of what the timeline shows; of what is folded, or a layer, a line.
+      const until = X(open ? open.high : s.length || 12);
+      if (row.autos && row.ref) {
+        drawBar(g, i, PAD, until, y);
+        bars.current.push({ x0: PAD, x1: until, y: mid + top, ref: row.ref });
+      } else if (row.auto && !row.open) {
+        g.fillStyle = i.chosen;
+        g.globalAlpha = 0.35;
+        g.fillRect(Math.max(0, X(0)), mid - 1, Math.max(0, Math.min(w, until) - Math.max(0, X(0))), 2);
+        g.globalAlpha = 1;
+      }
       // Every key under it, one mark for each moment; and those of its first run that lie past what shows.
       const marks = new Map<number, Hit>();
       const further: Later = { y: mid + top, count: 0, last: 0, run: 0 };
@@ -219,10 +229,12 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
           if (clip) blocks.current.push({ x0: PAD, x1: w - PAD, y: mid + top, clip, ref });
           continue;
         }
-        const keys = keysOfMotion(t.motion, s), passes = passesIn(along, tFrom, tTo);
+        const key = trackKey(ref), mine = moving?.parts.has(key), keys = plainKeys(t, s), passes = passesIn(along, tFrom, tTo);
+        // A key that closes a loop leaves one like it there as it is taken away.
+        const closing = mine && !moving!.still.has(key) ? closingAt(t, s) : null, copy = closing !== null && movedAt(moving!, key, closing) !== null ? keys.at(-1)! : null;
         const firstRun = passesIn(along, 0, Infinity, 1)[0];
-        if (firstRun) for (const key of keys) {
-          const time = timeOf(firstRun, key.at);
+        if (firstRun) for (const x of keys) {
+          const time = timeOf(firstRun, x.at);
           if (time <= tTo) continue;
           further.count++;
           further.last = Math.max(further.last, time);
@@ -253,7 +265,9 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         if (shows || row.kind !== 'track') for (const p of passes) {
           const faint = along.main && p.n > 0;
           let lastX = NaN, lastV: number[] | null = null;
-          const placed = keys.map(key => ({ key, time: timeOf(p, at(t, key.at, along)) })).sort((a, b) => a.time - b.time);
+          const placed = keys.map(x => ({ key: x, time: timeOf(p, (mine ? movedAt(moving!, key, x.at) : null) ?? x.at) }));
+          if (copy) placed.push({ key: copy, time: timeOf(p, copy.at) });
+          if (mine) placed.sort((a, b) => a.time - b.time);
           for (const { key, time } of placed) {
             const x = X(time);
             if (row.kind === 'track') {
@@ -286,10 +300,19 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         g.globalAlpha = 1;
         hits.current.push({ ...m, y: m.y + top });
       }
+      // What the bar says, where keys leave the most room for it.
+      if (row.autos && row.ref) sayBar(g, i, autosText(row.autos, row.ref, s), Math.max(PAD, 0), Math.min(w - (further.count ? LATER : 0), until), mid, [...marks.values()].map(m => m.x));
       if (further.count) {
         drawLater(g, w - LATER / 2 - 2, mid, row.kind === 'track' ? i.key : i.summary);
         later.current.push(further);
       }
+    }
+    // What the keys dragged have landed on.
+    if (moving?.guide != null) {
+      g.fillStyle = i.chosen;
+      g.globalAlpha = 0.8;
+      g.fillRect(Math.round(X(moving.guide)) - 0.5, 0, 1, h);
+      g.globalAlpha = 1;
     }
     // A clip's end dragged: where it would be.
     if (d?.kind === 'end' && d.moved) {
@@ -325,6 +348,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     return best;
   };
   const blockAt = (x: number, y: number) => blocks.current.find(b => x >= b.x0 - 2 && x <= b.x1 + 2 && Math.abs(b.y - y) <= ROW / 2) ?? null;
+  const barAt = (x: number, y: number) => bars.current.find(b => x >= b.x0 && x <= b.x1 && Math.abs(b.y - y) <= ROW / 2) ?? null;
   const laterAt = (x: number, y: number) => (x >= now.current.size.w - LATER - 4 ? later.current.find(l => Math.abs(l.y - y) <= ROW / 2) ?? null : null);
   const sayAt = (x: number, y: number) => {
     const l = laterAt(x, y);
@@ -356,10 +380,10 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         return;
       }
       if (!chosen) selectSheet(selectKeys(sel, h.keys, e.shiftKey ? 'add' : 'only'));
-      const playhead = headNow(), before = now.current.s, keys = keysOfSelection(keying().selected);
-      drag.current = { kind: 'keys', x0: x, t0: h.time, back: !!h.pass?.back, scale: e.shiftKey, playhead, before, keys, by: 0, times: 1, live: null, ending: false, room: roomOf(keys, before, now.current.open, playhead) };
+      const hand = moveSelected(keying().selected, now.current.s);
+      drag.current = { kind: 'keys', x0: x, t0: h.time, back: !!h.pass?.back, scale: e.shiftKey, playhead: headNow(), hand, others: null, begun: false, ending: false };
     } else {
-      drag.current = { kind: 'box', x0: x, y0: y, x1: x, y1: y, how: e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only', moved: false, block: blockAt(x, y) };
+      drag.current = { kind: 'box', x0: x, y0: y, x1: x, y1: y, how: e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only', moved: false, block: blockAt(x, y), bar: barAt(x, y), pointer: { clientX: e.clientX, clientY: e.clientY } };
     }
     c.setPointerCapture(e.pointerId);
   };
@@ -367,15 +391,17 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     const d = drag.current;
     if (!d) {
       const { x, y } = point(e), c = e.currentTarget, said = sayAt(x, y);
-      c.style.cursor = laterAt(x, y) ? 'pointer' : !hitAt(x, y) && endAt(x, y) ? 'ew-resize' : hitAt(x, y) || blockAt(x, y) ? 'pointer' : '';
+      c.style.cursor = laterAt(x, y) ? 'pointer' : !hitAt(x, y) && endAt(x, y) ? 'ew-resize' : hitAt(x, y) || blockAt(x, y) || barAt(x, y) ? 'pointer' : '';
       if (c.title !== said) c.title = said;
       return;
     }
     const { x, y } = point(e);
     if (d.kind === 'box') {
+      d.pointer = { clientX: e.clientX, clientY: e.clientY };
       d.x1 = x;
       d.y1 = y;
       d.moved ||= Math.abs(x - d.x0) > DRAG || Math.abs(y - d.y0) > DRAG;
+      scrollOn();
       repaint();
       return;
     }
@@ -383,25 +409,57 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       if (!d.moved && Math.abs(x - d.x0) <= DRAG) return;
       d.moved = true;
       const t = timeAtX(x) - d.end.pass.start;
-      d.length = Math.max(0.01, e.ctrlKey ? t : Math.max(1 / FRAMES, onFrame(t)));
+      d.length = Math.max(0.01, e.ctrlKey ? t : Math.max(1 / frameRate(), snapFrame(t, false)));
       repaint();
       return;
     }
-    if (d.ending || (!d.live && Math.abs(x - d.x0) <= DRAG)) return;
-    const t = timeAtX(x);
+    if (d.ending || (!d.begun && Math.abs(x - d.x0) <= DRAG)) return;
+    d.begun = true;
+    const { view, rows, s } = now.current, low = view.from, high = view.from + view.span;
+    d.others ??= otherKeys(s, rows.flatMap(r => (r.kind === 'track' || !r.open ? r.of : [])), d.hand.moving.parts, low, high);
+    // The key taken lands on a frame, another key or the playhead, unless Ctrl is held; all of them stay in their runs.
+    const { t, on: guide } = snapAt(timeAtX(x), view.width / view.span, d.others, e.ctrlKey || e.metaKey);
     if (d.scale) {
-      const from = d.t0 - d.playhead, to = t - d.playhead;
-      d.times = Math.abs(from) < 1e-6 ? 1 : Math.min(d.room.most, Math.max(0, to / from));
-      d.by = 0;
-    } else {
-      // The key taken lands on a frame of the scene's time, unless Ctrl is held; all of them stay in their runs.
-      const landed = e.ctrlKey ? t : snapHead(t);
-      d.by = Math.min(d.room.high, Math.max(d.room.low, (landed - d.t0) * (d.back ? -1 : 1)));
-      d.times = 1;
+      const from = d.t0 - d.playhead;
+      d.hand.to({ times: Math.abs(from) < 1e-6 ? 1 : Math.max(0, (t - d.playhead) / from), guide });
+    } else d.hand.to({ by: (t - d.t0) * (d.back ? -1 : 1), guide });
+  };
+  // A box drawn to the top or the bottom, or past it, takes the rows along, while the pointer is there: the bottom may be
+  // the display's own, which no pointer goes past.
+  const scrolling = useRef(0);
+  const scrollOn = () => {
+    cancelAnimationFrame(scrolling.current);
+    const step = () => {
+      const d = drag.current, el = scroller.current, c = canvas.current;
+      if (d?.kind !== 'box' || !d.moved || !el || !c) return;
+      const r = c.getBoundingClientRect(), past = Math.max(0, d.pointer.clientY - (r.bottom - EDGE)) + Math.min(0, d.pointer.clientY - (r.top + EDGE / 2));
+      if (!past) return;
+      const was = el.scrollTop;
+      el.scrollTop += Math.sign(past) * Math.min(ROW, Math.max(2, Math.abs(past) / 4));
+      if (el.scrollTop === was) return;
+      d.y1 = point(d.pointer).y;
+      repaint();
+      scrolling.current = requestAnimationFrame(step);
+    };
+    scrolling.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(scrolling.current), []);
+  // The keys in a box on the rows, whether those show or not: of a block too narrow to show its keys, none.
+  const keysInside = (x0: number, x1: number, y0: number, y1: number) => {
+    const { rows, s, open, view } = now.current, tracks = tracksByKey(s), out: { ref: TrackRef; at: number }[] = [], from = timeAtX(x0), to = timeAtX(x1);
+    for (let r = Math.max(0, Math.floor(y0 / ROW)); r < rows.length && r * ROW <= y1; r++) {
+      const mid = r * ROW + ROW / 2, row = rows[r];
+      if (mid + 5 < y0 || mid - 5 > y1) continue;
+      for (const ref of row.of) {
+        const t = tracks.get(trackKey(ref)), along = t && lieOf(t, s, open);
+        if (!t || !along || isInput(along)) continue;
+        const ats = (t.motion.keys ?? []).map(k => +k.at);
+        if (row.kind === 'track' && !along.main && !along.open && (along.length / view.span) * view.width < Math.max(KEYS_ROOM, ats.length * KEY_ROOM)) continue;
+        const passes = passesIn(along, from, to);
+        for (const at of ats) if (passes.some(p => timeOf(p, at) >= from && timeOf(p, at) <= to)) out.push({ ref, at });
+      }
     }
-    d.live ??= liveEdits();
-    d.live.step(moveEdits(d));
-    repaint();
+    return out;
   };
   const up = async (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
@@ -411,70 +469,46 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       drag.current = null;
       const sel = keying().selected;
       if (!d.moved) {
-        // A block pressed picks its track.
+        // A bar pressed opens what moves the value, a block picks its track.
+        if (d.bar && !d.block && d.how === 'only') {
+          selectSheet(new Map(), [trackKey(d.bar.ref)]);
+          // Once the press is over, which would else count as one beside the menu and close it.
+          const at = { ref: d.bar.ref, x: e.clientX, y: e.clientY };
+          setTimeout(() => setBound(at));
+          repaint();
+          return;
+        }
         const b = d.block, key = b && trackKey(b.ref), was = keying().picked;
         if (d.how === 'only') selectSheet(new Map(), key ? [key] : []);
         else if (key) selectSheet(sel, was.includes(key) && d.how === 'toggle' ? was.filter(x => x !== key) : [...new Set([...was, key])]);
       } else {
         const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
-        const inside = hits.current.filter(h => h.x >= x0 - 4 && h.x <= x1 + 4 && h.y >= y0 - 4 && h.y <= y1 + 4).flatMap(h => h.keys);
-        selectSheet(selectKeys(sel, inside, d.how));
+        selectSheet(selectKeys(sel, keysInside(x0 - 4, x1 + 4, y0, y1), d.how));
       }
       repaint();
       return;
     }
     if (d.kind === 'end') {
       drag.current = null;
-      if (d.moved && Math.abs(d.length - d.end.run.length) > 1e-6) void edit([clipSet(d.end.clip, { length: +d.length.toFixed(4) }, !e.altKey)]);
+      if (d.moved && Math.abs(d.length - d.end.run.length) > 1e-6) void edit(lengthSet(now.current.s, d.end.clip, +d.length.toFixed(4), !e.altKey));
       repaint();
       return;
     }
-    if (!d.live) {
-      drag.current = null;
+    drag.current = null;
+    if (!d.begun) {
       // A key pressed and let go of where it was: it alone is selected, unless others were added to.
       const h = hitAt(d.x0, point(e).y);
       if (h && !e.shiftKey && keysOfSelection(keying().selected).reduce((n, k) => n + k.at.length, 0) > h.keys.length) selectSheet(selectKeys(new Map(), h.keys, 'only'));
       return;
     }
-    d.ending = true;
-    d.live.step(moveEdits(d));
-    await d.live.end();
-    const before = d.before, pivots = new Map<string, number>();
-    const after = scene();
-    if (after) keepSheet(after, (ref, at) => {
-      const t = tracksOf(before).find(x => trackKey(x.ref) === trackKey(ref));
-      if (!t) return at;
-      const along = lieOf(t, before, now.current.open);
-      if (isInput(along)) return at;
-      const key = trackKey(ref);
-      if (!pivots.has(key)) pivots.set(key, pivotOf(t, before, d.playhead));
-      return movedTo(at, d.by, d.times, pivots.get(key)!, along.length, along.low);
-    }, 0.002);
-    drag.current = null;
-    repaint();
+    await d.hand.end();
   };
   const cancel = () => {
     const d = drag.current;
     drag.current = null;
-    if (d?.kind === 'keys') d.live?.cancel();
+    if (d?.kind === 'keys') d.hand.cancel();
     repaint();
   };
-  // The edits of keys dragged: moved by `by`, or scaled about the playhead in each track's own time.
-  const moveEdits = (d: KeyDrag): Edit[] => {
-    if (d.times === 1) return [keysMove(d.keys, { by: d.by })];
-    const by = new Map<number, KeysOf[]>();
-    for (const k of d.keys) {
-      const t = tracksOf(d.before).find(x => trackKey(x.ref) === trackKey(k));
-      const pivot = t ? pivotOf(t, d.before, d.playhead) : 0;
-      by.set(pivot, [...(by.get(pivot) ?? []), k]);
-    }
-    return [...by].map(([pivot, keys]) => keysMove(keys, { scale: d.times, pivot }));
-  };
-
-  // What keys of a track are scaled about: the playhead, in the track's own time.
-  function pivotOf(t: Track, before: ProjectScene, playhead: number) {
-    return now.current.open ? playhead : playheadIn(t, before, playhead) ?? 0;
-  }
 
   // A double click on a track where it has no key adds one there, as the track is at that moment; on a clip's block, it
   // opens the clip at that run.
@@ -484,12 +518,12 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     if (block) return openClip(block.clip, block.n);
     if (hitAt(x, y)) return;
     const row = now.current.rows[Math.floor(y / ROW)];
-    const t = row?.kind === 'track' ? tracksRef.current.get(trackKey(row.of[0])) : undefined;
+    const t = row?.kind === 'track' && row.of.length ? tracksByKey(now.current.s).get(trackKey(row.of[0])) : undefined;
     if (!t) return;
     const along = lieOf(t, now.current.s, now.current.open);
     // A run of a clip is added to where the clip is open.
     if (isInput(along) || (along.clip && !along.open)) return;
-    const time = e.ctrlKey ? timeAtX(x) : snapHead(timeAtX(x));
+    const time = snapFrame(timeAtX(x), e.ctrlKey || e.metaKey);
     const pass = passesIn(along, time, time).find(p => time >= p.start - 1e-6 && time <= p.end + 1e-6);
     if (!pass) return;
     const at = +(pass.back ? pass.end - time : time - pass.start).toFixed(4);
@@ -533,56 +567,30 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) removeSelected();
     else if (mod && low === 'c') copySelected();
     else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
-    else if (mod && low === 'a') selectSheet(selectKeys(new Map(), hits.current.flatMap(h => h.keys), 'only'));
+    else if (mod && low === 'a') selectSheet(selectKeys(new Map(), keysOfRows(now.current.rows, now.current.s), 'only'));
     else if (e.key === 'Escape' && sel.size) selectSheet(new Map());
     else if (!mod && !e.altKey && low === 'k') keyTracks();
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel.size && !mod) {
-      const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) * (now.current.open?.step ?? 1 / FRAMES);
-      void edit([keysMove(keysOfSelection(sel), { by })]).then(a => { const s = scene(); if (a.ok && s) keepSheet(s, (_, at) => at + by, 0.002); });
+      const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) * (now.current.open?.step ?? 1 / frameRate());
+      void shiftSelected(sel, now.current.s, by);
     } else return;
     e.preventDefault();
     e.stopPropagation();
   };
 
   /* --- the names --- */
-  const [, setClosed] = useClosed();
   const name = (row: SheetRow, e: ReactMouseEvent) => {
     const how = e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only';
-    const keys = row.of.flatMap(ref => (tracksRef.current.get(trackKey(ref))?.motion.keys ?? []).map(k => ({ ref, at: +k.at })));
-    const picked = row.kind === 'track' ? [trackKey(row.of[0])] : [];
-    const was = keying().picked;
-    selectSheet(selectKeys(keying().selected, keys, how), how === 'only' ? picked : [...new Set([...was, ...picked])]);
+    const picked = row.ref ? [trackKey(row.ref)] : [], was = keying().picked;
+    selectSheet(selectKeys(keying().selected, keysOfRows([row], s), how), how === 'only' ? picked : [...new Set([...was, ...picked])]);
     // A layer's, an effect's or a bone's name selects it on the stage and in the panel too.
-    // The background is selected as its row in the list selects it: as nothing else.
-    if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
-    // A bone's, or its chain's, is picked to be posed.
-    else if (row.bone) pickBone(row.holder, row.bone, true);
-    else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
+    followRow(row);
   };
   const height = rows.length * ROW;
 
   return (
     <>
-      <div className="time-names" role="tree" aria-label={tr('timeline.tracks')}>
-        {rows.map(row => {
-          const picked = row.kind === 'track' && k.picked.includes(trackKey(row.of[0]));
-          return (
-            <div key={row.key} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.kind === 'track' ? undefined : row.open} aria-selected={picked || undefined}
-              className={cx('time-name', row.kind, picked && 'picked')} style={{ paddingLeft: 6 + row.depth * 14 }} title={row.label} onClick={e => name(row, e)}
-              onContextMenu={e => { e.preventDefault(); rowTracks(row); setMenu({ x: e.clientX, y: e.clientY }); }}>
-              {row.kind === 'track' ? <span className="twist" /> : (
-                <button type="button" className="twist" tabIndex={-1} aria-label={tr(row.open ? 'timeline.fold' : 'timeline.unfold', { name: row.label })}
-                  onClick={e => { e.stopPropagation(); setClosed(row.key, !!row.open); }}>
-                  {row.open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
-                </button>
-              )}
-              <span className="ellipsis">{row.label}</span>
-              {row.added && <span className="tag">{tr('timeline.added')}</span>}
-              {row.clip && !open && <ClipTag clip={row.clip} s={s} />}
-            </div>
-          );
-        })}
-      </div>
+      <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(k.picked)} onName={name} onMenu={setMenu} />
       <div ref={area} className="time-keys" data-own-keys style={{ height: Math.max(height, size.h) }}>
         <canvas ref={canvas} tabIndex={0} aria-label={tr('timeline.keys')} style={{ height: size.h, top }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current && drag.current.kind !== 'keys') cancel(); }}
@@ -590,20 +598,16 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         {children}
       </div>
       <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelected} />
+      <TrackBinding of={bound} onClose={() => setBound(null)} />
     </>
   );
 }
 
-// How far keys may go together: as far as keeps each in its track's run.
-function roomOf(keys: KeysOf[], s: ProjectScene, open: Open | null, playhead: number) {
-  const all = tracksOf(s), runs: { at: number[]; length: number; pivot: number; low?: number }[] = [];
-  for (const k of keys) {
-    const t = all.find(x => trackKey(x.ref) === trackKey(k)), along = t && lieOf(t, s, open);
-    if (!t || !along || isInput(along)) continue;
-    runs.push({ at: k.at, length: along.length, low: along.low, pivot: open ? playhead : playheadIn(t, s, playhead) ?? 0 });
-  }
-  const [low, high] = shiftRoom(runs);
-  return { low, high, most: scaleRoom(runs) };
+// The keys of every track these rows are of.
+function keysOfRows(rows: SheetRow[], s: ProjectScene) {
+  const tracks = tracksByKey(s), refs = new Map<string, TrackRef>();
+  for (const row of rows) for (const ref of row.of) refs.set(trackKey(ref), ref);
+  return [...refs].flatMap(([key, ref]) => (tracks.get(key)?.motion.keys ?? []).map(k => ({ ref, at: +k.at })));
 }
 
 function removeSelected() {
@@ -633,6 +637,47 @@ function drawInput(g: CanvasRenderingContext2D, i: Ink, said: string | undefined
   g.fillText(said ?? tr(input.startsWith('audio.') ? 'moves.by_sound' : 'moves.by_data', { what: inputName(input, s) }), PAD + 6, y + 16, w - 2 * PAD - 12);
 }
 
+// The bar of what moves a value without keys: light, with keys over it where the value has them too.
+function drawBar(g: CanvasRenderingContext2D, i: Ink, x0: number, x1: number, y: number) {
+  if (x1 - x0 < 2) return;
+  g.beginPath();
+  g.roundRect(x0 + 0.5, y + 3.5, x1 - x0 - 1, ROW - 8, 3);
+  g.fillStyle = i.chosen;
+  g.globalAlpha = 0.14;
+  g.fill();
+  g.globalAlpha = 0.55;
+  g.strokeStyle = i.chosen;
+  g.lineWidth = 1;
+  g.stroke();
+  g.globalAlpha = 1;
+}
+// What it says, in the widest place between the keys at `xs`, as much of it as there is room for.
+function sayBar(g: CanvasRenderingContext2D, i: Ink, said: string, from: number, to: number, mid: number, xs: number[]) {
+  let best: [number, number] = [from, from], at = from - 2;
+  for (const x of [...xs.filter(x => x > from && x < to).sort((a, b) => a - b), to + 2]) {
+    if (x - at > best[1] - best[0]) best = [at, x];
+    at = x;
+  }
+  const room = best[1] - best[0] - 20;
+  g.font = '11px Segoe UI, sans-serif';
+  let text = said;
+  while (text && g.measureText(text === said ? text : text + '…').width > room) text = text.slice(0, -1);
+  if (text.length < Math.min(4, said.length)) return;
+  const shown = text === said ? text : text.trimEnd() + '…';
+  // The line from key to key is left out behind the words.
+  if (xs.length) {
+    const wide = g.measureText(shown).width + 8;
+    g.fillStyle = i.under;
+    g.fillRect(best[0] + 6, mid - 2, wide, 4);
+    g.fillStyle = i.chosen;
+    g.globalAlpha = 0.14;
+    g.fillRect(best[0] + 6, mid - 2, wide, 4);
+    g.globalAlpha = 1;
+  }
+  g.fillStyle = i.text;
+  g.fillText(shown, best[0] + 10, mid + 4);
+}
+
 // A key's mark, by how the curve runs from it: a circle for an automatic ease, a square for a step, a rounded diamond for
 // the other curves, a diamond for a straight line.
 function drawKey(g: CanvasRenderingContext2D, x: number, y: number, ease: string, colour: string, chosen: boolean, r = 5) {
@@ -650,24 +695,6 @@ function drawKey(g: CanvasRenderingContext2D, x: number, y: number, ease: string
   }
 }
 
-// What a row's name hides under it while it is folded, kept while the window lasts.
-const folded = new Set<string>();
-const foldListeners = new Set<() => void>();
-export function useClosed(): [ReadonlySet<string>, (key: string, close: boolean) => void] {
-  const [, redraw] = useState(0);
-  useEffect(() => {
-    const f = () => redraw(n => n + 1);
-    foldListeners.add(f);
-    return () => { foldListeners.delete(f); };
-  }, []);
-  return [folded, (key, close) => {
-    if (close) folded.add(key);
-    else folded.delete(key);
-    foldListeners.forEach(f => f());
-  }];
-}
-export const useFoldedRows = () => useClosed()[0];
-
 // The keys selected: how the curve runs from them, copied, pasted at the playhead, deleted.
 function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | null; onClose: () => void; onDelete: () => void }) {
   const target = useMemo(() => (at ? { getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) } : null), [at]);
@@ -676,8 +703,8 @@ function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | nul
   const eases = new Set<string>();
   const s = at ? getState().project?.scene : null;
   if (s) for (const v of sel.values()) {
-    const t = tracksOf(s).find(x => trackKey(x.ref) === trackKey(v.ref));
-    for (const a of v.at) eases.add(t?.motion.keys?.find(k => Math.abs(+k.at - a) < 0.001)?.ease || 'linear');
+    const t = tracksByKey(s).get(trackKey(v.ref)), keys = t ? plainKeys(t, s) : [];
+    for (const a of v.at) eases.add(keys.find(k => Math.abs(k.at - a) < 0.001)?.ease ?? 'linear');
   }
   const one = eases.size === 1 ? [...eases][0] : '';
   return (
@@ -689,6 +716,7 @@ function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | nul
           <MenuDivider />
           <MenuItem secondaryContent="Ctrl+C" disabled={!any} onClick={() => copySelected()}>{tr('keys.copy')}</MenuItem>
           <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(selectedLayer()?.id ?? null)}>{tr('keys.paste')}</MenuItem>
+          <MenuItem disabled={!any} onClick={() => { const s = scene(); if (s) void alignSelected(keying().selected, s); }}>{tr('keys.align_head')}</MenuItem>
           <MenuItem secondaryContent="Delete" disabled={!any} onClick={onDelete}>{tr('keys.delete')}</MenuItem>
           <ClipItems />
         </MenuList>

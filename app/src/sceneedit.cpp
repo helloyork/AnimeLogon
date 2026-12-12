@@ -5,6 +5,7 @@
 #include <cwchar>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -1838,6 +1839,199 @@ Result Bake(const Moment &m, const std::wstring &on, const std::wstring &propert
         if (sets) s.made.push_back(track.add);
     }
     return s.Done();
+}
+
+// --- loops ---
+
+namespace {
+
+// A track that goes round: how long a run is, and whether it rests between two of them, at its first key's value.
+struct Loop {
+    double length = 0;
+    bool rests = false;
+    bool operator==(const Loop &o) const { return length == o.length && rests == o.rests; }
+};
+// None for one that is played once, there and back, or along an input.
+std::optional<Loop> LoopOf(Scene &s, const Element &track) {
+    const Span span = SpanOf(s, track);
+    if (span.input) return std::nullopt;
+    const std::wstring *clip = track.Find(L"clip");
+    const Element *run = clip ? s.Clip(*clip) : track.Find(L"duration") ? &track : nullptr;
+    if (!run) return clip ? std::nullopt : std::optional(Loop{span.high, false});
+    const std::wstring repeat = Get(*run, L"repeat"), gap = Get(*run, L"gap");
+    double most = 0;
+    const bool rests = !gap.empty() && Number(gap.substr(gap.find(L'-', 1) == std::wstring::npos ? 0 : gap.find(L'-', 1) + 1), &most) && most > 0;
+    if (repeat == L"bounce" || (repeat == L"once" && !rests)) return std::nullopt;
+    return Loop{span.high, rests};
+}
+bool SameValue(const std::wstring &a, const std::wstring &b) {
+    if (a == b) return true;
+    if (a.empty() || b.empty() || a[0] == L'$' || b[0] == L'$' || a[0] == L'#' || b[0] == L'#') return false;
+    const std::vector<float> x = sg::Components(a), y = sg::Components(b);
+    if (x.size() != y.size()) return false;
+    for (size_t i = 0; i < x.size(); ++i)
+        if (std::abs(x[i] - y[i]) > 1e-6) return false;
+    return true;
+}
+std::wstring ValueAt(const Element &key) { return Get(key, L"value"); }
+bool EndsAt(const Element &track, const Loop &loop) {
+    return track.children.size() > 1 && std::abs(AtOf(track.children.back()) - loop.length) <= kKeyApart;
+}
+bool Closed(const Element &track, const Loop &loop) {
+    return EndsAt(track, loop) && SameValue(ValueAt(track.children.front()), ValueAt(track.children.back()));
+}
+
+// The slope an automatic ease has at a key between two others (scenegraph.cpp Slope), given the time and the change of
+// value before it and after it.
+double AutoSlope(double before, double up, double after, double on) {
+    const double a = up / before, b = on / after;
+    if (a * b <= 0) return 0;
+    const double most = 3 * std::min(std::abs(a), std::abs(b));
+    return std::clamp((up + on) / (before + after), -most, most);
+}
+// The control points the first stretch of a closed track (`out`) and the last one (`in`) have where they are automatic
+// (`autoOut`, `autoIn`), for the curve to go through the end of the run without a corner: as an automatic ease goes
+// through a key, or where the other of the two has handles, as steep as those. None where it is flat there, as "auto" is
+// by itself: where the run rests, the first key is not at its start, there is nothing between the two ends, or the values
+// are not one number each.
+struct Seam {
+    std::optional<std::wstring> out, in;
+};
+Seam SeamOf(const Element &track, const Loop &loop, bool autoOut, bool autoIn) {
+    const auto &keys = track.children;
+    const size_t n = keys.size();
+    if (!(autoOut || autoIn) || loop.rests || n < 3 || !Closed(track, loop) || AtOf(keys.front()) > kKeyApart) return {};
+    std::vector<double> at(n), v(n);
+    for (size_t i = 0; i < n; ++i) {
+        at[i] = AtOf(keys[i]);
+        if (!Number(ValueAt(keys[i]), &v[i]) || (i && at[i] <= at[i - 1])) return {};
+    }
+    const double first = at[1] - at[0], last = at[n - 1] - at[n - 2];
+    double through = 0;
+    if (autoOut && autoIn) {
+        through = AutoSlope(last, v[n - 1] - v[n - 2], first, v[1] - v[0]);
+    } else if (const auto h = HandlesOf(autoOut ? keys[n - 2] : keys[0])) {
+        const double across = autoOut ? (1 - (*h)[2]) * last : (*h)[0] * first, rise = autoOut ? -(*h)[3] : (*h)[1];
+        through = across > 1e-6 ? rise / across : 0;
+    }
+    if (std::abs(through) * std::max(first, last) < 1e-9) return {};
+    const auto slope = [&](size_t i) { return AutoSlope(at[i] - at[i - 1], v[i] - v[i - 1], at[i + 1] - at[i], v[i + 1] - v[i]); };
+    Seam seam;
+    if (autoOut) seam.out = HandlesText({1 / 3.0, through * first / 3, 2 / 3.0, -slope(1) * first / 3});
+    if (autoIn) seam.in = HandlesText({1 / 3.0, slope(n - 2) * last / 3, 2 / 3.0, -through * last / 3});
+    return seam;
+}
+// Which of those two stretches of a track are written so, the first and the last.
+std::array<bool, 2> Seamed(const Element &track, const std::optional<Loop> &loop) {
+    if (!loop || track.children.size() < 3) return {};
+    const std::wstring out = Get(track.children.front(), L"handles"), in = Get(track.children[track.children.size() - 2], L"handles");
+    if (out.empty() && in.empty()) return {};
+    if (const Seam both = SeamOf(track, *loop, true, true); both.out && out == *both.out && in == *both.in) return {true, true};
+    if (const Seam s = SeamOf(track, *loop, true, false); s.out && out == *s.out) return {true, false};
+    if (const Seam s = SeamOf(track, *loop, false, true); s.in && in == *s.in) return {false, true};
+    return {};
+}
+
+bool SameKeys(const std::vector<Element> &a, const std::vector<Element> &b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const Element &x, const Element &y) { return x.attributes == y.attributes; });
+}
+
+// The tracks of a scene, each by what holds it and what it moves.
+using TrackMap = std::map<std::tuple<std::wstring, std::wstring, std::wstring>, Element *>;
+TrackMap TracksByName(Scene &s) {
+    TrackMap out;
+    const std::function<void(Element &, const std::wstring &)> walk = [&](Element &in, const std::wstring &on) {
+        for (Element &c : in.children) {
+            if (c.name == L"keys") out[{on, Get(c, L"property"), Additive(c) ? Get(c, L"id") : L""}] = &c;
+            else if (c.name == L"camera") walk(c, L"");
+            else if (c.name == L"bone" || c.name == L"shape") walk(c, on + L"/" + c.name + L":" + Get(c, L"id"));
+            else if (IsLayer(c)) walk(c, Get(c, L"id"));
+        }
+    };
+    walk(s.root, L"");
+    return out;
+}
+MomentRef WithDocument(const Moment &m, std::string document) {
+    auto out = std::make_shared<Moment>(m);
+    out->scene.document = std::move(document);
+    return out;
+}
+
+}  // namespace
+
+MomentRef LoopsOpened(const MomentRef &m) {
+    // Nothing is parsed for a scene without any.
+    if (!m || m->scene.document.find(" handles=\"") == std::string::npos) return m;
+    Scene s(*m);
+    if (!s.ok()) return m;
+    bool opened = false;
+    for (const auto &[name, track] : TracksByName(s)) {
+        const std::array<bool, 2> made = Seamed(*track, LoopOf(s, *track));
+        for (size_t side = 0; side < 2; ++side)
+            if (made[side]) SetEase(&track->children[side ? track->children.size() - 2 : 0], L"auto", L"");
+        opened |= made[0] || made[1];
+    }
+    return opened ? WithDocument(*m, xml::Write(s.root)) : m;
+}
+
+MomentRef LoopsKept(const MomentRef &edited, const MomentRef &now, const MomentRef &from) {
+    if (!edited || edited == now || edited->scene.document.find("<keys") == std::string::npos) return edited;
+    const MomentRef opened = LoopsOpened(now), base = from == now ? opened : LoopsOpened(from);
+    if (edited->scene.document == opened->scene.document) return now->scene.document == edited->scene.document ? edited : WithDocument(*edited, now->scene.document);
+    Scene s(*edited), written(*now), plain(*opened), start(*base);
+    if (!s.ok() || !written.ok() || !plain.ok() || !start.ok()) return edited;
+    const TrackMap tracks = TracksByName(s), writtens = TracksByName(written), plains = TracksByName(plain), starts = TracksByName(start);
+    const auto find = [](const TrackMap &in, const TrackMap::key_type &name) {
+        const auto it = in.find(name);
+        return it == in.end() ? nullptr : it->second;
+    };
+    bool changed = false;
+    for (const auto &[name, track] : tracks) {
+        const std::optional<Loop> loop = LoopOf(s, *track);
+        auto &keys = track->children;
+        if (const Element *same = find(plains, name); same && loop == LoopOf(plain, *same) && SameKeys(keys, same->children)) {
+            // Not changed: as it is written.
+            if (const Element *as = find(writtens, name); as && !SameKeys(keys, as->children)) {
+                keys = as->children;
+                changed = true;
+            }
+            continue;
+        }
+        if (!loop || keys.empty()) continue;
+        const Element *was = find(starts, name);
+        const std::optional<Loop> wasLoop = was ? LoopOf(start, *was) : std::nullopt;
+        const bool closed = wasLoop && Closed(*was, *wasLoop), sameRun = wasLoop && *loop == *wasLoop;
+        if (keys.size() < 2 && (!closed || sameRun)) continue;
+        // A run made longer takes its end along; one made shorter is sent with the key at its end taken away.
+        if (closed && loop->length > wasLoop->length && SameKeys(keys, was->children)) {
+            Put(&keys.back(), L"at", Text(loop->length));
+            changed = true;
+        }
+        if (!EndsAt(*track, *loop)) {
+            const bool alone = closed && sameRun && keys.size() + 1 == was->children.size() && SameKeys(keys, {was->children.begin(), was->children.end() - 1});
+            const bool fresh = !was || was->children.size() < 2;
+            if (!(closed && !alone) && !(fresh && !SameValue(ValueAt(keys.front()), ValueAt(keys.back())))) continue;
+            Element end{L"key", {{L"at", Text(loop->length)}, {L"value", ValueAt(keys.front())}, {L"ease", L"auto"}}, {}, 0};
+            keys.push_back(std::move(end));
+            changed = true;
+        } else if (!Closed(*track, *loop)) {
+            if (!closed) continue;
+            // The two ends are one moment: the one that was set says what both are, the first where both were.
+            const std::wstring value = ValueAt(was->children.front());
+            if (SameValue(ValueAt(keys.front()), value) && !SameValue(ValueAt(keys.back()), value)) Put(&keys.front(), L"value", ValueAt(keys.back()));
+            else Put(&keys.back(), L"value", ValueAt(keys.front()));
+            changed = true;
+        }
+        // Where the stretches at the end are automatic, the curve goes through it.
+        Element &out = keys.front(), &in = keys[keys.size() - 2];
+        const Seam seam = SeamOf(*track, *loop, Get(out, L"ease") == L"auto", Get(in, L"ease") == L"auto");
+        if (seam.out) SetEase(&out, L"bezier", L"", *seam.out);
+        if (seam.in) SetEase(&in, L"bezier", L"", *seam.in);
+        changed = changed || seam.out || seam.in;
+    }
+    if (!changed) return edited;
+    const Result kept = s.Done();
+    return kept ? kept.moment : edited;
 }
 
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values) {

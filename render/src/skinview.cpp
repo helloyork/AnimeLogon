@@ -829,11 +829,54 @@ D2D1_COLOR_F ColorAt(const std::vector<skin::Stop> &stops, float x) {
     return ColorOf(stops.back().color, 1.0f);
 }
 
+// Stops of a gradient `length` pixels long, where one colour ends at the very place another begins mixed
+// across a pixel there, so that the edge between the two is as smooth as a shape's.
+std::vector<skin::Stop> Smooth(const std::vector<skin::Stop> &stops, float length) {
+    std::vector<skin::Stop> out;
+    for (size_t i = 0; i < stops.size();) {
+        size_t last = i;
+        while (last + 1 < stops.size() && stops[last + 1].at == stops[i].at) ++last;
+        if (last == i) {
+            out.push_back(stops[i++]);
+            continue;
+        }
+        // No further than halfway to the stops either side, nor past the gradient's ends.
+        const float at = stops[i].at, half = 0.5f / std::max(1.0f, length);
+        const float before = i ? (at - stops[i - 1].at) / 2.0f : at, after = last + 1 < stops.size() ? (stops[last + 1].at - at) / 2.0f : 1.0f - at;
+        out.push_back({at - std::min(half, before), stops[i].color});
+        out.push_back({at + std::min(half, after), stops[last].color});
+        i = last + 1;
+    }
+    return out;
+}
+
+// Whether a colour of a gradient ends at the very place another begins.
+bool HasEdges(const std::vector<skin::Stop> &stops) {
+    for (size_t i = 1; i < stops.size(); ++i)
+        if (stops[i].at == stops[i - 1].at) return true;
+    return false;
+}
+
 // A ring spectrum's circles in its box, as distances from its centre in pixels: the outer one as
 // large as the box's shorter side allows, the inner one `inner` of it.
 void RingOf(const D2D1_RECT_F &box, const skin::Spectrum &a, float *inner, float *outer) {
     *outer = std::max(1.0f, std::min(box.right - box.left, box.bottom - box.top) / 2.0f);
     *inner = *outer * std::clamp(a.inner, 0.0f, 0.95f);
+}
+
+// How large a spectrum's dots are in its box: as wide as a band's lane in a row; in a ring as wide as a
+// lane would be on the circle halfway out, where the dots mostly are, rather than on the inner one, where
+// they would be small. Never larger than a lane is long.
+float DotSize(const D2D1_RECT_F &box, const skin::Spectrum &a) {
+    const float n = (float)std::clamp(a.bands, 1, 256), filled = 1.0f - std::clamp(a.gap, 0.0f, 0.95f);
+    float room = box.bottom - box.top, wide = std::max(1.0f, (box.right - box.left) / n * filled);
+    if (a.ring) {
+        float inner = 0.0f, outer = 0.0f;
+        RingOf(box, a, &inner, &outer);
+        room = outer - inner;
+        wide = (inner + outer) * std::sin(3.14159265f / n) * filled;
+    }
+    return std::min(a.direction == skin::Direction::Both ? room / 2.0f : room, wide);
 }
 
 // To 1 and back: x as it goes 0..1, then 1..0 as it goes 1..2, and so on.
@@ -846,15 +889,15 @@ float Mirrored(float x) {
 // The colours of a ring spectrum's line or area: round the ring's centre, from where the bands start
 // to where they reach (both ways from the circle between its circles, for `both`), moved `phase`
 // along the gradient as its colours flow and mirrored beyond its ends. Sampled finely enough between
-// the circles that no steps show.
+// the circles that no steps show: at every pixel where one colour ends and another begins.
 Microsoft::WRL::ComPtr<ID2D1Brush> RadialBrush(ID2D1DeviceContext *dc, const D2D1_RECT_F &box, const skin::Spectrum &a, float phase) {
     float inner = 0.0f, outer = 0.0f;
     RingOf(box, a, &inner, &outer);
     const float room = std::max(1e-3f, outer - inner), between = (inner + outer) / 2.0f;
-    constexpr int kSamples = 32;
+    const int samples = HasEdges(a.stops) ? std::clamp((int)std::ceil(room), 32, 512) : 32;
     std::vector<D2D1_GRADIENT_STOP> stops;
-    for (int i = 0; i <= kSamples; ++i) {
-        const float r = inner + room * (float)i / (float)kSamples;
+    for (int i = 0; i <= samples; ++i) {
+        const float r = inner + room * (float)i / (float)samples;
         const float along = a.direction == skin::Direction::Down   ? (outer - r) / room
                             : a.direction == skin::Direction::Both ? std::abs(r - between) * 2.0f / room
                                                                    : (r - inner) / room;
@@ -3188,8 +3231,12 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     }
     // Pieces coloured by their height take one plain colour each, set as they are drawn.
     place.linear = a.stops.size() > 1 && !place.radial && !(a.gradient == skin::Gradient::Level && pieces);
+    // Dots that each have the whole gradient have it over their own size, and all else along its ends here.
     std::vector<D2D1_GRADIENT_STOP> stops;
-    for (const skin::Stop &s : a.stops) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
+    const float run = a.gradient == skin::Gradient::Own && a.mode == skin::Mode::Dots
+                          ? DotSize(box, a)
+                          : std::hypot(place.end.x - place.start.x, place.end.y - place.start.y);
+    for (const skin::Stop &s : Smooth(a.stops, run)) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
     auto make = [&](ComPtr<ID2D1Brush> *out) {
         if (place.radial) return (*out = RadialBrush(dc_.Get(), box, a, 0.0f)) != nullptr;
         if (!place.linear) {
@@ -3250,11 +3297,12 @@ bool SkinView::DrawAcross(ID2D1Geometry *line, ID2D1Geometry *side, bool footSid
     share->SetInputEffect(0, blur.Get());
     share->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1::Matrix5x4F(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0));
     const std::vector<float> &from = FromEdge();
+    const std::vector<skin::Stop> colors = Smooth(stops, across);
     std::vector<float> channels[4];
     for (std::vector<float> &c : channels) c.resize(from.size());
     for (size_t i = 0; i < from.size(); ++i) {
         const float toFoot = from[i] * deviation * (footSide ? 1.0f : -1.0f);
-        const D2D1_COLOR_F c = ColorAt(stops, Mirrored(std::clamp(0.5f - toFoot / across, 0.0f, 1.0f) + 2.0f * phase));
+        const D2D1_COLOR_F c = ColorAt(colors, Mirrored(std::clamp(0.5f - toFoot / across, 0.0f, 1.0f) + 2.0f * phase));
         channels[0][i] = c.r, channels[1][i] = c.g, channels[2][i] = c.b, channels[3][i] = c.a * alpha;
     }
     table->SetInputEffect(0, share.Get());
@@ -3635,10 +3683,7 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     };
     const float corner = std::clamp(text.radius, 0.0f, 0.5f) * wide;
     const float track = std::clamp(a.track, 0.0f, 1.0f);
-    // A dot: as wide as a lane in a row; in a ring as wide as a lane would be on the circle halfway
-    // out, where the dots mostly are, rather than on the inner one, where they would be small.
-    const float size = std::min(length, a.ring ? (inner + outer) * std::sin(3.14159265f / (float)n) * (1.0f - std::clamp(a.gap, 0.0f, 0.95f))
-                                               : wide);
+    const float size = DotSize(box, a);
     // Blocks: the lane split into cells, as many as `cells` over the whole reach (half each way),
     // apart by the gap between lanes, but never so little that they run together nor so much that
     // they shrink to slivers.
