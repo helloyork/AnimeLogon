@@ -1074,11 +1074,15 @@ void SetEase(Element *key, const std::wstring &ease, const std::wstring &bezier,
     if (ease.empty()) return;
     Put(key, L"ease", ease == L"linear" ? std::nullopt : std::optional(ease));
     // Its control points in one form or the other: those given, else those it has, else CSS's "ease".
-    const bool curve = ease == L"bezier", as = curve && bezier.empty() && (!handles.empty() || key->Find(L"handles"));
-    if (!as) Put(key, L"bezier", !curve ? std::nullopt : std::optional(!bezier.empty() ? bezier : key->Find(L"bezier") ? Get(*key, L"bezier") : L"0.25 0.1 0.25 1"));
-    else Put(key, L"bezier", std::nullopt);
-    if (!as) Put(key, L"handles", std::nullopt);
-    else if (!handles.empty()) Put(key, L"handles", handles);
+    std::optional<std::wstring> parts, amounts;
+    if (ease == L"bezier") {
+        if (!handles.empty()) amounts = handles;
+        else if (!bezier.empty()) parts = bezier;
+        else if (key->Find(L"handles")) amounts = Get(*key, L"handles");
+        else parts = key->Find(L"bezier") ? Get(*key, L"bezier") : L"0.25 0.1 0.25 1";
+    }
+    Put(key, L"bezier", parts);
+    Put(key, L"handles", amounts);
 }
 // A key's `handles`, where it has them.
 std::optional<std::array<double, 4>> HandlesOf(const Element &key) {
