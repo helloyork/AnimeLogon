@@ -6,10 +6,9 @@ import { t as tr } from '../i18n';
 import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { SceneEye, SceneEyeLids, SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { followPen, penRadius, sized } from './brush';
 import { ask, scene } from './scene';
-import { boxOf, tell, type Size } from './scenepointer';
+import { boxOf, inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
 
 export interface EyeStyle { closed: number; thickness: number; curve: number; strands: boolean }

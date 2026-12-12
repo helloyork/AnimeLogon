@@ -235,7 +235,7 @@ TEST(ProjectStateRefusesEyesItDidNotWrite) {
 namespace {
 
 // A layer over a picture as the renderer draws it, with one shape of its rig at a weight: its triangles in their order,
-// later ones over earlier, each pixel what the picture has where the mesh at rest is. Without a rig, the picture as it is.
+// each over those before it, each pixel what the picture has where the mesh at rest is. Without a rig, the picture as it is.
 void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const rig::Rig *rig, const std::vector<float> &weights) {
     const int w = area.right - area.left, h = area.bottom - area.top;
     std::vector<std::array<float, 4>> layer((size_t)w * h);
@@ -273,7 +273,9 @@ void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const ri
                     const double X = x + 0.5, Y = y + 0.5;
                     const double b = ((X - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (Y - p[0].y)) / whole, c = ((p[1].x - p[0].x) * (Y - p[0].y) - (X - p[0].x) * (p[1].y - p[0].y)) / whole;
                     if (b < 0 || c < 0 || b + c > 1) continue;
-                    layer[(size_t)y * w + x] = sample(q[0].x + b * (q[1].x - q[0].x) + c * (q[2].x - q[0].x), q[0].y + b * (q[1].y - q[0].y) + c * (q[2].y - q[0].y));
+                    const std::array<float, 4> over = sample(q[0].x + b * (q[1].x - q[0].x) + c * (q[2].x - q[0].x), q[0].y + b * (q[1].y - q[0].y) + c * (q[2].y - q[0].y));
+                    std::array<float, 4> &to = layer[(size_t)y * w + x];
+                    for (int k = 0; k < 4; ++k) to[k] = over[k] + to[k] * (1 - over[3]);
                 }
         }
     }

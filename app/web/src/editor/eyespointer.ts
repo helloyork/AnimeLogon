@@ -6,12 +6,11 @@ import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { SceneEye, SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { boneTool } from './bonetool';
 import { track } from './brush';
 import { repairBrush, setRepairBrush } from './eyeslids';
 import { askEyes, edit, scene } from './scene';
-import { tell, type Size } from './scenepointer';
+import { inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
 
 export type EyeLine = 'upper' | 'lash' | 'lower';

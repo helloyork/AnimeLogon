@@ -377,6 +377,13 @@ struct Lid {
     // How far down the face the lower lid draws the skin along.
     double Below() const { return 0.6 * height + 5; }
     double LidTop(double u) const { return std::min(At(upper, u), LidBottom(u) - 2); }
+    // Where what is at v of the eyelid is when the eye is shut: drawn out from its top, which stays, to `firm`, and as it
+    // is from there on, where it ends softly, or its end would be as many times softer and the eye be seen through it.
+    double Firm(double u, int fine) const { return LidBottom(u) - 0.75 / fine; }
+    double Pressed(double u, double v, double thickness, int fine) const {
+        const double top = LidTop(u), firm = Firm(u, fine), by = Shut(u, LidBottom(u), thickness) - LidBottom(u);
+        return v >= firm ? v + by : top + (v - top) * (firm + by - top) / (firm - top);
+    }
 };
 
 // The line through the corners and the points as a height over u: the highest of it, or the lowest. No number where it
@@ -659,6 +666,9 @@ Pixels Round(const Pixels &picture, const std::vector<Eye> &eyes) {
     return p;
 }
 
+// How far up from the lash line, in pixels, the eye below may show in the lashes' edge.
+constexpr double kEdge = 2.5;
+
 bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style, Made *out, std::wstring *why, Repair *repair, const Stroke *stroke) {
     const auto fail = [&](const wchar_t *s) {
         if (why) *why = s;
@@ -929,7 +939,19 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     Colors eye = on;
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            if (const Spot &s = spot(x, y); open(x, y) > 0 || (nearly(x, y) > 0 && s.v > s.lash - 0.5)) eye(x, y) = seen(x, y);
+            if (const Spot &s = spot(x, y); open(x, y) > 0 || (nearly(x, y) > 0 && s.v > s.lash)) eye(x, y) = seen(x, y);
+    // Under the edge of the lashes it is what it is right below them, not all that flows in there: that edge is in part
+    // the eye, which is taken out of it again.
+    const auto edge = [&](const Spot &s) { return s.beyond <= 0 && s.v > s.upper && s.v <= s.lash ? Step(kEdge, kEdge - 1, s.lash - s.v) : 0.0; };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const Spot &s = spot(x, y);
+            const double near_ = edge(s);
+            if (near_ <= 0 || s.lower - s.lash < 3) continue;
+            const Place p = lids[s.lid].Out(s.u, s.lash + 1.5);
+            const Color below = seen.Between(p[0], p[1]);
+            for (int i = 0; i < 3; ++i) eye(x, y)[i] = (float)(eye(x, y)[i] + near_ * (below[i] - eye(x, y)[i]));
+        }
 
     // How far round the eyes the skin is needed: over what the fill took away, and over what the lower lid draws along.
     Plane needed = hole;
@@ -966,8 +988,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
             double alpha = needed(x / fine, y / fine);
             if (const double from = l.LidTop(u), to = l.LidBottom(u), lower = l.At(l.lower, u); l.Beyond(u) <= 0 && v > from && v < lower + 1) {
                 if (v < lower - 1) {
-                    const double shut = l.Shut(u, to, style.thickness), part = std::clamp((v - from) / (to - from), 0.0, 1.0);
-                    const Place p = l.Out(u, from + part * (shut - from));
+                    const Place p = l.Out(u, l.Pressed(u, v, style.thickness, fine));
                     ring(x, y) = face.Between(p[0], p[1]);
                 }
                 alpha = std::min(alpha, std::max(std::clamp((to - v) * fine + 0.5, 0.0, 1.0), std::clamp((v - lower) * fine + 1, 0.0, 1.0)));
@@ -1003,6 +1024,15 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
                 // lighter than the face: the eye shining through, of which no tint is to be left.
                 const double out_ = std::max((double)inked(x, y), Least(c, face(x, y)));
                 part = std::max(out_, Light(c) > Light(face(x, y)) ? Step(0.02, 0.1, out_) : Step(0.35, 0.75, out_)) * std::clamp(s.lash - s.v + 0.5, 0.0, 1.0);
+                // Its last pixels are in part the eye below, not the face: only the rest of them is lashes, or the closed
+                // line has an edge of the iris's colour.
+                if (const double last = edge(s); last > 0) {
+                    const Color &mark = inks[s.lid], &below = eye(x, y);
+                    double along = 0, length = 0;
+                    for (int i = 0; i < 3; ++i) along += (c[i] - below[i]) * (mark[i] - below[i]), length += (mark[i] - below[i]) * (mark[i] - below[i]);
+                    const double share = std::max(Step(0.1, 1, along / std::max(length, 1e-4)), Least(c, under));
+                    part = std::min(part, share + (1 - share) * (1 - last));
+                }
             }
             // Nothing along the lower lid, which goes another way.
             if (lashes(x, y) > 0) part = std::max(part, Least(c, under));
@@ -1074,18 +1104,18 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
                     const double places[]{std::min(highest, upper - 1), upper, std::max((upper + line) / 2, upper + 0.2), std::max(line, upper + 0.4), std::max(line, upper + 0.4) + 1.5, lowest + 3};
                     for (size_t k = 0; k < std::size(places); ++k) row.push_back(add(u, places[k], l.Shut(u, places[k], style.thickness)));
                 } else {
-                    const double lidTop = l.LidTop(u), lidEnd = l.LidBottom(u) + 1, sill = std::max(lower - 1.5, lidEnd + 0.2);
+                    const double lidTop = l.LidTop(u), firm = l.Firm(u, fine), lidEnd = l.LidBottom(u) + 1, sill = std::max(lower - 1.5, lidEnd + 0.2);
                     // The lower lid comes up to the middle of the closed lashes.
                     const double meets = l.At(l.closed, u) - 0.5 * style.thickness * (line - upper);
                     const double rise = l.Beyond(u) > 0 ? 0 : std::min(0.0, meets - lower);
                     row.push_back(add(u, std::min(highest, lidTop - 1), std::min(highest, lidTop - 1)));
                     row.push_back(add(u, lidTop, lidTop));
-                    row.push_back(add(u, lidEnd, l.Beyond(u) > 0 ? lidEnd : lidEnd + l.Shut(u, lidEnd - 1, style.thickness) - (lidEnd - 1)));
+                    for (const double v : {firm, lidEnd}) row.push_back(add(u, v, l.Beyond(u) > 0 ? v : l.Pressed(u, v, style.thickness, fine)));
                     row.push_back(add(u, sill, sill + rise));
                     // Its edge goes up as it is, and the skin below is drawn out evenly.
-                    const double edge = std::max(lower + 1.5, sill + 0.5);
+                    const double from = std::max(lower + 1.5, sill + 0.5);
                     for (const double part : {0.0, 0.2, 0.4, 0.6, 0.8}) {
-                        const double v = edge + part * (l.Below() - 2);
+                        const double v = from + part * (l.Below() - 2);
                         row.push_back(add(u, v, v + rise * Step(1, 0, part)));
                     }
                     const double end = std::max(lowest, lower + l.Below());
@@ -1097,7 +1127,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
             const size_t count = rows[0].size();
             std::vector<size_t> order;
             for (size_t k = 0; k + 1 < count; ++k) order.push_back(k);
-            if (!lash) order = {2, 3, 4, 5, 6, 7, 8, 0, 1};
+            if (!lash) order = {3, 4, 5, 6, 7, 8, 9, 0, 1, 2};
             for (const size_t k : order)
                 for (size_t c = 0; c + 1 < rows.size(); ++c) {
                     const int p = rows[c][k], q = rows[c + 1][k], s = rows[c + 1][k + 1], t = rows[c][k + 1];

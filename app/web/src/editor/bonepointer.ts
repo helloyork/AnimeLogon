@@ -13,9 +13,9 @@ import { pickBone, posedBone, pressPose } from './posing';
 import { onLids, shutAt } from './eyeslids';
 import { bend, boneLayer, holds, nextSway } from './rig';
 import { askHit, bonePart, chainPart, chainsOf, findLayer, sceneLayer } from './scene';
-import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
+import { inBox, boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
 import { askStage } from './stageclock';
-import { pointAt, within, type Point } from './scenesnap';
+import { pointAt, type Point } from './scenesnap';
 
 // The line being drawn: its points so far and where the next would be; `from`, the joint it was begun at.
 export interface Drawn { layer: string; points: number[][]; next: number[] | null; from?: { chain: string; at: number }; byHand: boolean; sent: boolean }
@@ -60,12 +60,6 @@ export function pointAtBones(now: boolean) {
 }
 
 /* --- places --- */
-// In the layer's box, as it is in the frame shown.
-const fine = (v: number) => +v.toFixed(5);
-export function inBox(layer: string, p: Point, size: Size): number[] | null {
-  const q = boxOf(layer, size, true), at = q && within(q, p);
-  return at ? [fine(at.x), fine(at.y)] : null;
-}
 // Where a chain's joints are marked: as the frame shown bends them, and the one that is held where it is held.
 export function shownJoints(layer: string, c: BoneChain): number[][] {
   const now = jointsOf(layer)?.[c.id], out = now?.length === c.joints.length * 2 ? c.joints.map((_, i) => [now[i * 2], now[i * 2 + 1]]) : c.joints.map(j => j);

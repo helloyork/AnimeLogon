@@ -2290,7 +2290,8 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             for (const wchar_t *name : {L"x", L"y", L"width", L"height"}) Put(group, name, std::nullopt);
             Frame(s, group, parts, false);
         }
-        parts.width = box.w, parts.height = box.h;
+        // In ten-thousandths, as a state keeps them, so that a project opened again has the same.
+        parts.width = std::round(box.w * 10000) / 10000, parts.height = std::round(box.h * 10000) / 10000;
         const std::wstring *const pictures[3] = {&made.eye, &made.skin, &made.lashes}, *const rigs[3] = {nullptr, &made.skinRig, &made.lashesRig};
         const std::wstring *const ids[3] = {&parts.eye, &parts.skin, &parts.lashes};
         for (int i = 0; i < 3; ++i) {

@@ -6,7 +6,6 @@
 import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
 import type { SceneLayer } from '../types';
-import { inBox } from './bonepointer';
 import { boneTool, setBoneTool } from './bonetool';
 import { endAt, endedAt, followPen, penRadius, pressSize, sized, track } from './brush';
 import { pressRepair, repairBrush } from './eyeslids';
@@ -14,7 +13,7 @@ import { pressEyes } from './eyespointer';
 import { meshShown, placesOf, showSculpted } from './MeshMarks';
 import { bend, boneLayer } from './rig';
 import { askSculpt, scene, sceneLayer, type Edit } from './scene';
-import { boxOf, tell, type Size } from './scenepointer';
+import { boxOf, inBox, tell, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 import { combine, dragEdit, dragOf, inRect, nearestVertex, onStage, spanOfPicked, type DragKind, type Picking } from './shapemath';
 
