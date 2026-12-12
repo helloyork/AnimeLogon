@@ -328,6 +328,35 @@ TEST(SceneFrameFollowsWhereItsNodesAre) {
                    Chosen("on"), "<toggle id=\"c\" label=\"c\" default=\"off\"/>"));
 }
 
+// What a node attached to a layer goes with, each by itself: where the layer is, its bones, its shapes, and the side of the
+// display it is held at. The layer is drawn, or hidden so that the node alone says what changed.
+TEST(SceneFrameFollowsWhatItsNodesAreAttachedTo) {
+    Stage s;
+    const std::string arm = "<bone id=\"arm\">", turned = arm + Driven("rotation", "0", "25") + "</bone>", posed = "<bone id=\"arm\" rotation=\"-20\"/>";
+    struct Row {
+        std::string what, at, inside;
+    };
+    const Row hosts[]{{"place", " x=\"35\" y=\"22\"", Driven("x", "35", "60")},
+                      {"size", " x=\"35\" y=\"22\" width=\"60\" height=\"40\"", Driven("width", "60", "90")},
+                      {"turn", " x=\"35\" y=\"22\"", Driven("rotation", "0", "30")},
+                      {"bone", " x=\"35\" y=\"22\"", turned},
+                      {"stretched bone", " x=\"35\" y=\"22\"", arm + Driven("scale-x", "1", "1.4") + "</bone>"},
+                      {"shape", " x=\"35\" y=\"22\"", "<shape id=\"droop\">" + Driven("weight", "0", "1") + "</shape>"},
+                      {"side of the display", " x=\"35\" y=\"30\"", posed + Driven("y", "30", "60")}};
+    for (const Row &r : hosts)
+        for (const std::string &hidden : {std::string(), std::string(" hidden=\"true\"")})
+            for (const std::string &to : {std::string("h"), std::string("h/arm")}) {
+                if (r.what == "shape" && to != "h") continue;  // a bone stays where it is
+                const std::string host = "<layer id=\"h\" source=\"one\" rig=\"bones\"" + r.at + hidden + ">" + r.inside + "</layer>";
+                const std::string on = " x=\"30\" y=\"5\" width=\"30\" height=\"20\" attach=\"" + to + "\"", name = "the " + r.what + " of what it is attached to, " + to + hidden;
+                CHECK(Followed(s, name, kBack + host + "<layer id=\"n\" source=\"two\"" + on + "/>", kWake));
+                CHECK(Followed(s, name + ", in a group", kBack + host + Grouped("<fill color=\"#806040\" width=\"160\" height=\"100\"/><layer id=\"n\" source=\"two\"" + on + "/>"), kWake));
+                CHECK(Followed(s, name + ", under an effect", kBack + host + "<layer id=\"n\" source=\"two\"" + on + "><effect type=\"blur\" radius=\"0.03\"/></layer>", kWake));
+                CHECK(Followed(s, name + ", a group", kBack + host + "<group id=\"n\"" + on + "><effect type=\"grade\" brightness=\"0.1\"/><layer source=\"two\"/></group>", kWake));
+                CHECK(Followed(s, name + ", in a piece", kBack + host + "<layer id=\"n\" source=\"two\"" + on + "/>", kWake, "", {}, {L"n"}));
+            }
+}
+
 TEST(SceneFrameFollowsTheCanvasAndTheCamera) {
     Stage s;
     const std::string body = kBack + Picture("<effect type=\"glow\" threshold=\"0.2\" radius=\"0.1\" strength=\"2\"/>");

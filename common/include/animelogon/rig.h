@@ -49,10 +49,12 @@
 // A rig without shapes is written as version 1, the file it always was.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -262,6 +264,92 @@ inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
 
 // Where a place at rest, in units, is that one bone alone holds: its joints, say.
 Place Moved(const Mesh &mesh, const BoneMotion &motion, double x, double y);
+
+// --- What lies on the mesh (rig_surface.cpp) ---
+
+// The mesh at rest as a surface that other things lie on: which of its triangles a place is in.
+class Surface {
+public:
+    explicit Surface(std::shared_ptr<const Rig> rig);
+    // A place at rest, by the mesh: the shares of a triangle's corners in the place itself or, beyond the mesh, in the
+    // nearest of it, which is `offX`, `offY` away, in units.
+    struct Spot {
+        std::array<uint16_t, 3> vertex{};
+        std::array<double, 3> part{1, 0, 0};
+        double x = 0, y = 0, offX = 0, offY = 0;  // x, y: the place on the mesh, in units
+    };
+    // In the box. `last` is the triangle the place before was in or nearest to, from -1, and then the one of this: for
+    // places one after another, as a grid's are, it is mostly the same or near.
+    Spot At(double x, double y, int *last = nullptr) const;
+    const Rig &rig() const { return *rig_; }
+private:
+    struct Box {
+        float left, top, right, bottom;
+        int first = 0, count = 0;  // of `order_`, or with none its two halves: the next one and `other`
+        int other = 0;
+    };
+    int Split(int first, int last, std::vector<std::array<float, 2>> *middles);
+    std::shared_ptr<const Rig> rig_;
+    std::vector<Box> boxes_;
+    std::vector<int> order_;  // triangles
+};
+
+// What of a layer's picture, seen through its mask, reaches the sides of its box: the left, the top, the right and the
+// bottom one, each along it from its top or its left.
+struct Edges {
+    static constexpr int kPlaces = 256;
+    std::array<std::array<uint8_t, kPlaces>, 4> sides{};
+    double At(int side, double along) const;  // 0 to 1
+};
+// As Sides in effects.hlsl makes them. `cover` is how much there is to see at a place of a box of w x h pixels.
+Edges EdgesOf(const std::function<double(double x, double y)> &cover, double w, double h);
+Edges EdgesOf(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask);  // null: no mask
+
+// A figure that the picture cuts off stays joined to that edge however its bones move it: its points are held back near the
+// sides that its picture reaches. mesh_vs.hlsl does this as a layer is drawn; what is attached to one has to know of it.
+struct Hold {
+    static constexpr float kFree = 1e6f;
+    std::array<float, 4> room{kFree, kFree, kFree, kFree};  // how far the picture goes on out of sight beyond each side, in boxes
+    std::shared_ptr<const Edges> edges;
+    bool Any() const { return edges && *std::min_element(room.begin(), room.end()) < 1; }
+    // Where a place that rests at (restX, restY) is, once the bones and shapes would have it at (x, y); all in the box.
+    std::array<double, 2> Held(double x, double y, double restX, double restY) const;
+};
+
+// A surface as a pose of the bones and the shapes have it, and where what lies on it goes: with the triangle it is in, as
+// the picture there does, to the last bit of it; beyond the mesh as the bones that hold the nearest place of it take it.
+class Bending {
+public:
+    Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes, Hold hold = {});
+    struct At {
+        double x = 0, y = 0;
+    };
+    At Where(double x, double y, int *last = nullptr) const;  // both in the box; `last` as for Surface::At
+    At Where(const Surface::Spot &spot) const;                // what Surface::At gave for a place
+    // The turn there, in radians, and how much larger things are: what suits something that is not bent itself.
+    void Turned(double x, double y, double *turn, double *scale) const;
+    bool Still() const { return still_; }  // nothing is elsewhere than at rest
+    const Surface &surface() const { return *surface_; }
+    const std::vector<BonePose> &pose() const { return pose_; }
+    const std::vector<float> &shapes() const { return shapes_; }
+    const std::vector<BoneMotion> &motions() const { return motions_; }
+    const Hold &hold() const { return hold_; }
+    At Taken(int bone, double x, double y) const;  // where a place goes that holds on to one bone alone
+private:
+    struct Blend {
+        double r = 1, z = 0, dx = 0, dy = 0;
+        double stretch[4]{}, ox = 0, oy = 0;  // the stretch, and where it takes the place (0, 0)
+        At operator()(double x, double y) const;
+    };
+    Blend Held(const Surface::Spot &spot) const;
+    std::shared_ptr<const Surface> surface_;
+    std::vector<BonePose> pose_;
+    std::vector<float> shapes_;
+    Hold hold_;
+    std::vector<BoneMotion> motions_;
+    std::vector<Place> places_;
+    bool still_ = true;
+};
 
 // --- The fringe ---
 

@@ -94,7 +94,9 @@ Result AddPicture(const Moment &m, const std::wstring &pixels, const Place &plac
 Result AddFill(const Moment &m, const std::wstring &color, const Place &place);
 Result AddGroup(const Moment &m, const Place &place);
 Result AddParticles(const Moment &m, const std::wstring &preset, const Place &place);
-Result Remove(const Moment &m, const std::vector<std::wstring> &ids);
+// What was attached to one that goes stays where it is with everything at rest, attached to nothing; and so wherever
+// else a layer, its rig or a bone of it goes.
+Result Remove(const Moment &m, const std::vector<std::wstring> &ids, const scenedrag::Canvas &canvas = {});
 Result Duplicate(const Moment &m, const std::wstring &id);  // over the one it copies
 // Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now. Into a
 // group or out of one they stay where they are on the picture, and so does everything else; it is refused where
@@ -104,7 +106,8 @@ Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &
 // place. Both leave the picture as it was, and are refused where they could not.
 Result Group(const Moment &m, const std::vector<std::wstring> &ids);
 Result Ungroup(const Moment &m, const std::wstring &id);
-// Another place or size typed in leaves what is in a group with the layer where it is, as a drag does.
+// Another place or size typed in leaves what is in a group with the layer where it is, as a drag does. Attached to a
+// layer or a bone (`attach`), to another or to none, a layer stays where it is with everything at rest.
 Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
 // A layer's or an effect's name, a chain of bones' ("<rig>/<chain>"), or with no `id` the scene's. An empty one takes a name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
@@ -196,7 +199,7 @@ Result Bake(const Moment &m, const std::wstring &on, const std::wstring &propert
 // itself makes it sway; without one it no longer does, and what moves the sway goes with it.
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values);
 // Puts what became of a layer's bones into the scene: `rig` is the name of made.rig's file among the pixels.
-Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made);
+Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made, const scenedrag::Canvas &canvas = {});
 // How the mesh of the rig that bends a layer is made: "detail" and "margin" (project::MeshSetup), a value without one going
 // back to how it is by itself. Refused for a layer without bones. What it makes is made when the rig is made again
 // (Host::CheckRigs).
@@ -311,11 +314,12 @@ Result UnplaceSetting(const Moment &m, const std::wstring &id, const std::wstrin
 // is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
 // among the layers that chance is drawn by, or was the background, which the next one does not become.
 animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
-// Other pixels for a picture or a mask, wherever it is used. A rig is none of them, and is refused.
-Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
+// Other pixels for a picture or a mask, wherever it is used. A rig is none of them, and is refused. With the `size` of the
+// picture, what is attached to a layer that shows it goes on covering the same part of that layer.
+Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels, const scenedrag::Canvas &canvas = {}, animelogon::scenegraph::Size size = {});
 // Takes a mask off everything it is over, a picture with the layers that show it, or a rig with the bones of the
 // layers it bends, which stay.
-Result RemoveAsset(const Moment &m, const std::wstring &asset);
+Result RemoveAsset(const Moment &m, const std::wstring &asset, const scenedrag::Canvas &canvas = {});
 
 // Moves, sizes or turns layers by the pointer (scenedrag.h). The drag is reckoned from `before`, the scene as
 // it was when the pointer was pressed, and what it comes to set in `m`.

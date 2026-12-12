@@ -787,8 +787,20 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                                 " x=\"60\" y=\"20\"") +
                           specks + camera,
                       {L"l"}};
+    // What is attached is bent by the mesh under it or goes with a bone, from a group and beside one, in front of what it is
+    // attached to and behind it, with effects whose pictures are kept between frames.
+    const Case attached{L"layers attached to a swaying one",
+                        back + "<layer id=\"under\" source=\"other\" x=\"10\" scale=\"0.6\" attach=\"l/red-3\"/>" +
+                            Layer(sway + "<wave property=\"rotation\" amplitude=\"6\" period=\"3.5\"/>", " x=\"60\" y=\"10\"") +
+                            "<layer id=\"on\" source=\"specks\" x=\"20\" y=\"60\" width=\"70\" attach=\"l\"><effect type=\"bend\" strength=\"0.05\" period=\"3\"/>"
+                            "<effect type=\"glow\" threshold=\"0.3\" radius=\"0.04\"/></layer>"
+                            "<group id=\"g\" opacity=\"0.7\" attach=\"l\"><effect type=\"grade\" brightness=\"0.1\"/><layer id=\"e\" source=\"hair\" rig=\"bones\" scale=\"0.5\">" +
+                            sway + "</layer><layer id=\"h\" source=\"other\" scale=\"0.3\" attach=\"e/blue-2\"/></group>"
+                                   "<particles id=\"p\" preset=\"petals\" source=\"other\" size=\"14\" rate=\"8\" max=\"60\" lifetime=\"6\" width=\"60\" height=\"60\" attach=\"l/blue-2\"/>" + camera,
+                        {L"on", L"g"}};
     std::vector<Case> all(std::begin(cases), std::end(cases));
     all.push_back(shaped);
+    all.push_back(attached);
     // Nor may what a new texture holds before anything is drawn into it show in them.
     const Littered littered(s.device.Get());
     for (const Case &c : all) {

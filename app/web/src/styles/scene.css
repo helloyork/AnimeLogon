@@ -32,6 +32,9 @@
 .lrow.effect .ic { width: 18px; background: none; }
 .lrow .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
 .lrow .nm small { color: var(--text-3); font-size: 11px; line-height: 14px; }
+/* What a layer is attached to. */
+.lrow .nm .attached { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.lrow .nm .attached > svg { flex: none; width: 11px; height: 11px; }
 .lrow.hidden .nm, .lrow.hidden .ic { opacity: .45; }
 .lrow .eye { color: var(--text-3); opacity: 0; }
 .lrow:hover .eye, .lrow.on .eye, .lrow.hidden .eye, .lrow:focus-within .eye, .lrow .eye:focus-visible { opacity: 1; }

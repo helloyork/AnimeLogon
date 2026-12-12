@@ -6,7 +6,7 @@ import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
 import { strengthsOf } from './strengths';
-import { ask, chainsOf, edit, scene, selectedLayer, type Edit, type Values } from './scene';
+import { ask, chainsOf, edit, sayLoosened, scene, selectedLayer, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
 // What the person's name for a chain is kept under.
@@ -123,8 +123,10 @@ export function turnBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotio
 
 /* --- edits --- */
 // One step to undo. The answer comes once the weights are made and the scene has them.
-export async function bend(layer: string, edits: Edit[], gesture = newGesture()): Promise<ProjectAnswer> {
-  const a = await ask('projectRig', { layer, edits, gesture });
-  if (!a.ok && a.why) toast(a.why);
+// `says` is what is said once it is done, with undo beside it.
+export async function bend(layer: string, edits: Edit[], gesture = newGesture(), says = ''): Promise<ProjectAnswer> {
+  const was = scene(), a = await ask('projectRig', { layer, edits, gesture });
+  if (a.ok) sayLoosened(was, says);
+  else if (a.why) toast(a.why);
   return a;
 }

@@ -98,6 +98,35 @@ std::shared_ptr<const rig::Rig> LiveStage::RigFor(const std::wstring &name) cons
     return it->second;
 }
 
+std::shared_ptr<const rig::Edges> LiveStage::EdgesOf(const sg::Placed &layer, const std::map<std::wstring, std::wstring> &named, const sd::Source &pixels) const {
+    const auto name = [&](const std::wstring &asset) {
+        const auto it = named.find(asset);
+        return it == named.end() ? std::wstring() : it->second;
+    };
+    const auto key = std::make_pair(name(layer.source), name(layer.mask));
+    if (const auto it = edges_.find(key); it != edges_.end()) return it->second;
+    const auto read = [&](const std::wstring &of) {
+        const sd::PixelsRef p = of.empty() || !pixels ? nullptr : pixels(of);
+        return p && sd::Valid(*p) && p->format != sd::Format::Rig ? p : nullptr;
+    };
+    const sd::PixelsRef picture = read(key.first), mask = read(key.second);
+    if (!picture) return nullptr;
+    if (edges_.size() >= 64) edges_.clear();
+    return edges_[key] = std::make_shared<const rig::Edges>(rig::EdgesOf(*picture, mask.get()));
+}
+
+const sg::Attachments &LiveStage::Attached() const {
+    sg::Rigs rigs;
+    if (sg::Attaches(*lastShown_.document))
+        for (const sg::Asset &a : lastShown_.document->assets) {
+            const auto named = lastShown_.pixels.find(a.id);
+            if (a.kind != sg::AssetKind::Rig || named == lastShown_.pixels.end()) continue;
+            if (auto r = RigFor(named->second)) rigs[a.id] = std::move(r);
+        }
+    attachments_.Use(std::move(rigs), [this](const sg::Placed &p) { return EdgesOf(p, lastShown_.pixels, pixels_); });
+    return attachments_;
+}
+
 sg::OwnSize LiveStage::SizesOf(const Shown &shown) const {
     return [this, &shown](const sg::Placed &p) {
         const auto named = shown.pixels.find(p.source);
@@ -336,18 +365,32 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     return &last_;
 }
 
+namespace {
+// What takes a place on the stage with everything at rest to where it is in a frame, as far as what the layer `i` is
+// attached to moves it, by itself or with a group it is in; nothing for every other layer.
+sg::Affine Carried(const std::vector<sg::Place> &drawn, const std::vector<sg::Place> &rest, size_t i) {
+    bool goes = false;
+    for (int g = (int)i; g >= 0; g = drawn[g].parent) goes = goes || drawn[g].placed->ride;
+    return goes && !rest[i].ground.map.Flat() && !drawn[i].ground.map.Flat() ? drawn[i].ground.map * rest[i].ground.map.Inverse() : sg::Affine{};
+}
+}  // namespace
+
 std::wstring LiveStage::Places() const {
     if (!any_ || !lastShown_.document) return L"{}";
     const sg::Document &d = *lastShown_.document;
     const sg::OwnSize own = SizesOf(lastShown_);
     const double w = last_.width, h = last_.height;
     const sg::Stage stage = sg::StageOn(d, w, h, lastInputs_.framing);
-    const sg::Frame now = sg::EvaluateAll(d, lastInputs_.values, lastInputs_.data), rest = sg::AtRest(d, lastInputs_.values);
+    const sg::Attachments &attached = Attached();
+    const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, attached, own, stage, true), rest = sg::RestOn(d, lastInputs_.values, attached, own, stage);
     const std::vector<sg::Place> drawn = sg::Places(now, own, stage), still = sg::Places(rest, own, stage);
-    const auto corners = [&](const sg::Place &p) {
+    const auto corners = [&](const sg::Place &p, const sg::Affine &to) {
         if (!p.sized) return std::wstring(L"null");
         std::wstring out;
-        for (const sg::Point &c : p.Corners()) out += Format(L"%s%.5f,%.5f", out.empty() ? L"[" : L",", c.x / w, c.y / h);
+        for (const sg::Point &at : p.Corners()) {
+            const sg::Point c = to(at);
+            out += Format(L"%s%.5f,%.5f", out.empty() ? L"[" : L",", c.x / w, c.y / h);
+        }
         return out + L"]";
     };
     const auto joints = [&](const sg::Placed &layer) {
@@ -361,11 +404,28 @@ std::wstring LiveStage::Places() const {
     for (size_t i = 0; i < drawn.size() && i < still.size(); ++i) {
         const std::wstring &id = drawn[i].placed->node->id;
         if (id.empty()) continue;
-        const sg::Point pivot = still[i].Pivot();
-        out += (out.size() > 1 ? L",\"" : L"\"") + id + L"\":{\"now\":" + corners(drawn[i]) + L",\"rest\":" + corners(still[i]) + L",\"pivot\":" +
+        // An attached layer is marked and held where it is seen: what it is attached to has moved it, not its own motions.
+        const sg::Affine carried = Carried(drawn, still, i);
+        const sg::Point pivot = carried(still[i].Pivot());
+        out += (out.size() > 1 ? L",\"" : L"\"") + id + L"\":{\"now\":" + corners(drawn[i], {}) + L",\"rest\":" + corners(still[i], carried) + L",\"pivot\":" +
                (still[i].sized ? Format(L"[%.5f,%.5f]", pivot.x / w, pivot.y / h) : std::wstring(L"null")) + joints(*drawn[i].placed) + (drawn[i].hidden ? L",\"hidden\":true}" : L"}");
     }
     return out + L"}";
+}
+
+sg::Affine LiveStage::Still(const std::wstring &layer) const {
+    if (!any_ || !lastShown_.document || !sg::Attaches(*lastShown_.document)) return {};
+    const sg::Document &d = *lastShown_.document;
+    const sg::OwnSize own = SizesOf(lastShown_);
+    const sg::Stage stage = sg::StageOn(d, last_.width, last_.height, lastInputs_.framing);
+    const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, Attached(), own, stage, true), rest = sg::RestOn(d, lastInputs_.values, attachments_, own, stage);
+    const std::vector<sg::Place> drawn = sg::Places(now, own, stage), still = sg::Places(rest, own, stage);
+    for (size_t i = 0; i < drawn.size() && i < still.size(); ++i) {
+        if (drawn[i].placed->node->id != layer) continue;
+        const sg::Affine frame = sg::Affine::Scale(last_.width, last_.height);
+        return frame.Inverse() * Carried(drawn, still, i).Inverse() * frame;
+    }
+    return {};
 }
 
 std::vector<std::wstring> LiveStage::Under(double x, double y) const {
@@ -381,7 +441,8 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         const int down = (int)(c->values.size() / c->across);
         return c->values[(size_t)std::min(cy, down - 1) * c->across + std::min(cx, c->across - 1)] / 255.0;
     };
-    const sg::Frame now = sg::Evaluate(d, lastInputs_.values, lastInputs_.data);
+    const sg::Stage stage = sg::StageOn(d, last_.width, last_.height, lastInputs_.framing);
+    const sg::Frame now = sg::FrameOn(d, lastInputs_.values, lastInputs_.data, Attached(), SizesOf(lastShown_), stage);
     // A bent layer is picked where it was drawn in that frame.
     const auto unbend = [&](const sg::Placed &layer, sg::Point at) {
         const auto named = lastShown_.pixels.find(layer.rig);
@@ -391,7 +452,7 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         sg::Bent(layer, *r, lastInputs_.data.time, posed.data());
         return sg::PlacesAt(r->mesh, posed, at);
     };
-    for (const sg::Node *n : sg::Under(now, SizesOf(lastShown_), sg::StageOn(d, last_.width, last_.height, lastInputs_.framing),
+    for (const sg::Node *n : sg::Under(now, SizesOf(lastShown_), stage,
                                        {x * last_.width, y * last_.height}, covers, unbend))
         if (!n->id.empty()) ids.push_back(n->id);
     return ids;

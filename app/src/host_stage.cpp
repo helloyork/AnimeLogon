@@ -105,7 +105,7 @@ void Host::SayStage() {
     Send(w);
 }
 
-scenedrag::Canvas Host::StageCanvas() const {
+scenedrag::Canvas Host::StageCanvas() {
     scenedrag::Canvas c;
     if (!projects_.open() || !projects_.now().animation) return c;
     // Of the stage's shape, which is all that counts: places on it come in fractions.
@@ -128,6 +128,17 @@ scenedrag::Canvas Host::StageCanvas() const {
         if (unknown && named != scene->scene.pixels.end() && folder->SizeOf(named->second, &width, &height)) it->second = {(double)width, (double)height};
         return it->second;
     };
+    c.rig = [this, scene = projects_.now().animation, rigs = std::make_shared<std::map<std::wstring, std::shared_ptr<const rig::Rig>>>()](const std::wstring &asset) {
+        const auto [it, unknown] = rigs->try_emplace(asset);
+        const auto named = scene->scene.pixels.find(asset);
+        if (unknown && named != scene->scene.pixels.end()) it->second = RigOf(named->second);
+        return it->second;
+    };
+    c.reaches = [this, folder = projects_.folder(), scene = projects_.now().animation](const scenegraph::Placed &p) {
+        return stage_.EdgesOf(p, scene->scene.pixels, [folder](const std::wstring &name) { return folder->Get(name); });
+    };
+    // In fractions of the stage's frame, and here in those of this canvas.
+    c.still = [this, frame = scenegraph::Affine::Scale(c.width, c.height)](const std::wstring &layer) { return frame * stage_.Still(layer) * frame.Inverse(); };
     return c;
 }
 

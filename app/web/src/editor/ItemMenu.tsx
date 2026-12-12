@@ -1,14 +1,17 @@
 // The commands for what was pressed with the right button, in the list of layers or on the stage: a component, a
 // layer of the project's picture, one of its effects, or several layers at once.
 import { useMemo } from 'react';
-import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover } from '@fluentui/react-components';
+import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { t as tr } from '../i18n';
 import { useStore, type Restack } from '../store';
+import type { SceneLayer } from '../types';
+import { bonesFor, holdersFor } from './attaching';
 import { ChainItems } from './BoneView';
 import { boneNameKey } from './bonehand';
 import { countOf } from './bonetree';
 import { chainName } from './rig';
-import { chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, removeEffect, removeLayers, restackLayer, setEffect, showLayers, ungroupLayer } from './scene';
+import { attachLayers, chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, outermost, removeEffect, removeLayers, restackLayer, scene, setEffect, showLayers, ungroupLayer } from './scene';
+import { layerName } from './scenewords';
 import { OrderItems } from './stacking';
 
 export interface ItemAt {
@@ -58,6 +61,49 @@ function BoneItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => vo
   return <ChainItems layer={layer} chain={chain} bone={one} onRename={onRename && (() => onRename(one ? boneNameKey(layer, one) : chainName(layer, chain.id)))} />;
 }
 
+// What layers can be attached to: each layer with bones, its mesh or one of those; and what takes them off it.
+function AttachItems({ ids }: { ids: string[] }) {
+  const s = scene();
+  if (!s) return null;
+  const holders = holdersFor(s, ids), now = ids.map(id => findLayer(id, s)?.layer.attributes.attach ?? '');
+  const list = (on: SceneLayer) => (
+    <MenuList>
+      <MenuItemRadio name="to" value={on.id}>{tr('bones.mesh')}</MenuItemRadio>
+      <MenuDivider />
+      {bonesFor(on, s).map(b => <MenuItemRadio key={b.id} name="to" value={`${on.id}/${b.id}`}>{b.name}</MenuItemRadio>)}
+    </MenuList>
+  );
+  const checked = { checkedValues: { to: now.every(x => x === now[0]) ? [now[0]] : [] }, onCheckedValueChange: (_: unknown, d: { checkedItems: string[] }) => { if (d.checkedItems[0]) void attachLayers(ids, d.checkedItems[0]); } };
+  if (!holders.length && !now.some(Boolean)) return null;
+  return (
+    <>
+      <MenuDivider />
+      {holders.length === 1 && (
+        <Menu {...checked}>
+          <MenuTrigger disableButtonEnhancement><MenuItem>{tr('layers.attach_to', { name: layerName(holders[0]) })}</MenuItem></MenuTrigger>
+          <MenuPopover className="menu bones-menu">{list(holders[0])}</MenuPopover>
+        </Menu>
+      )}
+      {holders.length > 1 && (
+        <Menu>
+          <MenuTrigger disableButtonEnhancement><MenuItem>{tr('layers.attach')}</MenuItem></MenuTrigger>
+          <MenuPopover className="menu bones-menu">
+            <MenuList>
+              {holders.map(on => (
+                <Menu key={on.id} {...checked}>
+                  <MenuTrigger disableButtonEnhancement><MenuItem>{layerName(on)}</MenuItem></MenuTrigger>
+                  <MenuPopover className="menu bones-menu">{list(on)}</MenuPopover>
+                </Menu>
+              ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+      )}
+      {now.some(Boolean) && <MenuItem onClick={() => attachLayers(ids, null)}>{tr('layers.detach')}</MenuItem>}
+    </>
+  );
+}
+
 // A layer's commands, which are those of all the layers selected where it is one of them.
 export function LayerItems({ id, onRename }: { id: string; onRename?: (id: string) => void }) {
   useStore();
@@ -71,6 +117,7 @@ export function LayerItems({ id, onRename }: { id: string; onRename?: (id: strin
       <MenuItem secondaryContent="Ctrl+D" onClick={() => duplicateLayers(all)}>{tr('layers.duplicate')}</MenuItem>
       {!ground && <MenuItem secondaryContent="Ctrl+G" onClick={() => groupLayers(all)}>{tr('layers.group')}</MenuItem>}
       {one && layer.kind === 'group' && <MenuItem secondaryContent="Ctrl+Shift+G" onClick={() => ungroupLayer(id)}>{tr('layers.ungroup')}</MenuItem>}
+      {!ground && <AttachItems ids={outermost(all)} />}
       {one && !ground && (
         <>
           <MenuDivider />

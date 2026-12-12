@@ -552,7 +552,7 @@ private:
     void SayStage();  // tells the page why the scene is not drawn, when that is another reason than before
     animelogon::scenedraft::Source StagePixels() const;
     // What the page's pointer is over.
-    scenedrag::Canvas StageCanvas() const;
+    scenedrag::Canvas StageCanvas();
     // SceneFrame for the open project.
     bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
                       std::wstring *headers, size_t *pictureBytes);

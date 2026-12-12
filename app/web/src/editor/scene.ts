@@ -1,10 +1,13 @@
 // The open project's animated picture as the Editor edits it: its layers, effects and motions, as the native
 // side sends them (types.ts ProjectScene), and the edits sent back (app/src/sceneedit.cpp Apply). Nothing
 // here knows what an effect is or which values it takes: that is the catalogue's to say.
+import { t as tr, tn } from '../i18n';
 import { send } from '../native';
 import { cancelGesture, newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
 import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, RigShape, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+import { loosened } from './attaching';
+import { layerName } from './scenewords';
 import { CAMERA, groundIn, layerOfSelection } from './selection';
 
 export type Edit = { do: string } & Record<string, unknown>;
@@ -217,7 +220,9 @@ export function ask(op: string, args: Record<string, unknown>): Promise<ProjectA
 // Edits made together, which is one step to undo; with a `gesture`, one step with every other edit of it, and
 // with `live` not written until one without it. A refusal is said and changes nothing.
 export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '' } = {}): Promise<ProjectAnswer> {
+  const was = scene();
   const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}) });
+  if (a.ok && !edits.some(e => 'attach' in ((e.values as Values | undefined) ?? {}))) sayLoosened(was);
   // Once for all the steps of a gesture.
   if (!a.ok && a.why && !quiet && (!gesture || told !== gesture)) {
     told = gesture;
@@ -226,6 +231,16 @@ export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = f
   return a;
 }
 let told = 0;
+
+// What a layer was attached to went, or lost its bones: it stays where it was, which is said with undo beside it, after
+// `first` where the change says something itself. False when there is nothing to say.
+export function sayLoosened(was: ProjectScene | null, first = ''): boolean {
+  const gone = loosened(was, scene()), said = gone.length ? tn('attach.loosened', gone.length, { name: layerName(gone[0]) }) : '';
+  if (said || first) toast([first, said].filter(Boolean).join(tr('sentence.join')), { label: tr('edit.undo'), op: 'undo' });
+  return !!said;
+}
+// Layers attached to another, "<layer>" for its mesh or "<layer>/<bone>", or to nothing with null: each stays where it is.
+export const attachLayers = (ids: string[], to: string | null) => edit(outermost(ids).filter(id => to !== null || findLayer(id)?.layer.attributes.attach).map(id => ({ do: 'set', id, values: { attach: to } })));
 
 // The edits of a gesture: while it lasts the latest is made, the next once that is answered, so that none waits
 // in line behind others that are out of date; and the last one is written, or with `cancel` all of them put back. With `refused` it is told why one is,

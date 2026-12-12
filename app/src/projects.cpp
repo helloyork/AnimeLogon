@@ -811,7 +811,7 @@ bool Projects::MoveTo(Library &library, const std::wstring &layer, size_t to) {
 }
 
 bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
-                    std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept) {
+                    std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept, const scenedrag::Canvas &canvas) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
@@ -824,14 +824,14 @@ bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::
         *file = open_->folder->Put({scenedraft::Format::Rig, size, 1, std::move(bytes)});
         if (file->empty()) return Refuse("project.refused.disk", why);
     }
-    const sceneedit::Result r = sceneedit::Bend(*open_->now.animation, layer, *file, rig);
+    const sceneedit::Result r = sceneedit::Bend(*open_->now.animation, layer, *file, rig, canvas);
     if (!again || !r) return Set(library, r, made, why);
     open_->now.animation = r.moment;
     return true;
 }
 
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
-                       std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear) {
+                       std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear, const scenedrag::Canvas &canvas) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     // A mask is no picture: it is replaced by what is painted. Nor is a rig (sceneedit::Replace).
     if (asset.compare(0, 5, L"mask-") == 0) return Refuse("project.refused.value", why);
@@ -841,7 +841,7 @@ bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const
     if (name.empty()) return Refuse("project.refused.disk", why);
     const sceneedit::Moment &scene = *open_->now.animation;
     if (!wear.empty()) return Set(library, sceneedit::Wear(scene, wear, name, true), made, why);
-    return Set(library, asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
+    return Set(library, asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name, canvas, {(double)pixels.width, (double)pixels.height}), made, why);
 }
 
 void Projects::Write(json::Writer &w, bool dragging) const {

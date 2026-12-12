@@ -82,6 +82,9 @@ const std::map<std::wstring, std::wstring> kAbout = {
                     L"`add`, `screen` and `multiply` read what is below: see [Blend modes](scene-format.md#blend-modes)."},
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
+    {L"node.attach", L"The layer with a rig it goes with: `layer/bone`, with one of its bones, as a thing that is worn; `layer`, with "
+                     L"its mesh, bent as the picture under it is. `x`, `y`, `width` and `height` are then in the units of that layer's "
+                     L"box. See *Attaching a layer* in scene-format.md."},
     {L"node.mask", L"A mask over the node's box: it shows where the mask is white and is hidden where it is black."},
     {L"layer.source", L"What the layer shows. A frame sequence plays; a video plays stretched to the box; a Lottie animation "
                       L"is drawn at the size it covers; a layer shader draws the box."},

@@ -745,7 +745,7 @@ export interface Bound {
 // Where a layer of the open project's scene is in the frame shown (media.tsx SceneFrames onLayers): x and y
 // of its own top left, top right, bottom right and bottom left corner, in fractions of the frame. `now`, as
 // it is drawn in that frame; `rest`, without motions, which is what dragging it changes, and `pivot`, the
-// point it turns about then. Null for one without a size, such as a group that holds nothing. `hidden`: it
+// point it turns about then, both where what it is attached to has them in that frame. Null for one without a size, such as a group that holds nothing. `hidden`: it
 // is not drawn, for its own opacity or that of a group it is in. `joints`, of the layer whose bones are worked on
 // (bonepointer.ts): where each chain's are in that frame, x and y in turn, in the layer's box. `frames`, of the same
 // layer: how each bone lies there, six numbers a bone (app/src/rigedit.h FramesOf).

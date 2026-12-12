@@ -24,7 +24,7 @@ namespace animelogon::scenegraph {
 // The format Write() writes. Parse() also reads format 2, which is format 3 without what came with it (the
 // scene's length, clips, automatic eases, additive keys and keys driven by data): read as 3, it means the same.
 constexpr int kFormat = 3;
-constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEffects = 32;
+constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxAttached = 4, kMaxEffectsPerNode = 8, kMaxEffects = 32;
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 64;
 // Motions of one node, one bone or the camera; keys in one <keys>, and in the whole scene. A key takes some 40 to
@@ -155,6 +155,13 @@ struct Node {
     std::vector<Motion> lives;
     int line = 0;
     const std::wstring *Find(std::wstring_view name) const;
+    // What it is attached to (attach), by `id`: a layer with a rig, and a bone of that or none, for the layer's mesh.
+    // Both are empty for a node that is attached to nothing.
+    struct Attached {
+        std::wstring layer, bone;
+        explicit operator bool() const { return !layer.empty(); }
+    };
+    Attached AttachedTo() const;
 };
 
 // The words of a setting, its group or one of its options in another language, from a <tr lang label [detail]/>
@@ -283,6 +290,9 @@ struct PlacedShape {
     float weight = 0;     // 0..1
 };
 
+// Where a node attached to a layer is taken (scenestage.h).
+struct Ride;
+
 // A node as it is at one moment. Positions are in stage points (space=stage) or percent of the
 // screen height (space=screen); mapping onto a display is the renderer's job.
 struct Placed {
@@ -309,6 +319,8 @@ struct Placed {
     std::map<std::wstring, std::vector<std::array<float, 4>>> life;
     std::vector<PlacedShape> shapes;  // those the document names
     std::vector<Placed> children;
+    // For a node attached to a layer, once Attachments has been over the frame (scenestage.h); null for any other.
+    std::shared_ptr<const Ride> ride;
 };
 
 struct Frame {
@@ -342,7 +354,7 @@ HandleHalves CutHandles(const std::array<double, 4> &handles, double change, dou
 // The document's rigs by asset id, as rig::Read gave them.
 using Rigs = std::map<std::wstring, std::shared_ptr<const rig::Rig>>;
 // Whether the document's rigs are all there, no larger together than a scene may have, and have every
-// bone and shape its layers name. `why` names the line of a bone or a shape that is missing.
+// bone and shape its layers name and every bone a node is attached to. `why` names the line of one that is missing.
 bool CheckRigs(const Document &document, const Rigs &rigs, std::wstring *why);
 // Reads every rig of the document and checks them so: whoever takes a scene's files, with or without
 // rights, reads its rigs by this alone. `bytes` gives a file by its name in the document, or false.
@@ -372,7 +384,8 @@ Size Natural(const Placed &node, Size parent, const OwnSize &own);
 // node that is `full` covers or fits its parent instead.
 Size BoxOf(const Placed &node, double w, double h, Size parent, const OwnSize &own);
 // A group's natural size: from its origin to the farthest corner of its children as written,
-// before motions, so that the group does not breathe as its children move.
+// before motions, so that the group does not breathe as its children move. Those attached to a layer are where
+// that is and take no room in the group.
 Size Extent(const Placed &group, Size parent, const OwnSize &own);
 
 // For each picture file of an image or a frame sequence, as the package names it: the most screen
@@ -425,7 +438,7 @@ struct AttributeInfo {
     std::wstring fallback; // the value when the attribute is not written, empty for none
     bool animated = false; // whether a motion can move it
     // `values` for a program: "number", "integer", "bool", "enum" (one of `words`), "color", "colors",
-    // "pair", "range", "asset", "assets" (one or more) or "vector"; and the lowest and highest a number, or each of a pair's or a
+    // "pair", "range", "asset", "assets" (one or more), "attach" or "vector"; and the lowest and highest a number, or each of a pair's or a
     // range's, may be (both 0 for the rest).
     std::wstring type;
     double low = 0, high = 0;

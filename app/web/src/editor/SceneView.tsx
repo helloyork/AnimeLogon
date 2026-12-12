@@ -10,12 +10,13 @@ import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddMotion } from './AddMenu';
+import { attachedTo, bonesFor, holdersFor } from './attaching';
 import { Lives } from './LifeCurves';
 import { takeArea } from './areatool';
 import { ChoiceField } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
-import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, EMIT, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, wearPicture, type Values } from './scene';
+import { addedAs, askCatalog, attachLayers, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, EMIT, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, wearPicture, type Values } from './scene';
 import { dropEffectAt } from './effectstack';
 import { dropBone, removeChain } from './bonehand';
 import { boneTool } from './bonetool';
@@ -288,7 +289,7 @@ const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', '
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const s = useStore();
   askCatalog();
-  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'kind', 'common', 'pictures', 'depth'] : ['transform', 'content']);
+  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'attach', 'kind', 'common', 'pictures', 'depth'] : ['transform', 'attach', 'content']);
   const all = attributesOf(layer.kind), name = layerName(layer), top = s.project?.scene?.layers.some(l => l.id === layer.id);
   const pick = (names: string[]) => names.map(n => all.find(a => a.name === n)).filter((a): a is CatalogAttribute => !!a);
   const o = (of: string): Owner => ({ layer, of });
@@ -315,6 +316,7 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
         {fills ? <Button size="sm" className="in-section" onClick={free}>{tr('scene.free')}</Button>
           : layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
       </Section>
+      <AttachFields layer={layer} sections={sections} />
       {layer.kind === 'layer' && (
         <Section value="content" title={tr('scene.picture')} sections={sections}>
           <Button size="sm" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>
@@ -329,11 +331,30 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
       </Section>
       <Section value="advanced" title={tr('scene.advanced')} sections={sections}>
         {layer.kind === 'particles' && <Grid o={o('particles')} list={pick(['max', 'seed'])} />}
-        <Grid o={o('node')} list={pick(ADVANCED.filter(n => (!fills || !['anchor', 'space'].includes(n)) && (top || !['space', 'depth'].includes(n))))} />
+        <Grid o={o('node')} list={pick(ADVANCED.filter(n => (!fills || !['anchor', 'space'].includes(n)) && ((top && !layer.attributes.attach) || !['space', 'depth'].includes(n))))} />
       </Section>
     </>
   );
 }
+// What it is attached to: a layer with bones, and of that its mesh or one of those. Nothing where no layer has any.
+function AttachFields({ layer, sections }: { layer: SceneLayer; sections: Sections }) {
+  const s = scene(), to = attachedTo(layer), holders = s ? holdersFor(s, [layer.id]) : [], on = to && holders.find(l => l.id === to.layer);
+  if (!s || (!holders.length && !to)) return null;
+  const put = (v: string) => void attachLayers([layer.id], v || null);
+  return (
+    <Section value="attach" title={tr('scene.attach')} sections={sections}>
+      <div className="props scene-props">
+        <span /><ChoiceField id={`attach-${layer.id}`} label={tr('scene.attach.layer')} value={to?.layer ?? ''} modified={false} onReset={() => {}} write={put}
+          options={[{ value: '', label: tr('unit.none') }, ...holders.map((l, i) => ({ value: l.id, label: layerName(l), apart: !i }))]} />
+        {on && (
+          <><span /><ChoiceField id={`attach-${layer.id}-bone`} label={tr('scene.attach.on')} value={to!.bone} modified={false} onReset={() => {}} write={v => put(v ? `${on.id}/${v}` : on.id)}
+            options={[{ value: '', label: tr('bones.mesh') }, ...bonesFor(on, s).map((b, i) => ({ value: b.id, label: b.name, apart: !i }))]} /></>
+        )}
+      </div>
+    </Section>
+  );
+}
+
 // It covers what it is in again: a fill and particles by having no size, a picture by filling.
 const fill = (l: SceneLayer) => edit([{ do: 'set', id: l.id, values: { x: null, y: null, width: null, height: null, anchor: null, rotation: null, ...(l.kind === 'layer' ? { full: true } : {}) } }]);
 

@@ -56,10 +56,18 @@ public:
     uint64_t VideoMemory() const { return live_ ? live_->VideoMemory() : 0; }
     // Where every layer is in the frame given last, as an object by its id: `now`, its corners as drawn, and
     // `rest`, without motions (its own top left, top right, bottom right and bottom left, x and y of each);
-    // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. In fractions of the
+    // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. An attached layer is without its
+    // own motions at `rest`, where what it is attached to is in that frame. In fractions of the
     // frame; null for what has no size. The layer named to Joints also has `joints` and
     // `frames` (rigedit::JointsOf, FramesOf).
     std::wstring Places() const;
+    // What of a layer's picture reaches the sides of its box (scenegraph::Reaches), of a scene whose assets have the pixels
+    // `named`, read from `pixels`: kept by their names.
+    std::shared_ptr<const animelogon::rig::Edges> EdgesOf(const animelogon::scenegraph::Placed &layer, const std::map<std::wstring, std::wstring> &named,
+                                                          const animelogon::scenedraft::Source &pixels) const;
+    // Where a point of that frame, in fractions of it, would be without motions, for what goes with a layer that is
+    // attached or is in a group that is; every other is dragged by the steps the pointer takes (scenedrag::Canvas::still).
+    animelogon::scenegraph::Affine Still(const std::wstring &layer) const;
     void Joints(const std::wstring &layer) { joints_ = layer; }
     // The layers that can be seen at a point of that frame, in fractions of it, the topmost first
     // (scenegraph::Under).
@@ -93,6 +101,8 @@ private:
     const Cover *CoverFor(const std::wstring &name) const;
     std::shared_ptr<const animelogon::rig::Rig> RigFor(const std::wstring &name) const;
     animelogon::scenegraph::OwnSize SizesOf(const Shown &shown) const;
+    // Places what is attached in the document shown last.
+    const animelogon::scenegraph::Attachments &Attached() const;
     void Began(const animelogon::scenedraft::State &state);
     // Starts making a renderer on a thread of its own: false while one may not be tried yet (Lost).
     bool Open(int width, int height, animelogon::RenderQuality quality);
@@ -133,6 +143,8 @@ private:
     std::deque<Shown> shown_;
     mutable std::map<std::wstring, Cover> covers_;  // by the pixels' name
     mutable std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs_;  // by the file's name
+    mutable std::map<std::pair<std::wstring, std::wstring>, std::shared_ptr<const animelogon::rig::Edges>> edges_;  // by the picture's and the mask's
+    mutable animelogon::scenegraph::Attachments attachments_;
     animelogon::plugin::Layers last_;
     Shown lastShown_;
     animelogon::scene::Inputs lastInputs_;

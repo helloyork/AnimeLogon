@@ -402,6 +402,26 @@ ID3D11ShaderResourceView *EffectChain::Sides(ID3D11ShaderResourceView *picture, 
     return s.reaching.view.Get();
 }
 
+bool EffectChain::ReadSides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
+                            const std::array<double, 4> &crop, const MaskView *over, rig::Edges *out) {
+    auto &s = *s_;
+    if (!Sides(picture, width, height, textureWidth, textureHeight, crop, over)) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    s.reaching.texture->GetDesc(&d);
+    d.BindFlags = d.MiscFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> copy;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(s.device->CreateTexture2D(&d, nullptr, &copy))) return false;
+    s.context->CopyResource(copy.Get(), s.reaching.texture.Get());
+    if (FAILED(s.context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    for (size_t side = 0; side < out->sides.size(); ++side)
+        std::memcpy(out->sides[side].data(), (const uint8_t *)m.pData + side * m.RowPitch, out->sides[side].size());
+    s.context->Unmap(copy.Get(), 0);
+    return true;
+}
+
 int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height) { return Margin(effects, width, height, 0); }
 
 int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height, double reach) {
