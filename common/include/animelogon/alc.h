@@ -694,8 +694,9 @@ inline bool HasBackend(const Component &component) { return component.backend.ha
 //   Component.nextPage(), .previousPage(), .setPage(n)                     n from 1 to <meta pages>
 //   System.setVolume(v), .stepVolume(d), .toggleMute(), .setBrightness(v), .stepBrightness(d)
 //   Media.play(), .pause(), .toggle(), .next(), .previous(), .seek(seconds), .setProgress(v), .stepProgress(d)
-//   Wallpaper.setVolume(v), .stepVolume(d), .toggleMute(), .toggle(), .pause(), .play()
-//   Theme.next(), Theme.previous()
+//   Wallpaper.setVolume(v), .stepVolume(d), .toggleMute()
+// None of them chooses what the screen shows -- another theme, or the wallpaper held still: which
+// theme is up is AnimeLogon's to say (the settings, the rotation), not a component's.
 // A level v is from 0 to 1 and a step d from -1 to 1 (not 0), as the values the markup reads; seek
 // moves -3600 to 3600 seconds (not 0). Each stands for one of the lock screen's actions (IsAction),
 // which is what the screen carries out: Media.pause() is media.pause, System.setVolume(0.4) is
@@ -710,7 +711,7 @@ int MethodArgs(std::wstring_view callee);
 // the arguments are not ones it takes.
 bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &args, int pages, std::wstring *action);
 // Whether `component` may call the method `callee`: what <permissions> must declare for it is
-// declared (Screen, Component, Wallpaper and Theme need nothing). `why` names what to declare.
+// declared (Screen, Component and Wallpaper need nothing). `why` names what to declare.
 bool MayCall(const Component &component, std::wstring_view callee, std::wstring *why);
 // Whether `component` may have the lock screen carry out `action` for its frontend script: one of the
 // screen's actions whose method it may call.
@@ -730,9 +731,8 @@ bool ScriptBind(const std::wstring &action, const expr::Value &current, std::wst
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
 // out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
-// system actions (SystemAction); the media actions (MediaAction); the wallpaper actions
-// (WallpaperAction); and theme.next and theme.previous, which show another installed theme for as
-// long as the screen is up.
+// system actions (SystemAction); the media actions (MediaAction); and the wallpaper actions
+// (WallpaperAction).
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and

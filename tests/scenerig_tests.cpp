@@ -705,6 +705,14 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                    " y=\"40\"") +
              specks + camera,
          {L"l"}},
+        // Particles born on a mask, wearing two pictures and a frame sequence, sized and coloured over their lives,
+        // in a whirl and in eddies: what is made of the mask is kept between frames.
+        {L"particles on a mask, in a whirl and in eddies",
+         back + "<particles id=\"w\" emit=\"mask\" emit-mask=\"tip\" source=\"hair other blink\" size=\"12\" rate=\"30\" max=\"200\" lifetime=\"5\" "
+                "speed=\"20\" spread=\"360\" turbulence=\"18\" turbulence-scale=\"60\" vortex=\"40\" vortex-radius=\"80\" distance=\"0 0.6\">"
+                "<over-life property=\"size\"><key at=\"0\" value=\"0.2\" ease=\"auto\"/><key at=\"0.3\" value=\"1.4\" ease=\"auto\"/><key at=\"1\" value=\"0.6\"/></over-life>"
+                "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\" ease=\"smooth\"/><key at=\"1\" value=\"#FF804000\"/></over-life></particles>" + camera,
+         {L"w"}},
     };
     // The cases before do not weigh the shapes this rig has besides, which changes nothing in them.
     s.Put(L"rigs/hair.rig", ShapedRig());

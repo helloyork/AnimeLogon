@@ -305,7 +305,10 @@ export interface SceneLayer {
   motions: SceneMotion[];
   layers?: SceneLayer[];   // a group's
   bones?: SceneBone[];     // of one with a rig, those something is said of
+  life?: Record<string, SceneLifeKey[]>;  // particles': their curves over their lives, by what they multiply
 }
+// A key of a curve over particles' lives: how far through it (0 to 1), the multiple (a colour for the colour), how it eases.
+export interface SceneLifeKey { at: string; value: string; ease?: string }
 export interface SceneEffect {
   id: string;    // what it was added as, and a number
   name: string;  // the person's, or empty
@@ -380,7 +383,7 @@ export interface SceneCatalog {
   effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
   presets: Record<string, Record<string, string>>;
   data: { name: string; words: string[] }[];
-  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys' | 'allKeys' | 'clips', number>;
+  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys' | 'allKeys' | 'clips' | 'worn' | 'lifeKeys', number>;
 }
 // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when they
 // declined or picked nothing; `made` the ids of what the edits made.
@@ -794,9 +797,8 @@ export type FromNative =
   // The window is closing: what fields hold that is not written yet is written, and the page answers canClose.
   | { type: 'closing' }
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
-  // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
-  // component's theme.next or theme.previous shows (empty for none).
-  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string }
+  // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it.
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean }
   // The previews' sound gives way to another program's (`on`), or comes back (app/src/previewyield.h).
   | { type: 'yield'; on: boolean }
   // Answers musicNext: the next of the theme's music files for its lock-screen preview to play.

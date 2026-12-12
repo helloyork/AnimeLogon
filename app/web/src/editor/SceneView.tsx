@@ -3,24 +3,24 @@
 // (scenefields.tsx).
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, MoreHorizontal16Regular, PaintBrush16Regular, ReOrderDotsVertical16Regular } from '@fluentui/react-icons';
+import { Add16Regular, ChevronDown12Regular, ChevronRight12Regular, Dismiss16Regular, Eye16Regular, EyeOff16Regular, MoreHorizontal16Regular, PaintBrush16Regular, ReOrderDotsVertical16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
-import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
-import { Button, Crumbs, cx, IconButton } from '../ui/controls';
+import type { CatalogAttribute, SceneEffect, SceneLayer, SceneLifeKey, SceneMotion } from '../types';
+import { Button, Crumbs, cx, IconButton, NumberInput } from '../ui/controls';
 import { AddMotion } from './AddMenu';
 import { takeArea } from './areatool';
-import { ChoiceField } from './fields';
+import { ChoiceField, ColorField, Prop, ToggleField } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
-import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
+import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, EMIT, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, wearPicture, type Values } from './scene';
 import { dropEffectAt } from './effectstack';
 import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
 import { PresetPick } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName } from './scenewords';
+import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
 import { presetsOf } from './strengths';
 import { clipSet, runOf } from './tracks';
@@ -247,6 +247,7 @@ function EffectFields({ layer, effect }: { layer: SceneLayer; effect: SceneEffec
 
 // Where an effect is applied, or a layer is seen: everywhere, in one of the ready-made areas, or as it was painted.
 function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; mask: string; clear: () => void }) {
+  // Where particles are born is painted with the same brush, on that area rather than the layer's mask.
   const s = scene()!, asset = s.assets.find(a => a.id === mask), now = !asset ? 'all' : asset.area || 'painted';
   const side = asset && ['upper', 'lower', 'left', 'right'].includes(now) ? now : '';
   // While its edge is dragged a smaller mask will do; let go, it is as large as it is painted on.
@@ -269,7 +270,7 @@ function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; 
         </button>
       ))}
     </div>
-    <Button size="sm" className="in-section" icon={<PaintBrush16Regular />} onClick={() => void takeArea('brush')}>{tr('scene.area.paint')}</Button>
+    <Button size="sm" className="in-section" icon={<PaintBrush16Regular />} onClick={() => void takeArea('brush', on)}>{tr('scene.area.paint')}</Button>
     {side && <div className="props area-edge"><SceneNumber id={`edge-${on}`} label={tr('scene.area.edge')} value={asset!.edge ?? 50} scale={range(0, 100, 1, 0, '%')} change={shaped} /></div>}
     </>
   );
@@ -284,7 +285,7 @@ const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', '
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const s = useStore();
   askCatalog();
-  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'kind', 'common', 'depth'] : ['transform', 'content']);
+  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'kind', 'common', 'pictures', 'depth'] : ['transform', 'content']);
   const all = attributesOf(layer.kind), name = layerName(layer), top = s.project?.scene?.layers.some(l => l.id === layer.id);
   const pick = (names: string[]) => names.map(n => all.find(a => a.name === n)).filter((a): a is CatalogAttribute => !!a);
   const o = (of: string): Owner => ({ layer, of });
@@ -354,6 +355,9 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
     if (layer.attributes.blend !== undefined) values.blend = null;
     set(values);
   };
+  // A curve over their lives takes the place of what they come to at the end.
+  const curved = (n: string) => n.endsWith('-end') && !!layer.life?.[n.slice(0, -4)]?.length;
+  const emit = all.find(a => a.name === 'emit'), born = layer.attributes.emit === 'mask';
   return (
     <>
       {PARTICLE_GROUPS.map(([value, title, names]) => (
@@ -362,11 +366,172 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
             {value === 'common' && preset && (
               <><span /><ChoiceField id="particles-kind" label={tr('scene.kind')} value={preset} modified={false} onReset={() => {}} options={Object.keys(theCatalog()?.presets ?? {}).map(p => ({ value: p, label: particlesName(p) }))} write={change} /></>
             )}
-            {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={{ layer, of: 'particles' }} a={a} />)}
+            {names.filter(n => !curved(n)).map(n => all.find(a => a.name === n)).map(a => a && (a.name === 'emit' ? <Born key={a.name} layer={layer} a={a} /> : <SceneField key={a.name} o={{ layer, of: 'particles' }} a={a} />))}
           </div>
+          {value === 'motion' && emit && born && (
+            <div className="fx-mask">
+              <h4 className="pgroup">{tr('scene.born')}</h4>
+              <AreaField layer={layer} on={layer.id + EMIT} mask={layer.attributes['emit-mask'] ?? ''} clear={() => set({ emit: 'area', 'emit-mask': null })} />
+            </div>
+          )}
         </Section>
       ))}
+      <Section value="pictures" title={tr('scene.pictures')} sections={sections}><Worn layer={layer} /></Section>
+      <Section value="life" title={tr('scene.life')} sections={sections}><Lives layer={layer} /></Section>
     </>
+  );
+}
+
+// Where they are born: an edge, a part of the layer, or where an area painted for them is bright. That area is a mask of
+// their own, made whole when it is chosen, to be painted or made one of the ready-made areas below.
+function Born({ layer, a }: { layer: SceneLayer; a: CatalogAttribute }) {
+  const s = scene()!, value = valueOf({ layer, of: 'particles' }, a), id = `sc-${layer.id}-emit`;
+  const write = (v: string) => {
+    if (v === value) return;
+    if (v === 'mask') edit([{ do: 'maskAdd', id: layer.id + EMIT, ...maskSize(layer, s) }]);
+    else edit([{ do: 'set', id: layer.id, values: { emit: v, 'emit-mask': null } }]);
+  };
+  return (
+    <><span /><ChoiceField id={id} label={valueName('particles', 'emit')} value={value} modified={layer.attributes.emit !== undefined} onReset={() => write(a.default)}
+      options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={write} /></>
+  );
+}
+
+// The pictures they wear, each particle one of them; none, a soft dot.
+function Worn({ layer }: { layer: SceneLayer }) {
+  const s = scene()!, source = layer.attributes.source ?? '', most = theCatalog()?.most.worn ?? 8;
+  // One a setting of the theme picks is the setting's to change.
+  if (source.startsWith('$')) return null;
+  const worn = source.split(' ').filter(Boolean);
+  const keep = (list: string[]) => edit([{ do: 'set', id: layer.id, values: { source: list.length ? list.join(' ') : null } }]);
+  return (
+    <div className="worn">
+      {!worn.length && <p className="worn-none">{tr('scene.pictures.none')}</p>}
+      {worn.length > 0 && (
+        <ul className="worn-list" aria-label={tr('scene.pictures')}>
+          {worn.map(id => {
+            const asset = s.assets.find(x => x.id === id);
+            return (
+              <li key={id}>
+                {asset?.pixels ? <img src={`${ORIGIN}pixels/${asset.pixels}.png`} alt="" draggable={false} /> : <span className="worn-frames" />}
+                <IconButton size="sm" label={tr('scene.pictures.remove')} icon={<Dismiss16Regular />} onClick={() => keep(worn.filter(x => x !== id))} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Button size="sm" className="in-section" icon={<Add16Regular />} disabled={worn.length >= most} onClick={() => void wearPicture(layer.id)}>{tr('scene.pictures.add')}</Button>
+    </div>
+  );
+}
+
+/* --- curves over the particles' lives --- */
+const LIVES = ['size', 'opacity', 'color'] as const;
+type Life = (typeof LIVES)[number];
+const hex2 = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0').toUpperCase();
+const channels = (c: string) => [1, 3, 5, 7].map(i => (c.length > i + 1 ? parseInt(c.slice(i, i + 2), 16) : 255));
+// A multiple between two keys, as the curve goes straight from one to the next.
+function between(a: SceneLifeKey, b: SceneLifeKey, at: number, color: boolean): string {
+  const f = +b.at > +a.at ? (at - +a.at) / (+b.at - +a.at) : 0;
+  if (!color) return String(+(+a.value + (+b.value - +a.value) * f).toFixed(3));
+  const x = channels(a.value), y = channels(b.value);
+  return '#' + x.map((v, i) => hex2(v + (y[i] - v) * f)).join('');
+}
+// What a curve starts as: where the older value at the end of a life would take them, or the same all their life.
+function firstKeys(layer: SceneLayer, p: Life): SceneLifeKey[] {
+  const at = layer.attributes, end = at[p + '-end'];
+  if (p === 'color') {
+    const from = channels(at.color?.startsWith('#') ? at.color : '#FFFFFF'), to = end?.startsWith('#') ? channels(end) : from;
+    const last = '#' + to.map((v, i) => hex2(from[i] ? (Math.min(v, from[i]) / from[i]) * 255 : 255)).join('');
+    return [{ at: '0', value: '#FFFFFF' }, { at: '1', value: last.endsWith('FF') ? last.slice(0, 7) : last }];
+  }
+  const was = p === 'size' ? +(at.size ?? NaN) : 1, last = end !== undefined && !end.startsWith('$') && was > 0 ? +end / was : 1;
+  return [{ at: '0', value: '1' }, { at: '1', value: String(+Math.max(0, Math.min(p === 'size' ? 100 : 1, last)).toFixed(3)) }];
+}
+function Lives({ layer }: { layer: SceneLayer }) {
+  return <>{LIVES.map(p => <LifeCurve key={p} layer={layer} p={p} />)}</>;
+}
+// A curve as a picture of it and its keys one under another: how far through their lives, and the multiple there.
+function LifeCurve({ layer, p }: { layer: SceneLayer; p: Life }) {
+  const keys = layer.life?.[p] ?? [], most = theCatalog()?.most.lifeKeys ?? 32, color = p === 'color', id = `life-${layer.id}-${p}`;
+  const put = (list: SceneLifeKey[]) => edit([{ do: 'lifeSet', id: layer.id, property: p, keys: list }]);
+  const smooth = keys.length > 0 && keys.every(k => k.ease === 'auto');
+  const change = (i: number, k: Partial<SceneLifeKey>) => put(keys.map((x, j) => (j === i ? { ...x, ...k } : x)));
+  // Another key where the keys are farthest apart, on the curve as it goes there.
+  const add = () => {
+    const ats = keys.map(k => +k.at), gaps = [ats[0], ...ats.slice(1).map((a, i) => a - ats[i]), 1 - ats[ats.length - 1]];
+    const g = gaps.indexOf(Math.max(...gaps));
+    const at = g === 0 ? ats[0] / 2 : g === keys.length ? (ats[keys.length - 1] + 1) / 2 : (ats[g - 1] + ats[g]) / 2;
+    const value = g === 0 ? keys[0].value : g === keys.length ? keys[keys.length - 1].value : between(keys[g - 1], keys[g], at, color);
+    const list = [...keys];
+    list.splice(g, 0, { at: String(+at.toFixed(3)), value, ...(smooth ? { ease: 'auto' } : {}) });
+    put(list);
+  };
+  return (
+    <div className="life">
+      <div className="props scene-props">
+        <span /><ToggleField id={id} label={tr(`scene.life.${p}`)} value={keys.length > 0} write={on => put(on ? firstKeys(layer, p) : [])} />
+      </div>
+      {keys.length > 0 && (
+        <>
+          <LifeGraph keys={keys} color={color} />
+          <div className="props scene-props">
+            {keys.map((k, i) => {
+              const low = i ? +keys[i - 1].at + 0.001 : 0, high = i < keys.length - 1 ? +keys[i + 1].at - 0.001 : 1;
+              return (
+                <LifeKey key={i} id={`${id}-${i}`} n={i + 1} k={k} color={color} p={p} low={low} high={high} change={x => change(i, x)}
+                  remove={keys.length > 1 ? () => put(keys.filter((_, j) => j !== i)) : undefined} />
+              );
+            })}
+            <span /><ChoiceField id={id + '-ease'} label={tr('scene.life.ease')} value={smooth ? 'auto' : 'linear'} modified={false} onReset={() => {}}
+              options={[{ value: 'linear', label: tr('scene.life.linear') }, { value: 'auto', label: tr('scene.life.smooth') }]}
+              write={v => put(keys.map(k => ({ at: k.at, value: k.value, ...(v === 'auto' ? { ease: 'auto' } : {}) })))} />
+          </div>
+          <Button size="sm" className="in-section" icon={<Add16Regular />} disabled={keys.length >= most} onClick={add}>{tr('scene.life.add')}</Button>
+        </>
+      )}
+    </div>
+  );
+}
+function LifeKey({ id, n, k, color, p, low, high, change, remove }: {
+  id: string; n: number; k: SceneLifeKey; color: boolean; p: Life; low: number; high: number; change: (k: Partial<SceneLifeKey>) => void; remove?: () => void;
+}) {
+  const at = (
+    <div className="life-at">
+      <NumberInput id={id + '-at'} label={tr('scene.life.at')} value={+(+k.at * 100).toFixed(1)} min={low * 100} max={high * 100} step={1} digits={1} unit="%" onCommit={v => change({ at: String(+(v / 100).toFixed(4)) })} />
+      {remove && <IconButton size="sm" label={tr('scene.life.remove')} icon={<Dismiss16Regular />} onClick={remove} />}
+    </div>
+  );
+  return (
+    <>
+      <span /><Prop id={id + '-at'} label={tr('scene.life.key', { n })}>{at}</Prop>
+      <span />
+      {color ? <ColorField id={id + '-value'} label={tr('scene.life.value')} value={k.value} modified={false} onReset={() => {}} sub write={v => change({ value: v })} />
+        : (
+          <Prop id={id + '-value'} label={tr('scene.life.value')} sub>
+            <NumberInput id={id + '-value'} label={tr('scene.life.value')} value={+(+k.value * 100).toFixed(1)} min={0} max={p === 'size' ? 10000 : 100} step={1} digits={1} unit="%"
+              onCommit={v => change({ value: String(+(v / 100).toFixed(4)) })} />
+          </Prop>
+        )}
+    </>
+  );
+}
+// The curve drawn: a multiple from left (birth) to right (end), straight between keys; a colour as a band.
+function LifeGraph({ keys, color }: { keys: SceneLifeKey[]; color: boolean }) {
+  if (color) {
+    const stops = keys.map(k => `${k.value.length === 9 ? k.value : k.value + 'FF'} ${(+k.at * 100).toFixed(1)}%`).join(', ');
+    return <div className="life-band" aria-hidden="true" style={{ background: `linear-gradient(to right, ${keys.length > 1 ? stops : `${keys[0].value}, ${keys[0].value}`})` }} />;
+  }
+  const top = Math.max(1, ...keys.map(k => +k.value)), w = 200, h = 48;
+  const y = (v: number) => (h - 2 - (v / top) * (h - 4)).toFixed(1), points = [
+    `0,${y(+keys[0].value)}`, ...keys.map(k => `${(+k.at * w).toFixed(1)},${y(+k.value)}`), `${w},${y(+keys[keys.length - 1].value)}`,
+  ].join(' ');
+  return (
+    <svg className="life-graph" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <line x1="0" x2={w} y1={y(1)} y2={y(1)} className="life-one" />
+      <polyline points={points} />
+      {keys.map((k, i) => <circle key={i} cx={(+k.at * w).toFixed(1)} cy={y(+k.value)} r="2.5" />)}
+    </svg>
   );
 }
 

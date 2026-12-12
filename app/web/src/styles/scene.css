@@ -80,6 +80,22 @@
 .fx-mask { display: flex; flex-direction: column; gap: var(--s2); }
 .fx-mask > .pgroup { margin: var(--s1) 0 0; color: var(--text-2); font: 600 12px/18px var(--font); }
 .fx > .add-row { margin-top: 2px; }
+/* The pictures particles wear, each beside what takes it away; and their curves over their lives. */
+.worn { display: flex; flex-direction: column; gap: var(--s2); }
+.worn-none { margin: 0; color: var(--text-3); font-size: 12px; }
+.worn-list { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.worn-list > li { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 4px; background: var(--surface-2); }
+.worn-list img, .worn-frames { max-width: 40px; max-height: 40px; }
+.worn-list .btn { position: absolute; top: -6px; right: -6px; opacity: 0; }
+.worn-list > li:hover .btn, .worn-list .btn:focus-visible { opacity: 1; }
+.life { display: flex; flex-direction: column; gap: var(--s2); }
+.life + .life { margin-top: var(--s2); }
+.life-graph { width: 100%; height: 48px; border-radius: 4px; background: var(--surface-2); }
+.life-graph polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.life-graph circle { fill: var(--accent); }
+.life-graph .life-one { stroke: var(--text-3); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.life-band { height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--border); }
+.life-at { display: flex; align-items: center; gap: var(--s1); }
 .add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
 
 /* --- the effect browser (editor/EffectBrowser.tsx): tiles two or more abreast, each a moving thumbnail over its

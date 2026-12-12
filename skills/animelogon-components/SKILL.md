@@ -73,7 +73,7 @@ Read these as you need them:
 | `format2-pages` | Pages turned with a button. |
 | `format2-volume` | The volume and brightness set with sliders. |
 | `format2-details` | More shown while a key is held; taking a key is rarely right (Keys in the reference). |
-| `format2-wallpaper` | Switching the theme, and its music's level, while the screen is up. |
+| `format2-wallpaper` | The theme's music muted or quieter while the screen is up. |
 | `format2-chime` | A chime on the hour and a click when pressed. |
 | `format2-todo` | Tasks the person writes on the Component data page (`<feed>`). |
 | `format2-todo-backend` | The same tasks ticked on the lock screen through a background script. |
