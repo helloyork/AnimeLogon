@@ -693,7 +693,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             for (const sg::Effect &e : node->effects)
                 if (!e.id.empty())
                     for (const sg::AttributeInfo &a : table)
-                        if (a.animated && a.element == L"effect " + e.type && a.type == L"number") moving.push_back({e.id + L"." + a.name, &a});
+                        if (a.animated && (a.element == L"effect " + e.type || a.element == L"effect") && a.type == L"number") moving.push_back({e.id + L"." + a.name, &a});
             const auto &[name, info] = moving[below((int)moving.size())];
             property = name;
             color = info->type == L"color";

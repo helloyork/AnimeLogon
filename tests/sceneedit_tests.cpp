@@ -178,6 +178,19 @@ TEST(SceneEditEffectsMotionsAndMasks) {
     CHECK(Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"radius":1}})") && Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"type":"glow"}})"));
     CHECK(Refused(m, LR"({"do":"effectAdd","id":"layer-1","type":"sparkle"})"));
     // A horizon is a line, and may be out of the layer. What lays out the ripples is not moved, but can be a setting.
+    // How much of one shows is set, moved and set by whoever uses the theme as its own values are.
+    const MomentRef part = Done(m, LR"({"do":"effectSet","effect":"glow-1","values":{"mix":0.4}})");
+    CHECK(Refused(m, LR"({"do":"effectSet","effect":"glow-1","values":{"mix":1.2}})"));
+    const auto glow = [](const MomentRef &moment) {
+        const sg::Document d = Read(moment);
+        for (const sg::Effect &e : d.nodes[0].effects) if (e.id == L"glow-1") return e.params;
+        return sg::Attributes{};
+    };
+    CHECK(glow(part) == (sg::Attributes{{L"mix", L"0.4"}}));
+    const MomentRef bound = Done(part, LR"({"do":"setting","kind":"number","label":"Glow","min":0,"max":1,"step":0.1,"default":0.4,"on":"glow-1","name":"mix"})");
+    CHECK(Read(bound).settings.size() == 1 && glow(bound) == (sg::Attributes{{L"mix", L"$" + Read(bound).settings[0].base.id}}));
+    const MomentRef moved = Done(part, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"glow-1.mix","amplitude":0.2,"period":3}})");
+    CHECK(Read(moved).nodes[0].motions.size() == Read(part).nodes[0].motions.size() + 1);
     const MomentRef water = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"water","values":{"horizon":"0.58 0.6"}})");
     CHECK(Read(Done(water, LR"({"do":"effectSet","effect":"water-1","values":{"horizon":"-0.2 1.4"}})")).nodes[0].effects.back().params == (sg::Attributes{{L"horizon", L"-0.2 1.4"}}));
     CHECK(Refused(water, LR"({"do":"effectSet","effect":"water-1","values":{"horizon":"0.5 2.5"}})"));
@@ -275,6 +288,12 @@ TEST(SceneEditWritesWhatThePageNeeds) {
     CHECK(v[L"effects"][0][L"type"].Str() == L"bend" && v[L"effects"][0][L"moves"].Bool() && strength[L"name"].Str() == L"strength");
     CHECK(strength[L"type"].Str() == L"number" && strength[L"min"].Num() == 0 && strength[L"max"].Num() == 1 && strength[L"step"].Num() == 0.01);
     CHECK(strength[L"default"].Str() == L"0.5" && strength[L"moves"].Bool() && v[L"effects"][0][L"params"][2][L"words"].size() == 4);
+    // How much of it shows, last in every effect's.
+    for (size_t i = 0; i < v[L"effects"].size(); ++i) {
+        const json::Value &params = v[L"effects"][i][L"params"];
+        const json::Value &mix = params[params.size() - 1];
+        CHECK(mix[L"name"].Str() == L"mix" && mix[L"min"].Num() == 0 && mix[L"max"].Num() == 1 && mix[L"step"].Num() == 0.01 && mix[L"default"].Str() == L"1" && mix[L"moves"].Bool());
+    }
     // Every attribute says what it is, and every default is one it takes.
     size_t n = 0;
     for (const sg::AttributeInfo &a : sg::AttributeTable()) {
@@ -740,7 +759,7 @@ TEST(SceneEditStandsAnyEdits) {
         auto parent = [&] { return below(2) ? std::wstring(L"\"\"") : id(); };
         auto pick = [&](const std::wstring &element) -> const sg::AttributeInfo & {
             for (;;)
-                if (const auto &a = table[below((int)table.size())]; a.element == element || (a.element == L"node" && element.rfind(L"effect", 0) != 0)) return a;
+                if (const auto &a = table[below((int)table.size())]; a.element == element || a.element == (element.rfind(L"effect ", 0) == 0 ? L"effect" : L"node")) return a;
         };
         const wchar_t *kind = layer.kind == sg::NodeKind::Layer ? L"layer" : layer.kind == sg::NodeKind::Fill ? L"fill" : layer.kind == sg::NodeKind::Particles ? L"particles" : L"node";
         auto motion = [&]() -> std::wstring {

@@ -75,8 +75,11 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"node.scale-y", L"Grows or shrinks it down only, on top of `scale`."},
     {L"node.opacity", L"Opacity of everything the node draws. A group with an opacity below 1 is drawn as one picture and "
                       L"then faded."},
-    {L"node.blend", L"How it lands on what is below: over it (`normal`), adding light (`add`), lightening (`screen`) or "
-                    L"darkening (`multiply`)."},
+    {L"node.blend", L"How its colours are combined with what is below it, by the formulas image editors use: over it (`normal`); darkening "
+                    L"(`darken` `multiply` `color-burn` `linear-burn`); lightening (`lighten` `screen` `color-dodge`, and `add`, which adds "
+                    L"light); more contrast (`overlay` `soft-light` `hard-light` `vivid-light` `linear-light`); the difference "
+                    L"(`difference` `exclusion`); or one part of the colour (`hue` `saturation` `color` `luminosity`). All but `normal`, "
+                    L"`add`, `screen` and `multiply` read what is below: see [Blend modes](scene-format.md#blend-modes)."},
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
     {L"node.mask", L"A mask over the node's box: it shows where the mask is white and is hidden where it is black."},
@@ -204,6 +207,9 @@ const std::map<std::wstring, std::wstring> kAbout = {
                             L"or its `color`. Each `<key>`'s `at` is how far through its life, 0 at its birth to 1 at its "
                             L"end, and its `value` a multiple (a colour multiplies each channel); `ease` as in `<keys>`."},
     // Effects. Distances are fractions of the node's box height unless said otherwise.
+    {L"effect.mix", L"How much of the effect shows over the picture as it was before it: 1 all of it, 0 none, in between a blend of the "
+                    L"two pictures, so that what an effect pushes is then seen in both places. To push less, lower the effect's own strength. "
+                    L"Where the effect has a mask, only the masked part changes anyway. At 0 it is not worked out."},
     {L"effect bend.strength", L"How far the far end swings: 1 is 12 percent of the box's length from its root."},
     {L"effect bend.period", L"Seconds for one swing there and back."},
     {L"effect bend.root", L"The edge that stays still."},
@@ -700,7 +706,9 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     for (const sg::AttributeInfo &a : sg::AttributeTable()) {
         if (a.element != element) {
             element = a.element;
-            if (element.rfind(L"effect ", 0) == 0) {
+            if (element == L"effect") {
+                s += L"\n## Effects\n\nEvery effect takes these, an author's shader (`source`) too.\n\n";
+            } else if (element.rfind(L"effect ", 0) == 0) {
                 const std::wstring type = element.substr(7);
                 if (type == sg::EffectTypes().front()) s += L"\n## Built-in effects\n\nWritten as `<effect type=\"...\">` inside a node.\n";
                 s += L"\n### `" + type + L"`\n\n";

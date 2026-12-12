@@ -1120,7 +1120,7 @@ Bounds BoundsOf(Scene &s, const Track &t) {
     else if (t.on.find(L'/') != std::wstring::npos) from(owner.empty() ? L"bone" : owner, owner.empty() ? t.property : name);
     else if (!owner.empty()) {
         for (const Element &c : holder->children)
-            if (IsEffect(c) && Get(c, L"id") == owner && c.Find(L"type")) from(L"effect " + Get(c, L"type"), name);
+            if (IsEffect(c) && Get(c, L"id") == owner && c.Find(L"type")) from(L"effect " + Get(c, L"type"), name) || from(L"effect", name);
     } else if (!from(holder->name, t.property)) {
         from(L"node", t.property);
     }
@@ -2901,8 +2901,7 @@ double StepOf(const sg::AttributeInfo &a) {
 
 void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, const std::wstring &element) {
     w.BeginArray();
-    for (const sg::AttributeInfo &a : table) {
-        if (a.element != element) continue;
+    const auto write = [&](const sg::AttributeInfo &a) {
         w.BeginObject().Member(L"name", a.name).Member(L"type", a.type);
         if (a.high > a.low) w.Member(L"min", a.low).Member(L"max", a.high).Member(L"step", StepOf(a));
         if (!a.words.empty()) {
@@ -2911,6 +2910,10 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
             w.EndArray();
         }
         w.Member(L"default", a.fallback).Member(L"moves", a.animated).EndObject();
+    };
+    for (const sg::AttributeInfo &a : table) if (a.element == element) write(a);
+    if (!element.compare(0, 7, L"effect ")) {  // and what every effect takes, after its own
+        for (const sg::AttributeInfo &a : table) if (a.element == L"effect") write(a);
     }
     w.EndArray();
 }

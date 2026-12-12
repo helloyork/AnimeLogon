@@ -92,7 +92,7 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - Root `<scene format="3" name="...">`; `name` is required. `<settings>`, `<assets>`, `<clips>` and
   `<camera>` come at most once each; nodes follow in drawing order. Format 2 is still read, as 3.
 - Unknown elements and attributes are errors, not ignored. Each node takes only its own attributes
-  and the common ones (`attributes.md`); effects take only their own.
+  and the common ones (`attributes.md`); effects take only their own and `mix`, how much of one shows.
 - Every asset has a unique id and one `file` (a `<frames>` has 1 to 120 `<frame file>`). File paths
   are up to four parts of letters, digits, `.`, `_` and `-`. Pictures are PNG or JPEG; sounds are
   WAV, MP3, M4A or FLAC, at most 30 seconds.
@@ -142,6 +142,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   What has its own rhythm, such as a blink at random moments, goes in a `<clip>`: every `<keys>` in it
   moves at once, both eyelids, or the lids and a bone of the head. A clip `by="clock.day"` or
   `by="wake"` follows the day or the wake-up instead of time.
+- **Light and shade** painted on layers of their own: `blend="multiply"` for shade, `screen` or `add` for glow,
+  `soft-light` or `overlay` for a colour cast over the whole picture, `color-dodge` for small strong highlights. All but
+  `normal`, `add`, `screen` and `multiply` read what is below, so crop those layers to what they show.
 - **Depth:** give far layers a low `depth` and near ones a high one, and move the camera slowly.
   Overlays that cover the screen say `depth="0"`.
 - **Particles that look painted, not pasted:** give them a wide `size-random` and some

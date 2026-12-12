@@ -30,7 +30,7 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `scale-x` | number, 0 to 100 | `1` | yes | Grows or shrinks it across only, on top of `scale`. |
 | `scale-y` | number, 0 to 100 | `1` | yes | Grows or shrinks it down only, on top of `scale`. |
 | `opacity` | number, 0 to 1 | `1` | yes | Opacity of everything the node draws. A group with an opacity below 1 is drawn as one picture and then faded. |
-| `blend` | `normal` `add` `screen` `multiply` | `normal` | no | How it lands on what is below: over it (`normal`), adding light (`add`), lightening (`screen`) or darkening (`multiply`). |
+| `blend` | `normal` `darken` `multiply` `color-burn` `linear-burn` `lighten` `screen` `color-dodge` `add` `overlay` `soft-light` `hard-light` `vivid-light` `linear-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` | `normal` | no | How its colours are combined with what is below it, by the formulas image editors use: over it (`normal`); darkening (`darken` `multiply` `color-burn` `linear-burn`); lightening (`lighten` `screen` `color-dodge`, and `add`, which adds light); more contrast (`overlay` `soft-light` `hard-light` `vivid-light` `linear-light`); the difference (`difference` `exclusion`); or one part of the colour (`hue` `saturation` `color` `luminosity`). All but `normal`, `add`, `screen` and `multiply` read what is below: see [Blend modes](scene-format.md#blend-modes). |
 | `depth` | number, 0 to 1 | `1` | no | How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top level take part; a group's children move with the group. A full-screen overlay should say `0`. |
 | `mask` | a `<mask>` asset's id | — | no | A mask over the node's box: it shows where the mask is white and is hidden where it is black. |
 
@@ -130,6 +130,14 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | Attribute | Value | Default | Moves | Description |
 |---|---|---|---|---|
 | `weight` | number, 0 to 1 | `0` | yes | How much of the rig's shape the layer shows: 0 none of it, 1 all of it, between in proportion. The shape moves the points first; the bones then bend them from there. |
+
+## Effects
+
+Every effect takes these, an author's shader (`source`) too.
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `mix` | number, 0 to 1 | `1` | yes | How much of the effect shows over the picture as it was before it: 1 all of it, 0 none, in between a blend of the two pictures, so that what an effect pushes is then seen in both places. To push less, lower the effect's own strength. Where the effect has a mask, only the masked part changes anyway. At 0 it is not worked out. |
 
 ## Built-in effects
 

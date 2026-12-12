@@ -110,7 +110,7 @@ struct Motion {
 struct Effect {
     std::wstring id, type, source, mask, when;  // a built-in `type`, or the `source` of an effect shader
     bool hidden = false;                        // not applied, whatever `when` says
-    Attributes params;                          // built-in parameters by name; a shader's slots "0".."15"
+    Attributes params;                          // built-in parameters by name; a shader's slots "0".."15"; and "mix"
     int line = 0;
 };
 
@@ -244,12 +244,21 @@ std::wstring Period(const Inputs &inputs);
 std::wstring Season(const Inputs &inputs);
 
 enum class Space { Stage, Screen };
-enum class Blend { Normal, Add, Screen, Multiply };
+// How a node lands on what is below it. The first four are done by the card's own blending; the others need the picture
+// below as it is when the node is drawn (Mixes). The formulas, and what transparency does in them, are Photoshop's
+// (scene/shaders/mix.hlsli).
+enum class Blend {
+    Normal, Add, Screen, Multiply,
+    Darken, ColorBurn, LinearBurn, Lighten, ColorDodge, Overlay, SoftLight, HardLight, VividLight, LinearLight, Difference, Exclusion,
+    Hue, Saturation, Color, Luminosity,
+};
+constexpr bool Mixes(Blend blend) { return blend > Blend::Multiply; }
 enum class Fit { Cover, Contain, Stretch };
 
 struct PlacedEffect {
     const Effect *effect = nullptr;
     std::wstring mask;                                   // resolved asset id, empty for none
+    float mix = 1;                                       // how much of it shows: 0 the picture as it was before it .. 1
     std::map<std::wstring, std::array<float, 4>> values; // every parameter, defaults filled in
 };
 
@@ -392,7 +401,7 @@ std::vector<std::wstring> EffectTypes();
 // What the reader takes, from the same tables it checks against, for the format's reference and for the
 // settings app's controls.
 struct AttributeInfo {
-    // "node" (every node), "layer", "fill", "particles", "over-life", "bone", "sway", "shape", "effect <type>"; and of
+    // "node" (every node), "layer", "fill", "particles", "over-life", "bone", "sway", "shape", "effect" (every effect), "effect <type>"; and of
     // the timeline, "scene" (its length), "clip", "keys" and "key"
     std::wstring element;
     std::wstring name;

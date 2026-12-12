@@ -289,6 +289,7 @@ export interface Choice {
   value: string;
   label: string;
   hint?: string;  // a dimmed word after the label, in a SearchSelect's list (a font from a file)
+  apart?: boolean;  // a line over it, in a Select's list: it begins another group
 }
 
 export function Select({ id, label, options, value, onChange, size = 'md', disabled, className }: {
@@ -310,7 +311,7 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       button={{ children: <span className="value">{shown}</span>, title: shown }}
       value={shown} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
-      {options.map(o => <Option key={o.value} value={o.value} text={o.label}>{o.label}</Option>)}
+      {options.map(o => <Option key={o.value} value={o.value} text={o.label} className={o.apart ? 'apart' : undefined}>{o.label}</Option>)}
     </Dropdown>
   );
 }

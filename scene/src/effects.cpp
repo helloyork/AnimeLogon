@@ -7,12 +7,14 @@
 #include "scene_effects_blur.h"
 #include "scene_effects_down.h"
 #include "scene_effects_effect.h"
+#include "scene_effects_effectmix.h"
 #include "scene_effects_maskcopy.h"
 #include "scene_effects_prefilter.h"
 #include "scene_effects_rays.h"
 #include "scene_effects_sides.h"
 #include "scene_effects_vs.h"
 #include "scene_effects_water.h"
+#include "scene_effects_watermix.h"
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace sg = scenegraph;
@@ -80,10 +82,10 @@ struct EffectChain::State {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> effect, water, prefilter, down, blur, rays, sides, maskCopy;
+    ComPtr<ID3D11PixelShader> effect, water, effectMix, waterMix, prefilter, down, blur, rays, sides, maskCopy;
     ComPtr<ID3D11Buffer> constants, scene;
     ComPtr<ID3D11SamplerState> sampler;
-    ComPtr<ID3D11BlendState> opaque;
+    ComPtr<ID3D11BlendState> opaque, faded;  // faded: as much of it over what is there as the blend factor says
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
@@ -141,13 +143,13 @@ struct EffectChain::State {
         Draw(shader, constants.Get(), target, vp, t0, t1, t2, t3);
     }
     void Draw(ID3D11PixelShader *shader, ID3D11Buffer *cb, const Surface &target, const D3D11_VIEWPORT &vp,
-              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
+              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr, float mix = 1) {
         context->RSSetViewports(1, &vp);
         context->RSSetState(raster.Get());
         ID3D11RenderTargetView *rtv = target.target.Get();
         context->OMSetRenderTargets(1, &rtv, nullptr);
-        const float factor[4]{};
-        context->OMSetBlendState(opaque.Get(), factor, 0xFFFFFFFF);
+        const float factor[4]{mix, mix, mix, mix};
+        context->OMSetBlendState(mix < 1 ? faded.Get() : opaque.Get(), factor, 0xFFFFFFFF);
         context->IASetInputLayout(nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vertex.Get(), nullptr, 0);
@@ -240,6 +242,7 @@ struct EffectChain::State {
         Put(c.size, {(float)w, (float)h, 1.f / in.width, 1.f / in.height});
         Put(c.box, {(float)box.margin, (float)box.margin, W, H});
         if (mask) Put(c.maskRect, {mask->u, mask->v, mask->padded ? 2.f : 1.f, 0});
+        c.maskRect[3] = pe.mix;
         c.time = (float)data.time; c.kind = (float)kind; c.extend = box.extend ? 1.f : 0.f;
         c.seed = (float)((pe.effect->line * 7919u) % 65536u);
         for (int i = 0; i < 4; ++i) c.room[i] = reach ? box.room.sides[i] * (i % 2 ? box.height : box.width) : Room::kFree;
@@ -281,7 +284,8 @@ struct EffectChain::State {
             Low(&c, *level, lw, lh);
             lowView = level->view.Get();
         }
-        Pass(kind == kWater ? water.Get() : effect.Get(), c, out, w, h, in.view.Get(), mask ? mask->view : nullptr, lowView, reach);
+        const bool whole = pe.mix >= 1;
+        Pass(kind == kWater ? (whole ? water : waterMix).Get() : (whole ? effect : effectMix).Get(), c, out, w, h, in.view.Get(), mask ? mask->view : nullptr, lowView, reach);
         return true;
     }
 
@@ -314,7 +318,7 @@ struct EffectChain::State {
         const ShaderConstants sc = ShaderInputs(data, data.time, W, H, pe.values, L"");
         context->UpdateSubresource(scene.Get(), 0, nullptr, &sc, 0, 0);
         const D3D11_VIEWPORT vp{(float)M, (float)M, (float)W, (float)H, 0, 1};
-        Draw(it->second.Get(), scene.Get(), out, vp, only.view.Get(), maskView, nullptr);
+        Draw(it->second.Get(), scene.Get(), out, vp, only.view.Get(), maskView, nullptr, nullptr, pe.mix);
         return true;
     }
 };
@@ -330,6 +334,7 @@ bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
         return Fail(why, L"cannot create the scene effects");
     struct Entry { const BYTE *code; size_t size; ComPtr<ID3D11PixelShader> *shader; };
     const Entry entries[]{{g_effects_effect, sizeof(g_effects_effect), &s->effect}, {g_effects_water, sizeof(g_effects_water), &s->water},
+                          {g_effects_effectmix, sizeof(g_effects_effectmix), &s->effectMix}, {g_effects_watermix, sizeof(g_effects_watermix), &s->waterMix},
                           {g_effects_prefilter, sizeof(g_effects_prefilter), &s->prefilter},
                           {g_effects_down, sizeof(g_effects_down), &s->down}, {g_effects_blur, sizeof(g_effects_blur), &s->blur},
                           {g_effects_rays, sizeof(g_effects_rays), &s->rays}, {g_effects_sides, sizeof(g_effects_sides), &s->sides},
@@ -350,6 +355,9 @@ bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
     D3D11_BLEND_DESC bd{};
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(device->CreateBlendState(&bd, &s->opaque))) return Fail(why, L"cannot create the effect blend state");
+    bd.RenderTarget[0] = {TRUE, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR, D3D11_BLEND_OP_ADD, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR,
+                          D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    if (FAILED(device->CreateBlendState(&bd, &s->faded))) return Fail(why, L"cannot create the effect blend state");
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
     if (FAILED(device->CreateRasterizerState(&rd, &s->raster))) return Fail(why, L"cannot create the effect rasterizer state");
@@ -427,6 +435,7 @@ bool EffectChain::Chain(const std::vector<sg::PlacedEffect> &effects, const Effe
     Surface *in = a, *out = b;
     ID3D11ShaderResourceView *reach = nullptr;
     for (const auto &pe : effects) {
+        if (pe.mix <= 0) continue;  // nothing of it shows
         for (auto &p : s.pool) p.busy = false;
         const MaskView *mask = nullptr;
         if (const auto it = pe.mask.empty() ? masks.end() : masks.find(pe.mask); it != masks.end()) mask = &it->second;
