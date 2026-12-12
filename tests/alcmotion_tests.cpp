@@ -957,6 +957,7 @@ static void DrawnFromItsImage(bool coverage) {
     // image of its own and that image onto the target.
     const int allowed = canvas.Software() ? 1 : 0;
     int ink = 0;  // the brightest byte of the last picture drawn afresh
+    size_t lit = 0;  // and all of them added up
     auto compare = [&](const std::wstring &id, const std::map<std::wstring, std::wstring> &values, float entrance = -1.0f) {
         skin::Skin s;
         if (!BuiltInComponent(id, &s) || !s.format2) return false;
@@ -965,8 +966,11 @@ static void DrawnFromItsImage(bool coverage) {
         canvas.view.Tick(Friday(), utc);
         canvas.view.SetEntrance(entrance);
         const std::vector<uint8_t> fresh = canvas.Draw(), kept = canvas.Draw(), again = canvas.Draw();
-        ink = 0;
-        for (size_t i = 0; i < fresh.size(); i += 4) ink = std::max({ink, (int)fresh[i], (int)fresh[i + 1], (int)fresh[i + 2]});
+        ink = 0, lit = 0;
+        for (size_t i = 0; i < fresh.size(); i += 4) {
+            ink = std::max({ink, (int)fresh[i], (int)fresh[i + 1], (int)fresh[i + 2]});
+            lit += (size_t)fresh[i] + fresh[i + 1] + fresh[i + 2];
+        }
         int most = 0, differ = 0;
         for (size_t i = 0; i < fresh.size() && i < kept.size(); ++i) {
             const int d = std::max(std::abs((int)fresh[i] - (int)kept[i]), std::abs((int)fresh[i] - (int)again[i]));
@@ -1005,6 +1009,17 @@ static void DrawnFromItsImage(bool coverage) {
         seen += ink > 0 && ink < whole;
     }
     CHECK(seen > 0);
+    // Glowing, at rest, reflected and on its way in, when all of it is drawn in a layer: there is more
+    // light each time than without.
+    for (float t : {-1.0f, 0.2f, 0.45f, 0.8f}) {
+        CHECK(compare(L"clock", {}, t));
+        const size_t plain = lit;
+        CHECK(compare(L"clock", {{L"glow.strength", L"3"}, {L"glow.radius", L"0.4"}}, t));
+        if (lit <= plain * 5 / 4) std::printf("  at %.2f: %zu without a glow, %zu with one\n", t, plain, lit);
+        CHECK(plain > 0 && lit > plain * 5 / 4);
+    }
+    CHECK(compare(L"clock", {{L"glow.strength", L"3"}, {L"reflection.edge", L"bottom"}}));
+    CHECK(compare(L"clock", {{L"glow.strength", L"2"}, {L"glow.whiten", L"1"}, {L"glow.spread", L"0.05"}}));
     // Built again, it is drawn afresh first; the image goes with what it was made of.
     skin::Skin clock;
     CHECK(BuiltInComponent(L"clock", &clock));

@@ -57,6 +57,7 @@
       <number id="period" label="闪烁周期" detail="亮起、变暗再亮起所用的时间。" default="2" min="0.5" max="10" step="0.1" unit="seconds"/>
     </group>
     <shadow label="阴影" blur="0.05" opacity="0.45" y="0.02"/>
+    <glow strength="0"/>
   </properties>
 </settings>
 
@@ -69,7 +70,7 @@
      resize="free"
      width="38"
      height="20"
-     extend="animation shadow blend"
+     extend="animation shadow glow blend"
      class="frame"
      style="opacity: {Settings.opacity}; --ink: {Settings.color}; --w: max(1px, {Settings.line}rem); --lines: {Settings.lines.opacity}; --tick: {Settings.lines.tick}rem; --step: {Settings.lines.spacing}rem">
   <!-- The corner's arms: as long as the setting says, but never past 45% of the box's shorter side.

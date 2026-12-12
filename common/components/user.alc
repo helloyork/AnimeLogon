@@ -71,6 +71,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" padding-x="0.65" padding-y="0.58"
               blur="1.15" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}>
       <number id="radius" label="圆角" detail="相对于组件大小。" default="1" min="0" max="3" step="0.01" unit="em"/>
@@ -102,7 +103,7 @@
   <div anchor="center"
      size="2.6"
      offset-y="16"
-     extend="backdrop animation texteffects shadow halo reflection blend"
+     extend="backdrop animation texteffects shadow halo glow reflection blend"
      class="panel"
      class:side={row}
      style="opacity: {Settings.opacity}; text-align: {align}; align-items: {row and 'center' or align == 'left' and 'flex-start' or align == 'right' and 'flex-end' or 'center'}; --space: {Settings.avatar.space}rem">

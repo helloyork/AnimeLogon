@@ -14,6 +14,12 @@ test('a glow shows its strength, shape and color, and what the component adds', 
   assert.deepEqual(shown('backdrop', { ...plate, shape: 'glow', tint: undefined }).filter(n => n !== 'tint'), ['opacity', 'shape', 'color', 'wash']);
 });
 
+test('a ready-made glow shows the rest of it once it has a strength', () => {
+  const glow = { strength: '0', radius: '0.3', softness: '0.5', spread: '0', whiten: '0', tint: 'own' };
+  assert.deepEqual(shown('glow', glow), ['strength']);
+  assert.deepEqual(shown('glow', { ...glow, strength: '1' }), Object.keys(glow));
+});
+
 test('a plate shows what its fill uses', () => {
   const of = more => shown('backdrop', { ...plate, ...more });
   assert.ok(['color', 'blur', 'saturation', 'outline', 'drop'].every(n => of({}).includes(n)));
