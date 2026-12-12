@@ -53,13 +53,18 @@ std::wstring AtTop(const std::wstring &declaration) { return kMeta + declaration
 // --- the markup ------------------------------------------------------------------------------------
 
 // The ready-made groups an element in a panel may extend, for the tests of those that do.
-const std::wstring kLooks = L"<settings>\n<textstyle id=\"title\" label=\"Title\"/>\n<texteffects/>\n<backdrop/>\n</settings>\n";
+const std::wstring kLooks = L"<settings>\n<textstyle id=\"title\" label=\"Title\"/>\n<texteffects/>\n<backdrop/>\n<glow/>\n</settings>\n";
 
 // extend, on the elements that hold words: `sample` is the element with '@' in it, in a panel.
 std::vector<AttributeWord> Extend(const std::wstring &sample) {
-    return {In(Several(L"extend", L"Ready-made groups of <settings> the element is drawn with, by their ids, apart by spaces: a text style, text effects, a backdrop.",
-                       {L"title", L"texteffects", L"backdrop"}),
+    return {In(Several(L"extend", L"Ready-made groups of <settings> the element is drawn with, by their ids, apart by spaces: a text style, text effects, a backdrop, a glow.",
+                       {L"title", L"texteffects", L"backdrop", L"glow"}),
                InPanel(sample, kLooks))};
+}
+
+// extend, on the elements that hold no words: they take a glow alone.
+std::vector<AttributeWord> ExtendGlow(const std::wstring &sample) {
+    return {In(Choose(L"extend", L"The <glow/> of <settings> the element is drawn with, by its id.", {L"glow"}), InPanel(sample, kLooks))};
 }
 
 // What every element in a panel takes but a <sound>.
@@ -127,7 +132,7 @@ void AddMarkup(std::vector<ElementWord> *out) {
                                    L"0-10"),
                                  Choose(L"loop", L"false plays the part once and holds its last frame.", kBoolean),
                                  W(L"alt", L"A description. Not shown.", L"The sun")},
-                                box}),
+                                ExtendGlow(L"<img src=\"assets/sun.png\"@/>"), box}),
                           InPanel(L"<img@/>")));
     {
         std::vector<AttributeWord> own = {
@@ -159,7 +164,7 @@ void AddMarkup(std::vector<ElementWord> *out) {
                                  W(L"height", L"Its height in the drawing's units, when it has no viewBox.", L"10"),
                                  W(L"xmlns", L"SVG's namespace, as files written for browsers carry it. It changes nothing.", L"http://www.w3.org/2000/svg"),
                                  Choose(L"preserveAspectRatio", L"Only the default is drawn: the drawing kept whole and centred.", {L"xMidYMid meet"})},
-                                Presentation(), box}),
+                                Presentation(), ExtendGlow(L"<svg viewBox=\"0 0 10 10\"@></svg>"), box}),
                           InPanel(L"<svg@></svg>")));
     out->push_back(Markup(L"g", L"A group of shapes, drawn and moved together.",
                           Join({{W(L"transform", L"Moves, turns or scales the group: translate(), rotate(), scale(), matrix().", L"rotate(45 5 5)")}, Presentation(),
@@ -210,7 +215,14 @@ void AddMarkup(std::vector<ElementWord> *out) {
                           InPanel(svg + L"<defs><linearGradient id=\"g\"><stop@/></linearGradient></defs></svg>")));
     out->push_back(Markup(
         L"spectrum", L"An audio spectrum of what the computer plays, sized and placed by CSS.",
-        Join({{Choose(L"mode", L"Bars, a line across the bands' tops, the area under it, or bars round a circle.", {L"bars", L"line", L"area", L"ring"}),
+        Join({{Choose(L"mode", L"Bars, bars split into cells, a dot at each band's top, a line across the tops, the area under it, or bars round a circle.",
+                      {L"bars", L"blocks", L"dots", L"line", L"area", L"ring"}),
+               Choose(L"shape", L"ring: whatever the mode draws, round a circle.", {L"ring"}),
+               W(L"cells", L"How many cells the tallest band of blocks has, 2 to 64.", L"12"),
+               W(L"track-opacity", L"Opacity of each band's whole reach, drawn under it: 0 to 1; 0 shows none.", L"0.15"),
+               W(L"spin", L"Seconds a ring takes to turn once, the other way below 0: -600 to 600; 0 holds it still.", L"60"),
+               W(L"waves", L"How many crests a ring's line or area has, all swelling with how loud the sound is: 0 to 32; 0 follows the bands.", L"6"),
+               W(L"drift", L"Seconds the wave of waves takes to travel once round the ring, the other way below 0: -600 to 600.", L"30"),
                Choose(L"direction", L"Where the bands grow: up, down, or both ways from the middle.", {L"up", L"down", L"both"}),
                W(L"inner", L"A ring's inner radius, as a share of its outer one: 0 to 0.95.", L"0.5"),
                Choose(L"bass", L"Where the low frequencies are.", {L"left", L"right", L"middle"}),
@@ -227,7 +239,7 @@ void AddMarkup(std::vector<ElementWord> *out) {
                W(L"sensitivity", L"How high quiet sound reaches: 0.05 to 10.", L"1"),
                W(L"smoothing", L"How slowly the bands rise and fall: 0 to 0.99.", L"0.5"),
                W(L"low", L"The lowest frequency shown, in hertz.", L"40"), W(L"high", L"The highest frequency shown, in hertz.", L"16000")},
-              box}),
+              ExtendGlow(L"<spectrum@/>"), box}),
         InPanel(L"<spectrum@/>")));
     out->push_back(Markup(
         L"chart", L"A line, area or bar chart of a list of numbers, sized and placed by CSS.",
@@ -242,7 +254,7 @@ void AddMarkup(std::vector<ElementWord> *out) {
                Choose(L"smooth", L"true: the line curves through the values.", kBoolean), W(L"dash", L"Dashes in em.", L"0.2 0.1"),
                W(L"fill-opacity", L"An area's fill, as a share of the chart's opacity: 0.3 by default.", L"0.3"),
                W(L"gap", L"The share of each bar's place left empty: 0 to 0.95.", L"0.2"), W(L"radius", L"A bar's corners, in em.", L"0.1")},
-              box}),
+              ExtendGlow(L"<chart values=\"3 1 4\"@/>"), box}),
         InPanel(L"<chart@/>")));
     out->push_back(Markup(L"sound", L"A sound from assets/ played as it comes into the component; it shows nothing.",
                           {Must(W(L"src", L"A .wav, .mp3, .m4a, .aac, .flac or .wma file in assets/, at most 10 seconds long.", L"assets/chime.wav")),
@@ -316,7 +328,7 @@ void AddTop(std::vector<ElementWord> *out) {
                     kMeta + L"<div class=\"a\">x</div>\n<style@>\n.a { color: #FFFFFF; }\n</style>\n"});
     // A <div> at the top of the markup is a panel: what the person drags and resizes.
     const std::wstring groups =
-        L"<settings>\n<animation/>\n<shadow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n<blend/>\n<textstyle id=\"title\" label=\"Title\"/>\n</settings>\n";
+        L"<settings>\n<animation/>\n<shadow/>\n<glow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n<blend/>\n<textstyle id=\"title\" label=\"Title\"/>\n</settings>\n";
     std::vector<AttributeWord> panel = {
         Choose(L"anchor", L"Where on the screen the panel is placed.",
                {L"top", L"top-left", L"top-right", L"left", L"center", L"right", L"bottom-left", L"bottom", L"bottom-right"}),
@@ -336,7 +348,7 @@ void AddTop(std::vector<ElementWord> *out) {
         In(W(L"height", L"With resize=\"free\", the height of the box the person resizes, in em.", L"3"), kMeta + L"<div resize=\"free\"@>x</div>\n"),
         W(L"label", L"The panel's name in the theme editor, 1 to 40 characters.", L"Clock"),
         In(Several(L"extend", L"Ready-made groups of <settings> the panel is drawn with, by their ids, apart by spaces.",
-                   {L"animation", L"shadow", L"reflection", L"backdrop", L"texteffects", L"blend", L"title"}),
+                   {L"animation", L"shadow", L"glow", L"reflection", L"backdrop", L"texteffects", L"blend", L"title"}),
            kMeta + groups + L"<div@>x</div>\n")};
     out->push_back({L"", L"div", L"A panel: what the person drags and resizes in the theme editor.", Join({panel, Common(), Pointer()}),
                     kMeta + kInterfaceScript + L"<div@>x</div>\n"});
@@ -413,6 +425,7 @@ void AddSettings(std::vector<ElementWord> *out) {
                   {L"shadow", L"A shadow of all a panel that names it draws."},
                   {L"reflection", L"A panel that names it, mirrored beyond one edge."},
                   {L"backdrop", L"A glow behind an element that names it in extend, or a plate round it: acrylic, glass, a color, a gradient or a picture, with an edge and a shadow."},
+                  {L"glow", L"What a panel, an element, a <spectrum>, <img>, <svg> or <chart> that names it in extend draws, glowing: how dense the light is, how far it reaches and how evenly, how white it is at its core, and in its own colors or one."},
                   {L"blend", L"How a panel that names it in extend blends with the wallpaper and what else is under it."},
                   {L"datetime", L"The date's format and the component's language, which the person may set apart from the clock settings. Time.date, the other words of Time and t() follow them."},
                   {L"texteffects", L"An outline, a glow and a gradient for the words of an element that names it in extend."},

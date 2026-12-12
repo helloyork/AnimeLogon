@@ -85,6 +85,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.03" opacity="0.45" y="0.015"/>
     <shadow id="halo" label="外围阴影" blur="0.25" opacity="0" y="0.05"/>
+    <glow strength="0"/>
     <reflection/>
   </properties>
 </settings>
@@ -106,7 +107,7 @@
 <div anchor="right"
      size="4.5"
      margin="4.5"
-     extend="animation texteffects shadow halo reflection blend"
+     extend="animation texteffects shadow halo glow reflection blend"
      class="panel"
      style="opacity: {Settings.opacity}; --d: {D}rem">
   <!-- The face: the dial's backdrop, behind everything, solid or frosted. -->

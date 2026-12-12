@@ -1047,9 +1047,11 @@ private:
         bool counts = false;
         double number = 0.0;
         int decimals = 0;
-        // Of the ready-made groups it extends: the text effects, the backdrop, and whether it has a text style.
+        // Of the ready-made groups it extends: the text effects, the backdrop, whether it has a text style,
+        // and its glows (a panel's are the panel's, skin::Panel::glows).
         const Instance::ReadyMade *effects = nullptr, *backdrop = nullptr;
         bool styled = false;
+        std::vector<const Instance::ReadyMade *> glows;
         std::vector<Made> children;
     };
     using Extended = std::vector<const Instance::ReadyMade *>;
@@ -1141,10 +1143,11 @@ private:
         bool boxed = false;
         for (const Instance::ReadyMade *made : extended) {
             out->presentation.insert(out->presentation.end(), made->css.begin(), made->css.end());
-            boxed = boxed || made->cutsShort || (made->preset == Preset::Backdrop && !panel);
+            boxed = boxed || made->cutsShort || ((made->preset == Preset::Backdrop || made->preset == Preset::Glow) && !panel);
             if (made->preset == Preset::TextStyle) out->styled = true;
             else if (made->preset == Preset::TextEffects) out->effects = made;
             else if (made->preset == Preset::Backdrop) out->backdrop = made;
+            else if (made->preset == Preset::Glow && !panel && out->glows.size() < skin::kMaxGlows) out->glows.push_back(made);
         }
         if (boxed && IsInlineTag(out->tag)) out->presentation.push_back({L"display", L"inline-block", n.line, false});
         if (out->backdrop && !panel) out->presentation.push_back({L"position", L"relative", n.line, false});
@@ -1513,6 +1516,11 @@ private:
         out->live = m.live;
         out->button = m.button;
         out->pointer = m.pointer;
+        for (const Instance::ReadyMade *g : m.glows) {
+            skin::Glow glow;
+            skin::ReadGlow(g->attributes, &glow);
+            if (glow.strength > 0.0f) out->glows.push_back(glow);
+        }
         Animations(out->style, parentStyle, out);
         if (m.tag == L"svg") {
             auto svg = std::make_shared<skin::Svg>();
@@ -1638,6 +1646,10 @@ private:
                 panel.shadows.push_back(shadow);
             } else if (made->preset == Preset::Backdrop && made->backdrop && made->backdrop->panels) {
                 skin::ReadBackdrop(made->attributes, &panel);
+            } else if (made->preset == Preset::Glow && panel.glows.size() < skin::kMaxGlows) {
+                skin::Glow glow;
+                skin::ReadGlow(made->attributes, &glow);
+                if (glow.strength > 0.0f) panel.glows.push_back(glow);
             } else if (made->preset == Preset::Reflection) {
                 skin::Reflection r;
                 for (const auto &[name, value] : made->attributes) skin::SetReflection(&r, name, value);

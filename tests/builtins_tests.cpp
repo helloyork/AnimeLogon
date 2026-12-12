@@ -532,6 +532,48 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
     CHECK(plate(plated) && std::fabs(plate(plated)->style.opacity - 0.4f) < 1e-5f && std::fabs(blur(plate(plated)) - 0.1f) < 1e-5f);
 }
 
+// Each built-in component but the gradient, which covers the screen, takes the ready-made glow, off as it
+// comes: named by its panel, or by the spectrum of the two spectra, so that what stands in the ring's
+// middle does not glow with it.
+TEST(BuiltInsTakeAGlow) {
+    const data::Snapshot laptop = Laptop();
+    for (const std::wstring &id : BuiltInComponents()) {
+        if (id == L"gradient") continue;
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        const alc::Group *g = s.format2->FindGroup(L"glow");
+        const alc::Setting *strength = s.format2->FindSetting(L"glow.strength");
+        if (!g || !strength) std::printf("  %ls: no glow\n", id.c_str());
+        CHECK(g && g->preset == alc::Preset::Glow && g->properties && strength && strength->fallback == L"0");
+        alc::Moment m;
+        m.local = Day(2026, 11, 27);
+        m.format = StandardFormat(L"en-US");
+        m.data = &laptop;
+        m.locked = true;
+        // The glows of its panels, and of its spectrum.
+        auto glows = [&](const skin::Values &values) {
+            const skin::Resolved r = alc::Instance(s.format2, values).Render(m);
+            size_t panels = 0, spectra = 0;
+            for (const skin::Panel &p : r.panels) panels += p.glows.size();
+            for (const skin::Box *b : boxes::All(r, L"spectrum")) spectra += b->glows.size();
+            return std::make_pair(panels, spectra);
+        };
+        CHECK(glows({}) == std::make_pair((size_t)0, (size_t)0));
+        // One that shows nothing with this data has nothing to glow; that each names it is in what it is written of.
+        const bool bands = id == L"spectrum" || id == L"spectrum_ring";
+        const auto lit = glows({{L"glow.strength", L"2"}});
+        const bool shown = !alc::Instance(s.format2, {}).Render(m).panels.empty();
+        if (shown) CHECK(lit == std::make_pair((size_t)(bands ? 0 : 1), (size_t)(bands ? 1 : 0)));
+        bool named = false;
+        for (const alc::Node *panel : alc::PanelNodes(s.format2->markup)) {
+            const alc::Attribute *extend = panel->Find(L"extend");
+            named = named || (extend && (L" " + extend->literal + L" ").find(L" glow ") != std::wstring::npos);
+        }
+        CHECK(named == !bands);
+    }
+}
+
 // A card is drawn round what a component shows, never round nothing: the battery on a desktop with no
 // battery, and what is playing while nothing plays, show no card, as they show no words.
 TEST(BuiltInsDrawNoEmptyCard) {
