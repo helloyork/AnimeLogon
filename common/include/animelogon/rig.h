@@ -154,6 +154,11 @@ struct MeshOptions {
     // each one's own side, so that they remain apart.
     double margin = 0;
     int visible = 3;  // a pixel counts from this much alpha, of 255: what is left out is never seen
+    // Where the points are to lie closer together: a mask over the picture's box, of any size, 0 for as `spacing`
+    // says and 255 for `finest` times closer, in proportion between. A face's eyes and mouth need far more points to
+    // close and open than the hair round them does to sway. Null for none, which makes the mesh it always was.
+    const scenedraft::Pixels *finer = nullptr;
+    double finest = 6;
 };
 
 // A mesh over every visible pixel of `picture`: its alpha, or the values of a mask. With `mask`, only

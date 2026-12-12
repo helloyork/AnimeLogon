@@ -467,7 +467,8 @@ std::shared_ptr<scenedraft::Pixels> Projects::BeginStroke(Library &library, cons
     } else {
         return refuse("project.refused.gone");
     }
-    if (!id.chosen && (name.empty() || shared)) {
+    // What is chosen, and a mask a mesh is made with, are in no scene: nothing shows them but the page.
+    if (!id.chosen && id.mesh.empty() && (name.empty() || shared)) {
         // It gets a mask of its own first, in the same step: the scene shows the stroke on that.
         if (name.empty()) name = open_->folder->Put(*pixels);
         if (name.empty()) return refuse("project.refused.disk");

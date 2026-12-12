@@ -70,6 +70,18 @@ struct Clicks {
     bool operator==(const Clicks &o) const { return on == o.on && chosen == o.chosen && after == o.after && clicks == o.clicks; }
 };
 
+// How the mesh of a rig is made (rigedit.h Make), as the person set it: the scene has only what came of it, the rig's
+// file. The masks lie over the picture of the layer the rig bends, as an effect's mask does.
+struct MeshSetup {
+    double detail = 1;   // how much closer together its points are than they are by themselves: kDetail
+    double margin = 0;   // how far it reaches past what the picture shows, as a part of its longer side; 0 as by itself
+    std::wstring finer;  // pixels of a mask: where its points lie closer still (rig::MeshOptions::finer); empty for none
+    std::wstring still;  // pixels of a mask: what no bone that sways may move; empty for none
+    static constexpr double kLeastDetail = 0.5, kMostDetail = 3, kMostMargin = 0.1;
+    bool Plain() const { return detail == 1 && margin == 0 && finer.empty() && still.empty(); }
+    bool operator==(const MeshSetup &o) const { return detail == o.detail && margin == o.margin && finer == o.finer && still == o.still; }
+};
+
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
 // scene format has only ids; they stay in the project.
 struct Animation {
@@ -77,7 +89,10 @@ struct Animation {
     std::map<std::wstring, std::wstring> names;  // a layer's id -> what the person calls it
     Chosen chosen;
     Clicks clicks;
-    bool operator==(const Animation &o) const { return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks; }
+    std::map<std::wstring, MeshSetup> meshes;  // a rig's id among the scene's assets -> how its mesh is made; none as by itself
+    bool operator==(const Animation &o) const {
+        return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes;
+    }
 };
 using AnimationRef = std::shared_ptr<const Animation>;
 // The scene alone, for whoever draws it: the same object, kept alive by either.

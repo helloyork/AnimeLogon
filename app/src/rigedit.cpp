@@ -14,6 +14,7 @@
 #include "animelogon/text.h"
 #include "animelogon/xml.h"
 
+#include "projectfolder.h"
 #include "rigpaint.h"
 #include "scenedrag.h"
 
@@ -701,42 +702,35 @@ Gale GaleOn(const rig::Rig &moving) {
     return out;
 }
 
-// How much of each vertex rests while the strands move that `moving` is bound to alone: 0 to 1.
-//
-// The strands go, and skin and cloth beside them are to stay. But where a place moves far, little may change from it to
-// the next, or the picture between them would be pressed together or drawn out: all of it changes at the soonest over
-// kPassage times the way the place goes in the strongest wind. So the line goes, what is no strand goes as little as that
-// allows, and the strand as much as that allows: the passage lies in the hair as far as there is hair for it. With `ease`
-// it also sets in gradually on the hair's side (below).
-std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Strands &strands, const std::vector<Line> &lines, bool ease) {
-    constexpr double kPassage = 2.7, kLeast = 0.02 * kSide;
-    const rig::Mesh &mesh = moving.mesh;
-    const size_t n = mesh.vertices.size();
+// Where a place moves far, little of what goes with the strands may change from it to the next, or the picture between
+// them would be pressed together or drawn out: all of it changes at the soonest over kPassage times the way the place goes
+// in the strongest wind (Gale::most), or over kLeast where it hardly goes. The mesh's edges, and how much may change along
+// each.
+struct Passage {
+    static constexpr double kPassage = 2.7, kLeast = 0.02 * kSide;
     // In an order of their own: binding puts a mesh's in another, and the same weights have to come of it every time.
     std::vector<std::array<int, 3>> triangles;
-    for (size_t t = 0; t < mesh.triangles.size(); t += 3) {
-        std::array<int, 3> v{mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]};
-        std::rotate(v.begin(), std::min_element(v.begin(), v.end()), v.end());
-        triangles.push_back(v);
-    }
-    std::sort(triangles.begin(), triangles.end());
-    const auto at = [&](size_t v) { return Point{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y}; };
-    // Where each goes with the strands, at moments of the strongest wind there is ready-made, and how far at most.
-    const Gale gale = GaleOn(moving);
-    const std::vector<double> &most = gale.most;
-    const auto placed = [&](size_t v, int m, double goes) { return gale.Placed(moving.mesh, v, m, goes); };
-    std::vector<std::vector<std::pair<int, double>>> beside(n);  // and how much may change on the way there
-    for (const auto &t : triangles)
-        for (int k = 0; k < 3; ++k) {
-            const int a = t[k], b = t[(k + 1) % 3];
-            const double step = Off(at(a), at(b)) / std::max(kLeast, kPassage * std::max(most[a], most[b]));
-            for (const auto &[from, to] : {std::pair{a, b}, {b, a}})
-                if (std::none_of(beside[from].begin(), beside[from].end(), [to = to](const auto &o) { return o.first == to; })) beside[from].emplace_back(to, step);
+    std::vector<std::vector<std::pair<int, double>>> beside;  // by vertex, its neighbours and how much may change on the way there
+    Passage(const rig::Mesh &mesh, const std::vector<double> &most) : beside(mesh.vertices.size()) {
+        for (size_t t = 0; t < mesh.triangles.size(); t += 3) {
+            std::array<int, 3> v{mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]};
+            std::rotate(v.begin(), std::min_element(v.begin(), v.end()), v.end());
+            triangles.push_back(v);
         }
+        std::sort(triangles.begin(), triangles.end());
+        const auto at = [&](size_t v) { return Point{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y}; };
+        for (const auto &t : triangles)
+            for (int k = 0; k < 3; ++k) {
+                const int a = t[k], b = t[(k + 1) % 3];
+                const double step = Off(at(a), at(b)) / std::max(kLeast, kPassage * std::max(most[a], most[b]));
+                for (const auto &[from, to] : {std::pair{a, b}, {b, a}})
+                    if (std::none_of(beside[from].begin(), beside[from].end(), [to = to](const auto &o) { return o.first == to; })) beside[from].emplace_back(to, step);
+            }
+    }
     // Every one at most what its neighbours are and the step from them.
-    const auto limit = [&](std::vector<double> *so) {
+    void Limit(std::vector<double> *so) const {
         Queue next;
-        for (size_t v = 0; v < n; ++v)
+        for (size_t v = 0; v < so->size(); ++v)
             if ((*so)[v] < 1) next.emplace((*so)[v], (int)v);
         while (!next.empty()) {
             const auto [now, v] = next.top();
@@ -745,7 +739,30 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
             for (const auto &[to, step] : beside[v])
                 if (now + step < (*so)[to] - 1e-9) (*so)[to] = now + step, next.emplace(now + step, to);
         }
-    };
+    }
+};
+
+// How much of each vertex rests while the strands move that `moving` is bound to alone: 0 to 1.
+//
+// The strands go, and skin and cloth beside them are to stay, as fast as a Passage lets that change. So the line goes, what
+// is no strand goes as little as that allows, and the strand as much as that allows: the passage lies in the hair as far as
+// there is hair for it. With `ease` it also sets in gradually on the hair's side (below). `held`, by vertex or empty, is as
+// much as rests at least, whatever else is said there: what the person painted to stay (StillOf). The passage from that
+// lies outside it.
+std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Strands &strands, const std::vector<Line> &lines, bool ease,
+                              const std::vector<double> &held) {
+    constexpr double kPassage = Passage::kPassage;
+    const rig::Mesh &mesh = moving.mesh;
+    const size_t n = mesh.vertices.size();
+    const auto at = [&](size_t v) { return Point{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y}; };
+    // Where each goes with the strands, at moments of the strongest wind there is ready-made, and how far at most.
+    const Gale gale = GaleOn(moving);
+    const std::vector<double> &most = gale.most;
+    const auto placed = [&](size_t v, int m, double goes) { return gale.Placed(moving.mesh, v, m, goes); };
+    const Passage passage(mesh, most);
+    const std::vector<std::array<int, 3>> &triangles = passage.triangles;
+    const auto &beside = passage.beside;
+    const auto limit = [&](std::vector<double> *so) { passage.Limit(so); };
     std::vector<double> lost(n, 1), goes(n, 1);
     std::vector<uint8_t> on(n, 0), strand(n, 0);
     std::vector<int> nearest(n, 0);
@@ -768,6 +785,7 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
         const Point p = at(v), root = line[0], next = line[1];
         const double behind = -((p.x - root.x) * (next.x - root.x) + (p.y - root.y) * (next.y - root.y)) / std::max(1.0, Off(root, next));
         if (behind > 0 && PartOf(line, p) == 0) goes[v] = std::min(goes[v], 1 - std::min(1.0, behind / (0.1 * LengthOf(line))));
+        if (!held.empty()) goes[v] = std::min(goes[v], 1 - held[v]);
     }
     limit(&goes);
     // Nothing goes by itself: what is in the midst of others, a fringe or the tip of a nose of the hair's colour, goes as
@@ -843,8 +861,23 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
         for (size_t v = 0; v < n; ++v)
             if (const double r = (evened[v] - kFaint) / (1 - kFaint); reach[v] > 0 && r > rest[v]) out[v] = 1 - std::min(1.0, r);
     }
+    // The evening may have given what was painted to stay a little of what goes beside it.
+    if (!held.empty())
+        for (size_t v = 0; v < n; ++v) out[v] = std::min(out[v], 1 - held[v]);
     for (double &v : out) v = 1 - v;
     return out;
+}
+
+// How much of each vertex rests where only `held` says so, by vertex (StillOf), while the chains that sway move that
+// `moving` is bound to alone: at least that, and around it as much more as a Passage asks for, so that what moves beside
+// it is not creased at its edge.
+std::vector<double> HeldOf(const rig::Rig &moving, const std::vector<double> &held) {
+    const Passage passage(moving.mesh, GaleOn(moving).most);
+    std::vector<double> goes(held.size());
+    for (size_t v = 0; v < held.size(); ++v) goes[v] = 1 - held[v];
+    passage.Limit(&goes);
+    for (double &v : goes) v = 1 - v;
+    return goes;
 }
 
 // Lays the chain that holds what the others do not move: along the middle of that, upright unless it clearly
@@ -1224,7 +1257,9 @@ bool OnPicture(const Chain &c, const sd::Pixels &picture, const sd::Pixels *mask
     return false;
 }
 
-bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why) {
+bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why,
+               const sd::Pixels *still) {
+    const std::vector<double> held = how >= 1 ? StillOf(mesh, still) : std::vector<double>();
     // The bones' lines by chain, to whole units: a rig that was written and read has its bones so.
     rig::Resting resting;
     resting.bones.resize(bones.size(), 0);
@@ -1244,11 +1279,23 @@ bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &
         if (at == lines.end()) lines.push_back({chain, {head, tail}});
         else at->second.push_back(tail);
     }
-    if (how < 1 || !rests || others || lines.empty() || !picture || !sd::Valid(*picture)) return rig::Bind(mesh, bones, out, why);
+    if (how < 1 || !rests || others || lines.empty() || !picture || !sd::Valid(*picture)) {
+        if (held.empty()) return rig::Bind(mesh, bones, out, why);
+        // What was painted to stay goes with the chains that bend at their joints alone, the figure's, and not with those
+        // that sway.
+        rig::Resting kept;
+        kept.bones.resize(bones.size(), 0);
+        for (size_t i = 0; i < bones.size(); ++i) kept.bones[i] = bones[i].stiff;
+        if (std::none_of(kept.bones.begin(), kept.bones.end(), [](uint8_t b) { return b != 0; })) return rig::Bind(mesh, bones, out, why);
+        kept.much = [&held](const rig::Rig &moving) { return HeldOf(moving, held); };
+        if (!rig::Bind(mesh, bones, out, why, &kept)) return false;
+        if (out->how == 1) out->how = how;
+        return true;
+    }
     std::vector<Line> all;
     for (auto &l : lines) all.push_back(std::move(l.second));
     const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all, how);
-    resting.much = [&, how](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all, how >= 4); };
+    resting.much = [&, how](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all, how >= 4, held); };
     // From 4 on, where the hair meets what rests nothing changes at once: the share of rest sets in gradually (RestingOf), and
     // a bone of the hair that has to give its place to what rests gives way before it, as far before as the strongest wind
     // asks for.
@@ -1271,9 +1318,26 @@ bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &
 }
 }  // namespace
 
-bool Bound(const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why) {
+bool Bound(const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why,
+           const sd::Pixels *still) {
     Told told;
-    return BoundWith(&told, mesh, bones, picture, mask, how, out, why);
+    return BoundWith(&told, mesh, bones, picture, mask, how, out, why, still);
+}
+
+std::vector<double> StillOf(const rig::Mesh &mesh, const sd::Pixels *still) {
+    if (!still || !sd::Valid(*still) || still->format != sd::Format::Mask || mesh.width < 1 || mesh.height < 1) return {};
+    if (std::all_of(still->bytes.begin(), still->bytes.end(), [](uint8_t v) { return v == 0; })) return {};
+    std::vector<double> out(mesh.vertices.size());
+    const auto at = [&](int x, int y) { return (double)still->bytes[(size_t)y * still->width + x]; };
+    for (size_t v = 0; v < out.size(); ++v) {
+        // Bilinear between the mask's pixel middles, as the mesh's sizes are (rig_mesh.cpp).
+        const double u = std::clamp((double)mesh.vertices[v].x / mesh.width * still->width - 0.5, 0.0, still->width - 1.0);
+        const double w = std::clamp((double)mesh.vertices[v].y / mesh.height * still->height - 0.5, 0.0, still->height - 1.0);
+        const int x0 = (int)u, y0 = (int)w, x1 = std::min(x0 + 1, still->width - 1), y1 = std::min(y0 + 1, still->height - 1);
+        const double fx = u - x0, fy = w - y0;
+        out[v] = ((1 - fy) * ((1 - fx) * at(x0, y0) + fx * at(x1, y0)) + fy * ((1 - fx) * at(x0, y1) + fx * at(x1, y1))) / 255;
+    }
+    return out;
 }
 
 Made Make(const From &from, const std::vector<json::Value> &edits) {
@@ -1332,7 +1396,12 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
             if (c.on.empty() && c.id != kRest && (c.bone < 0 || (!c.stiff && was.empty()))) Hang(e.s, &c);
     }
     Made out = std::move(e.out);
-    if (e.s.chains.empty()) return out;
+    if (e.s.chains.empty()) {
+        // Without bones there is no rig, and nothing for its shapes to move.
+        if (from.rig)
+            for (const rig::Shape &shape : from.rig->shapes) out.lost.push_back(shape.id);
+        return out;
+    }
     const std::vector<rig::Bone> bones = BonesOf(e.s);
     if (bones.size() > rig::kMaxBones) {
         e.Many();
@@ -1350,18 +1419,26 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     std::future<Painted> painted;
     if (from.rig && !anew)
         painted = std::async(std::launch::async, [&from] {
-            return from.rigPicture ? PaintedOf(*from.rig, from.rigPicture.get(), from.rigMask.get()) : PaintedOf(*from.rig, from.picture.get(), from.mask.get());
+            const sd::Pixels *still = (from.stillWas ? from.rigStill : from.still).get();
+            return from.rigPicture ? PaintedOf(*from.rig, from.rigPicture.get(), from.rigMask.get(), still) : PaintedOf(*from.rig, from.picture.get(), from.mask.get(), still);
         });
     rig::MeshOptions options;
+    // As many points as the person asked for, and reaching as far as the effects need, or the person asked.
+    options.spacing /= std::clamp(from.detail, project::MeshSetup::kLeastDetail, project::MeshSetup::kMostDetail);
     if (from.margin > 0) options.margin = from.margin * from.picture->height;
+    if (from.outward > 0) options.margin = std::max(options.margin, std::min(from.outward, project::MeshSetup::kMostMargin) * std::max(w, h));
+    if (from.finer && sd::Valid(*from.finer) && from.finer->format == sd::Format::Mask) options.finer = from.finer.get();
     rig::Mesh mesh;
     auto made = std::make_shared<rig::Rig>();
     std::wstring why;
-    if (!rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why) || !BoundWith(&told, mesh, bones, from.picture.get(), from.mask.get(), rig::kHows - 1, made.get(), &why)) {
+    if (!rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why) ||
+        !BoundWith(&told, mesh, bones, from.picture.get(), from.mask.get(), rig::kHows - 1, made.get(), &why, from.still.get())) {
         ALOG(L"project: no rig: %s", why.c_str());
         return refuse("project.refused.bones_outside");
     }
     if (painted.valid()) Carry(painted.get(), out.chains, made.get());
+    // The shapes the mesh had, on the mesh it has now: the same mesh keeps them as they were.
+    if (from.rig) CarryShapes(*from.rig, made.get(), &out.lost);
     out.rig = std::move(made);
     return out;
 }

@@ -269,13 +269,18 @@ export interface ProjectScene {
   camera: { motions: SceneMotion[] };
   // `area`: the ready-made shape a mask still has, or empty (editor/ready.ts AREAS), and where that begins, in
   // percent across or down the picture.
-  assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
+  assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number; mesh?: MeshSetup }[];
   settings: SceneSetting[];
   rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
   chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
   // The clicks an area was picked with last, 0 to 1 across and down the picture.
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
 }
+// How a rig's mesh is made (app/src/projectfolder.h MeshSetup): how much closer its points are than by themselves, how far
+// it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
+// masks of where its points lie closer still and of what no swaying bone moves, empty for none. `effects`: how far the
+// effects of the layer push its picture out before it is bent, as a part of the layer's height.
+export interface MeshSetup { detail: number; margin: number; finer: string; still: string; effects: number }
 // Bones in a line, as the person drew them (app/src/rigedit.h): a lock of hair, an arm. Places are in the box of
 // the layer that has them.
 export interface BoneChain {
@@ -758,7 +763,7 @@ export type FromNative =
   | { type: 'projectWeights'; seq: number; weights: string; mesh?: { width: number; height: number; points: number[]; triangles: number[] } }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
-  | { type: 'projectArea'; on: string; chosen: boolean; width: number; height: number; part: [number, number, number, number]; empty: boolean }
+  | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
