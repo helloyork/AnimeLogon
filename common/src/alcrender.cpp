@@ -1599,6 +1599,10 @@ private:
                     (a.name == L"width" ? width : height) = std::max(0.0f, (float)std::wcstod(v.c_str(), nullptr));
                 }
             }
+        // As large as the markup makes it, before that.
+        skin::Panel own;
+        skin::ReadPanel(attributes, &own);
+        const float ownWidth = width;
         if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
             const size_t place = at->second;
             panel.part = (int)place + 1;
@@ -1614,6 +1618,9 @@ private:
                 }
         }
         skin::ReadPanel(attributes, &panel);
+        if (own.size > 0.0f) panel.grown = panel.size / own.size;
+        if (ownWidth > 0.0f && width > 0.0f) panel.grown *= width / ownWidth;
+        panel.grown = std::max(1.0f, panel.grown);
         Frame inside(&scope);
         expr::Table box;
         Put(box, L"width", Value::Number(width));

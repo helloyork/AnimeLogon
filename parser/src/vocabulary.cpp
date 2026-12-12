@@ -320,7 +320,7 @@ void AddTop(std::vector<ElementWord> *out) {
     std::vector<AttributeWord> panel = {
         Choose(L"anchor", L"Where on the screen the panel is placed.",
                {L"top", L"top-left", L"top-right", L"left", L"center", L"right", L"bottom-left", L"bottom", L"bottom-right"}),
-        W(L"size", L"The panel's font size, in percent of the screen's height: 1 to 200. A panel may be as large as four screens each way, and hang past the screen's edges.", L"10"),
+        W(L"size", L"The panel's font size, in percent of the screen's height: 1 to 200. At the component's own size a panel wider than the screen is drawn smaller to fit; the person can make it larger than the screen.", L"10"),
         W(L"margin", L"Distance from the screen edges the anchor is next to, in percent of the shorter side: 0 to 40.", L"7"),
         W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -500 to 500.", L"0"),
         W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -500 to 500.", L"0"),

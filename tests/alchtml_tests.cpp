@@ -283,19 +283,14 @@ TEST(alchtml_boxes_are_laid_out_and_painted) {
     // The panel's bound is the root's box, in the middle of the picture.
     const D2D1_RECT_F bound = canvas.BoundOf(L"p1");
     CHECK(Near((bound.left + bound.right) / 2.0f, 320.0f, 2.0f) && Near(bound.right - bound.left, 5.0f * 36.0f, 3.0f));
-    // One wider than the display is drawn at its size, cut off at the display's edges, up to four
-    // displays wide; wider still, it is drawn smaller as a whole, not wrapped.
-    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><div style=\"width: 30rem; height: 1rem; background: #ff0000\"></div></div>"));
-    const Spot whole = Where(canvas.Draw(), Red);
-    CHECK(whole.left == 0 && whole.right == 639);
-    const D2D1_RECT_F across = canvas.BoundOf(L"p1");
-    CHECK(Near(across.right - across.left, 30.0f * 36.0f, 3.0f) && Near((across.left + across.right) / 2.0f, 320.0f, 2.0f));
-    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><div style=\"width: 80rem; height: 1rem; background: #ff0000\"></div>"
-                      L"<p style=\"color: #00ff00; margin: 0; text-align: center\">words that would wrap at the width of the display but do not</p></div>"));
-    const Spot words = Where(canvas.Draw(), Green);
-    const D2D1_RECT_F widest = canvas.BoundOf(L"p1");
-    CHECK(Near(widest.right - widest.left, 4.0f * 640.0f, 4.0f));
-    CHECK(words.count > 100 && words.bottom - words.top < 36);  // one line
+    // One wider than the room between its margins is drawn smaller as a whole, not wrapped.
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><div style=\"width: 30rem; height: 1rem; background: #ff0000\"></div>"
+                      L"<p style=\"color: #00ff00; margin: 0\">words that would wrap at the width of the display but do not</p></div>"));
+    const std::vector<uint8_t> wide = canvas.Draw();
+    const Spot whole = Where(wide, Red), words = Where(wide, Green);
+    const float room = 640.0f - 2.0f * 0.07f * 360.0f;
+    CHECK(Near((float)(whole.right - whole.left + 1), room, 4.0f));
+    CHECK(words.count > 100 && words.bottom - words.top < 30);  // one line
 }
 
 TEST(alchtml_pointer_events_on_any_element) {

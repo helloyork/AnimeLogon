@@ -2202,10 +2202,10 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
     };
     // A square three displays high, held by its middle: placed by its offsets as a smaller one is,
     // rather than centred on the display as it was.
-    const std::wstring square = L"<div anchor=\"center\" size=\"100\" style=\"width: 3em; height: 3em; background: #FF0000\"></div>";
+    const std::wstring square = L"<div anchor=\"center\" size=\"10\" style=\"width: 3em; height: 3em; background: #FF0000\"></div>";
     {
         Canvas canvas;
-        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-y", L"100"}}));
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.size", L"100"}, {L"p1.offset-y", L"100"}}));
         canvas.Draw();
         const D2D1_RECT_F b = boundOf(canvas);
         CHECK(Near(b.top, 0.0f, 1.5f) && Near(b.bottom - b.top, 3.0f * H, 2.0f) && Near((b.left + b.right) / 2.0f, W / 2.0f, 1.5f));
@@ -2213,13 +2213,13 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
     // Sent far past an edge, a quarter of the display stays covered.
     {
         Canvas canvas;
-        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-y", L"500"}}));
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.size", L"100"}, {L"p1.offset-y", L"500"}}));
         const Spot red = Where(canvas.Draw(), Red);
         CHECK(Near(boundOf(canvas).top, 0.75f * H, 1.5f) && Near((float)red.top, 0.75f * H, 1.5f) && red.bottom == (int)H - 1);
     }
     {
         Canvas canvas;
-        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-x", L"-200"}}));
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.size", L"100"}, {L"p1.offset-x", L"-200"}}));
         const Spot red = Where(canvas.Draw(), Red);
         CHECK(Near(boundOf(canvas).right, 0.25f * W, 1.5f) && red.left == 0 && Near((float)red.right + 1.0f, 0.25f * W, 1.5f));
     }
@@ -2244,7 +2244,7 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
     // landscape display is brought in on a portrait one. Down it, it may still be larger.
     {
         Canvas canvas;
-        CHECK(canvas.Show(square));
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.size", L"100"}}));
         canvas.Draw(200, 360);
         const D2D1_RECT_F b = boundOf(canvas);
         CHECK(Near(b.right - b.left, 200.0f - 2.0f * 0.07f * 200.0f, 2.0f) && Near(b.left, 0.07f * 200.0f, 1.5f));
@@ -2253,14 +2253,35 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
     // room round it; what shows is the same.
     {
         Canvas canvas;
-        const std::wstring band = L"<div anchor=\"left\" margin=\"0\" size=\"50\" style=\"width: 12em; height: 1em; background: #FF0000\"></div>";
-        CHECK(canvas.Show(band, 50, nullptr, {{L"p1.offset-x", L"-100"}}));
+        const std::wstring band = L"<div anchor=\"left\" margin=\"0\" size=\"5\" style=\"width: 12em; height: 1em; background: #FF0000\"></div>";
+        CHECK(canvas.Show(band, 50, nullptr, {{L"p1.size", L"50"}, {L"p1.offset-x", L"-100"}}));
         const Spot red = Where(canvas.Draw(), Red);
         const D2D1_RECT_F b = boundOf(canvas);
         CHECK(Near(b.left, -W, 1.5f) && Near(b.right - b.left, 12.0f * 0.5f * H, 2.0f));
         CHECK(red.left == 0 && red.right == (int)W - 1 && Near((float)red.Height(), 0.5f * H, 1.5f));
         const size_t whole = (size_t)(12.0f * 0.5f * H) * (size_t)(0.5f * H) * 4;
         CHECK(canvas.view.PanelBytes() > 0 && canvas.view.PanelBytes() < whole * 3 / 4);
+    }
+    // What does not fit at the component's own size is drawn smaller to fit, as it always was: a frame
+    // made for a wider display, a long title. Made larger than that it grows from there as many times as
+    // it was made larger, past the display's edges, without a jump; made smaller, it stays within them.
+    {
+        const std::wstring frame = L"<div anchor=\"center\" margin=\"0\" size=\"10\" resize=\"free\" width=\"20\" height=\"2\""
+                                   L" style=\"background: #FF0000\"></div>";  // 720 pixels across 640
+        auto wide = [&](const std::map<std::wstring, std::wstring> &values) {
+            Canvas canvas;
+            if (!canvas.Show(frame, 50, nullptr, values)) return -1.0f;
+            canvas.Draw();
+            const D2D1_RECT_F b = boundOf(canvas);
+            return b.right - b.left;
+        };
+        CHECK(Near(wide({}), W, 1.5f));
+        CHECK(Near(wide({{L"p1.size", L"10"}, {L"p1.width", L"20"}}), W, 1.5f));  // set to what it is
+        CHECK(Near(wide({{L"p1.size", L"10.1"}}), 1.01f * W, 1.5f));
+        CHECK(Near(wide({{L"p1.size", L"15"}}), 1.5f * W, 2.0f));
+        CHECK(Near(wide({{L"p1.width", L"30"}}), 1.5f * W, 2.0f));
+        CHECK(Near(wide({{L"p1.size", L"9"}}), W, 1.5f));       // 648 pixels
+        CHECK(Near(wide({{L"p1.size", L"5"}}), 360.0f, 1.5f));  // as it is made, where that fits
     }
     // Rising in, a panel that hangs far past the top shows what lies above the display on the way.
     {

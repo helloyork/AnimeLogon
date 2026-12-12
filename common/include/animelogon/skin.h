@@ -617,6 +617,10 @@ struct Panel {
     // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
     // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.
     float delay = 0.0f;
+    // Format 2: how many times as large as the component's markup makes it a theme or a person has made
+    // the panel -- by its size, and by its width where it may be resized freely. 1 when no larger. One
+    // made larger may run past the display; what does not fit at its own size is drawn smaller (SkinView).
+    float grown = 1.0f;
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;

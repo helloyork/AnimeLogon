@@ -3042,10 +3042,12 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     };
     auto font = [this](const std::wstring &name) { return FontOf(name); };
     const bool spectral = skin::Listens(panel);
-    // A panel is drawn as large as its size makes it, up to kPanelLargest times its display each way;
-    // larger, it is drawn smaller to fit. Across a display taller than wide it keeps within its margins,
-    // as format 1's do -- one that holds a spectrum within the display's width -- so that a theme made
-    // on a landscape display is brought in on a portrait one.
+    // A panel as large as its component makes it is drawn smaller to fit between its margins, as format
+    // 1's are -- one that holds a spectrum within the display's width: a frame made for a wide display on
+    // a narrower one, a title longer than the screen. One a theme or a person made larger than that
+    // (Panel::grown) is drawn that many times as large as it would be then, so that it may run past the
+    // display, up to kPanelLargest times it each way. Across a display taller than wide every panel keeps
+    // within its margins, so that a theme made on a landscape display is brought in on a portrait one.
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
     auto lay = [&] {
@@ -3058,7 +3060,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     for (int pass = 0; pass < 3; ++pass) {
         if (!lay()) return false;
         const float wide = laid->rect.right - laid->rect.left, tall = laid->rect.bottom - laid->rect.top;
-        const float between = w >= h ? kPanelLargest * w : spectral ? w : w - 2.0f * margin;
+        const float room = spectral ? w : w - 2.0f * margin;
+        const float between = w >= h ? std::min(kPanelLargest * w, room * panel.grown) : room;
         float fit = 1.0f;
         if (wide > between + 0.5f && between > 0) fit = between / wide;
         if (tall > kPanelLargest * h + 0.5f) fit = std::min(fit, kPanelLargest * h / tall);

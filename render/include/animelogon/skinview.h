@@ -37,8 +37,9 @@ constexpr float kPanelStaysOn = 0.25f;
 
 // How many times as large as its display a format 2 panel may be in each direction: a ring of a
 // spectrum far larger than the screen behind a figure, cut off by the screen's edges. A larger one
-// is drawn smaller to fit. Across a display taller than wide it keeps within its margins, a
-// spectrum within the display's width, as it always has.
+// is drawn smaller to fit. It is made that large by a theme or a person (skin::Panel::grown): at its
+// component's own size it is drawn smaller to fit between its margins, a spectrum within the display's
+// width, as it always has been, and so it is at any size across a display taller than wide.
 constexpr float kPanelLargest = 4.0f;
 
 // How far to move a panel whose box runs from `lo` to `hi` along one direction of a display
