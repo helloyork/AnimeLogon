@@ -332,10 +332,10 @@ void AddTop(std::vector<ElementWord> *out) {
     std::vector<AttributeWord> panel = {
         Choose(L"anchor", L"Where on the screen the panel is placed.",
                {L"top", L"top-left", L"top-right", L"left", L"center", L"right", L"bottom-left", L"bottom", L"bottom-right"}),
-        W(L"size", L"The panel's font size, in percent of the screen's height: 1 to 50.", L"10"),
+        W(L"size", L"The panel's font size, in percent of the screen's height: 1 to 200. At the component's own size a panel wider than the screen is drawn smaller to fit; the person can make it larger than the screen.", L"10"),
         W(L"margin", L"Distance from the screen edges the anchor is next to, in percent of the shorter side: 0 to 40.", L"7"),
-        W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -50 to 50.", L"0"),
-        W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -50 to 50.", L"0"),
+        W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -500 to 500.", L"0"),
+        W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -500 to 500.", L"0"),
         W(L"rotate", L"Degrees the panel is turned clockwise about the point its anchor holds: -180 to 180.", L"-3"),
         W(L"delay", L"Seconds after the wallpaper appears before anything of the panel's entrance begins, its enter-delay and its "
                     L"CSS animations included: 0 to 60. The person may change it in the theme editor.",

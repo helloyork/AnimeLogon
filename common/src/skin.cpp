@@ -771,6 +771,14 @@ const Offer kBoxOffers[] = {
     {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
 };
 
+// A format 2 panel's place and size go as far as its attributes do (kPanel2), in place of format 1's:
+// as large as several displays, and far past their edges. The words are format 1's.
+const Offer kLargeOffers[] = {
+    {L"panel", L"offset-x", L"水平偏移", L"以屏幕宽度的百分比计，正值向右。", Control::Slider, -500, 500, 0.1, L"0"},
+    {L"panel", L"offset-y", L"垂直偏移", L"以屏幕高度的百分比计，正值向下。", Control::Slider, -500, 500, 0.1, L"0"},
+    {L"panel", L"size", L"大小", L"以屏幕高度的百分比计，其他文字按比例缩放。", Control::Slider, 1, 200, 0.1, L"10"},
+};
+
 // A format 2 <reflection/> ready-made group (Reflection): the fallbacks are Reflection's own; the
 // ranges are what IsReflectionValue takes.
 const Offer kReflectionOffers[] = {
@@ -1304,7 +1312,12 @@ const AttributeSpec kText2[] = {{L"strike", Type::Bool, 0, 0, false},  {L"lines"
                                 {L"outline-opacity", Type::Number, 0, 1}, {L"glow", Type::Number, 0, 1},
                                 {L"glow-color", Type::Color},           {L"glow-opacity", Type::Number, 0, 1}};
 const AttributeSpec kLine2[] = {{L"opacity", Type::Number, 0, 1}};
-const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
+// A format 2 panel may be far larger than its display and placed far past its edges (skinview.h
+// kPanelLargest): its size and offsets go further than format 1's, whose stay as they were.
+const AttributeSpec kPanel2[] = {{L"size", Type::Number, 1, 200},
+                                 {L"offset-x", Type::Number, -500, 500},
+                                 {L"offset-y", Type::Number, -500, 500},
+                                 {L"layout", Type::Layout},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
                                  {L"rotate", Type::Number, -180, 180},
@@ -2109,7 +2122,12 @@ std::vector<Part> Parts(const Skin &skin) {
                 a.options = OptionsOf(o.attribute);
                 part.adjustments.push_back(std::move(a));
             };
-            for (const Offer &o : kOffers) offer(o);
+            for (const Offer &o : kOffers) {
+                const Offer *large = std::find_if(std::begin(kLargeOffers), std::end(kLargeOffers), [&](const Offer &l) {
+                    return std::wstring(o.element) == l.element && std::wstring(o.attribute) == l.attribute;
+                });
+                offer(large != std::end(kLargeOffers) ? *large : o);
+            }
             for (const Offer &o : kBoxOffers) offer(o);
             parts.push_back(std::move(part));
         }

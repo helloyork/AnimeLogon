@@ -997,7 +997,7 @@ TEST(SkinPanelsLeaveOutTrimShiftAndPlate) {
 }
 
 // A panel may hang past its display's edges by up to three quarters of its box in each direction;
-// a box as long as the display or longer is centred on it. The moves are whole pixels.
+// a format 1 box as long as the display or longer is centred on it. The moves are whole pixels.
 TEST(PanelShiftKeepsAQuarterOfTheBoxOnTheDisplay) {
     CHECK(PanelShift(100.0f, 200.0f, 1000.0f) == 0.0f);   // on the display
     CHECK(PanelShift(-75.0f, 25.0f, 1000.0f) == 0.0f);    // three quarters before its start
@@ -1008,6 +1008,17 @@ TEST(PanelShiftKeepsAQuarterOfTheBoxOnTheDisplay) {
     CHECK(PanelShift(975.5f, 1075.5f, 1000.0f) == -1.0f);
     CHECK(PanelShift(300.0f, 1500.0f, 1000.0f) == -400.0f);  // longer than the display: centred
     CHECK(PanelShift(0.0f, 1000.0f, 1000.0f) == 0.0f);
+    // A format 2 panel is placed by its offsets however large, a quarter of the display covered; one as
+    // long as the display, up to a pixel longer (a band or a spectrum across it), is centred on it.
+    CHECK(PanelShift(100.0f, 200.0f, 1000.0f, true) == 0.0f);
+    CHECK(PanelShift(-300.0f, -200.0f, 1000.0f, true) == 225.0f);  // smaller than the display, as before
+    CHECK(PanelShift(300.0f, 1500.0f, 1000.0f, true) == 0.0f);  // longer than the display: where it is
+    CHECK(PanelShift(-1100.0f, 100.0f, 1000.0f, true) == 150.0f);  // a quarter of the display covered
+    CHECK(PanelShift(900.0f, 2100.0f, 1000.0f, true) == -150.0f);
+    CHECK(PanelShift(-3000.0f, 1000.0f, 1000.0f, true) == 0.0f);  // four displays long, covering it
+    CHECK(PanelShift(-5000.0f, -1000.0f, 1000.0f, true) == 1250.0f);
+    CHECK(PanelShift(100.0f, 1100.5f, 1000.0f, true) == -100.0f);  // as long as the display: centred
+    CHECK(PanelShift(100.0f, 1101.5f, 1000.0f, true) == 0.0f);
 }
 
 TEST(SkinPanelsMayHangPastTheirDisplay) {

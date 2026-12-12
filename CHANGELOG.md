@@ -73,6 +73,7 @@ Changes merged into the develop branch for the next release.
 
 ### Changed
 
+- On a theme's page and in the Editor, a component can be made larger than the screen, up to four times it each way, and placed partly past the screen's edges, which cut it off: a ring spectrum far larger than the screen behind a figure, say. A quarter of it, or of the screen once it is larger than the screen, stays on the screen. Before, a component grew no wider than the screen, and once larger than the screen it was centred on it whatever its place; a component already set that large now shows at the size and place it is set to. One that nobody made larger is still drawn smaller where it does not fit. On a display taller than wide a component still keeps within the screen's width. For component authors, a panel's `size` goes up to 200, and `offset-x` and `offset-y` from -500 to 500.
 - A theme's page starts with its outline: everything on the lock screen, top first, over the background. Components are dragged to another place in it as before. In a theme with layers they can also go between the layers or under all of them, and a layer can be moved past components, but not past another layer. **Background music**, **Wake transition** and **Greeting** are folded at first and say what they are set to.
 - A theme made by someone else that you have changed has **Restore the author's version** at the top of its page. It removes all your changes, and can be undone.
 - Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
@@ -91,6 +92,7 @@ Changes merged into the develop branch for the next release.
 
 ### Fixed
 
+- On a theme's page and in the Editor, zooming the stage with Ctrl and the wheel or a touchpad's pinch keeps the point under the pointer where it is, at any zoom and any display scaling; before, it slipped away, most of all when zooming out or near the stage's edges. Ctrl and + or − zoom about the pointer too while it is over the stage. The stage can be zoomed out to 20 %, where a component far larger than the screen shows whole, and moved until only a strip of it is left in view; Ctrl+0 shows it whole again.
 - **Line width** of the ring spectrum's **Line** now changes how wide the line is, and **Line width** and **Area opacity** of **Performance chart** change its charts. Before, they had no effect.
 - A layer of a scene placed by the **Screen** rather than the stage is where it belongs in the still picture too: before the scene starts on the lock screen, behind the sign-in box and in the theme library, on a display of any shape. Before, on a 21:9 display only a strip of it showed at the top, and on an upright one none of it. The still is drawn for each shape of display the theme is shown on.
 - When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts.

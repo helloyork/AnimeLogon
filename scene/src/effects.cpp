@@ -73,6 +73,13 @@ bool Surface::Fit(ID3D11Device *device, int w, int h, bool room, DXGI_FORMAT pix
         *this = Surface{};
         return false;
     }
+    // A new texture holds whatever was in its memory before. The pixels past the part in use stay so, and reading the
+    // last one in use reads the next as well, at no weight: half floats that are no numbers come through even that,
+    // and a blur then spreads them.
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    const float nothing[4]{};
+    context->ClearRenderTargetView(target.Get(), nothing);
     width = tw; height = th;
     format = pixels;
     return true;

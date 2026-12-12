@@ -323,7 +323,7 @@ TEST(ResolveOverridePrecedence) {
     // settings.ini wins over the theme; a bad override is dropped and the theme's value stays.
     InstanceOverrides &clock = s.themeOverrides[kThemeT].instances[L"clock"];
     clock.values[L"color"] = L"#222222";
-    clock.values[L"size"] = L"99";
+    clock.values[L"size"] = L"999";
     clock.values[L"p1.l1.t1.weight"] = L"600";
     clock.values[L"p1.l9.t1.weight"] = L"600";
     problems.clear();

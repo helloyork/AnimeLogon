@@ -147,8 +147,14 @@ TEST(TheLauncherSeesWhatAnEndingProcessStillHas) {
 
     TerminateProcess(child.hProcess, 3);
     CHECK(WaitForSingleObject(child.hProcess, 2000) == WAIT_OBJECT_0);
-    // Still listed while a handle to it is open, with nothing left running.
-    const endingwatch::Look after = endingwatch::LookAt(child.dwProcessId);
+    // Still listed while a handle to it is open, with nothing left running. The last thread ends a little after its
+    // process does, which on a busy machine is long enough to be seen: look until it has gone, for at most five seconds.
+    endingwatch::Look after = endingwatch::LookAt(child.dwProcessId);
+    for (int tries = 0; tries < 100 && after.threads; ++tries) {
+        Sleep(50);
+        after = endingwatch::LookAt(child.dwProcessId);
+    }
+    if (after.threads) std::printf("    %u thread(s) left, the main one in state %d, waiting for %d\n", (unsigned)after.threads, (int)after.mainState, (int)after.mainWait);
     CHECK(after.threads == 0);
     CloseHandle(child.hProcess);
     CloseHandle(child.hThread);

@@ -558,6 +558,8 @@ export interface Instance {
   author: string;
   sources: string[];  // what it shows besides the clock: the battery, what is playing, a countdown
   feed?: boolean;     // a format 2 component that keeps data on the Feed page
+  // A format 2 component, whose panels may be far larger than the display (editor/keepon.ts).
+  format2?: boolean;
   panels?: number;
   settings?: Setting[];
   parts?: Part[];
