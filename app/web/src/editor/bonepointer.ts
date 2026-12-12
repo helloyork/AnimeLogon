@@ -6,7 +6,7 @@ import { send } from '../native';
 import { getState, select } from '../store';
 import type { BoneChain } from '../types';
 import { boneTool, setBoneTool } from './bonetool';
-import { countOf } from './bonetree';
+import { countOf, endsAt } from './bonetree';
 import { track } from './brush';
 import { liesOf } from './posemath';
 import { pickBone, posedBone, pressPose } from './posing';
@@ -223,9 +223,14 @@ export function pressBones(mark: string | undefined, p: Point, size: Size, event
   if (boneTool().mode === 'add') return pressLine(p, size, event, count);
   const layer = boneLayer(), [what, chain, number] = mark?.split(' ') ?? [], at = +number;
   if (boneTool().mode === 'pose' && layer && what) {
-    // The end of a bone turns it, as the bone itself does; the joint a chain begins at moves its first bone.
-    const end = what === 'joint', root = end && !at;
-    return pressPose(layer.id, { chain, at: end ? Math.max(0, at - 1) : at }, root ? 'move' : what === 'ring' ? 'turn' : boneTool().way, p, size, event);
+    // The end of a bone turns or moves it, as the bone itself does. Where a chain begins at the end of the bone it hangs
+    // from, the two marks are one place, and turning there turns that bone; elsewhere there is nothing to turn at a
+    // bone's head, which picks it.
+    const b = { chain, at: what === 'joint' ? Math.max(0, at - 1) : at };
+    if (what === 'ring') return pressPose(layer.id, b, 'turn', p, size, event);
+    if (what !== 'joint' || at || boneTool().way === 'move') return pressPose(layer.id, b, boneTool().way, p, size, event);
+    const end = endsAt(chainsOf(layer), chain);
+    return end ? pressPose(layer.id, end, 'turn', p, size, event) : pickBone(layer.id, b);
   }
   if (layer && what === 'joint') return pressJoint(layer.id, chain, at, size, event);
   if (layer && what === 'bone') {

@@ -13,11 +13,12 @@ export function boneNamed(chains: BoneChain[], id: string): BoneAt | null {
   const m = /^(.+)-(\d+)$/.exec(id), c = m && chains.find(x => x.id === m[1]), at = m ? +m[2] - 1 : -1;
   return c && at >= 0 && at < countOf(c) ? { chain: c.id, at } : null;
 }
-// What a bone is called: by the person, or by its chain and its place in it; the only one of a chain is the chain.
+// What a bone is called: by the person, or by its chain and its place in it ("Hair 2", "Bones 7-2"); the only one of a
+// chain is the chain.
 export function boneLabel(c: BoneChain, at: number): string {
   const own = c.bones?.[at];
   if (countOf(c) === 1) return c.named || !own ? c.name : own;
-  return own || `${c.name} ${at + 1}`;
+  return own || `${c.name}${/\d$/.test(c.name) ? '-' : ' '}${at + 1}`;
 }
 export const boneLabelIn = (chains: BoneChain[], b: BoneAt) => {
   const c = chains.find(x => x.id === b.chain);
@@ -28,6 +29,12 @@ export function parentOf(chains: BoneChain[], b: BoneAt): BoneAt | null {
   if (b.at > 0) return { chain: b.chain, at: b.at - 1 };
   const c = chains.find(x => x.id === b.chain);
   return c?.on ? { chain: c.on, at: c.bone } : null;
+}
+// The bone a chain hangs from, where the chain begins at that bone's end; or null. In places of the layer's box.
+const TOGETHER = 0.01;
+export function endsAt(chains: BoneChain[], chain: string): BoneAt | null {
+  const c = chains.find(x => x.id === chain), on = c?.on ? chains.find(x => x.id === c.on) : undefined, end = on?.joints[c!.bone + 1], first = c?.joints[0];
+  return end && first && Math.hypot(end[0] - first[0], end[1] - first[1]) < TOGETHER ? { chain: c!.on, at: c!.bone } : null;
 }
 // Whether `b` is `of` or hangs from it, however far down.
 export function isUnder(chains: BoneChain[], b: BoneAt, of: BoneAt): boolean {

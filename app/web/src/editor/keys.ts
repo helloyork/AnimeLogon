@@ -29,10 +29,10 @@ export function useKeys() {
     // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
     // is not the page's. A popover of the panel's (.pop: how a value changes, a color) covers it for every key
     // but undo and redo, which go on with what was changed in it. A list that is part of the panel (a layer's shapes,
-    // its eyes) is not over anything.
+    // its eyes) is not over anything, nor is a closed field's, which stays in the page unseen while the field has focus.
     let covered = false, popped = false;
     const look = () => {
-      covered = !!document.querySelector('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])');
+      covered = [...document.querySelectorAll('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])')].some(e => e.checkVisibility());
       popped = !!document.querySelector('.pop[role="dialog"]');
     };
     const key = (e: KeyboardEvent) => {

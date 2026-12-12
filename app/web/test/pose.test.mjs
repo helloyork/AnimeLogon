@@ -20,7 +20,7 @@ Object.assign(globalThis, {
   chrome: { webview: { postMessage: m => posted.push(m), addEventListener() {} } },
 });
 const { setState } = await import('../src/store.ts');
-const { allBones, boneLabel, boneNamed, childrenOf, isUnder, parentOf, parentsOf } = await import('../src/editor/bonetree.ts');
+const { allBones, boneLabel, boneNamed, childrenOf, endsAt, isUnder, parentOf, parentsOf } = await import('../src/editor/bonetree.ts');
 const { liesOf, moving, turning } = await import('../src/editor/posemath.ts');
 const { restEdits, setterOf } = await import('../src/editor/posing.ts');
 const { goneWith } = await import('../src/editor/bonehand.ts');
@@ -32,6 +32,18 @@ const { t } = await import('../src/i18n.ts');
 const chain = (id, n, on = '', bone = 0, more = {}) => ({ id, name: id, named: false, stiff: true, on, bone, joints: Array.from({ length: n + 1 }, (_, i) => [0.5, i / n]), bones: Array(n).fill(''), ...more });
 const chains = [chain('torso', 3), chain('bone-1', 1, 'torso', 1, { name: 'Arm', named: true }), chain('bone-2', 2, 'bone-1', 0, { bones: ['', 'Hand'] }), chain('bone-3', 1, 'torso', 2, { bones: ['Hat'] })];
 
+test('a chain that begins at the end of the bone it hangs from is turned there by that bone', () => {
+  const arm = chain('arm', 2, '', 0, { joints: [[0.5, 0.8], [0.5, 0.5], [0.5, 0.2]] });
+  const at = (x, y, bone) => endsAt([arm, chain('hand', 1, 'arm', bone, { joints: [[x, y], [0.5, 0.1]] })], 'hand');
+  assert.deepEqual(at(0.501, 0.2, 1), { chain: 'arm', at: 1 });
+  assert.equal(at(0.501, 0.2, 0), null);
+  assert.equal(at(0.6, 0.2, 1), null);
+  assert.equal(endsAt([arm], 'arm'), null);
+});
+test('the bones of a chain whose name ends in a number are told apart from it', () => {
+  assert.equal(boneLabel(chain('bone-7', 2, '', 0, { name: 'Bones 7' }), 1), 'Bones 7-2');
+  assert.equal(boneLabel(chain('bone-7', 2, '', 0, { name: 'Hair' }), 1), 'Hair 2');
+});
 test('the bones make one tree, whatever chains they are in', () => {
   assert.equal(allBones(chains).length, 7);
   assert.deepEqual(parentOf(chains, { chain: 'bone-2', at: 1 }), { chain: 'bone-2', at: 0 });
@@ -136,7 +148,7 @@ test('undo names a bone as the list does, and how it sways by its chain', () => 
   assert.equal(edit({ do: 'boneSet', id: 'cut-1/bone-2-1', values: { 'sway.strength': 3 } }), t('step.change', { name: 'bone-2' }));
   assert.equal(edit({ do: 'rename', id: 'rig-1/bone:bone-2-2', name: 'Palm' }), t('step.rename', { name: 'Hand' }));
   assert.equal(edit({ do: 'rename', id: 'rig-1/bone-1', name: 'Palm' }), t('step.rename', { name: 'Arm' }));
-  assert.equal(bend({ do: 'drop', chain: 'bone-2', at: 0 }), t('step.remove', { name: 'bone-2 1' }));
+  assert.equal(bend({ do: 'drop', chain: 'bone-2', at: 0 }), t('step.remove', { name: 'bone-2-1' }));
   assert.equal(bend({ do: 'parent', chain: 'bone-2', at: 0, on: '', bone: 0 }), t('step.change', { name: 'bone-2' }));
 });
 
