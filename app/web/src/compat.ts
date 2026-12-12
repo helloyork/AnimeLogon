@@ -4,6 +4,7 @@ import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
 import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
+import * as curves from './editor/curves';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -56,10 +57,12 @@ export function exposeForTests() {
     fitPreview: () => {},
     // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
     // track readers they are made of (editor/tracks.ts); where the dope sheet puts keys (editor/sheet.ts), and the keys
-    // selected on it and automatic keying (editor/keying.ts).
+    // selected on it and automatic keying (editor/keying.ts); the curve editor's model (editor/curves.ts), whose canvases
+    // each say where they drew their keys and handles (`marks()` on the canvas element, CurveCanvas.tsx).
     keyframes,
     tracks,
     sheet,
     keying,
+    curves,
   });
 }

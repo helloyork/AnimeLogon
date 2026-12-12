@@ -68,7 +68,7 @@ function LifeCurve({ layer, p, colour }: { layer: SceneLayer; p: Life; colour: s
     step: 0.01,
     settled: (op, ok) => {
       if (!ok) return;
-      if (op.kind === 'move') setPicked(keptPicks(op.picked, [{ ...curve, keys: asKeys(keys) }], (_, a) => Math.min(1, Math.max(0, a + op.by))));
+      if (op.kind === 'move') setPicked(new Map([...op.picked].map(([k, at]) => [k, at.map(a => +Math.min(1, Math.max(0, a + op.by)).toFixed(4))])));
       else if (op.kind === 'add') setPicked(new Map([[p, [op.at]]]));
     },
   };

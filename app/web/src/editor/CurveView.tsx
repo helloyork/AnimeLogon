@@ -9,13 +9,14 @@ import { ChevronDown12Regular, ChevronRight12Regular } from '@fluentui/react-ico
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t as tr } from '../i18n';
 import { getState, select } from '../store';
-import type { ProjectScene } from '../types';
+import type { CatalogAttribute, ProjectScene } from '../types';
 import { cx } from '../ui/controls';
 import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, useKeying } from './keying';
-import { CAMERA, effectPart, findLayer, scene, type Edit } from './scene';
+import { addedAs, CAMERA, effectInfo, effectPart, findLayer, theCatalog, type Edit } from './scene';
+import { scaleOf } from './scenewords';
 import { alongOf, isInput, keysOfMotion, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Run, type Selection, type SheetRow, type View } from './sheet';
 import { FRAMES, onFrame } from './stageclock';
 import { keyRemove, keysEase, keySet, keysMove, tracksOf, type KeysOf, type Track, type TrackRef } from './tracks';
@@ -77,11 +78,15 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
     snap: onFrame,
     step: 1 / FRAMES,
     settled: (op, ok) => {
-      const now = scene();
-      if (!ok || !now) return;
+      if (!ok) return;
       if (op.kind === 'move') {
-        const lengths = new Map(curves.map(c => [c.id, c.length]));
-        keepSheet(now, (ref, at) => movedTo(at, op.by, 1, 0, lengths.get(trackKey(ref)) ?? Infinity), 0.002);
+        // Where the keys moved to, which the scene, if it is not here yet, is about to have.
+        const lengths = new Map(curves.map(c => [c.id, c.length])), sel: Selection = new Map();
+        for (const [id, at] of op.picked) {
+          const ref = refs.get(id);
+          if (ref) sel.set(id, { ref, at: at.map(a => +movedTo(a, op.by, 1, 0, lengths.get(id) ?? Infinity).toFixed(4)) });
+        }
+        selectSheet(sel, keying().picked);
       } else if (op.kind === 'add') {
         const ref = refs.get(op.id);
         if (ref) selectSheet(new Map([[op.id, { ref, at: [op.at] }]]), keying().picked);
@@ -150,31 +155,78 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
   );
 }
 
-// A track as a curve: its keys on the scene's time, each time its run comes round; none for one along an input.
+// A track as a curve: its keys on the scene's time, each time its run comes round; none for one along an input. Its
+// values are shown as the properties panel shows them (scenewords.ts scaleOf): in the picture's pixels, per cent,
+// degrees; what is written is what is shown divided by `factor`.
 function curveOf(t: Track, s: ProjectScene, colour: string): Curve | null {
   const along = alongOf(t, s);
   if (isInput(along)) return null;
   const run: Run = along, like = t.motion.keys?.[0]?.value ?? '0';
   const colours = /^#/.test(like.trim()) || (like.startsWith('$') && s.settings?.find(x => x.id === like.slice(1))?.kind === 'color');
+  const shown = colours ? { factor: 1, digits: 3, unit: '' } : shownOf(t.ref, s);
   return {
-    id: trackKey(t.ref), colour, colours, like, keys: keysOfMotion(t.motion, s), length: run.length,
+    id: trackKey(t.ref), colour, colours, like, length: run.length, ...shown,
+    keys: keysOfMotion(t.motion, s).map(k => (shown.factor === 1 ? k : { ...k, v: k.v.map(x => x * shown.factor) })),
     passes: (from, to) => passesIn(run, from, to),
     hold: time => localAt(run, time),
     faint: !!run.main,
   };
+}
+// How the properties panel shows a property of a layer, an effect, a bone or the camera.
+function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digits: number; unit: string } {
+  const plain = { factor: 1, digits: 2, unit: '' };
+  if (!ref.id || ref.id === CAMERA) {
+    if (ref.property === 'rotation') return { factor: 1, digits: 1, unit: '°' };
+    return { factor: 100, digits: 1, unit: '%' };
+  }
+  const slash = ref.id.indexOf('/'), layer = findLayer(slash > 0 ? ref.id.slice(0, slash) : ref.id, s)?.layer;
+  if (!layer) return plain;
+  const dot = ref.property.indexOf('.'), owner = dot > 0 ? ref.property.slice(0, dot) : '', name = ref.property.slice(dot + 1);
+  // An additive track's weight, from nothing to all of it.
+  if (name === 'weight' && owner && !layer.effects.some(e => e.id === owner)) return { factor: 100, digits: 0, unit: '%' };
+  const catalog = theCatalog();
+  let of = 'node', a: CatalogAttribute | undefined, as = layer.attributes.preset ?? '';
+  if (slash > 0) {
+    of = owner === 'sway' ? 'sway' : 'bone';
+    a = catalog?.layers[of as 'sway' | 'bone']?.find(x => x.name === (owner === 'sway' ? name : ref.property));
+  } else if (owner) {
+    const effect = layer.effects.find(e => e.id === owner);
+    if (effect) {
+      of = effect.type;
+      as = addedAs(effect);
+      a = effectInfo(effect.type)?.params.find(x => x.name === name);
+    }
+  } else {
+    a = catalog?.layers.node.find(x => x.name === ref.property);
+    if (!a && layer.kind !== 'group') {
+      of = layer.kind;
+      a = catalog?.layers[layer.kind]?.find(x => x.name === ref.property);
+    }
+  }
+  if (!a) return plain;
+  const c = scaleOf(of, a, as, layer.attributes.full === 'true' && !findLayer(layer.id, s)?.groups.length, !owner && slash < 0 && layer.attributes.space === 'screen');
+  return { factor: c.factor, digits: c.digits, unit: c.unit };
 }
 
 // The edits of a change of the curves (curves.ts CurveOp), as the native side takes them: keys moved together, their
 // handles kept as they lay with the control points it changed; eases and handles; a value; a key added; keys deleted.
 function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], beziers: { id: string; at: number; bezier: [number, number, number, number] }[]): Edit[] {
   const keysOf = (p: Picked): KeysOf[] => [...p].flatMap(([id, at]) => (refs.has(id) ? [{ ...refs.get(id)!, at }] : []));
-  const like = (id: string) => before.find(c => c.id === id)?.like ?? '0';
+  const curve = (id: string) => before.find(c => c.id === id);
+  // Values as written: what is shown divided by what it is shown times.
+  const like = (id: string) => curve(id)?.like ?? '0', factor = (id: string) => curve(id)?.factor || 1;
+  const value = (id: string, v: number[]) => written(v.map(x => x / factor(id)), like(id));
   switch (op.kind) {
-    case 'move':
+    case 'move': {
+      // Keys of several curves moved up and down together move each by as much as is shown.
+      const factors = new Set([...op.picked.keys()].map(factor));
+      const moves = factors.size <= 1 ? [keysMove(keysOf(op.picked), { by: op.by, value: op.dv / ([...factors][0] ?? 1) })]
+        : [...op.picked].map(([id, at]) => keysMove(keysOf(new Map([[id, at]])), { by: op.by, value: op.dv / factor(id) }));
       return [
-        keysMove(keysOf(op.picked), { by: op.by, value: op.dv }),
+        ...moves,
         ...beziers.filter(b => refs.has(b.id)).map(b => keySet(refs.get(b.id)!, { at: +b.at.toFixed(4), ease: 'bezier', bezier: bezierText(b.bezier) })),
       ];
+    }
     case 'ease': {
       const same = op.changes.every(c => c.ease === op.changes[0]?.ease && c.ease !== 'bezier');
       if (same && op.changes.length) {
@@ -185,9 +237,9 @@ function editsOf(op: CurveOp, refs: Map<string, TrackRef>, before: Curve[], bezi
       return op.changes.filter(c => refs.has(c.id)).map(c => keySet(refs.get(c.id)!, { at: c.at, ease: c.ease, ...(c.bezier ? { bezier: bezierText(c.bezier) } : {}) }));
     }
     case 'value':
-      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: written(op.v, like(op.id)) })] : [];
+      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: value(op.id, op.v) })] : [];
     case 'add':
-      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: written(op.v, like(op.id)), ease: op.ease })] : [];
+      return refs.has(op.id) ? [keySet(refs.get(op.id)!, { at: op.at, value: value(op.id, op.v), ease: op.ease })] : [];
     case 'remove':
       return keysOf(op.picked).map(k => keyRemove(k, k.at));
   }

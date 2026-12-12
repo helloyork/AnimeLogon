@@ -35,6 +35,11 @@ export interface Curve extends CurveKeys {
   hold: (t: number) => number;
   faint?: boolean;
   like: string;  // a value as written, which numbers are written as
+  // What its values are shown in, and with how many places.
+  unit?: string;
+  digits?: number;
+  // What it is shown times: what is written is what is shown divided by it (used by whoever makes the edits).
+  factor?: number;
 }
 // What uses the editor says what a change is made with and where keys may go.
 export interface CurveHost {
@@ -285,6 +290,18 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   };
   const repaint = () => { frame.current ||= requestAnimationFrame(paint); };
   useLayoutEffect(paint);
+  // For test scripts driving the page through DevTools (compat.ts): where the keys and handles were drawn, in the
+  // page's coordinates, and the values shown.
+  useEffect(() => {
+    const c = canvas.current;
+    if (c) Object.assign(c, {
+      marks: () => {
+        const r = c.getBoundingClientRect();
+        return hits.current.map(h => ({ ...h, x: h.x + r.left, y: h.y + r.top }));
+      },
+      shown: () => values.current,
+    });
+  }, []);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   /* --- the pointer --- */
@@ -647,7 +664,7 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
     if (!cv || !k || cv.colours) return null;
     const influence = influenceOf(cv.keys, i, s), speed = speedOf(cv.keys, i, s);
     if (influence === null || speed === null) return null;
-    return { influence, speed: Number.isFinite(speed) ? speed : Math.sign(speed) * 1e5, flat: flatOn(cv.keys, i, s) };
+    return { influence, speed: Number.isFinite(speed) ? speed : Math.sign(speed) * 99999, flat: flatOn(cv.keys, i, s) };
   };
   const setSide = (s: 'in' | 'out', set: { influence?: number; speed?: number }) => {
     if (!cv) return;
@@ -671,7 +688,7 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
       <span className="curve-field">
         <span className="curve-label">{tr('curves.value')}</span>
         {single || !k ? (
-          <NumberInput id={id + '-value'} label={tr('curves.value')} value={k ? k.v[0] : 0} min={-1e6} max={1e6} step={0.01} digits={3}
+          <NumberInput id={id + '-value'} label={tr('curves.value')} value={k ? k.v[0] : 0} min={-99999} max={99999} step={10 ** -(cv?.digits ?? 2)} digits={cv?.digits ?? 2} unit={cv?.unit}
             onCommit={v => { if (cv && k) void make({ kind: 'value', id: cv.id, at: k.at, v: [v] }); }} />
         ) : (
           <TextValue key={`${cv!.id}@${k.at}`} value={written(k.v, cv!.like)} label={tr('curves.value')}
@@ -679,11 +696,11 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
         )}
       </span>
       {sides.map(([s, h]) => (
-        <span key={s} className="curve-field">
+        <span key={s} className={cx('curve-field', !h && 'off')}>
           <span className="curve-label">{tr(s === 'in' ? 'curves.in' : 'curves.out')}</span>
           <NumberInput id={`${id}-${s}-influence`} label={tr(s === 'in' ? 'curves.in.influence' : 'curves.out.influence')} value={h ? h.influence * 100 : 0} min={0} max={100} step={1} digits={0} unit="%"
             onCommit={v => { if (h) setSide(s, { influence: v / 100, speed: h.speed }); }} />
-          <NumberInput id={`${id}-${s}-speed`} label={tr(s === 'in' ? 'curves.in.speed' : 'curves.out.speed')} value={h ? h.speed / scale : 0} min={-1e5} max={1e5} step={0.01} digits={3}
+          <NumberInput id={`${id}-${s}-speed`} label={tr(s === 'in' ? 'curves.in.speed' : 'curves.out.speed')} value={h ? h.speed / scale : 0} min={-99999} max={99999} step={0.01} digits={2}
             unit={part ? tr('curves.per_percent') : tr('curves.per_second')} onCommit={v => { if (h && !h.flat) setSide(s, { speed: v * scale }); }} />
         </span>
       ))}
