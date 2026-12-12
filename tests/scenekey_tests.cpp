@@ -612,6 +612,11 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
     Stage s;
     const std::vector<uint8_t> rigFile = Stage::Rig();
     const std::string spread = "<effect type=\"blur\" radius=\"0.02\"/>", bent = "<bone id=\"hand\" rotation=\"25\"/>";
+    // A bent layer that the display's lower side cuts off and that is not seen itself, and where on it another one lies.
+    const auto Cut = [](const std::string &attributes) {
+        return "<layer id=\"h\" source=\"one\" rig=\"bones\" hidden=\"true\" x=\"35\" y=\"62\"" + attributes + "><bone id=\"arm\" rotation=\"-30\"/></layer>";
+    };
+    const std::string lies = " x=\"5\" y=\"5\" width=\"50\" height=\"30\" attach=\"h\"";
     struct Row {
         const char *what;
         const wchar_t *asset;
@@ -630,6 +635,8 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
         {"an effect's mask", L"left", Picture("<effect type=\"tint\" mask=\"left\"/>")},
         {"a spreading effect's mask on a bent layer", L"left", Bent(bent + "<effect type=\"blur\" radius=\"0.05\" mask=\"left\"/>")},
         {"a group's mask", L"left", "<group mask=\"left\">" + Picture("") + "</group>"},
+        {"the picture at the side of the display of what a layer is attached to", L"one", Cut("") + "<fill color=\"#C08040\"" + lies + "/>"},
+        {"the mask at the side of the display of what a layer is attached to", L"left", Cut(" mask=\"left\"") + "<fill color=\"#C08040\"" + lies + "/>"},
         {"what particles wear", L"one", Particles("", " source=\"one\"")},
         {"what some of the particles wear", L"two", Particles("", " source=\"one two\"")},
         {"particles' mask", L"left", Particles("", " mask=\"left\"")},
@@ -724,6 +731,7 @@ TEST(SceneInWhichNothingMovesIsDrawnOnce) {
         {"groups in groups, and effects that stand still",
          kBack + "<group opacity=\"0.7\">" + Grouped(Picture("<effect type=\"glow\"/><effect type=\"rays\"/><effect type=\"split\"/><effect type=\"tint\" amount=\"0.3\"/>")) + "</group>"},
         {"a bent layer", kBack + bent},
+        {"a layer on a bent one", kBack + bent + Grouped("<layer source=\"two\" x=\"30\" width=\"30\" attach=\"n\"/>")},
         {"blends that read what is below", kBack + Picture("", "blend=\"overlay\" mask=\"left\"")},
         {"an effect that shows nothing of itself", kBack + Picture("<effect id=\"e\" type=\"bend\" mix=\"0\"/><drive property=\"e.mix\" by=\"wake\" from=\"0\" to=\"1\"/>")},
         {"a frame sequence between two frames", kBack + "<layer source=\"turns\" fps=\"1\" x=\"35\" y=\"22\"/>"},
@@ -748,4 +756,30 @@ TEST(SceneInWhichNothingMovesIsDrawnOnce) {
                 CHECK(same && one.shaded == 0);
             }
         }
+}
+
+// Where the camera takes a whole group along, the picture it keeps stays as it is, also with something in it that is
+// attached to a layer beside it there: what that goes with is the same in the group, to the last digit.
+TEST(SceneGroupWithAttachedLayersKeepsItsPicture) {
+    Stage s;
+    const std::string host = "<layer id=\"h\" source=\"one\" rig=\"bones\" x=\"41\" y=\"13\" scale=\"0.63\"><bone id=\"arm\" rotation=\"-20\"/></layer>";
+    const auto shaded = [&](const std::string &attach) {
+        scene::Files library;
+        const std::string body = "<camera>" + Driven("x", "0", "7") + "</camera>" + kBack + "<group x=\"30\" y=\"24\" rotation=\"3\"><effect type=\"blur\" radius=\"0.02\"/>" + host +
+                                 "<layer source=\"two\" x=\"7\" y=\"3\" width=\"30\" height=\"20\"" + attach + "/></group>";
+        CHECK(s.Import(body, "", &library));
+        Player one(s, library);
+        Moment m;
+        std::vector<uint64_t> all;
+        for (int i = 0; i <= 20 && one.opened; ++i) m.in.data.wake = i / 20.0, one.Draw(m), all.push_back(one.shaded);
+        return all;
+    };
+    const auto plain = shaded(""), mesh = shaded(" attach=\"h\""), bone = shaded(" attach=\"h/arm\"");
+    for (const auto &all : {plain, mesh, bone}) {
+        CHECK(all.size() == plain.size());
+        int again = 0;
+        for (size_t i = 1; i < all.size(); ++i) again += all[i] * 4 > all[0] * 3;
+        if (again) std::printf("    the first frame works out %llu pixels, the second %llu; %d of the others draw the group again\n", all[0], all[1], again);
+        CHECK(!again);
+    }
 }

@@ -1634,20 +1634,21 @@ struct Renderer::State {
     // itself, nor the bone be one the document names.
     void RideKey(const sg::Ride &ride, FrameKey *key) const {
         const auto place = [&](const Affine &m) { key->Add(m.a, m.b, m.c, m.d, m.e, m.f); };
-        const auto &[map, box, warps, screen] = ride;
+        const auto &[map, box, bends, screen] = ride;
         place(map);
-        key->Add(box.w, box.h, screen, warps.size());
-        for (const auto &[by, on] : warps) {
+        key->Add(box.w, box.h, screen, bends.size());
+        for (const auto &[by, on] : bends) {
             place(on);
-            key->Add(by->surface().rig().mesh.vertices.size(), by->pose().size());
+            key->Add(&by->surface().rig());
             for (const rig::BonePose &bone : by->pose()) {
                 const auto &[turn, x, y, along, across] = bone;
                 key->Add(turn, x, y, along, across);
             }
             key->Add(by->shapes());
             const auto &[room, edges] = by->hold();
-            key->Add(room);
-            if (by->hold().Any()) key->Add(edges->sides);
+            const bool held = by->hold().Any();
+            key->Add(held);
+            if (held) key->Add(room, edges->sides);
         }
     }
     // What an author's shader is given of the moment besides the time (ShaderInputs).
@@ -1899,6 +1900,8 @@ bool Renderer::FillPicture(uint32_t number, const RECT &area, const uint8_t *byt
     s.Uploaded(size);
     d.stale = true;
     ++d.edition;
+    // Where the side of the display cuts a layer off, its picture says how what is attached to it lies there (Reaching).
+    if (sg::Attaches(s.d)) s.reached = false;
     return true;
 }
 
