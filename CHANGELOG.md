@@ -127,6 +127,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, opening **Add component under all layers…** no longer draws the components already there under the figure: only the one pointed at is shown under the layers.
 - In the Editor, when the selected layer's box reaches past what is seen of the stage, as a cut-out layer's does once the camera pushes in, dashes along the edge of the view close it, so it no longer looks like a single line.
 - In the Editor, the brush for weights shows beside its ring whether a stroke adds (+, red), takes away (−, blue) or smooths (∼), so it is not taken for the cross that draws bones.
+- In the Editor's timeline, keys further on than the timeline shows are marked by an arrow at the end of their row, which shows them when clicked. Keys after the timeline's length are grey, and pointing at them says that they do not play because the timeline goes back to the start first; a run longer than the timeline, such as the camera's slow push-in, says that it plays through on the lock screen.
 - In the Editor, undo names every change of how a value is bound the same way, whether to keys, sound, data, time or the theme's user: Change the binding of “Glow · Range”. Changes made inside a binding to an effect's value are named after the effect.
 
 ## 1.2.1
