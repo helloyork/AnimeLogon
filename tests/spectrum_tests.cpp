@@ -769,7 +769,7 @@ TEST(SpectrumDrawsEveryStyleInARowAndARing) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
-TEST(RingSpectrumLineHasCrestsThatCarryTheBandsRoundAndGlows) {
+TEST(RingSpectrumLineIsOneWaveThatSwellsWithTheSoundAndGlows) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     for (const wchar_t *own : {L"<spectrum waves=\"6\"/>", L"<spectrum glow=\"0.5\"/>", L"<spectrum drift=\"10\"/>"})
         CHECK(!ParsesWith(own));
@@ -835,43 +835,48 @@ TEST(RingSpectrumLineHasCrestsThatCarryTheBandsRoundAndGlows) {
     for (int k = 0; k < 12; ++k) most = std::max(most, outTo(30.0 * k)), least = std::min(least, outTo(30.0 * k));
     CHECK(least > 90.0 && most - least < 12.0);
 
-    // Sound only in the second sixth of the pitch, 108 to 292 Hz of the 48 bands from 40 Hz to
-    // 16 kHz: the crest that carries those bands rises, the others stay down at the circle. With
-    // the bass on the left the bands go clockwise from the top, so it is the crest 60 degrees on;
-    // with the bass on the right, 60 degrees back.
-    spectrum::Frame second;
-    second.binHz = 10.0f;
+    // Sound only in the second sixth of the pitch, 108 to 292 Hz of the 48 bands from 40 Hz to 16 kHz,
+    // and the same over the whole pitch: the crests rise all alike either way, as one wave, out and in
+    // about one circle, and taller the more of the sound there is.
+    spectrum::Frame second, whole;
+    second.binHz = whole.binHz = 10.0f;
     second.power.assign(2400, 0.0f);
+    whole.power.assign(2400, 0.05f);
     for (size_t k = 12; k <= 28; ++k) second.power[k] = 0.05f;
-    second.sound = true;
-    heard = &second;
+    second.sound = whole.sound = true;
     const std::wstring sixths = L"shape=\"ring\" mode=\"line\" inner=\"0.5\" bands=\"48\" floor=\"0\" stroke=\"0.03\" waves=\"6\"";
-    auto tallest = [&] {
-        double at = -1.0, height = 0.0;
-        for (int d = 0; d < 360; d += 5)
-            if (const double r = outTo(d); r > height) height = r, at = d;
-        return std::make_pair(at, height);
+    auto crests = [&](double from, double *top, double *bottom) {
+        *top = 0.0, *bottom = 1e9;
+        for (int k = 0; k < 6; ++k) *top = std::max(*top, outTo(from + 60.0 * k)), *bottom = std::min(*bottom, outTo(from + 60.0 * k));
     };
+    double top = 0.0, bottom = 0.0, troughs = 0.0, lowest = 0.0;
+    heard = &second;
     CHECK(draw(sixths, L"width: 4em"));
-    const auto [left, leftHeight] = tallest();
-    const double others = std::max({outTo(0.0), outTo(120.0), outTo(180.0), outTo(240.0), outTo(300.0)});
-    std::printf("    the second sixth heard, bass on the left: tallest %.1f at %.0f degrees, the other crests %.1f\n", leftHeight,
-                left, others);
-    CHECK(std::abs(left - 60.0) <= 5.0 && leftHeight > others + 15.0 && others < 64.0);
-    CHECK(draw(sixths + L" bass=\"right\"", L"width: 4em"));
-    const auto [right, rightHeight] = tallest();
-    std::printf("    bass on the right: tallest %.1f at %.0f degrees\n", rightHeight, right);
-    CHECK(std::abs(right - 300.0) <= 5.0 && std::abs(rightHeight - leftHeight) < 3.0);
-    // Drifting once round in 12 seconds, two seconds on the crests have gone a sixth of the way round
-    // with their bands, clockwise, or anticlockwise below 0.
+    crests(0.0, &top, &bottom);
+    crests(30.0, &troughs, &lowest);
+    std::printf("    the second sixth heard: crests %.1f to %.1f, troughs %.1f to %.1f\n", bottom, top, lowest, troughs);
+    CHECK(top - bottom < 2.5 && troughs - lowest < 2.5 && bottom > troughs + 2.0);
+    const double quieter = top;
+    heard = &whole;
+    CHECK(draw(sixths, L"width: 4em"));
+    crests(0.0, &top, &bottom);
+    crests(30.0, &troughs, &lowest);
+    std::printf("    the whole pitch heard: crests %.1f to %.1f, troughs %.1f to %.1f\n", bottom, top, lowest, troughs);
+    CHECK(top - bottom < 2.5 && troughs - lowest < 2.5 && bottom > quieter + 8.0 && bottom > troughs + 20.0 && lowest > 52.0);
+    // Drifting once round in 36 seconds, two seconds on the crests have gone 20 degrees round,
+    // clockwise, or anticlockwise below 0.
     preview.SetMotion(2.0);
-    CHECK(draw(sixths + L" drift=\"12\"", L"width: 4em"));
-    const auto [on, onHeight] = tallest();
-    CHECK(draw(sixths + L" drift=\"-12\"", L"width: 4em"));
-    const auto [back, backHeight] = tallest();
-    std::printf("    drifting 2 of 12 seconds: tallest at %.0f degrees, or %.0f going back\n", on, back);
-    CHECK(std::abs(on - 120.0) <= 5.0 && std::abs(back - 0.0) <= 5.0 && std::abs(onHeight - leftHeight) < 3.0 &&
-          std::abs(backHeight - leftHeight) < 3.0);
+    CHECK(draw(sixths + L" drift=\"36\"", L"width: 4em"));
+    double on = 0.0, onLeast = 0.0;
+    crests(20.0, &on, &onLeast);
+    const double between = outTo(50.0);
+    CHECK(draw(sixths + L" drift=\"-36\"", L"width: 4em"));
+    double back = 0.0, backLeast = 0.0;
+    crests(40.0, &back, &backLeast);
+    const double behind = outTo(10.0);
+    std::printf("    drifting 2 of 36 seconds: crests %.1f at 20 degrees on (%.1f between), %.1f at 40 going back (%.1f between)\n",
+                onLeast, between, backLeast, behind);
+    CHECK(onLeast > between + 20.0 && backLeast > behind + 20.0);
     heard = nullptr;
 
     // The glow: faint light round the line, in a ring and in a row, that is not there without it.

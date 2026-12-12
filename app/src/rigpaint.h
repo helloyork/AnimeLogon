@@ -46,9 +46,17 @@ struct Painted {
     std::vector<std::wstring> chains;
     std::vector<float> more;  // the chains of the first vertex, then those of the next; empty when nothing was painted
 };
-// `picture` and `mask` are those the rig was made for.
-Painted PaintedOf(const animelogon::rig::Rig &rig, const animelogon::scenedraft::Pixels *picture, const animelogon::scenedraft::Pixels *mask);
+// `picture`, `mask` and `still` are those the rig was made for (rigedit.h Bound).
+Painted PaintedOf(const animelogon::rig::Rig &rig, const animelogon::scenedraft::Pixels *picture, const animelogon::scenedraft::Pixels *mask,
+                  const animelogon::scenedraft::Pixels *still = nullptr);
 // Puts it on a rig that was just bound, whose chains had the ids `chains` says (was, is).
 void Carry(const Painted &painted, const std::vector<std::pair<std::wstring, std::wstring>> &chains, animelogon::rig::Rig *rig);
+
+// So with the shapes of a rig (rig.h), which move vertices of the mesh they were made over. The shapes of `was` put on
+// the mesh of `now`, made anew: a vertex of the new mesh goes as far as the old one's triangle under its place went there,
+// or as the nearest old vertex close beside it. A shape whose points of the old mesh would then be off, all told, by more
+// than half of how far it moved them, because the new mesh is too coarse there or does not reach them, is left out and
+// named in `lost`. On the same mesh every shape is as it was.
+void CarryShapes(const animelogon::rig::Rig &was, animelogon::rig::Rig *now, std::vector<std::wstring> *lost);
 
 }  // namespace app::rigedit

@@ -458,9 +458,14 @@ addEventListener('load', function () {
     // Every frame of Chromium's reached the parent: web.exe had nothing to say.
     CHECK(host.Said().empty());
     host.Stop();
-    // The run's directory went with it.
-    size_t left = 0;
-    for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+    // The run's directory went with it: at once, or, while Chromium's last processes still hold files in it
+    // (on a busy machine they end a while after web.exe), as soon as they let go, which the host tries for
+    // thirty seconds.
+    size_t left = 1;
+    for (const ULONGLONG until = GetTickCount64() + 30000; left && GetTickCount64() < until; Sleep(100)) {
+        left = 0;
+        for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+    }
     CHECK(left == 0);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);

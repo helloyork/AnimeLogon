@@ -96,6 +96,7 @@ function editName(e: Args, all: Args[]): string {
       return said('step.change', nameOf(id));
     case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
+    case 'meshSet': return said('step.mesh', nameOf(id));
     case 'drag': return many(e.ids, 'step.move', 'step.move');
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
@@ -147,7 +148,7 @@ export function stepOf(op: string, a: Args): string {
     }
     case 'projectPicture': return tr(a.asset ? 'step.replace' : 'step.picture');
     case 'projectBrush': case 'projectPick': case 'projectShape':
-      return a.chosen ? tr('step.selection') : said(areaStep(str(a.on)), nameOf(str(a.on)));
+      return a.chosen ? tr('step.selection') : said(a.mesh ? 'step.mesh' : areaStep(str(a.on)), nameOf(str(a.on)));
     case 'projectCut': return tr('area.cut');
     case 'projectRig': {
       const edits = (a.edits as Args[] | undefined) ?? [];

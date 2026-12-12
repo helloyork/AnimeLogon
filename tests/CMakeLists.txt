@@ -1,4 +1,4 @@
-add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
+add_executable(animelogon_tests runner.cpp common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
                                theme_tests.cpp resolve_tests.cpp motion_tests.cpp)
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
@@ -164,10 +164,20 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_common)
 # The strings, read in Simplified Chinese (common_tests.cpp's main), which the tests expect.
 animelogon_locales_rc(test_locales)
 target_sources(animelogon_tests PRIVATE ${test_locales})
-add_test(NAME animelogon_tests COMMAND animelogon_tests)
-# The whole run takes some minutes. A test stuck in a graphics driver or in Media Foundation is ended
-# after twenty minutes and counts as a failure, rather than holding a CI runner for hours.
-set_tests_properties(animelogon_tests PROPERTIES TIMEOUT 1200)
+# The tests run as several processes side by side (ctest --parallel), each with a part of them, the parts
+# about as long as each other (runner.cpp); those that must have the machine to themselves (SERIAL_TEST)
+# run in a process of their own, which ctest starts only with nothing beside it. Run without arguments,
+# the program still runs every test one after another.
+set(ANIMELOGON_TEST_PARTS 8 CACHE STRING "Parts the unit tests are run in, side by side, under ctest")
+foreach(part RANGE 1 ${ANIMELOGON_TEST_PARTS})
+    add_test(NAME animelogon_tests_${part} COMMAND animelogon_tests --part ${part}/${ANIMELOGON_TEST_PARTS})
+    list(APPEND test_parts animelogon_tests_${part})
+endforeach()
+add_test(NAME animelogon_tests_serial COMMAND animelogon_tests --part serial)
+set_tests_properties(animelogon_tests_serial PROPERTIES RUN_SERIAL TRUE)
+# A part takes a minute or two. A test stuck in a graphics driver or in Media Foundation is ended after
+# twenty minutes and counts as a failure, rather than holding a CI runner for hours.
+set_tests_properties(${test_parts} animelogon_tests_serial PROPERTIES TIMEOUT 1200)
 
 # The settings app's elevated commands, importer and exporter, run against scratch directories.
 target_sources(animelogon_tests PRIVATE config_tests.cpp

@@ -48,7 +48,7 @@ jobs:
         run: cmake --build --preset x64-release --target parser alc scene_check
 
       - name: Check the component, scene and plugin formats' examples and references
-        run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_"
+        run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_" --parallel 4
 
       # The VS Code extension for component authors (editors/vscode), which runs alc: its TypeScript
       # compiles and its unit tests pass (node --test, no VS Code needed).
@@ -142,9 +142,11 @@ jobs:
         run: cmake --build --preset x64-release
 
       # --verbose prints the test program's whole output, so the log shows which Media Foundation
-      # tests ran and which said they were skipped.
+      # tests ran and which said they were skipped. The unit tests are in eight parts (tests/CMakeLists.txt),
+      # four at a time on the runner's four processors; the tests that need the machine to themselves
+      # run in a part of their own with nothing beside it.
       - name: Test
-        run: ctest --preset x64-release --verbose
+        run: ctest --preset x64-release --verbose --parallel 4
 
       # The build installed the page's packages; the bundler does not check types, so this does.
       - name: Check the page's types

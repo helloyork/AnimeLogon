@@ -77,8 +77,9 @@ std::string ReadAll(const std::wstring &path) {
 }  // namespace
 
 // The lock screen's device stopping: found lost, and the log says so once, with the reason it was
-// removed for; what is failed over it is told the same reason.
-TEST(PresenterSaysWhyItsDeviceWasLost) {
+// removed for; what is failed over it is told the same reason. It removes a device on the graphics card
+// on purpose, and has failed while the machine was busy, so it runs with nothing beside it.
+SERIAL_TEST(PresenterSaysWhyItsDeviceWasLost) {
     ComPtr<ID3D12Device5> d12;
     ComPtr<ID3D11Device> d11;
     if (!RemovableDevice(&d12, &d11)) {
@@ -107,6 +108,8 @@ TEST(PresenterSaysWhyItsDeviceWasLost) {
         CHECK(presenter.UseDevice(d11.Get()));
         CHECK(!presenter.DeviceLost() && presenter.RemovedReason() == S_OK);
         d12->RemoveDevice();
+        // The device may say it was removed only a moment after it was asked to be.
+        for (const ULONGLONG until = GetTickCount64() + 10000; d12->GetDeviceRemovedReason() == S_OK && GetTickCount64() < until;) Sleep(10);
         CHECK(presenter.DeviceLost());
         CHECK(FAILED(presenter.RemovedReason()));
         CHECK(presenter.DeviceLost());  // asked again: still lost, not said again

@@ -356,7 +356,7 @@ export function Canvas() {
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
   const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
-  const weighing = bones && tool.mode === 'weights';
+  const weighing = bones && tool.mode === 'weights', meshing = bones && tool.mode === 'mesh';
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -612,8 +612,12 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
-    if (area || weighing) return pointPen(local(e));
-    if (bones) return pointLine(local(e), stage);
+    if (area || weighing || meshing) return pointPen(local(e));
+    if (bones) {
+      // The mesh shown: its vertices near the pointer are.
+      if (tool.mesh) pointPen(local(e));
+      return pointLine(local(e), stage);
+    }
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (layered) {
       // Under the components, the layers of the project's picture.
@@ -657,7 +661,7 @@ export function Canvas() {
     return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
   };
   const onDown = (e: ReactPointerEvent) => {
-    if (area) return pressArea(local(e), stage, e.nativeEvent);
+    if (area || meshing) return pressArea(local(e), stage, e.nativeEvent);
     if (e.button !== 0 && !(weighing && e.button === 2)) return;
     const before = presses.current;
     const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
@@ -774,7 +778,7 @@ export function Canvas() {
   const [menu, setMenu] = useState<ItemAt | null>(null);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn || area || weighing) return;
+    if (dragRef.current || signIn || area || weighing || meshing) return;
     if (bones) {
       const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
@@ -1259,7 +1263,7 @@ export function Canvas() {
           <div
             ref={stageRef}
             data-stage
-            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`, area && 'areas-on', area && areaTool.working > 0 && 'working')}
+            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`, area && 'areas-on', (area || meshing) && areaTool.working > 0 && 'working')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
             // A component dragged from the list of those to add goes where it is dropped, on the lock screen.
             onDragOver={e => {
@@ -1280,7 +1284,7 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { if (area || weighing) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area || weighing || meshing || tool.mesh) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">
@@ -1332,6 +1336,7 @@ export function Canvas() {
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
             </svg>}
 
+            {!picking && meshing && <AreaMarks width={stage.width} height={stage.height} />}
             {!picking && bones && <BoneMarks width={stage.width} height={stage.height} />}
             {!picking && area && <AreaMarks width={stage.width} height={stage.height} />}
             {!picking && layered && !bones && !area && <SceneMarks width={stage.width} height={stage.height} />}

@@ -296,6 +296,9 @@ TEST(ABuiltInComponentsBackendRunsAndKeepsItsStore) {
     o.locked = false;
     o.trusted = true;
     o.linger = 0.3;
+    // A call made while backend.exe starts, below normal priority and slowly where every processor is
+    // busy, waits for it here as long as the test does (backend_tests.cpp).
+    o.queue = 60;
     backend::Manager m(o, [&](const backend::Message &x) { got.push_back(x); });
     backend::Run run;
     run.component = id;
@@ -308,7 +311,7 @@ TEST(ABuiltInComponentsBackendRunsAndKeepsItsStore) {
             return;
         }
     m.Call(1, id, L"add", {Num(2)}, L"i1");
-    const ULONGLONG until = GetTickCount64() + 20000;
+    const ULONGLONG until = GetTickCount64() + 60000;
     const backend::Message *reply = nullptr;
     while (!reply && GetTickCount64() < until) {
         m.Tick();

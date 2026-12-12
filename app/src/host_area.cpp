@@ -45,7 +45,7 @@ namespace {
 
 double Now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-sceneedit::AreaId IdOf(const json::Value &m) { return {m[L"on"].Str(), m[L"chosen"].Bool()}; }
+sceneedit::AreaId IdOf(const json::Value &m) { return {m[L"on"].Str(), m[L"chosen"].Bool(), m[L"mesh"].Str()}; }
 int SideOf(const json::Value &v) { return (int)std::clamp(v.Num(), 0.0, (double)scenedraft::kMaxSide); }
 double PartOf(const json::Value &v, double fallback = 0) { return std::clamp(v.Num(fallback), 0.0, 1.0); }
 
@@ -210,7 +210,7 @@ void Host::FinishArea() {
     projects_.Gesture(job->gesture);
     if (!ok) why = i18n::Tr(job->disk ? "project.refused.disk" : "project.refused.area");
     else if (job->kind == AreaJob::Kind::Cut) ok = projects_.CutOut(library_, job->cut, StageCanvas(), &made, &why);
-    else ok = projects_.SetArea(library_, job->id, job->id.chosen && Nothing(job->made) ? nullptr : &job->made, job->clicks, &why);
+    else ok = projects_.SetArea(library_, job->id, (job->id.chosen || !job->id.mesh.empty()) && Nothing(job->made) ? nullptr : &job->made, job->clicks, &why);
     ProjectEdited(job->kind == AreaJob::Kind::Cut ? L"projectCut" : job->kind == AreaJob::Kind::Pick ? L"projectPick" : L"projectShape", ok, false, job->seq, made, why);
 }
 
@@ -239,7 +239,7 @@ void Host::ProjectArea(const json::Value &m) {
 
 void Host::SendArea(const RECT &part, bool empty) {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"projectArea").Member(L"on", areaOf_.on).Member(L"chosen", areaOf_.chosen);
+    w.BeginObject().Member(L"type", L"projectArea").Member(L"on", areaOf_.on).Member(L"chosen", areaOf_.chosen).Member(L"mesh", areaOf_.mesh);
     w.Member(L"width", areaShown_ ? areaShown_->width : 0).Member(L"height", areaShown_ ? areaShown_->height : 0);
     w.Key(L"part").BeginArray().Int(part.left).Int(part.top).Int(part.right).Int(part.bottom).EndArray();
     w.Member(L"empty", empty).EndObject();

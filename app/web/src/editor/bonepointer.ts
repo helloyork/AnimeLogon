@@ -25,7 +25,8 @@ export const moved = () => joint;
 const ON_MS = 350;
 let on = '', said = '', pointed = false, later = 0;
 function say() {
-  const m = { layer: on, rest: !!line || !!joint || pointed || (!!on && boneTool().mode === 'weights') }, text = JSON.stringify(m);
+  // Weights, and the mesh, are shown where the picture is at rest.
+  const t = boneTool(), m = { layer: on, rest: !!line || !!joint || pointed || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh)) }, text = JSON.stringify(m);
   if (text !== said) send('projectBones', m);
   said = text;
   tell();

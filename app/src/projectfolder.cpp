@@ -38,6 +38,28 @@ bool IsWord(std::wstring_view s) {
 bool IsLine(std::wstring_view s) {
     return s.size() <= 512 && std::none_of(s.begin(), s.end(), [](wchar_t c) { return c < 32 || c == 127; });
 }
+// "<detail in hundredths> <margin in ten-thousandths> <finer> <still>", the masks' pixels or "-" for none (Serialize).
+bool MeshOf(std::wstring_view text, MeshSetup *out) {
+    std::wstring_view part[4];
+    for (int i = 0; i < 4; ++i) {
+        const size_t space = i < 3 ? text.find(L' ') : text.size();
+        if (space == std::wstring_view::npos) return false;
+        part[i] = text.substr(0, space);
+        text.remove_prefix(std::min(text.size(), space + 1));
+    }
+    long long detail = 0, margin = 0;
+    if (!ParseInt(part[0], &detail) || !ParseInt(part[1], &margin)) return false;
+    out->detail = detail / 100.0;
+    out->margin = margin / 10000.0;
+    if (!(out->detail >= MeshSetup::kLeastDetail && out->detail <= MeshSetup::kMostDetail && out->margin >= 0 && out->margin <= MeshSetup::kMostMargin)) return false;
+    for (int i = 2; i < 4; ++i) {
+        std::wstring &mask = i == 2 ? out->finer : out->still;
+        if (part[i] == L"-") mask.clear();
+        else if (IsPixelsName(part[i])) mask = part[i];
+        else return false;
+    }
+    return true;
+}
 
 // The next line of `text`, without its end; false when there is none.
 bool NextLine(std::string_view *text, std::string_view *line) {
@@ -197,6 +219,10 @@ std::string Serialize(const Moment &m) {
         for (const auto &[id, name] : m.animation->scene.pixels) rest += "pixels " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
         for (const auto &[id, name] : m.animation->names) rest += "name " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
         if (const Chosen &c = m.animation->chosen; !c.pixels.empty()) rest += "chosen " + ToUtf8(c.layer) + " " + ToUtf8(c.pixels) + "\n";
+        // In whole hundredths and ten-thousandths, which is all they are set to (sceneedit SetMesh).
+        for (const auto &[id, mesh] : m.animation->meshes)
+            rest += "mesh " + ToUtf8(id) + " " + std::to_string(std::llround(mesh.detail * 100)) + " " + std::to_string(std::llround(mesh.margin * 10000)) + " " +
+                    (mesh.finer.empty() ? std::string("-") : ToUtf8(mesh.finer)) + " " + (mesh.still.empty() ? std::string("-") : ToUtf8(mesh.still)) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -224,6 +250,7 @@ bool Parse(std::string_view text, Moment *out) {
         if (what == "pixels" && IsPixelsName(value)) a.scene.pixels[id] = value;
         else if (what == "name" && IsLine(value)) a.names[id] = value;
         else if (what == "chosen" && IsPixelsName(value)) a.chosen = {id, value};
+        else if (what == "mesh" && MeshOf(value, &a.meshes[id])) continue;
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }
@@ -623,6 +650,7 @@ void Folder::Tidy() {
         if (state_.animation) {
             for (const auto &[id, name] : state_.animation->scene.pixels) named.insert(name);
             named.insert(state_.animation->chosen.pixels);
+            for (const auto &[id, mesh] : state_.animation->meshes) named.insert({mesh.finer, mesh.still});
         }
         // Only what has a name of the project's making: anything else in the folder is the person's.
         for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"})

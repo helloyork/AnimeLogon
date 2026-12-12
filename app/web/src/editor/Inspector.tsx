@@ -21,6 +21,8 @@ import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
 import { areaRef, useAreaTool } from './areatool';
 import { ChainView } from './BoneView';
+import { useBoneTool } from './bonetool';
+import { MeshView } from './MeshView';
 import { CAMERA, canAnimate, chainOf, effectOf, isGround, sceneLayer } from './scene';
 import { CameraView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
 import { inLook, presetViewKey, shownIn } from './readymade';
@@ -42,7 +44,8 @@ export function Inspector() {
   const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part), chain = chainOf(layer, sel.part);
   // An effect is shown in its layer's stack, unfolded: the panel stays where it is.
   const depth = chain ? 2 : effect ? 0 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
-  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}`;
+  const bones = useBoneTool(), meshing = bones.on && bones.mode === 'mesh';
+  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}/${meshing}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
   const shownKey = useRef(key);
@@ -67,6 +70,7 @@ export function Inspector() {
   else if (!EDITOR) view = <Overview />;
   else if (layer && effect) view = isGround(layer.id) ? <BackgroundView /> : <SceneLayerView layer={layer} />;
   else if (layer && chain) view = <ChainView layer={layer} chain={chain} />;
+  else if (layer && meshing && layer.attributes.rig) view = <MeshView layer={layer} />;
   else if (layer) view = <SceneLayerView layer={layer} />;
   else if (sel.inst === CAMERA) view = <CameraView />;
   else if (sel.inst === THEME_SETTINGS) view = <ThemeSettingsView />;

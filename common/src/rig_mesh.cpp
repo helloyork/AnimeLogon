@@ -761,17 +761,37 @@ private:
     std::vector<std::pair<int, int>> stack_;
 };
 
-// How long the edges should be at a place: shorter along the bones, where the mesh bends.
+// How long the edges should be at a place: shorter along the bones, where the mesh bends, and where the person asked
+// for more points (MeshOptions::finer).
 struct Sizing {
     double spacing = 1;
     std::vector<std::array<double, 4>> bones;  // in units
+    const scenedraft::Pixels *finer = nullptr;
+    double finest = 1;
+    double width = kUnits, height = kUnits;  // the picture's box, in units, which `finer` covers
 
     double At(double x, double y) const {
-        if (bones.empty()) return spacing;
-        double d = spacing * 3;
-        for (const auto &b : bones) d = std::min(d, Distance(x, y, b[0], b[1], b[2], b[3]));
-        return spacing * (0.6 + 0.4 * d / (spacing * 3));
+        double size = spacing;
+        if (!bones.empty()) {
+            double d = spacing * 3;
+            for (const auto &b : bones) d = std::min(d, Distance(x, y, b[0], b[1], b[2], b[3]));
+            size = spacing * (0.6 + 0.4 * d / (spacing * 3));
+        }
+        return size / Closer(x, y);
     }
+    // How many times closer together the person asked for, at a place: 1 where nothing was asked.
+    double Closer(double x, double y) const {
+        if (!finer) return 1;
+        // Bilinear between the mask's pixel middles, so that the sizes change evenly from one pixel to the next.
+        const double u = std::clamp(x / width * finer->width - 0.5, 0.0, finer->width - 1.0), v = std::clamp(y / height * finer->height - 0.5, 0.0, finer->height - 1.0);
+        const int x0 = (int)u, y0 = (int)v, x1 = std::min(x0 + 1, finer->width - 1), y1 = std::min(y0 + 1, finer->height - 1);
+        const double fx = u - x0, fy = v - y0;
+        const auto at = [&](int px, int py) { return (double)finer->bytes[(size_t)py * finer->width + px]; };
+        const double m = ((1 - fy) * ((1 - fx) * at(x0, y0) + fx * at(x1, y0)) + fy * ((1 - fx) * at(x0, y1) + fx * at(x1, y1))) / 255;
+        return 1 + (finest - 1) * m;
+    }
+    // The shortest an edge may get at a place: as everywhere without what was asked for, and as much shorter as that.
+    double Shortest(double shortest, double x, double y) const { return finer ? std::max(4.0, shortest / Closer(x, y)) : shortest; }
 };
 
 // Adds points until no triangle inside the outline is too large, or thin where that can be helped
@@ -786,11 +806,15 @@ bool Refine(Triangulation &t, const Sizing &sizing, double shortest) {
         });
     };
     auto full = [&] { return t.points.size() >= kMaxVertices + 4; };
-    const double shortest2 = shortest * shortest;
+    // The shortest an edge may get, squared, at a place.
+    const auto shortest2At = [&](double x, double y) {
+        const double here = sizing.Shortest(shortest, x, y);
+        return here * here;
+    };
     // Cuts an outline's edge in two. False when it is too short for that.
     auto split = [&](int s, int k) {
         const P a = t.points[t.triangles[s].v[(k + 1) % 3]], b = t.points[t.triangles[s].v[(k + 2) % 3]];
-        if ((double)Square(a, b) < 4 * shortest2) return false;
+        if ((double)Square(a, b) < 4 * shortest2At((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)) return false;
         const int v = t.SplitEdge(s, k, {(a.x + b.x) / 2, (a.y + b.y) / 2});
         if (v < 0) return false;
         queueAround(v);
@@ -812,7 +836,7 @@ bool Refine(Triangulation &t, const Sizing &sizing, double shortest) {
         const double radius2 = ab * bc * ca / (4 * area2 * area2);
         const double size = sizing.At((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
         const bool large = radius2 > 0.5 * size * size;
-        const bool thin = radius2 > 1.7 * std::min({ab, bc, ca}) && radius2 > shortest2;
+        const bool thin = radius2 > 1.7 * std::min({ab, bc, ca}) && radius2 > shortest2At((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
         if (!large && !thin) continue;
         // The middle of the circle through the corners.
         const double bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y, d = 2 * (bx * cy - by * cx);
@@ -862,10 +886,11 @@ bool Refine(Triangulation &t, const Sizing &sizing, double shortest) {
         cavity.assign(1, now);
         mark[now] = round;
         bool nearFixed = false, tooNear = false;
+        const double near2 = shortest2At(p.x, p.y) * 0.8;
         for (size_t i = 0; i < cavity.size() && !nearFixed; ++i) {
             const Triangulation::Triangle n = t.triangles[cavity[i]];
             for (int v : n.v)
-                if ((double)Square(t.points[v], p) < shortest2 * 0.8) tooNear = true;
+                if ((double)Square(t.points[v], p) < near2) tooNear = true;
             for (int k = 0; k < 3; ++k) {
                 const int o = n.n[k];
                 if (n.fixed[k]) {
@@ -976,21 +1001,38 @@ bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask
     Grid grid = ReadGrid(picture, mask, std::clamp(options.visible, 1, 255));
     if (std::find(grid.visible.begin(), grid.visible.end(), (uint8_t)1) == grid.visible.end())
         return fail(L"nothing of the picture is visible");
+    if (options.finer && (!scenedraft::Valid(*options.finer) || options.finer->format != scenedraft::Format::Mask)) return fail(L"not a mask");
     Sizing sizing;
     sizing.spacing = std::clamp(options.spacing, 1.0 / 256, 0.5) * kUnits;
+    sizing.width = (double)kUnits * picture.width / side;
+    sizing.height = (double)kUnits * picture.height / side;
+    // A mask that asks for nothing makes the mesh there is without one.
+    if (options.finer && std::any_of(options.finer->bytes.begin(), options.finer->bytes.end(), [](uint8_t v) { return v != 0; })) {
+        sizing.finer = options.finer;
+        sizing.finest = std::clamp(options.finest, 1.0, 16.0);
+    }
     if (bones)
         for (const Bone &b : *bones) {
             const double sx = (double)kUnits * picture.width / side, sy = (double)kUnits * picture.height / side;
             sizing.bones.push_back({b.headX * sx, b.headY * sy, b.tailX * sx, b.tailY * sy});
         }
     // A picture that is all specks and gaps, as noise is, gives up its gaps before it has no mesh at all.
-    const double spacing = sizing.spacing;
+    // Where a mask asks for more points than a mesh may have, they lie less close together there first, and only then
+    // further apart everywhere.
+    const double spacing = sizing.spacing, finest = sizing.finest;
     for (bool keepGaps : {true, false}) {
         sizing.spacing = spacing;
-        for (int tries = 0; tries < (keepGaps ? 5 : 14); ++tries, sizing.spacing *= 1.3) {
+        sizing.finest = finest;
+        for (int tries = 0; tries < (keepGaps ? 5 : 14);) {
             const int result = Try(picture, grid, sizing, keepGaps ? std::max(0.0, options.margin) : 0, keepGaps, out);
             if (result > 0) return true;
             if (result < 0) return fail(L"nothing of the picture is visible");
+            if (sizing.finer && sizing.finest > 1.5) {
+                sizing.finest = std::max(1.5, sizing.finest / 1.3);
+                continue;
+            }
+            sizing.spacing *= 1.3;
+            ++tries;
         }
     }
     return fail(L"the picture's outline has too many parts");

@@ -881,3 +881,44 @@ TEST(RigShapesRoundTripAndAreCheckedCompletely) {
     std::printf("  %zu of 20000 changed files taken\n", taken);
     CHECK(taken > 0 && taken < 15000);
 }
+
+// Where a mask asks for it, the mesh's points lie closer together, and nowhere else: a face is made finer about its eyes
+// while the hair round it keeps the mesh it had. The same picture and masks make the same mesh every time, and a mask
+// that asks for nothing makes the mesh there is without one.
+TEST(RigMeshIsFinerWhereAMaskSaysSo) {
+    const auto p = Shape(400, 300, [](double x, double y) { return Box(x, y, 20, 20, 380, 280); });
+    const auto eye = [](double x, double y) { return Disc(x, y, 120, 120, 40); };
+    const auto finer = Shape(200, 150, [&](double x, double y) { return eye(x * 2, y * 2); });
+    const auto none = Shape(200, 150, [](double, double) { return false; });
+    const auto made = [&](const scenedraft::Pixels *mask) {
+        rig::MeshOptions options;
+        options.finer = mask;
+        rig::Mesh m;
+        std::wstring why;
+        CHECK(rig::BuildMesh(p, nullptr, nullptr, options, &m, &why));
+        return m;
+    };
+    const auto same = [](const rig::Mesh &a, const rig::Mesh &b) {
+        return a.width == b.width && a.height == b.height && a.triangles == b.triangles &&
+               std::equal(a.vertices.begin(), a.vertices.end(), b.vertices.begin(), b.vertices.end(), [](const rig::Vertex &u, const rig::Vertex &v) { return u.x == v.x && u.y == v.y; });
+    };
+    const rig::Mesh plain = made(nullptr), fine = made(&finer);
+    CHECK(same(plain, made(nullptr)) && same(fine, made(&finer)) && same(plain, made(&none)));
+    CheckMesh(p, fine);
+    const auto count = [](const rig::Mesh &m, const std::function<bool(double, double)> &in) {
+        int n = 0;
+        for (const rig::Vertex &v : m.vertices) n += in(v.x * 400. / m.width, v.y * 300. / m.height);
+        return n;
+    };
+    const auto far = [](double x, double y) { return Box(x, y, 260, 60, 370, 270); };
+    const int inside = count(plain, eye), insideFine = count(fine, eye), away = count(plain, far), awayFine = count(fine, far);
+    std::printf("  in the painted disc %d vertices, %d made finer; far from it %d, %d\n", inside, insideFine, away, awayFine);
+    CHECK(insideFine > inside * 8 && std::abs(awayFine - away) * 10 <= away);
+    // Not a mask: refused.
+    rig::MeshOptions options;
+    const scenedraft::Pixels color{scenedraft::Format::Color, 2, 2, std::vector<uint8_t>(16)};
+    options.finer = &color;
+    rig::Mesh m;
+    std::wstring why;
+    CHECK(!rig::BuildMesh(p, nullptr, nullptr, options, &m, &why) && !why.empty());
+}

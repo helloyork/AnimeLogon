@@ -410,13 +410,13 @@ void WriteWeights(json::Writer &w, const rig::Rig &r, const json::Value &asked) 
     w.Member(L"weights", weights);
 }
 
-Painted PaintedOf(const rig::Rig &r, const scenedraft::Pixels *picture, const scenedraft::Pixels *mask) {
+Painted PaintedOf(const rig::Rig &r, const scenedraft::Pixels *picture, const scenedraft::Pixels *mask, const scenedraft::Pixels *still) {
     Painted out;
     std::vector<rig::Bone> bones;
     const double w = r.mesh.width, h = r.mesh.height;
     for (const rig::BoundBone &b : r.bones) bones.push_back({b.id, b.parent, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
     rig::Rig plain;
-    if (!Bound(r.mesh, bones, picture, mask, r.how, &plain, nullptr)) return out;
+    if (!Bound(r.mesh, bones, picture, mask, r.how, &plain, nullptr, still)) return out;
     const Chains chains(r);
     const size_t k = chains.size();
     std::vector<float> more(r.bindings.size() * k, 0);
@@ -479,6 +479,63 @@ void Carry(const Painted &p, const std::vector<std::pair<std::wstring, std::wstr
         any |= Put(r, chains, v, was, now, &alone);
     }
     if (any) rig::SortTriangles(r);
+}
+
+void CarryShapes(const rig::Rig &was, rig::Rig *now, std::vector<std::wstring> *lost) {
+    now->shapes.clear();
+    if (was.shapes.empty()) return;
+    const rig::Mesh &before = was.mesh, &after = now->mesh;
+    const Finder inBefore(before), inAfter(after);
+    // How far a vertex goes, by vertex, at a place of a mesh's box: what its triangle there has, or the nearest vertex
+    // close beside it (as far as Carry looks); false beyond that.
+    const auto at = [](const rig::Mesh &mesh, const Finder &finder, const std::vector<std::array<double, 2>> &goes, double x, double y, std::array<double, 2> *out) {
+        double part[3]{}, away = 0;
+        if (const int t = finder.At(x, y, part); t >= 0) {
+            *out = {0, 0};
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 2; ++k) (*out)[k] += part[i] * goes[mesh.triangles[(size_t)t + i]][k];
+            return true;
+        }
+        const int v = Nearest(mesh, x, y, &away);
+        if (v < 0 || away > 0.03 * rig::kUnits) return false;
+        *out = goes[v];
+        return true;
+    };
+    // A place of one box in the other's units: the two may have other shapes. Offsets are parts of the longer side in both.
+    const auto in = [](const rig::Mesh &from, const rig::Mesh &to, const rig::Vertex &v) {
+        return std::array<double, 2>{(double)v.x * to.width / from.width, (double)v.y * to.height / from.height};
+    };
+    for (const rig::Shape &shape : was.shapes) {
+        std::vector<std::array<double, 2>> old(before.vertices.size(), {0, 0}), carried(after.vertices.size(), {0, 0});
+        double most = 0;
+        for (const rig::Shape::Move &m : shape.moves) old[m.vertex] = {(double)m.x, (double)m.y}, most = std::max(most, std::hypot((double)m.x, (double)m.y));
+        rig::Shape out{shape.id, {}};
+        for (size_t v = 0; v < after.vertices.size(); ++v) {
+            const auto [x, y] = in(after, before, after.vertices[v]);
+            std::array<double, 2> d{0, 0};
+            if (!at(before, inBefore, old, x, y, &d)) continue;
+            const long long dx = std::clamp<long long>(std::llround(d[0]), -rig::kUnits, rig::kUnits), dy = std::clamp<long long>(std::llround(d[1]), -rig::kUnits, rig::kUnits);
+            carried[v] = {(double)dx, (double)dy};
+            if (dx || dy) out.moves.push_back({(uint16_t)v, (int16_t)dx, (int16_t)dy});
+        }
+        // How far off the new mesh takes the points the shape moved, all told: where it is coarse, a moved point lies in a
+        // triangle whose corners went otherwise; where it does not reach, the point is not moved at all. A mesh as fine
+        // as the old one but laid otherwise blurs a sharp edge of a shape a little, which it keeps; what it moved point
+        // by point, or a mesh much coarser, would be lost for the most part.
+        double off = 0, moved = 0;
+        for (const rig::Shape::Move &m : shape.moves) {
+            const auto [x, y] = in(before, after, before.vertices[m.vertex]);
+            std::array<double, 2> d{0, 0};
+            if (!at(after, inAfter, carried, x, y, &d)) d = {0, 0};
+            off += std::hypot(d[0] - m.x, d[1] - m.y);
+            moved += std::hypot((double)m.x, (double)m.y);
+        }
+        if (most > 0 && off > moved / 2) {
+            if (lost) lost->push_back(shape.id);
+            continue;
+        }
+        now->shapes.push_back(std::move(out));
+    }
 }
 
 }  // namespace app::rigedit

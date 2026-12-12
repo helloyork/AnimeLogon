@@ -55,12 +55,15 @@ void Rigged(const std::vector<sg::Node> &nodes, std::vector<const sg::Node *> *o
     }
 }
 
-// The names of what a layer's rig is made from, and how far its mesh reaches.
+// The names of what a layer's rig is made from, how far its mesh reaches for its effects, and how the person set
+// the mesh up.
 struct Needs {
     std::wstring picture, mask, rig;
     double margin = 0;
+    project::MeshSetup mesh;
 };
-bool NeedsOf(const sg::Document &d, const sg::Node &layer, const std::map<std::wstring, std::wstring> &pixels, Needs *out) {
+bool NeedsOf(const sg::Document &d, const sg::Node &layer, const project::Animation &a, Needs *out) {
+    const std::map<std::wstring, std::wstring> &pixels = a.scene.pixels;
     const auto name = [&](const wchar_t *attribute) {
         const std::wstring *id = layer.Find(attribute);
         const auto it = id ? pixels.find(*id) : pixels.end();
@@ -70,6 +73,8 @@ bool NeedsOf(const sg::Document &d, const sg::Node &layer, const std::map<std::w
     out->mask = name(L"mask");
     out->rig = name(L"rig");
     out->margin = rigedit::MarginOf(d, layer);
+    if (const std::wstring *rig = layer.Find(L"rig"))
+        if (const auto setup = a.meshes.find(*rig); setup != a.meshes.end()) out->mesh = setup->second;
     return layer.kind == sg::NodeKind::Layer && !out->picture.empty();
 }
 
@@ -102,10 +107,21 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
             auto r = std::make_shared<rig::Rig>();
             if (rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr)) j->from.rig = std::move(r);
         }
-        // What was painted is told from the weights the rig had by itself, which follow from the picture it had.
+        // How the person set its mesh up.
+        const project::MeshSetup &mesh = j->needs.mesh;
+        j->from.detail = mesh.detail;
+        j->from.outward = mesh.margin;
+        if (!mesh.finer.empty()) j->from.finer = folder->Get(mesh.finer);
+        if (!mesh.still.empty()) j->from.still = folder->Get(mesh.still);
+        // What was painted is told from the weights the rig had by itself, which follow from the picture it had, and from
+        // what was to stay still.
         if (j->from.rig && !j->was.picture.empty() && (j->was.picture != j->needs.picture || j->was.mask != j->needs.mask)) {
             j->from.rigPicture = folder->Get(j->was.picture);
             if (!j->was.mask.empty()) j->from.rigMask = folder->Get(j->was.mask);
+        }
+        if (j->from.rig && !j->was.picture.empty() && j->was.mesh.still != mesh.still) {
+            j->from.stillWas = true;
+            if (!j->was.mesh.still.empty()) j->from.rigStill = folder->Get(j->was.mesh.still);
         }
         const double read = Now();
         if (!j->warm) {
@@ -136,7 +152,7 @@ void Host::ProjectRig(const json::Value &m, int seq) {
     job->layer = m[L"layer"].Str();
     sg::Document d;
     const sg::Node *layer = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, job->layer) : nullptr;
-    if (!layer || !NeedsOf(d, *layer, scene.pixels, &job->needs)) return refuse("project.refused.gone");
+    if (!layer || !NeedsOf(d, *layer, *projects_.now().animation, &job->needs)) return refuse("project.refused.gone");
     job->edits = m[L"edits"].Items();
     job->gesture = (int)m[L"gesture"].Num();
     job->seq = seq;
@@ -156,8 +172,14 @@ void Host::FinishRig() {
     std::wstring why = job->made.why, file;
     projects_.Gesture(job->gesture);
     const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept);
-    const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin};
+    const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
+    // A shape that the new mesh cannot carry is gone with this step, which brings it back undone.
+    if (ok && !job->made.lost.empty()) {
+        std::wstring names;
+        for (const std::wstring &shape : job->made.lost) names += (names.empty() ? L"" : i18n::Tr("list.separator")) + shape;
+        Toast(i18n::Tr("project.shapes_lost", {{L"names", names}}), i18n::Tr("edit.undo"), L"undo");
+    }
     if (job->again) {
         // Without one the layer keeps the mesh it has, which is asked for no second time.
         if (!ok) {
@@ -185,9 +207,9 @@ void Host::CheckRigs() {
     Rigged(d.nodes, &layers);
     for (const sg::Node *n : layers) {
         auto job = std::make_shared<RigJob>();
-        if (!NeedsOf(d, *n, scene.pixels, &job->needs) || job->needs.rig.empty()) continue;
+        if (!NeedsOf(d, *n, *projects_.now().animation, &job->needs) || job->needs.rig.empty()) continue;
         // One not seen before was saved with what it was made for.
-        const RigFor now{job->needs.picture, job->needs.mask, job->needs.margin};
+        const RigFor now{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
         job->was = rigFor_.try_emplace(job->needs.rig, now).first->second;
         if (job->was == now) continue;
         job->layer = n->id;
@@ -206,7 +228,7 @@ void Host::ProjectWeights(const json::Value &m, int seq) {
         sg::Document d;
         Needs needs;
         const sg::Node *layer = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, m[L"layer"].Str()) : nullptr;
-        if (layer && NeedsOf(d, *layer, scene.pixels, &needs) && !needs.rig.empty()) file = projects_.folder()->Get(needs.rig);
+        if (layer && NeedsOf(d, *layer, *projects_.now().animation, &needs) && !needs.rig.empty()) file = projects_.folder()->Get(needs.rig);
     }
     // While a stroke is drawn each question is of the same rig, which is read once: the folder gives the one kept.
     weighedRig_ = file;
@@ -253,7 +275,7 @@ void Host::ProjectBones(const json::Value &m) {
     const scenedraft::State &scene = projects_.now().animation->scene;
     const sg::Node *n = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, layer) : nullptr;
     auto job = std::make_shared<RigJob>();
-    if (!n || !NeedsOf(d, *n, scene.pixels, &job->needs)) return;
+    if (!n || !NeedsOf(d, *n, *projects_.now().animation, &job->needs)) return;
     job->layer = layer;
     job->warm = true;
     StartRig(std::move(job));

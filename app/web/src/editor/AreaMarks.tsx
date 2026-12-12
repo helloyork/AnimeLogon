@@ -9,8 +9,9 @@ import { ORIGIN } from '../native';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
 import { areaShown, boxDrawn, dabArea, pending, pickAt, workOn } from './areapointer';
-import { areaRef, useAreaTool, type AreaLook } from './areatool';
+import { areaRef, sameArea, useAreaTool, type AreaLook } from './areatool';
 import { altHeld, turned } from './brush';
+import { useBoneTool } from './bonetool';
 import { BrushPen } from './BrushPen';
 import { scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
@@ -26,19 +27,21 @@ precision highp float; in vec2 at; uniform sampler2D image; out vec4 c;
 void main() { vec4 p = texture(image, at); c = vec4(p.bgr * p.a, p.a); }`;
 // The line is where the area is half there, a pixel and a half wide however steep its edge is: light with a dark rim.
 const TINT = `#version 300 es
-precision highp float; in vec2 at; uniform sampler2D image; uniform float tint, dim; out vec4 c;
+precision highp float; in vec2 at; uniform sampler2D image; uniform float tint, dim; uniform vec3 color; out vec4 c;
 void main() {
   float m = texture(image, at).r, slope = length(vec2(dFdx(m), dFdy(m)));
   float off = abs(m - 0.5) / max(slope, 0.0001), edge = smoothstep(0.004, 0.02, slope);
   float light = edge * (1.0 - smoothstep(0.5, 1.1, off)), dark = edge * (1.0 - smoothstep(1.4, 2.4, off)) * 0.55;
-  vec4 t = vec4(1.0, 0.16, 0.38, 1.0) * (0.5 * m * tint) + vec4(vec3(0.15), 1.0) * (0.66 * (1.0 - m) * dim);
+  vec4 t = vec4(color, 1.0) * (0.5 * m * tint) + vec4(vec3(0.15), 1.0) * (0.66 * (1.0 - m) * dim);
   t = mix(t, vec4(0.0, 0.0, 0.0, 1.0), dark);
   c = mix(t, vec4(1.0), light);
 }`;
+// The tint of an area; of what is to stay still under a mesh, a cool one, so that the two masks of a mesh are told apart.
+const AREA_COLOR = [1, 0.16, 0.38], STILL_COLOR = [0.1, 0.62, 1];
 interface Painter {
   picture(width: number, height: number, bytes: Uint8Array | null): void;
   area(width: number, height: number, part: number[], bytes: Uint8Array): void;
-  draw(q: Quad | null, view: DOMRectReadOnly, what: { picture: boolean; area: boolean; look: AreaLook | '' }): void;
+  draw(q: Quad | null, view: DOMRectReadOnly, what: { picture: boolean; area: boolean; look: AreaLook | ''; color?: readonly number[] }): void;
   end(): void;
 }
 function painter(canvas: HTMLCanvasElement): Painter | null {
@@ -55,7 +58,7 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
     gl.bindAttribLocation(program, 0, 'place');
     gl.linkProgram(program);
     const at = (name: string) => gl.getUniformLocation(program, name);
-    return { program, origin: at('origin'), across: at('across'), down: at('down'), tint: at('tint'), dim: at('dim') };
+    return { program, origin: at('origin'), across: at('across'), down: at('down'), tint: at('tint'), dim: at('dim'), color: at('color') };
   };
   const programs = { picture: build(PICTURE), tint: build(TINT) };
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -112,6 +115,8 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
         gl.clearColor(0.15 * 0.66, 0.15 * 0.66, 0.15 * 0.66, 0.66);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.blendFunc(gl.ZERO, gl.ZERO);
+        gl.useProgram(programs.tint.program);
+        gl.uniform3fv(programs.tint.color, what.color ?? AREA_COLOR);
         put(programs.tint, mask, q, view);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       }
@@ -120,6 +125,7 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
       gl.useProgram(programs.tint.program);
       gl.uniform1f(programs.tint.tint, what.look === 'tint' ? 1 : 0);
       gl.uniform1f(programs.tint.dim, what.look === 'dim' ? 1 : 0);
+      gl.uniform3fv(programs.tint.color, what.color ?? AREA_COLOR);
       put(programs.tint, mask, q, view);
     },
     end: () => gl.getExtension('WEBGL_lose_context')?.loseContext(),
@@ -136,10 +142,15 @@ function seen(stage: Element, size: Size): DOMRectReadOnly {
 /* --- over the stage --- */
 export function AreaMarks({ width, height }: Size) {
   useStore();
+  useBoneTool();
   const tool = useAreaTool(), ref = areaRef(), size = { width, height }, s = scene();
   const root = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), by = useRef<Painter>(null);
   const layer = ref?.layer.id ?? '', source = tool.on === 'cut' ? s?.assets.find(a => a.id === ref?.layer.attributes.source) : undefined, pixels = source?.pixels ?? '';
-  const clicks = [...(s?.clicks && s.clicks.on === ref?.on && s.clicks.chosen === ref.chosen ? s.clicks.at : []), ...pending()];
+  const clicks = [...(s?.clicks && !ref?.mesh && s.clicks.on === ref?.on && s.clicks.chosen === ref.chosen ? s.clicks.at : []), ...pending()];
+  // Painting a mask of the mesh, the brush is the area tool's, and the area is tinted.
+  // A mesh's mask is only painted.
+  const way = ref?.mesh && tool.way === 'pick' ? 'paint' : tool.way;
+  const look: AreaLook | '' = !tool.shown ? '' : tool.on ? tool.view[tool.on] : ref?.mesh ? 'tint' : '';
 
   useEffect(() => {
     by.current = painter(canvas.current!);
@@ -150,7 +161,7 @@ export function AreaMarks({ width, height }: Size) {
   }, []);
   useEffect(() => {
     if (ref) workOn(ref, (a, part, bytes) => by.current?.area(a.width, a.height, part, bytes));
-  }, [ref?.on, ref?.chosen]);
+  }, [ref?.on, ref?.chosen, ref?.mesh]);
   useEffect(() => () => workOn(null, null), []);
   useEffect(() => {
     by.current?.picture(0, 0, null);
@@ -173,7 +184,7 @@ export function AreaMarks({ width, height }: Size) {
     c.style.transform = `translate(${v.x}px, ${v.y}px)`;
     c.style.width = `${v.width}px`;
     c.style.height = `${v.height}px`;
-    by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && a.on === ref?.on && a.chosen === ref.chosen, look: tool.shown && tool.on ? tool.view[tool.on] : '' });
+    by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && sameArea(a, ref), look, color: ref?.mesh === 'still' ? STILL_COLOR : AREA_COLOR });
     const all = [...clicks.filter(x => !pending().includes(x)), ...pending()];
     el.querySelectorAll<HTMLElement>('.area-click').forEach((e, i) => {
       const at = q && all[i] ? pointAt(q, all[i].x, all[i].y) : null;
@@ -192,14 +203,14 @@ export function AreaMarks({ width, height }: Size) {
   return (
     <div ref={root} className="area-marks">
       <canvas ref={canvas} aria-hidden="true" />
-      {tool.way === 'pick' && clicks.map((c, i) => <span key={i} className={cx('area-click', !c.inside && 'less')} />)}
+      {way === 'pick' && clicks.map((c, i) => <span key={i} className={cx('area-click', !c.inside && 'less')} />)}
       <div className="area-box" hidden />
-      <BrushPen layer={layer} stage={size} label={tr(tool.way === 'pick' ? 'area.pick' : tool.way === 'erase' ? 'area.erase' : 'area.paint')} picks={tool.way === 'pick'} size={tool.size} softness={tool.softness}
-        less={() => (tool.way === 'pick' ? turned() || altHeld() : (tool.way === 'erase') !== turned())}
+      <BrushPen layer={layer} stage={size} label={tr(way === 'pick' ? 'area.pick' : way === 'erase' ? 'area.erase' : 'area.paint')} picks={way === 'pick'} size={tool.size} softness={tool.softness}
+        less={() => (way === 'pick' ? turned() || altHeld() : (way === 'erase') !== turned())}
         press={(p, other) => {
           if (!ref) return;
-          if (tool.way === 'pick') void pickAt(ref, p, size, !other);
-          else dabArea(ref, p, size, (tool.way === 'erase') !== other);
+          if (way === 'pick') void pickAt(ref, p, size, !other);
+          else dabArea(ref, p, size, (way === 'erase') !== other);
         }} />
     </div>
   );
