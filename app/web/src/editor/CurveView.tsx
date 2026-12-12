@@ -15,7 +15,7 @@ import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
-import { addedAs, CAMERA, effectInfo, effectPart, findLayer, theCatalog, type Edit } from './scene';
+import { addedAs, CAMERA, effectInfo, effectPart, findLayer, SHAPE, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
 import { alongOf, isInput, keysOfMotion, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Run, type Selection, type SheetRow, type View } from './sheet';
 import { FRAMES, onFrame } from './stageclock';
@@ -188,7 +188,11 @@ function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digits: numb
   if (name === 'weight' && owner && !layer.effects.some(e => e.id === owner)) return { factor: 100, digits: 0, unit: '%' };
   const catalog = theCatalog();
   let of = 'node', a: CatalogAttribute | undefined, as = layer.attributes.preset ?? '';
-  if (slash > 0) {
+  if (slash > 0 && ref.id.startsWith(SHAPE, slash + 1)) {
+    // A shape of the layer's rig: its weight.
+    of = 'shape';
+    a = catalog?.layers.shape?.find(x => x.name === ref.property);
+  } else if (slash > 0) {
     of = owner === 'sway' ? 'sway' : 'bone';
     a = catalog?.layers[of as 'sway' | 'bone']?.find(x => x.name === (owner === 'sway' ? name : ref.property));
   } else if (owner) {
