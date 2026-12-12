@@ -242,8 +242,9 @@ enum class Direction { Up, Down, Both };
 enum class Bass { Left, Right, Middle };
 // How a spectrum's colours lie: from its left end to its right, from where the bands start to where
 // they reach, or each bar in the one colour its height reads off the gradient (a line or an area,
-// which has no bars, as Vertical).
-enum class Gradient { Horizontal, Vertical, Level };
+// which has no bars, as Vertical). Format 2 also: the whole gradient over each thing drawn, however
+// high it is -- a bar, a dot or the area from its foot to its top, a line across its own width.
+enum class Gradient { Horizontal, Vertical, Level, Own };
 
 // A colour at a place along a gradient, `at` from 0 to 1.
 struct Stop {

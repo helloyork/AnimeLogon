@@ -806,7 +806,7 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 | `floor` | 0 to 1 | `0.05` | The bands' height in silence, as a share of the box's height. |
 | `colors` | stops | — | A gradient's colours, 1 to 8. Left out, CSS's `color`. |
 | `flow` | 0 to 60 | `0` | Seconds the colours take to flow along the gradient and back. 0 holds them still. |
-| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. |
+| `gradient` | `horizontal` `vertical` `level` `own` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. With `own`, each shape has the whole gradient however high it is: a bar from its foot to its tip, a dot over itself, an area from where the bands start to its edge, and a line across its own width, starting on the side the bands start from. |
 | `idle-opacity` | 0 to 1 | `1` | Opacity in silence, times the element's. 0 hides it in silence. |
 | `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars: a short bar, the cell there with `blocks`, a dot with `dots`. 0 shows none. |
 | `sensitivity` | 0.05 to 10 | `1` | How high quiet sound reaches. |
