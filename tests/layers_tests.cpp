@@ -267,7 +267,7 @@ bool Same(const Picture &a, const Picture &b) { return a.width == b.width && a.h
 
 // A component with large coloured areas and one with glass, no words in either.
 theme::Instance Ring(const wchar_t *id, const wchar_t *anchor) {
-    return {id, L"spectrum_ring", true, {{L"p1.anchor", anchor}, {L"p1.size", L"20"}, {L"content.center", L"circle"}}};
+    return {id, L"spectrum_ring", true, {{L"p1.anchor", anchor}, {L"p1.size", L"20"}, {L"center.content", L"circle"}}};
 }
 
 }  // namespace
@@ -951,7 +951,7 @@ TEST(AStackIsDrawnAlikeEverywhere) {
                                     "3", box.Wallpaper(Smooth(960, 540)).c_str()));
         t.components = {Ring(L"low", L"center"),
                         {L"middle", L"moon", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
-                        {L"high", L"spectrum_ring", true, {{L"p1.anchor", L"right"}, {L"p1.size", L"14"}, {L"content.center", L"circle"}, {L"p1.offset-x", L"12"}}}};
+                        {L"high", L"spectrum_ring", true, {{L"p1.anchor", L"right"}, {L"p1.size", L"14"}, {L"center.content", L"circle"}, {L"p1.offset-x", L"12"}}}};
         t.layers[0].over = 1;
         t.layers[1].over = 2;
         const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};

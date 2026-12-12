@@ -925,7 +925,7 @@ TEST(RingSpectrumMiddleIsSwitchedOff) {
             const uint8_t *p = out.bgra.data() + ((size_t)270 * 960 + 480) * 4;
             return p[0] + p[1] + p[2];
         };
-        const int on = middle({}), off = middle({{L"content.middle", L"false"}});
+        const int on = middle({}), off = middle({{L"center.middle", L"false"}});
         std::printf("    the middle with the switch on %d, off %d (the background 480)\n", on, off);
         CHECK(on < 240 && off > 460 && off < 500);
     }
