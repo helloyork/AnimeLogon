@@ -17,6 +17,7 @@ Object.assign(globalThis, {
   document: { addEventListener() {}, removeEventListener() {}, documentElement: { dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {} }, querySelector: () => null, hidden: false, createElement: () => ({ style: {} }) },
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   requestAnimationFrame: f => setTimeout(f, 0),
+  cancelAnimationFrame: clearTimeout,
   chrome: { webview: { postMessage: m => posted.push(m), addEventListener() {} } },
 });
 const { setState } = await import('../src/store.ts');
@@ -24,6 +25,8 @@ const { allBones, boneLabel, boneNamed, childrenOf, endsAt, isUnder, parentOf, p
 const { liesOf, moving, turning } = await import('../src/editor/posemath.ts');
 const { restEdits, setterOf } = await import('../src/editor/posing.ts');
 const { goneWith } = await import('../src/editor/bonehand.ts');
+const clipview = await import('../src/editor/clipview.ts');
+const { seekStage } = await import('../src/editor/stageclock.ts');
 const { setBoneTool } = await import('../src/editor/bonetool.ts');
 const { holdingTool } = await import('../src/editor/toolhold.ts');
 const { stepOf } = await import('../src/editor/steps.ts');
@@ -103,36 +106,61 @@ setState({ project: { id: 'p', name: 'p', scene } });
 const of = id => layer.bones.find(b => b.id === id);
 
 test('what a pose sets follows the rules of key frames', () => {
-  const s = (bone, property, auto, time) => setterOf(scene, 'cut-1/' + bone, of(bone), property, auto, time);
+  const s = (bone, property, auto, time) => { seekStage(time); return setterOf(scene, 'cut-1/' + bone, of(bone), property, auto); };
   // With key frames: at the playhead with automatic keying, and without it only where one is.
   const fresh = s('bone-1-1', 'rotation', true, 2);
   assert.equal(fresh.now, 10);
-  assert.deepEqual(fresh.set(12.5), { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 2, value: 12.5, ease: 'auto' });
+  assert.deepEqual(fresh.set(12.5), [{ do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 2, value: 12.5, ease: 'auto' }]);
   assert.equal(s('bone-1-1', 'rotation', false, 2), 'keys');
-  assert.deepEqual(s('bone-1-1', 'rotation', false, 4).set(3), { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 4, value: 3 });
+  assert.deepEqual(s('bone-1-1', 'rotation', false, 4).set(3), [{ do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 4, value: 3 }]);
   // Without any: the first one with automatic keying, the bone's fixed value without; back at rest that is not written.
-  assert.deepEqual(s('bone-2-2', 'rotation', true, 2).set(9), { do: 'keySet', id: 'cut-1/bone-2-2', property: 'rotation', at: 2, value: 9, ease: 'auto' });
+  assert.deepEqual(s('bone-2-2', 'rotation', true, 2).set(9), [{ do: 'keySet', id: 'cut-1/bone-2-2', property: 'rotation', at: 2, value: 9, ease: 'auto' }]);
   assert.equal(s('bone-2-2', 'rotation', false, 2).now, 7);
-  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(9), { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: 9 } });
-  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(0), { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: null } });
+  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(9), [{ do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: 9 } }]);
+  assert.deepEqual(s('bone-2-2', 'rotation', false, 2).set(0), [{ do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: null } }]);
   // Set by the sound or by whoever uses the theme, there is nothing to set.
   assert.equal(s('bone-1-1', 'y', true, 2), 'bound');
   assert.equal(s('bone-1-1', 'scale-x', true, 2), 'bound');
 });
 
+test('with a clip open a pose is keyed in the clip, on its own time', () => {
+  const ref = { id: 'cut-1/bone-2-2', property: 'rotation' }, s = { ...scene, clips: [{ id: 'clip-1', name: '', length: '2', delay: '3' }, { id: 'clip-2', name: '', by: 'wake' }] };
+  setState({ project: { id: 'p', name: 'p', scene: s }, open: { instances: [], wakeSeconds: 2 } });
+  clipview.followScene(s);
+  const set = () => setterOf(s, ref.id, of('bone-2-2'), 'rotation', true).set(9);
+  clipview.openClip('clip-1');
+  clipview.seekHead(0.5);
+  assert.deepEqual(set(), [
+    { do: 'keySet', ...ref, at: 0, value: 9, ease: 'auto' }, { do: 'trackClip', ...ref, clip: 'clip-1', fit: false },
+    { do: 'keySet', ...ref, at: 0.5, value: 9, ease: 'auto' }, { do: 'keyRemove', ...ref, at: [0] },
+  ]);
+  // Along an input, at what the playhead holds it at; a bone keyed there is at that too.
+  clipview.openClip('clip-2');
+  clipview.seekHead(0.4);
+  assert.deepEqual(set().slice(1, 3), [{ do: 'trackClip', ...ref, clip: 'clip-2', fit: false }, { do: 'keySet', ...ref, at: 0.4, value: 9, ease: 'auto' }]);
+  const keyed = { id: 'bone-2-2', values: {}, motions: [{ kind: 'keys', property: 'rotation', clip: 'clip-2', keys: [{ at: '0', value: '0', ease: 'linear' }, { at: '1', value: '20', ease: 'linear' }] }] };
+  const along = { ...s, layers: [{ ...layer, bones: [...layer.bones.filter(b => b.id !== 'bone-2-2'), keyed] }] };
+  const there = setterOf(along, ref.id, keyed, 'rotation', true);
+  assert.equal(there.now, 8);
+  assert.deepEqual(there.set(9), [{ do: 'keySet', ...ref, at: 0.4, value: 9, ease: 'auto' }]);
+  clipview.leaveClip();
+  setState({ project: { id: 'p', name: 'p', scene }, open: null });
+});
+
 test('back to rest keeps the key frames there are, and leaves alone what rests or is bound', () => {
   const all = allBones(chains);
-  const on = restEdits(scene, layer, all, true, 2);
+  seekStage(2);
+  const on = restEdits(scene, layer, all, true);
   assert.deepEqual(on.edits, [
     { do: 'keySet', id: 'cut-1/bone-1-1', property: 'rotation', at: 2, value: 0, ease: 'auto' },
     { do: 'boneSet', id: 'cut-1/bone-1-1', values: { x: null } },
     { do: 'boneSet', id: 'cut-1/bone-2-2', values: { rotation: null } },
   ]);
   assert.equal(on.missed, false);
-  const off = restEdits(scene, layer, all, false, 2);
+  const off = restEdits(scene, layer, all, false);
   assert.deepEqual(off.edits.map(e => e.do), ['boneSet', 'boneSet']);
   assert.equal(off.missed, true);
-  assert.deepEqual(restEdits(scene, layer, [{ chain: 'bone-2', at: 0 }], true, 2).edits, []);
+  assert.deepEqual(restEdits(scene, layer, [{ chain: 'bone-2', at: 0 }], true).edits, []);
 });
 
 test('what goes with a bone that is taken out is counted', () => {

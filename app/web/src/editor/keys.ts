@@ -15,7 +15,7 @@ import { removeCamera, removeSelected } from './SceneView';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
 import { stageTimed } from './Timeline';
-import { stageToStart, stepStage } from './stageclock';
+import { headToStart, stepHead } from './clipview';
 import { undoRedo } from './tools';
 import { keyTracks } from './keying';
 import { endPose, keyPose, nudgePose, posedBone } from './posing';
@@ -101,8 +101,8 @@ export function useKeys() {
       if (!typing && type !== 'range' && !mod && !e.altKey && !e.defaultPrevented && !target.closest?.('[role="combobox"]') && s.project && stageTimed()
         && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
         e.preventDefault();
-        if (e.key === 'Home') stageToStart();
-        else stepStage(e.key === ',' ? -1 : 1);
+        if (e.key === 'Home') headToStart();
+        else stepHead(e.key === ',' ? -1 : 1);
         return;
       }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;

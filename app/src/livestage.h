@@ -42,6 +42,9 @@ public:
     // the last frame there was.
     const animelogon::plugin::Layers *Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
                                             animelogon::RenderQuality quality, bool *fresh);
+    // Inputs of the scene held at values of the page's choosing, by their data names, in place of what Frame is given: the
+    // time of day, waking. Until the next call; none holds none.
+    void Hold(std::map<std::wstring, double> held);
     // The frame given last, if there has been one since Stop.
     const animelogon::plugin::Layers *Last() const { return any_ ? &last_ : nullptr; }
     // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
@@ -133,6 +136,8 @@ private:
     animelogon::plugin::Layers last_;
     Shown lastShown_;
     animelogon::scene::Inputs lastInputs_;
+    // And those no longer held, with what they were held at last, which no frame given may go on showing.
+    std::map<std::wstring, double> held_, loose_;
     std::wstring joints_;
     bool any_ = false;
     std::wstring problem_;

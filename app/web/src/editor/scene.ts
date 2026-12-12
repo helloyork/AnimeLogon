@@ -99,6 +99,7 @@ export function nextId(stem: string, s: ProjectScene | null = scene()) {
   };
   s?.layers.forEach(walk);
   s?.assets.forEach(a => see(a.id));
+  s?.clips.forEach(c => see(c.id));
   return `${stem}-${most + 1}`;
 }
 

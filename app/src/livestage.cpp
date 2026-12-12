@@ -268,7 +268,20 @@ void LiveStage::TakeBack() {
     if (scene_) Show(scene_, pixels_);
 }
 
-const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Inputs &inputs, bool running, RenderQuality quality, bool *fresh) {
+void LiveStage::Hold(std::map<std::wstring, double> held) {
+    for (const auto &[name, value] : held_)
+        if (!held.count(name)) loose_[name] = value;
+    held_ = std::move(held);
+    for (auto &[name, value] : held_) {
+        loose_.erase(name);
+        // As the scene takes it: a month is a whole one.
+        sg::Inputs taken;
+        sg::SetInputNumber(&taken, name, value);
+        value = sg::InputNumber(taken, name);
+    }
+}
+
+const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Inputs &given, bool running, RenderQuality quality, bool *fresh) {
     *fresh = false;
     const plugin::Layers *last = any_ ? &last_ : nullptr;
     if (!scene_) return last;
@@ -278,6 +291,8 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     if (opening_ && !Adopt()) return last;
     if ((!live_ || other) && !Open(width, height, quality)) return last;
     if (opening_) return last;
+    scene::Inputs inputs = given;
+    for (const auto &[name, value] : held_) sg::SetInputNumber(&inputs.data, name, value);
     std::wstring why;
     if (live_->Failed(&why)) {
         Lost(why);
@@ -299,9 +314,13 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     }
     last_.width = frame.width;
     last_.height = frame.height;
-    // Not Live's `current`: what moves by itself, as the time of day does, makes no frame stale.
+    // Not Live's `current`: what moves by itself, as the time of day does, makes no frame stale, unless it is held, or
+    // was and the frame is of then.
+    const auto right = [&](const std::wstring &name, double value) { return sg::InputNumber(frame.inputs.data, name) == value; };
     last_.current = frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
-                    frame.inputs.values == inputs.values && frame.inputs.pieces == inputs.pieces;
+                    frame.inputs.values == inputs.values && frame.inputs.pieces == inputs.pieces &&
+                    std::all_of(held_.begin(), held_.end(), [&](const auto &h) { return right(h.first, h.second); }) &&
+                    std::none_of(loose_.begin(), loose_.end(), [&](const auto &l) { return right(l.first, l.second) && sg::InputNumber(inputs.data, l.first) != l.second; });
     while (shown_.size() > 1 && shown_[1].revision <= frame.revision) shown_.pop_front();
     if (!shown_.empty()) lastShown_ = shown_.front();
     lastInputs_ = frame.inputs;

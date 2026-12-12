@@ -19,6 +19,8 @@ try {
     format: 'esm',
     outdir: out,
     outExtension: { '.js': '.mjs' },
+    // A table the native tests hold the renderer to as well, as its text.
+    loader: { '.h': 'text' },
     logLevel: 'warning',
   });
   const run = spawnSync(process.execPath, ['--test', ...tests.map(f => join(out, f))], { stdio: 'inherit' });

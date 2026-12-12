@@ -1,8 +1,8 @@
 // The bone tool's pose mode: a bone turned about its head or moved, on the stage, with the keyboard or back to rest.
 // What that sets is the bone's own rotation and place, by the rules key frames have everywhere (keying.ts): where the
 // property has key frames, the one at the playhead, which automatic keying makes where there is none; without any, a
-// first key frame at the playhead with automatic keying on, and the bone's fixed value with it off. What hangs from a
-// bone goes with it. The mesh, its weights and the shapes are not touched.
+// first key frame at the playhead with automatic keying on, in the clip open if there is one, and the bone's fixed value
+// with it off. What hangs from a bone goes with it. The mesh, its weights and the shapes are not touched.
 //
 // The stage plays on in this mode, as in the others that do not paint. Only while a bone is held does its clock stand
 // still (toolhold.ts): what a drag sets belongs to one moment, and the picture would otherwise move on under the pointer.
@@ -12,15 +12,14 @@ import type { BoneChain, ProjectScene, SceneBone, SceneLayer } from '../types';
 import { boneTool, setBoneTool } from './bonetool';
 import { allBones, boneKey, boneLabelIn, isUnder, parentOf, sameBone, type BoneAt } from './bonetree';
 import { track } from './brush';
-import { keying, playheadIn } from './keying';
+import { headHeld, openNow, playHead } from './clipview';
+import { firstKey, keying, playheadIn, valueNow } from './keying';
 import { valueName } from './scenewords';
 import { liesOf, moving, turning, type Box, type Matrix } from './posemath';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, chainsOf, edit, liveEdits, scene, sceneLayer, type Edit } from './scene';
 import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
 import { within, type Point } from './scenesnap';
-import { valueAt } from './sheet';
-import { stageTime } from './stageclock';
 import { keyNear, keySet, trackOf, type Ease } from './tracks';
 
 /* --- the bone that is posed --- */
@@ -42,26 +41,25 @@ export function pickBone(layer: string, b: BoneAt, pose = false) {
 const holderOf = (layer: SceneLayer, b: BoneAt) => `${layer.id}/${boneKey(b.chain, b.at)}`;
 
 /* --- what a change sets --- */
-// What sets a property of a bone at a moment, and what it is now; or why it cannot be set: 'keys', it has key frames and
+// What sets a property of a bone at the playhead, and what it is there; or why it cannot be set: 'keys', it has key frames and
 // none here, with automatic keying off; 'bound', a setting, the sound or data says what it is.
-export type Setter = { now: number; keyed: boolean; set: (v: number) => Edit } | 'keys' | 'bound';
-export function setterOf(s: ProjectScene, id: string, bone: SceneBone | undefined, property: PoseProperty, auto: boolean, time: number): Setter {
+export type Setter = { now: number; keyed: boolean; set: (v: number) => Edit[] } | 'keys' | 'bound';
+export function setterOf(s: ProjectScene, id: string, bone: SceneBone | undefined, property: PoseProperty, auto: boolean): Setter {
   const ref = { id, property }, t = trackOf(s, ref), raw = bone?.values[property];
-  const key = (at: number, fresh: boolean) => (value: number): Edit => keySet(ref, { at, value, ...(fresh ? { ease: 'auto' as Ease } : {}) });
   if (t) {
-    const at = playheadIn(t, s, time);
+    const at = playheadIn(t, s);
     if (at === null) return 'bound';
     const there = keyNear(t.motion, at) >= 0;
-    return auto || there ? { now: +valueAt(t, s, time), keyed: true, set: key(at, !there) } : 'keys';
+    return auto || there ? { now: +valueNow(t, s), keyed: true, set: value => [keySet(ref, { at, value, ...(there ? {} : { ease: 'auto' as Ease }) })] } : 'keys';
   }
   if (raw?.startsWith('$') || bone?.motions.some(m => m.kind === 'drive' && m.property === property)) return 'bound';
   const now = raw === undefined ? REST[property] : +raw;
-  if (auto) return { now, keyed: true, set: key(playheadIn(null, s, time) ?? 0, true) };
-  return { now, keyed: false, set: v => ({ do: 'boneSet', id, values: { [property]: v === REST[property] ? null : v } }) };
+  if (auto) return { now, keyed: true, set: v => firstKey(ref, s, v) };
+  return { now, keyed: false, set: v => [{ do: 'boneSet', id, values: { [property]: v === REST[property] ? null : v } }] };
 }
 const settersOf = (layer: SceneLayer, b: BoneAt, properties: readonly PoseProperty[]) => {
-  const bone = layer.bones?.find(x => x.id === boneKey(b.chain, b.at)), time = stageTime();
-  return properties.map(p => setterOf(scene()!, holderOf(layer, b), bone, p, keying().auto, time));
+  const bone = layer.bones?.find(x => x.id === boneKey(b.chain, b.at));
+  return properties.map(p => setterOf(scene()!, holderOf(layer, b), bone, p, keying().auto));
 };
 const can = (s: Setter): s is Exclude<Setter, string> => typeof s !== 'string';
 // Said once in a while, as a drag asks again and again.
@@ -86,9 +84,16 @@ export const onPosing = (f: () => void) => {
   listeners.add(f);
   return () => { listeners.delete(f); };
 };
+// The playhead of a clip that follows an input does not go by the stage's clock: it stands still and goes on by itself.
+let running = false;
 function hold(h: Holding | null) {
+  if (h && !holding && (running = !!openNow()?.input && !headHeld())) playHead(false);
   holding = h;
   listeners.forEach(f => f());
+  if (!h && running) {
+    running = false;
+    playHead(true);
+  }
   tell();
 }
 
@@ -130,7 +135,7 @@ function take(layer: SceneLayer, b: BoneAt, way: Way, p: Point | null, size: Siz
   const live = liveEdits(undefined, tr('step.pose', { name: boneLabelIn(chainsOf(layer), b) }));
   const round = from && way === 'turn' ? turning(lie.head, parent, box, from) : null;
   const sum = [0, 0];
-  const put = (values: number[]) => live.step(setters.filter(can).map((s, i) => s.set(+held(properties[i], values[i]).toFixed(DIGITS[properties[i]]))));
+  const put = (values: number[]) => live.step(setters.filter(can).flatMap((s, i) => s.set(+held(properties[i], values[i]).toFixed(DIGITS[properties[i]]))));
   const start = setters.filter(can).map(s => s.now);
   return {
     to(q, kept) {
@@ -214,18 +219,18 @@ export function endPose() {
 /* --- back to rest --- */
 // Of one bone or all: each property by the same rules, so a key frame at the playhead where it has them, and nothing
 // where it rests there already. No key frame is taken away.
-export function restEdits(s: ProjectScene, layer: SceneLayer, bones: BoneAt[], auto: boolean, time: number): { edits: Edit[]; missed: boolean } {
+export function restEdits(s: ProjectScene, layer: SceneLayer, bones: BoneAt[], auto: boolean): { edits: Edit[]; missed: boolean } {
   const edits: Edit[] = [];
   let missed = false;
   for (const b of bones) {
     const id = holderOf(layer, b), bone = layer.bones?.find(x => x.id === boneKey(b.chain, b.at));
     for (const p of bone ? POSE : []) {
       const t = trackOf(s, { id, property: p });
-      if (t && Math.abs(+valueAt(t, s, time) - REST[p]) < 1e-6) continue;
+      if (t && Math.abs(+valueNow(t, s) - REST[p]) < 1e-6) continue;
       if (!t && bone!.values[p] === undefined) continue;
       // A fixed value is let go of, with automatic keying on too: there is nothing to come back from later.
-      const set = setterOf(s, id, bone, p, auto && !!t, time);
-      if (can(set)) edits.push(set.set(REST[p]));
+      const set = setterOf(s, id, bone, p, auto && !!t);
+      if (can(set)) edits.push(...set.set(REST[p]));
       else missed ||= set === 'keys';
     }
   }
@@ -235,7 +240,7 @@ export async function resetPose(all: boolean) {
   endPose();
   const layer = boneLayer(), now = posedBone(), s = scene();
   if (!layer || !s || (!all && !now)) return;
-  const { edits, missed } = restEdits(s, layer, all ? allBones(chainsOf(layer)) : [now!.bone], keying().auto, stageTime());
+  const { edits, missed } = restEdits(s, layer, all ? allBones(chainsOf(layer)) : [now!.bone], keying().auto);
   if (edits.length) await edit(edits, { step: all ? tr('step.pose_reset_all') : tr('step.pose_reset', { name: boneLabelIn(now!.chains, now!.bone) }) });
   else if (missed) toast(tr('keys.not_here'));
 }
@@ -247,8 +252,8 @@ export function keyPose(): boolean {
   const now = posedBone(), s = scene();
   if (!now || !s) return false;
   const id = holderOf(now.layer, now.bone), keyed = POSE.filter(p => trackOf(s, { id, property: p })), bone = now.layer.bones?.find(b => b.id === boneKey(now.bone.chain, now.bone.at));
-  const setters = (keyed.length ? keyed : ['rotation' as const]).map(p => setterOf(s, id, bone, p, true, stageTime())), open = setters.filter(can);
-  if (open.length) void edit(open.map(x => x.set(x.now)));
+  const setters = (keyed.length ? keyed : ['rotation' as const]).map(p => setterOf(s, id, bone, p, true)), open = setters.filter(can);
+  if (open.length) void edit(open.flatMap(x => x.set(x.now)));
   else refuse(now.layer, now.bone, ['rotation'], setters);
   return true;
 }

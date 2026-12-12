@@ -10,6 +10,8 @@ import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
 import * as curves from './editor/curves';
 import * as exposed from './editor/exposed';
+import * as clips from './editor/clips';
+import * as clipview from './editor/clipview';
 import * as stageclock from './editor/stageclock';
 import * as areatool from './editor/areatool';
 import { liftFor, pv } from './preview';
@@ -79,6 +81,9 @@ export function exposeForTests() {
     curves,
     // The panel of exposed properties (editor/exposed.ts): opened, a row selected, values tried out.
     exposed,
+    // Clips: the edits of them, and the one open on the timeline (editor/clips.ts, editor/clipview.ts).
+    clips,
+    clipview,
     // The stage's clock, and the tools that make an area (editor/stageclock.ts, editor/areatool.ts).
     stageclock,
     areatool,

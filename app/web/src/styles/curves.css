@@ -24,3 +24,24 @@
 .life-curve > .curves.band { height: 56px; }
 .life-curve > .curve-fields { gap: 4px 10px; }
 .life-curve-tools { display: flex; align-items: center; gap: var(--s2); }
+
+/* Clips (editor/ClipBar.tsx): over the tracks' names, what the timeline shows; with a clip open, the ruler and the names'
+   head have its colour (`--clip`). */
+.time-names-head { display: flex; align-items: center; gap: 2px; }
+.time-names-head > .grow { flex: 1; min-width: 0; }
+.time-names-head > .btn.icon { flex: none; width: 22px; min-width: 22px; height: 22px; }
+.timeline:not(.in-clip) .time-names-head > .clip-menu { margin-right: calc(-1 * var(--s1)); }
+.timeline.in-clip .time-names-head { padding: 0 var(--s1); background: color-mix(in srgb, var(--clip), var(--surface-1) 84%); box-shadow: inset 0 2px 0 var(--clip); }
+.timeline.in-clip .time-ruler > .time-strip { background: color-mix(in srgb, var(--clip), var(--surface-1) 90%); box-shadow: inset 0 2px 0 var(--clip); }
+/* An input's highest is at the ruler's very end: what it is called stands before it. */
+.time-ruler .at-end { translate: calc(-50% + 10px) 0; }
+.clip-now { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-1); font: inherit; font-size: 12px; font-weight: 600; }
+.clip-now:hover { background: var(--surface-hover); }
+.clip-now > svg { flex: none; color: var(--text-3); }
+.clip-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--clip); }
+.menu .clip-dot { margin-right: var(--s2); }
+.time-name .clip-tag { max-width: 45%; overflow: hidden; border: 0; background: color-mix(in srgb, var(--clip), transparent 72%); color: var(--text-1); font-family: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.time-name .clip-tag:hover { background: color-mix(in srgb, var(--clip), transparent 52%); }
+.time-name .tag + .tag { margin-left: 2px; }
+.clip-gap { display: flex; align-items: center; gap: var(--s2); }
+.clip-foot { display: flex; justify-content: flex-end; margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }

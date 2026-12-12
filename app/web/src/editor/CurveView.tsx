@@ -3,8 +3,9 @@
 // (CurveCanvas.tsx) on the ruler's time, under a line of numbers for the key selected. A track's name picks it, so
 // that only the curves picked show (Shift adds, Ctrl adds or takes away; picked again, every curve shows); a layer's,
 // an effect's or a bone's picks every track under it. Keys selected are the dope sheet's (keying.ts), and K, Ctrl+C
-// and Ctrl+V do here what they do there. Tracks that follow an input rather than time are listed and not drawn.
-import { MenuItem } from '@fluentui/react-components';
+// and Ctrl+V do here what they do there. Tracks that follow an input rather than time are listed and not drawn, unless
+// the clip they are in is open (clipview.ts): then the curves go along that clip's own time, or its input.
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover } from '@fluentui/react-components';
 import { ChevronDown12Regular, ChevronRight12Regular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { t as tr } from '../i18n';
@@ -14,19 +15,21 @@ import { cx } from '../ui/controls';
 import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
+import { ClipItems, ClipTag, rowTracks } from './ClipBar';
+import { inputText, isShare, readInput, snapHead } from './clipview';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { pickBone } from './posing';
 import { addedAs, CAMERA, effectInfo, effectPart, findLayer, isGround, selectedLayer, SHAPE, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
-import { alongOf, isInput, keysOfMotion, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Run, type Selection, type SheetRow, type View } from './sheet';
-import { FRAMES, onFrame } from './stageclock';
+import { isInput, keysOfMotion, lieOf, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Open, type Run, type Selection, type SheetRow, type View } from './sheet';
+import { FRAMES } from './stageclock';
 import { keyRemove, keysEase, keySet, keysMove, tracksOf, type KeysOf, type Track, type TrackRef } from './tracks';
 
 // The line of numbers over the curves.
 const FIELDS = 34;
 
-export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
-  top: number; rows: SheetRow[]; view: View; s: ProjectScene; onView: (v: View) => void; most: number; pad: number; children?: ReactNode;
+export function CurveView({ top, rows, view, s, open, onView, most, pad, children }: {
+  top: number; rows: SheetRow[]; view: View; s: ProjectScene; open: Open | null; onView: (v: View) => void; most: number; pad: number; children?: ReactNode;
 }) {
   const k = useKeying();
   const area = useRef<HTMLDivElement>(null), scroller = useRef<HTMLElement | null>(null);
@@ -54,11 +57,11 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
     const out: Curve[] = [];
     for (const ref of shown) {
       const t = tracks.get(trackKey(ref));
-      const c = t && curveOf(t, s, colourOf.get(trackKey(ref))!);
+      const c = t && curveOf(t, s, open, colourOf.get(trackKey(ref))!);
       if (c) out.push(c);
     }
     return out;
-  }, [s, shown.map(trackKey).join('\n'), colourOf.size]);
+  }, [s, open, shown.map(trackKey).join('\n'), colourOf.size]);
   const refs = useMemo(() => new Map(listed.map(r => [trackKey(r), r])), [listed.map(trackKey).join('\n')]);
 
   // Keys selected, of the curves shown.
@@ -77,9 +80,9 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
 
   const host: CurveHost = {
     edits: (op, before, a) => editsOf(op, refs, before as Curve[], a.beziers),
-    room: (p, list) => shiftRoom([...p].map(([id, at]) => ({ at, length: list.find(c => c.id === id)?.length ?? 0 }))),
-    snap: onFrame,
-    step: 1 / FRAMES,
+    room: (p, list) => shiftRoom([...p].map(([id, at]) => ({ at, length: list.find(c => c.id === id)?.length ?? 0, low: open?.low }))),
+    snap: snapHead,
+    step: open?.step ?? 1 / FRAMES,
     settled: (op, ok) => {
       if (!ok) return;
       if (op.kind === 'move') {
@@ -87,7 +90,7 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
         const lengths = new Map(curves.map(c => [c.id, c.length])), sel: Selection = new Map();
         for (const [id, at] of op.picked) {
           const ref = refs.get(id);
-          if (ref) sel.set(id, { ref, at: at.map(a => +movedTo(a, op.by, 1, 0, lengths.get(id) ?? Infinity).toFixed(4)) });
+          if (ref) sel.set(id, { ref, at: at.map(a => +movedTo(a, op.by, 1, 0, lengths.get(id) ?? Infinity, open?.low).toFixed(4)) });
         }
         selectSheet(sel, keying().picked);
       } else if (op.kind === 'add') {
@@ -107,9 +110,15 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
       <>
         <MenuItem secondaryContent="Ctrl+C" disabled={!k.selected.size} onClick={() => copySelected()}>{tr('keys.copy')}</MenuItem>
         <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(selectedLayer()?.id ?? null)}>{tr('keys.paste')}</MenuItem>
+        <ClipItems />
+        <MenuDivider />
       </>
     ),
   };
+
+  // The menu of the names, which does with clips what the dope sheet's does.
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const target = useMemo(() => (menu ? { getBoundingClientRect: () => new DOMRect(menu.x, menu.y, 0, 0) } : null), [menu]);
 
   /* --- the names --- */
   const [, setClosed] = useClosed();
@@ -138,7 +147,7 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
           return (
             <div key={row.key} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.kind === 'track' ? undefined : row.open} aria-selected={picked || undefined}
               className={cx('time-name', row.kind, picked && 'picked', key && !drawn && 'undrawn')} style={{ paddingLeft: 6 + row.depth * 14, ...(colour ? { borderLeftColor: colour } : {}) }}
-              title={row.label} onClick={e => name(row, e)}>
+              title={row.label} onClick={e => name(row, e)} onContextMenu={e => { e.preventDefault(); rowTracks(row); setMenu({ x: e.clientX, y: e.clientY }); }}>
               {row.kind === 'track' ? <span className="twist" /> : (
                 <button type="button" className="twist" tabIndex={-1} aria-label={tr(row.open ? 'timeline.fold' : 'timeline.unfold', { name: row.label })}
                   onClick={e => { e.stopPropagation(); setClosed(row.key, !!row.open); }}>
@@ -147,31 +156,36 @@ export function CurveView({ top, rows, view, s, onView, most, pad, children }: {
               )}
               <span className="ellipsis">{row.label}</span>
               {row.added && <span className="tag">{tr('timeline.added')}</span>}
+              {row.clip && !open && <ClipTag clip={row.clip} s={s} />}
             </div>
           );
         })}
       </div>
       <div ref={area} className="time-keys time-curves" data-own-keys style={{ height: Math.max(rows.length * ROW, height) }}>
-        <KeyFields curves={curves} picked={picked} host={host} time="seconds" className="time-fields" />
+        <KeyFields curves={curves} picked={picked} host={host} time={!open?.input ? 'seconds' : isShare(open.input) ? 'part' : { text: at => inputText(open.input, at), read: text => readInput(open.input, text) }} className="time-fields" />
         <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host}
           label={tr('timeline.curves')} style={{ top: top + FIELDS, height: Math.max(0, height - FIELDS) }} onDrag={on => { dragging.current = on; }} />
         {children}
       </div>
+      <Menu open={!!menu} onOpenChange={(_, d) => { if (!d.open) setMenu(null); }} positioning={{ target, position: 'below', align: 'start', offset: 2 }}>
+        <MenuPopover className="menu"><MenuList><ClipItems first /></MenuList></MenuPopover>
+      </Menu>
     </>
   );
 }
 
-// A track as a curve: its keys on the scene's time, each time its run comes round; none for one along an input. Its
+// A track as a curve: its keys on the scene's time, each time its run comes round, or on the time of the clip that is
+// open; none for one along an input otherwise. Its
 // values are shown as the properties panel shows them (scenewords.ts scaleOf): in the picture's pixels, per cent,
 // degrees; what is written is what is shown divided by `factor`.
-function curveOf(t: Track, s: ProjectScene, colour: string): Curve | null {
-  const along = alongOf(t, s);
+function curveOf(t: Track, s: ProjectScene, open: Open | null, colour: string): Curve | null {
+  const along = lieOf(t, s, open);
   if (isInput(along)) return null;
   const run: Run = along, like = t.motion.keys?.[0]?.value ?? '0';
   const colours = /^#/.test(like.trim()) || (like.startsWith('$') && s.settings?.find(x => x.id === like.slice(1))?.kind === 'color');
   const shown = colours ? { factor: 1, digits: 3, unit: '' } : shownOf(t.ref, s);
   return {
-    id: trackKey(t.ref), colour, colours, like, length: run.length, ...shown,
+    id: trackKey(t.ref), colour, colours, like, length: run.length, low: run.low, ...shown,
     keys: keysOfMotion(t.motion, s).map(k => (shown.factor === 1 ? k : { ...k, v: k.v.map(x => x * shown.factor) })),
     passes: (from, to) => passesIn(run, from, to),
     hold: time => localAt(run, time),

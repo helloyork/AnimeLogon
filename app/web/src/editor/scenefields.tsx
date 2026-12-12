@@ -14,10 +14,9 @@ import { bindingOf, changedFrom, dataInputs, takesWhole, type Binding } from './
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { useLit, type Lit } from './PresetPick';
-import { keyedValue, playheadIn, toggleKey, usePlayhead } from './keying';
-import { valueAt } from './sheet';
+import { firstKey, keyedValue, playheadIn, toggleKey, usePlayhead, valueNow } from './keying';
 import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
-import { keyNear, keySet, trackOf, type Track, type TrackRef } from './tracks';
+import { keyNear, trackOf, type Track, type TrackRef } from './tracks';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -217,7 +216,7 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
   const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;
   const time = usePlayhead(!!track);
-  const value = track && s ? valueAt(track, s, time) : valueOf(o, a);
+  const value = track && s ? valueNow(track, s, time) : valueOf(o, a);
   const set = (v: string | number | boolean | null): Edit[] => {
     const keyed = track && v !== null && typeof v !== 'boolean' ? keyedValue(ref, v) : null;
     return keyed ?? [setting(o, { [a.name]: v })];
@@ -381,8 +380,8 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
     const base = +value, edits = unbound(o, a), property_ = property(o, a.name);
     // Key frames: the first, at the playhead, as it is now.
     if (to === 'keys') {
-      const s = scene(), at = s ? playheadIn(null, s) : null;
-      if (at !== null) edits.push(keySet(trackRefOf(o, a), { at, value, ease: 'auto' }));
+      const s = scene();
+      if (s) edits.push(...firstKey(trackRefOf(o, a), s, value));
     } else if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
     else if (to === 'data') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: inputs[0] ?? 'clock.day', from: base, to: farther(base) } });
     else if (to === 'wave') {

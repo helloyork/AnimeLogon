@@ -712,6 +712,29 @@ TEST(LiveStageShowsWhatIsEdited) {
     CHECK(page.Undo());
     show();
     CHECK(middle() != red && stage.Under(.5, .5) == std::vector<std::wstring>{L"layer-1"});
+    // An input held: the frame is drawn with it in place of the day it is, and the day's own again when it is let go.
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"keySet","id":"fill-2","property":"opacity","at":0,"value":0,"ease":"linear"},)"
+                    LR"({"do":"clipAdd","values":{"by":"clock.day"}},{"do":"trackClip","id":"fill-2","property":"opacity","clip":"clip-1"},{"do":"keySet","id":"fill-2","property":"opacity","at":1,"value":1,"ease":"linear"})"));
+    show();
+    const auto day = middle();
+    // The first frame that says it is the one asked for, as the page waits for, drawn now or before.
+    const auto said = [&] {
+        bool fresh = false;
+        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
+            const plugin::Layers *f = stage.Frame(width, height, {}, false, RenderQuality::High, &fresh);
+            if (!f || !f->current) continue;
+            const uint8_t *at = &f->back[((size_t)(height / 2) * width + width / 2) * 4];
+            return std::array<int, 3>{at[0], at[1], at[2]};
+        }
+        return std::array<int, 3>{-1, -1, -1};
+    };
+    stage.Hold({{L"clock.day", 1}});
+    CHECK(said() == red && day != red);
+    stage.Hold({{L"clock.day", 0.5}});
+    const auto half = said();
+    CHECK(half != red && half != day);
+    stage.Hold({});
+    CHECK(said() == day);
 }
 
 // The colours of a picture that particles wear are not weighted by its alpha: where it is half there, white on

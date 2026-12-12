@@ -158,12 +158,12 @@ const near = (a: number, b: number) => Math.abs(a - b) < KEY_APART;
 // landing where one stays takes its place (app/src/sceneedit.cpp MoveKeys). A stretch with control points of its own
 // whose keys were neighbours before as after keeps its handles as long and as high as they were, from their keys, as
 // keys are moved in an animation program, rather than stretching them with it; within what the format takes.
-export function movedKeys(keys: Key[], at: number[], by: number, dv: number, length: number, colour = false): Moved {
+export function movedKeys(keys: Key[], at: number[], by: number, dv: number, length: number, colour = false, low = 0): Moved {
   const moving = keys.map(k => at.some(a => near(a, k.at)));
   const placed = keys.map((k, was) => ({
     was,
     moved: moving[was],
-    key: moving[was] ? { ...k, at: clamp(k.at + by, 0, length), v: colour ? k.v : k.v.map(x => x + dv) } : k,
+    key: moving[was] ? { ...k, at: clamp(k.at + by, low, length), v: colour ? k.v : k.v.map(x => x + dv) } : k,
   }));
   const landed = placed.filter(p => p.moved).map(p => p.key.at);
   const kept = placed.filter(p => p.moved || !landed.some(a => near(a, p.key.at))).sort((a, b) => a.key.at - b.key.at || a.was - b.was);
@@ -187,7 +187,8 @@ export function movedKeys(keys: Key[], at: number[], by: number, dv: number, len
 // Keys selected, by curve, at their times as written.
 export type Picked = Map<string, number[]>;
 // `colours`: its values are colours, which are not moved up and down.
-export interface CurveKeys { id: string; keys: Key[]; length: number; colours?: boolean }
+// Their time runs from `low`, 0 unless it is an input's, to `length`.
+export interface CurveKeys { id: string; keys: Key[]; length: number; low?: number; colours?: boolean }
 export type CurveOp =
   | { kind: 'move'; picked: Picked; by: number; dv: number }
   | { kind: 'ease'; changes: { id: string; at: number; ease: Ease; bezier?: Bezier }[] }
@@ -204,7 +205,7 @@ export function applied(curves: CurveKeys[], op: CurveOp): Applied {
       for (const c of curves) {
         const at = op.picked.get(c.id);
         if (!at?.length) continue;
-        const m = movedKeys(c.keys, at, op.by, op.dv, c.length, c.colours);
+        const m = movedKeys(c.keys, at, op.by, op.dv, c.length, c.colours, c.low);
         after.set(c.id, m.keys);
         m.beziers.forEach(b => beziers.push({ id: c.id, ...b }));
       }

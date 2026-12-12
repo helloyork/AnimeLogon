@@ -42,6 +42,13 @@ export function clipName(clip: SceneClip | string, s: ProjectScene | null = scen
   const named = typeof clip === 'string' ? s?.clips[at]?.name : clip.name;
   return named || tr('clip.unnamed', { n: at + 1 || 1 });
 }
+// An input keys or a clip follow: data by its name, a measure of the sound, the theme's property ("$id") by its label.
+const INPUTS: Record<string, Key> = {
+  'clock.day': 'moves.data.clock_day', wake: 'moves.data.wake', 'battery.level': 'moves.data.battery_level', 'media.progress': 'moves.data.media_progress', 'date.month': 'moves.data.date_month',
+  'audio.level': 'moves.sound.level', 'audio.bass': 'moves.sound.bass', 'audio.mid': 'moves.sound.mid', 'audio.treble': 'moves.sound.treble',
+};
+export const inputName = (by: string, s: ProjectScene | null = scene()): string =>
+  INPUTS[by] ? tr(INPUTS[by]) : s?.settings?.find(x => '$' + x.id === by)?.label ?? by;
 // What a track moves, as the fields that set it are labelled: "X" of a layer, "Strength" of its glow, a bone's
 // rotation, the camera's zoom; an additive track's weight as what it adds to.
 export function propertyName(id: string, property: string, s: ProjectScene | null = scene()): string {
