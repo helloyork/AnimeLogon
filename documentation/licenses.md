@@ -1,0 +1,39 @@
+# Licenses
+
+[中文](licenses.zh-CN.md) · [Documentation](README.md)
+
+## AnimeLogon
+
+AnimeLogon is licensed under the [Mozilla Public License 2.0](../LICENSE), except for the parts listed
+below. Releases up to 0.1.0-alpha were published under the MIT License.
+
+| Part | License |
+|---|---|
+| `skills/animelogon-components/`, including its examples | [MIT](../skills/animelogon-components/LICENSE) |
+| `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
+| Sources of the built-in components, `common/components/*.alc` | MPL 2.0, or the MIT License of the component skill |
+| `res/places/places.bin`, the place list searched by place settings | [CC BY 4.0](../res/places/NOTICE.txt); based on data from [GeoNames](https://www.geonames.org/) |
+
+Components derived from the skill or from the built-in components are not required to use the MPL.
+
+## Third-party software
+
+| Folder | Software | License | Use |
+|---|---|---|---|
+| [`vendor/webview2`](../vendor/webview2) | Microsoft Edge WebView2 SDK: headers and loader | BSD 3-Clause | Window of the settings app. `WebView2Loader.dll` is installed with AnimeLogon. |
+| [`vendor/thorvg`](../vendor/thorvg/SOURCE.md) | ThorVG 1.1.2, with RapidJSON | MIT | Lottie animations in `scene.exe` and `parser.exe` |
+| [`vendor/directxtex`](../vendor/directxtex/SOURCE.md) | DirectXTex: BC7 and BC4 compression | MIT | Texture compression when a scene is imported |
+| [`vendor/lua`](../vendor/lua/SOURCE.md) | Lua 5.4.9 | MIT | Component scripts in `backend.exe` and `frontend.exe`; script validation in the settings app |
+| [`vendor/yoga`](../vendor/yoga/SOURCE.md) | Yoga 3.2.2 | MIT | Layout of format 2 components |
+| [`vendor/cef`](../vendor/cef/README.md) | Chromium Embedded Framework: headers and C++ wrapper | BSD 3-Clause | Web wallpapers in `web.exe` |
+| [`vendor/psl`](../vendor/psl/SOURCE.md) | Public Suffix List | MPL 2.0 | Validation of wildcards in the network entries of components |
+| npm packages | React, Fluent UI and others | MIT and others | Page of the settings app. The build generates the list with license texts. |
+
+The Chromium Embedded Framework runtime is not part of this repository. It is downloaded during the build
+(`ANIMELOGON_WEB_RUNTIME`) and installed in `web\`.
+
+## Installed notices
+
+The licenses and notices of third-party software are installed in the `licenses` folder of AnimeLogon.
+**Third-party notices** in AnimeLogon's settings opens the folder. Notices include `GeoNames.txt`, `CEF.txt`
+and, for Chromium, `CREDITS.html`.
