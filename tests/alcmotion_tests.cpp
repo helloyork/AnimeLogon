@@ -153,8 +153,9 @@ public:
         view.Tick(Friday(), 1);
     }
 
-    // The picture at the clock's time, B G R A, black where nothing is drawn.
-    std::vector<uint8_t> Draw() {
+    // The picture at the clock's time, B G R A, black where nothing is drawn: of a display `width` by
+    // `height` (the picture's own size unless said), drawn from its top left.
+    std::vector<uint8_t> Draw(UINT width = kWidth, UINT height = kHeight) {
         std::vector<uint8_t> out;
         ID2D1DeviceContext *dc = view.context();
         dc->SetTarget(target_.Get());
@@ -162,7 +163,7 @@ public:
         dc->Clear(D2D1::ColorF(0, 0, 0, coverage ? 0.0f : 1.0f));
         dc->EndDraw();
         dc->SetTarget(nullptr);
-        if (!view.Draw(target_.Get(), kWidth, kHeight, 0)) return out;
+        if (!view.Draw(target_.Get(), width, height, 0)) return out;
         context_->CopyResource(staging_.Get(), texture_.Get());
         D3D11_MAPPED_SUBRESOURCE map{};
         if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return out;
@@ -2023,15 +2024,16 @@ TEST(alcmotion_panels_turn) {
 
     // Turned so that it would leave the display, it is kept on as anything is: by what it covers,
     // not by its frame. A bar 8 em long held by the middle of its left side and stood up hangs from
-    // that point, 1 em across and 8 down, more than the display's 5 em: it is centred on it from top
-    // to bottom. Held a tenth of the display's width past its left edge, all of it would be off; it
-    // is kept on by a quarter of what it covers.
+    // that point, 1 em across and 8 down, more than the display's 5 em: it hangs past the bottom
+    // edge, from the middle down, as a panel longer than the display is placed where it is put.
+    // Held a tenth of the display's width past its left edge, all of it would be off; it is kept on
+    // by a quarter of what it covers.
     Canvas edge;
     CHECK(edge.Show(L"<div anchor=\"left\" margin=\"0\" size=\"20\"><div style=\"width: 8em; height: 1em; background: #FF0000\"></div></div>", 50,
                     nullptr, {{L"p1.rotate", L"90"}, {L"p1.offset-x", L"-10"}}));
     const Spot stood = Where(edge.Draw(), Red);
     CHECK(stood.left == 0 && Near((float)stood.Width(), em / 4.0f, 2.0f));
-    CHECK(stood.top <= 1 && stood.bottom >= (int)Canvas::kHeight - 2);
+    CHECK(Near((float)stood.top, Canvas::kHeight / 2.0f, 1.5f) && stood.bottom >= (int)Canvas::kHeight - 2);
 
     // Glass under a turned box is told turned, about its own middle, as large as the box.
     Picture background;
@@ -2170,6 +2172,106 @@ TEST(alcmotion_a_turned_panel_turns_about_the_point_its_anchor_holds) {
         // (holdX[0], holdY[1]) turned a quarter clockwise about the middle.
         const float hx = mx - (b.holdY[1] - my), hy = my + (b.holdX[0] - mx);
         CHECK(Near(hx, 0.0f, 1.5f) && Near(hy, Canvas::kHeight / 2.0f, 1.5f));
+    }
+}
+
+TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
+    // A format 2 panel's size goes to 200 (percent of the display's height) and its offsets to 500
+    // percent either way, so that it can be several displays large and placed far past the edges.
+    const auto c = Compile(L"<div>a</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    CHECK(skin::Accepts(s, L"p1.size", L"200") && skin::Accepts(s, L"p1.size", L"1") && !skin::Accepts(s, L"p1.size", L"200.5"));
+    CHECK(skin::Accepts(s, L"p1.offset-x", L"-500") && skin::Accepts(s, L"p1.offset-y", L"500") && !skin::Accepts(s, L"p1.offset-x", L"501"));
+    CHECK(skin::Accepts(s, L"p1.size", L"50") && skin::Accepts(s, L"p1.offset-y", L"-50"));  // what was valid still is
+    double sizeMax = 0, offsetMax = 0;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) {
+            if (a.key == L"p1.size") sizeMax = a.max;
+            if (a.key == L"p1.offset-x") offsetMax = a.max;
+        }
+    CHECK(sizeMax == 200 && offsetMax == 500);
+    CHECK(Compile(L"<div size=\"150\" offset-x=\"-300\">a</div>") != nullptr);
+    CHECK(Fails(L"<div size=\"201\">a</div>", L"is not a value for size on a panel"));
+
+    const float W = (float)Canvas::kWidth, H = (float)Canvas::kHeight;
+    auto boundOf = [](Canvas &canvas) {
+        const std::vector<SkinView::Bound> b = canvas.view.Bounds(0);
+        return b.empty() ? D2D1::RectF() : b[0].rect;
+    };
+    // A square three displays high, held by its middle: placed by its offsets as a smaller one is,
+    // rather than centred on the display as it was.
+    const std::wstring square = L"<div anchor=\"center\" size=\"100\" style=\"width: 3em; height: 3em; background: #FF0000\"></div>";
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-y", L"100"}}));
+        canvas.Draw();
+        const D2D1_RECT_F b = boundOf(canvas);
+        CHECK(Near(b.top, 0.0f, 1.5f) && Near(b.bottom - b.top, 3.0f * H, 2.0f) && Near((b.left + b.right) / 2.0f, W / 2.0f, 1.5f));
+    }
+    // Sent far past an edge, a quarter of the display stays covered.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-y", L"500"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        CHECK(Near(boundOf(canvas).top, 0.75f * H, 1.5f) && Near((float)red.top, 0.75f * H, 1.5f) && red.bottom == (int)H - 1);
+    }
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.offset-x", L"-200"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        CHECK(Near(boundOf(canvas).right, 0.25f * W, 1.5f) && red.left == 0 && Near((float)red.right + 1.0f, 0.25f * W, 1.5f));
+    }
+    // At most four displays each way: larger, it is drawn smaller to fit, about where it is held.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.size", L"200"}}));
+        canvas.Draw();
+        const D2D1_RECT_F b = boundOf(canvas);
+        CHECK(Near(b.bottom - b.top, 4.0f * H, 3.0f) && Near((b.top + b.bottom) / 2.0f, H / 2.0f, 1.5f));
+    }
+    // A panel as wide as the display is centred on it whatever it is placed by, as a band or a spectrum
+    // across the whole display always was; one a little narrower hangs past the edge its offsets put it at.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<div anchor=\"bottom-left\" margin=\"0\" size=\"10\" style=\"width: 100vw; height: 1em; background: #FF0000\"></div>", 50,
+                          nullptr, {{L"p1.offset-x", L"10"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        CHECK(red.left == 0 && red.right == (int)W - 1 && Near(boundOf(canvas).left, 0.0f, 0.5f));
+    }
+    // Across a display taller than wide a panel keeps within its margins, as it did: a theme made on a
+    // landscape display is brought in on a portrait one. Down it, it may still be larger.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square));
+        canvas.Draw(200, 360);
+        const D2D1_RECT_F b = boundOf(canvas);
+        CHECK(Near(b.right - b.left, 200.0f - 2.0f * 0.07f * 200.0f, 2.0f) && Near(b.left, 0.07f * 200.0f, 1.5f));
+    }
+    // A panel far wider than the display keeps in its bitmap only what can come onto the display, with
+    // room round it; what shows is the same.
+    {
+        Canvas canvas;
+        const std::wstring band = L"<div anchor=\"left\" margin=\"0\" size=\"50\" style=\"width: 12em; height: 1em; background: #FF0000\"></div>";
+        CHECK(canvas.Show(band, 50, nullptr, {{L"p1.offset-x", L"-100"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        const D2D1_RECT_F b = boundOf(canvas);
+        CHECK(Near(b.left, -W, 1.5f) && Near(b.right - b.left, 12.0f * 0.5f * H, 2.0f));
+        CHECK(red.left == 0 && red.right == (int)W - 1 && Near((float)red.Height(), 0.5f * H, 1.5f));
+        const size_t whole = (size_t)(12.0f * 0.5f * H) * (size_t)(0.5f * H) * 4;
+        CHECK(canvas.view.PanelBytes() > 0 && canvas.view.PanelBytes() < whole * 3 / 4);
+    }
+    // Rising in, a panel that hangs far past the top shows what lies above the display on the way.
+    {
+        Canvas canvas;
+        const std::wstring tall = L"<div anchor=\"top\" margin=\"0\" size=\"100\" enter=\"rise\" enter-duration=\"1\""
+                                  L" style=\"width: 1em; height: 4em; background: #FF0000\"></div>";
+        CHECK(canvas.Show(tall, 50, nullptr, {{L"p1.offset-y", L"-250"}}));
+        canvas.view.SetEntrance(0.2f);
+        const std::vector<uint8_t> px = canvas.Draw();
+        auto red = [&](int y) { return (int)px[((size_t)y * Canvas::kWidth + Canvas::kWidth / 2) * 4 + 2]; };
+        CHECK(red(200) > 0 && std::abs(red(0) - red(200)) <= 2);
     }
 }
 

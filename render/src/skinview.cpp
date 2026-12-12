@@ -997,12 +997,14 @@ TurnedArea Turned(const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &m) {
 
 }  // namespace parts
 
-float PanelShift(float lo, float hi, float limit) {
+float PanelShift(float lo, float hi, float limit, bool large) {
     const float size = hi - lo;
-    if (size >= limit) return std::round((limit - size) / 2.0f - lo);  // centred
+    if (size >= limit && (!large || size <= limit + 1.0f)) return std::round((limit - size) / 2.0f - lo);  // centred
     // The near edge may lie anywhere from three quarters of the box before the display's start to
-    // a quarter of the box before its end.
-    const float least = -(1.0f - kPanelStaysOn) * size, most = limit - kPanelStaysOn * size;
+    // a quarter of the box before its end; for a format 2 box longer than the display, so that a
+    // quarter of the display is covered.
+    const float keep = kPanelStaysOn * std::min(size, limit);
+    const float least = keep - size, most = limit - keep;
     if (lo < least) return std::ceil(least - lo);
     if (lo > most) return std::floor(most - lo);
     return 0.0f;
@@ -4202,6 +4204,15 @@ size_t SkinView::ComposedBytes() const {
         for (const Built &b : s.panels)
             for (const Built::Kept *k : {&b.composed, &b.reflected})
                 if (k->bitmap) bytes += (size_t)k->bitmap->GetPixelSize().width * k->bitmap->GetPixelSize().height * 4;
+    return bytes;
+}
+
+size_t SkinView::PanelBytes() const {
+    size_t bytes = 0;
+    for (const Slot &s : slots_)
+        for (const Built &b : s.panels)
+            for (ID2D1Bitmap1 *bitmap : {b.text.Get(), b.under.Get()})
+                if (bitmap) bytes += (size_t)bitmap->GetPixelSize().width * bitmap->GetPixelSize().height * 4;
     return bytes;
 }
 
