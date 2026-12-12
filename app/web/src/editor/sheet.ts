@@ -157,7 +157,9 @@ export function passesIn(r: Run, from: number, to: number, most = 400): Pass[] {
 export const timeOf = (p: Pass, at: number) => (p.back ? p.end - at : p.start + at);
 
 /* --- a track's value at a moment --- */
-export interface Key { at: number; v: number[]; ease: string; bezier: number[] }
+// `bezier` and `handles` are an ease="bezier"'s control points in the two forms the format has (curves.ts says how they
+// differ); a key with handles has no `bezier`.
+export interface Key { at: number; v: number[]; ease: string; bezier: number[]; handles?: number[] }
 const HEX = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i;
 // A value as numbers: a colour's components from 0 to 1, a number alone; a setting's default where one is written.
 export function numbers(value: string, s?: Pick<ProjectScene, 'settings'>): number[] {
@@ -181,8 +183,18 @@ export function written(v: number[], like: string): string {
   }
   return v.map(x => String(+x.toFixed(5))).join(' ');
 }
-export function keysOfMotion(m: SceneMotion, s?: Pick<ProjectScene, 'settings'>): Key[] {
-  return (m.keys ?? []).map(k => ({ at: +k.at, v: numbers(k.value, s), ease: k.ease || 'linear', bezier: (k.bezier ?? '').split(/[\s,]+/).filter(Boolean).map(Number) }));
+// A key as written, its control points as numbers.
+export function keyOf(k: { at: string; value: string; ease?: string; bezier?: string; handles?: string }, s?: Pick<ProjectScene, 'settings'>): Key {
+  const four = (text: string) => text.split(/[\s,]+/).filter(Boolean).map(Number);
+  return { at: +k.at, v: numbers(k.value, s), ease: k.ease || 'linear', bezier: four(k.bezier ?? ''), ...(k.handles ? { handles: four(k.handles) } : {}) };
+}
+export const keysOfMotion = (m: SceneMotion, s?: Pick<ProjectScene, 'settings'>): Key[] => (m.keys ?? []).map(k => keyOf(k, s));
+// Where along a cubic whose x goes from 0 to 1 by way of x1 and x2 its x is u (scenegraph.cpp ParameterAt).
+export function parameterAt(x1: number, x2: number, u: number): number {
+  const bx = (s: number) => 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+  let lo = 0, hi = 1, s = u;
+  for (let i = 0; i < 40; i++) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
+  return s;
 }
 function ease01(k: Key, u: number): number {
   switch (k.ease) {
@@ -191,12 +203,8 @@ function ease01(k: Key, u: number): number {
     case 'out': return 1 - (1 - u) * (1 - u);
     case 'step': return u < 1 ? 0 : 1;
     case 'bezier': {
-      const [x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1] = k.bezier;
-      const bx = (s: number) => 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
-      const by = (s: number) => 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
-      let lo = 0, hi = 1, s = u;
-      for (let i = 0; i < 40; i++) { s = (lo + hi) / 2; if (bx(s) < u) lo = s; else hi = s; }
-      return by(s);
+      const [x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1] = k.bezier, s = parameterAt(x1, x2, u);
+      return 3 * (1 - s) * (1 - s) * s * y1 + 3 * (1 - s) * s * s * y2 + s * s * s;
     }
     default: return u;
   }
@@ -224,6 +232,10 @@ export function keysAt(keys: Key[], t: number): number[] {
     const dt = kb.at - ka.at, u = Math.min(1, Math.max(0, (t - ka.at) / dt)), u2 = u * u, u3 = u2 * u;
     const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = 3 * u2 - 2 * u3, h11 = u3 - u2;
     return Array.from({ length: width }, (_, c) => h00 * va(c) + h10 * dt * slope(keys, a, c) + h01 * vb(c) + h11 * dt * slope(keys, b, c));
+  }
+  if (ka.handles && b !== a && kb.at > ka.at) {
+    const [x1, up, x2, down] = ka.handles, s = parameterAt(x1, x2, Math.min(1, Math.max(0, (t - ka.at) / (kb.at - ka.at)))), r = 1 - s;
+    return Array.from({ length: width }, (_, c) => r * r * r * va(c) + 3 * r * r * s * (va(c) + up) + 3 * r * s * s * (vb(c) + down) + s * s * s * vb(c));
   }
   const u = b === a || kb.at <= ka.at ? 0 : ease01(ka, Math.min(1, Math.max(0, (t - ka.at) / (kb.at - ka.at))));
   return Array.from({ length: width }, (_, c) => va(c) + (vb(c) - va(c)) * u);
@@ -402,7 +414,8 @@ export function scaleRoom(tracks: { at: number[]; length: number; pivot: number;
 
 /* --- copied keys --- */
 // Keys copied: each track's, with times from the earliest of them all, their values and eases as written.
-export interface Copied { holder: string; tracks: { ref: TrackRef; keys: { at: number; value: string; ease?: Ease; bezier?: string }[] }[] }
+export interface Copied { holder: string; tracks: { ref: TrackRef; keys: CopiedKey[] }[] }
+type CopiedKey = { at: number; value: string; ease?: Ease; bezier?: string; handles?: string };
 export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
   const tracks = tracksOf(s), out: Copied['tracks'] = [];
   let first = Infinity;
@@ -410,7 +423,7 @@ export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
     const t = tracks.find(x => trackKey(x.ref) === trackKey(v.ref));
     if (!t) continue;
     const keys = (t.motion.keys ?? []).filter(k => v.at.some(a => Math.abs(a - +k.at) < KEY_APART))
-      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}) }));
+      .map(k => ({ at: +k.at, value: k.value, ...(k.ease ? { ease: k.ease as Ease } : {}), ...(k.bezier ? { bezier: k.bezier } : {}), ...(k.handles ? { handles: k.handles } : {}) }));
     if (!keys.length) continue;
     first = Math.min(first, keys[0].at);
     out.push({ ref: v.ref, keys });
@@ -422,8 +435,8 @@ export function copyKeys(sel: Selection, s: ProjectScene): Copied | null {
 }
 // Copied keys put on the tracks they came from, or, where they all came from one layer and `onto` is another,
 // on that one's same properties; from `at(track)` (the playhead in each track's own time) on.
-export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => number | null): { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] {
-  const out: { ref: TrackRef; key: { at: number; value: string; ease?: Ease; bezier?: string } }[] = [];
+export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => number | null): { ref: TrackRef; key: CopiedKey }[] {
+  const out: { ref: TrackRef; key: CopiedKey }[] = [];
   const other = c.holder && onto && onto !== c.holder && onto !== '#camera' && c.holder !== '#camera';
   for (const t of c.tracks) {
     // Additive tracks are their layer's own: they go back where they came from.

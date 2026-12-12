@@ -374,10 +374,26 @@ private:
                 made.at = along;
                 made.ease = sg::Ease::Auto;
                 made.value = Text(moved(sg::KeysValue(d_, {}, m, along, 1)[0]));
-                m.keys.insert(std::upper_bound(m.keys.begin(), m.keys.end(), along, [](double a, const sg::Key &k) { return a < k.at; }), made);
+                const auto next = std::upper_bound(m.keys.begin(), m.keys.end(), along, [](double a, const sg::Key &k) { return a < k.at; });
+                // In a stretch with handles, it cuts them in two, each part keeping the shape the curve has there.
+                if (next != m.keys.begin() && next != m.keys.end() && (next - 1)->handles) {
+                    sg::Key &before = *(next - 1);
+                    const auto value = [&](const sg::Key &k) { return (double)sg::KeysValue(d_, {}, m, k.at, 1)[0]; };
+                    const double change = value(*next) - value(before);
+                    const sg::HandleHalves halves = sg::CutHandles(*before.handles, change, (along - before.at) / (next->at - before.at));
+                    before.handles = halves.before;
+                    made.ease = sg::Ease::Bezier;
+                    made.handles = halves.after;
+                }
+                m.keys.insert(next, made);
                 return;
             }
-            for (sg::Key &k : m.keys) change(&k.value);
+            for (sg::Key &k : m.keys) {
+                change(&k.value);
+                // Handles are amounts of the value: sizes grow with theirs.
+                if (size && k.handles)
+                    for (const size_t h : {1, 3}) (*k.handles)[h] *= to / now;
+            }
             if (m.kind == sg::MotionKind::Drive) {
                 change(&m.from);
                 change(&m.to);

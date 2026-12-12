@@ -108,6 +108,8 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - A `<keys>` follows at most one of `duration` (with `repeat`, `delay`, `gap`), `clip` and `by`;
   with none it runs along the main timeline, `length` seconds. Its keys' `at` go up, within the
   length it follows (any values along an input).
+- A key with `ease="bezier"` has `handles="x1 v1 x2 v2"` or `bezier="x1 y1 x2 y2"`, not both; `handles`
+  only where the keys are one number each.
 - A `rig` goes on a layer whose source is an image or frames of the scene's own, and `<bone>`s inside that
   layer, one for each bone, with ids the rig has; `<shape id weight>`s beside them weigh the rig's shapes
   (0 to 1), up to 16, with ids the rig has.
@@ -139,6 +141,8 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   a `<clip>` with a `gap` for blinking; the bones still turn them with the head.
 - **Time:** put most keys on the main timeline (`<keys>` without `duration`), so that what moves
   keeps in step, and make its last key the first one's value with `ease="auto"` for a seamless loop.
+  A breath or a sway out and back needs two keys of the same value: `ease="bezier"` with `handles`
+  bulges between them (`scene-format.md`), where every other ease is flat.
   What has its own rhythm, such as a blink at random moments, goes in a `<clip>`: every `<keys>` in it
   moves at once, both eyelids, or the lids and a bone of the head. A clip `by="clock.day"` or
   `by="wake"` follows the day or the wake-up instead of time.

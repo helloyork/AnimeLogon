@@ -2641,6 +2641,8 @@
   "timeline.keys": "Keyframes",
   "timeline.later": "{n} more keyframes further on, the last at {at} s. Click to show them",
   "timeline.later.one": "1 more keyframe further on, at {at} s. Click to show it",
+  "timeline.later.input": "{n} more keyframes further on, the last at {at}. Click to show them",
+  "timeline.later.input.one": "1 more keyframe further on, at {at}. Click to show it",
   "timeline.later.run": "{n} more keyframes further on, the last at {at} s. This run is {run} s long and plays through on the lock screen; with Loop playback the Editor goes back to the start at {length} s. Click to show them",
   "timeline.later.run.one": "1 more keyframe further on, at {at} s. This run is {run} s long and plays through on the lock screen; with Loop playback the Editor goes back to the start at {length} s. Click to show it",
   "timeline.view": "View",

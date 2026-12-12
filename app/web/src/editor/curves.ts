@@ -2,30 +2,42 @@
 // between two keys, the handles a key shows on either side, what a handle dragged makes of the curve, keys moved in
 // time and value with their handles kept as they lay, and the room the values take.
 //
-// A key's ease shapes the way from it to the next (common/src/scenegraph.cpp Ease01): every ease but a step is a cubic
-// from (0,0) to (1,1) of that stretch, the time across and the change of value up, through two control points; a
-// `bezier` ease writes them (`x1 y1 x2 y2`, the x within 0 to 1, the y within -10 to 10). The control points are a
-// key's handles: the first the out-handle of the key the stretch starts from, the second the in-handle of the key it
-// ends at. A stretch between two keys of the same value is flat whatever its control points say: their heights are
-// parts of a change of nothing.
-import { keysAt, slope, type Key } from './sheet';
+// A key's ease shapes the way from it to the next (common/src/scenegraph.cpp KeysAt): every ease but a step is a cubic
+// through two control points. They are keys' handles: the first the out-handle of the key the stretch starts from, the
+// second the in-handle of the key it ends at. An ease="bezier" writes them in one of two forms, the x of each a part of
+// the way across, 0 to 1, in both:
+//   handles="x1 v1 x2 v2": each height an amount of the property's own, v1 above the first key's value and v2 above the
+//     second's. This is what the editor writes: a handle is where it was dragged to, however little the value changes
+//     from one key to the next, and stays as high as it is when a key's value changes.
+//   bezier="x1 y1 x2 y2": from (0,0) to (1,1) of the stretch, the heights as parts of the change of value, within -10 to
+//     10; between two keys of the same value it is flat whatever they say. It is read and drawn as ever, and written for
+//     keys of several numbers and for colours, which go through one shape together.
+import { keysAt, parameterAt, slope, type Key } from './sheet';
 import { KEY_APART, type Ease } from './tracks';
 
 export type Bezier = [number, number, number, number];
+export type Handles = [number, number, number, number];
+// A stretch's control points in the form they are written in.
+export interface Shape { bezier?: Bezier; handles?: Handles }
 export interface Point { t: number; v: number }
-// How far a control point may go above or below its stretch, as the reader takes it.
+// How far a control point may go above or below its stretch, as the reader takes it: a `bezier`'s as a part of the
+// change of value, a `handles`'s as an amount.
 export const MOST_Y = 10;
+export const MOST_HANDLE = 1e5;
 const THIRD = 1 / 3;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const comp = (k: Key, c: number) => k.v[c] ?? k.v[0] ?? 0;
+// Whether every key is one number: those curves are written with `handles`.
+const single = (keys: Key[]) => keys.every(k => k.v.length <= 1);
 
 /* --- eases as cubics --- */
-// The control points of the stretch from key i to the next, for component c of the value; null for a step, which
-// holds and then jumps, and after the last key. An automatic ease is the cubic Hermite curve the reader works out,
-// which with its control points a third of the way in from either end is exactly a cubic of this kind.
+// The control points of the stretch from key i to the next as a `bezier` would say them, for component c of the value;
+// null for a step, which holds and then jumps, after the last key, and for `handles`, which need not have a `bezier` of
+// the same shape. An automatic ease is the cubic Hermite curve the reader works out, which with its control points a
+// third of the way in from either end is exactly a cubic of this kind.
 export function bezierOf(keys: Key[], i: number, c = 0): Bezier | null {
   const k = keys[i], n = keys[i + 1];
-  if (!k || !n) return null;
+  if (!k || !n || k.handles) return null;
   switch (k.ease) {
     case 'step': return null;
     case 'smooth': return [THIRD, 0, 2 * THIRD, 1];
@@ -43,12 +55,20 @@ export function bezierOf(keys: Key[], i: number, c = 0): Bezier | null {
     default: return [THIRD, THIRD, 2 * THIRD, 2 * THIRD];
   }
 }
+// The same control points as `handles` say them, whatever form they are written in; null where there are none.
+export function shapeOf(keys: Key[], i: number, c = 0): Handles | null {
+  const k = keys[i], n = keys[i + 1];
+  if (!k || !n) return null;
+  if (k.handles) return [k.handles[0] ?? THIRD, k.handles[1] ?? 0, k.handles[2] ?? 2 * THIRD, k.handles[3] ?? 0];
+  const b = bezierOf(keys, i, c), dv = comp(n, c) - comp(k, c);
+  return b && [b[0], b[1] * dv, b[2], (b[3] - 1) * dv];
+}
 // The four points of the stretch from key i to the next, in the keys' own time and value; null where it is a step.
 export function stretchOf(keys: Key[], i: number, c = 0): [Point, Point, Point, Point] | null {
-  const b = bezierOf(keys, i, c);
-  if (!b) return null;
-  const a = keys[i], n = keys[i + 1], dt = n.at - a.at, va = comp(a, c), dv = comp(n, c) - va;
-  return [{ t: a.at, v: va }, { t: a.at + b[0] * dt, v: va + b[1] * dv }, { t: a.at + b[2] * dt, v: va + b[3] * dv }, { t: n.at, v: comp(n, c) }];
+  const s = shapeOf(keys, i, c);
+  if (!s) return null;
+  const a = keys[i], n = keys[i + 1], dt = n.at - a.at, va = comp(a, c), vb = comp(n, c);
+  return [{ t: a.at, v: va }, { t: a.at + s[0] * dt, v: va + s[1] }, { t: a.at + s[2] * dt, v: vb + s[3] }, { t: n.at, v: vb }];
 }
 // Key i's handles: `in` from the stretch that comes to it, `out` from the one that leaves it; null where there is none.
 export function handlesOf(keys: Key[], i: number, c = 0): { in: Point | null; out: Point | null } {
@@ -56,25 +76,25 @@ export function handlesOf(keys: Key[], i: number, c = 0): { in: Point | null; ou
 }
 
 /* --- how steep a handle is --- */
+const steepness = (rise: number, run: number) => (run > 1e-12 ? rise / run : rise > 0 ? Infinity : rise < 0 ? -Infinity : 0);
 // How fast the value goes as it leaves key i (`out`) or comes to it (`in`), in value a unit of time: a handle's slope.
 // Infinite where a handle stands upright, null where there is no handle.
 export function speedOf(keys: Key[], i: number, side: 'in' | 'out', c = 0): number | null {
-  const s = side === 'out' ? i : i - 1, b = s >= 0 ? bezierOf(keys, s, c) : null;
+  const s = side === 'out' ? i : i - 1, b = s >= 0 ? shapeOf(keys, s, c) : null;
   if (!b) return null;
-  const dt = keys[s + 1].at - keys[s].at, dv = comp(keys[s + 1], c) - comp(keys[s], c);
-  const rise = (side === 'out' ? b[1] : 1 - b[3]) * dv, run = (side === 'out' ? b[0] : 1 - b[2]) * dt;
-  if (run > 1e-12) return rise / run;
-  return rise > 0 ? Infinity : rise < 0 ? -Infinity : 0;
+  const dt = keys[s + 1].at - keys[s].at;
+  return side === 'out' ? steepness(b[1], b[0] * dt) : steepness(-b[3], (1 - b[2]) * dt);
 }
 // How far across its stretch a handle reaches, 0 to 1: its influence.
 export function influenceOf(keys: Key[], i: number, side: 'in' | 'out', c = 0): number | null {
-  const b = side === 'out' ? bezierOf(keys, i, c) : i > 0 ? bezierOf(keys, i - 1, c) : null;
+  const b = side === 'out' ? shapeOf(keys, i, c) : i > 0 ? shapeOf(keys, i - 1, c) : null;
   return b ? (side === 'out' ? b[0] : 1 - b[2]) : null;
 }
-// Whether the stretch on that side of key i is flat, where a handle has no height to change.
+// Whether a handle on that side of key i has no height to change: there is none, or the keys are several numbers, whose
+// shape is a `bezier`, and this one does not change over the stretch.
 export function flatOn(keys: Key[], i: number, side: 'in' | 'out', c = 0): boolean {
   const s = side === 'out' ? i : i - 1;
-  return !keys[s] || !keys[s + 1] || comp(keys[s + 1], c) === comp(keys[s], c);
+  return !keys[s] || !keys[s + 1] || (!single(keys) && comp(keys[s + 1], c) === comp(keys[s], c));
 }
 // Whether key i's two handles lie on one line through it, so that the curve has no corner there: a key with handles
 // on both sides whose slopes are the same, to within what writing the numbers rounds away.
@@ -88,56 +108,49 @@ export function isAligned(keys: Key[], i: number, c = 0): boolean {
 
 /* --- handles changed --- */
 // The control points a stretch is to have, by the index of the key it starts from.
-export interface EaseChange { i: number; bezier: Bezier }
-// The height of a control point for the value `v` it is to have on a stretch from `from` changing by `dv`; as it was
-// (`was`) where the stretch is flat.
-const heightFor = (v: number, from: number, dv: number, was: number) => (dv !== 0 ? clamp((v - from) / dv, -MOST_Y, MOST_Y) : was);
-// `steep * across`, nothing where `across` is nothing (an upright handle times no time).
-const times = (steep: number, across: number) => (across === 0 ? 0 : steep * across);
-const finite = (b: Bezier, was: Bezier): Bezier => b.map((n, k) => (Number.isFinite(n) ? n : was[k])) as Bezier;
+export interface EaseChange extends Shape { i: number }
+// The stretch from key i given these control points, for component c, in the form its curve is written in. As a
+// `bezier`, a height is no more than the reader takes, and stays as it was where the value does not change.
+function shaped(keys: Key[], i: number, c: number, to: Handles): EaseChange {
+  if (single(keys)) return { i, handles: to };
+  const dv = comp(keys[i + 1], c) - comp(keys[i], c), was = bezierOf(keys, i, c)!;
+  if (dv === 0) return { i, bezier: [to[0], was[1], to[2], was[3]] };
+  return { i, bezier: [to[0], clamp(to[1] / dv, -MOST_Y, MOST_Y), to[2], clamp(1 + to[3] / dv, -MOST_Y, MOST_Y)] };
+}
+// How high a handle `across` long (of a stretch that changes by `dv`, and `was` high) is to be, to go `steep` as the one
+// on its key's other side does, which is `dragged` high. Nearly upright, it would be out of all height: it is no higher
+// than ten times that one or that change, and made shorter instead.
+function turned(steep: number, across: number, dv: number, was: number, dragged: number): { run: number; rise: number } {
+  const most = Math.max(MOST_Y * Math.max(Math.abs(dv), Math.abs(dragged)), Math.abs(was)), rise = across === 0 ? 0 : steep * across;
+  return Math.abs(rise) <= most ? { run: across, rise } : { run: most / Math.abs(steep), rise: Math.sign(steep) * most };
+}
 
-// Key i's handle on `side` dragged to `to` (its own time and value, component c): no farther across than the stretch,
-// no higher than the reader takes. With `together`, the handle on its other side turns with it to stay on one line
-// through the key, as long as it was; without, only this one moves (the handles are broken apart).
+// Key i's handle on `side` dragged to `to` (its own time and value, component c), no farther across than the stretch.
+// With `together`, the handle on its other side turns with it to stay on one line through the key, as long as it was;
+// without, only this one moves (the handles are broken apart).
 export function handleMoved(keys: Key[], i: number, side: 'in' | 'out', to: Point, c: number, together: boolean): EaseChange[] {
-  const out: EaseChange[] = [], key = keys[i], vk = comp(key, c);
-  if (side === 'out') {
-    const b = bezierOf(keys, i, c);
-    if (!b) return out;
-    const n = keys[i + 1], dt = n.at - key.at, dv = comp(n, c) - vk;
-    const x1 = clamp((to.t - key.at) / dt, 0, 1), y1 = heightFor(to.v, vk, dv, b[1]);
-    out.push({ i, bezier: finite([x1, y1, b[2], b[3]], b) });
-    const p = i > 0 ? bezierOf(keys, i - 1, c) : null;
-    if (together && p) {
-      const before = keys[i - 1], dtp = key.at - before.at, dvp = vk - comp(before, c), back = (1 - p[2]) * dtp;
-      const steep = x1 * dt > 1e-12 ? (y1 * dv) / (x1 * dt) : y1 * dv > 0 ? Infinity : y1 * dv < 0 ? -Infinity : 0;
-      out.push({ i: i - 1, bezier: finite([p[0], p[1], p[2], heightFor(vk - times(steep, back), comp(before, c), dvp, p[3])], p) });
-    }
-  } else {
-    const b = i > 0 ? bezierOf(keys, i - 1, c) : null;
-    if (!b) return out;
-    const before = keys[i - 1], dt = key.at - before.at, vb = comp(before, c), dv = vk - vb;
-    const x2 = clamp((to.t - before.at) / dt, 0, 1), y2 = heightFor(to.v, vb, dv, b[3]);
-    out.push({ i: i - 1, bezier: finite([b[0], b[1], x2, y2], b) });
-    const n = bezierOf(keys, i, c);
-    if (together && n) {
-      const next = keys[i + 1], dtn = next.at - key.at, dvn = comp(next, c) - vk, on = n[0] * dtn;
-      const run = (1 - x2) * dt, rise = (1 - y2) * dv;
-      const steep = run > 1e-12 ? rise / run : rise > 0 ? Infinity : rise < 0 ? -Infinity : 0;
-      out.push({ i, bezier: finite([n[0], heightFor(vk + times(steep, on), vk, dvn, n[1]), n[2], n[3]], n) });
-    }
-  }
-  return out;
+  const out = side === 'out', s = out ? i : i - 1, shape = s >= 0 ? shapeOf(keys, s, c) : null;
+  if (!shape) return [];
+  const dt = keys[s + 1].at - keys[s].at, x = clamp((to.t - keys[s].at) / dt, 0, 1), rise = to.v - comp(keys[i], c);
+  const changes = [shaped(keys, s, c, out ? [x, rise, shape[2], shape[3]] : [shape[0], shape[1], x, rise])];
+  // The other stretch, which the partner is on.
+  const o = out ? i - 1 : i, other = o >= 0 ? shapeOf(keys, o, c) : null;
+  if (!together || !other) return changes;
+  const length = keys[o + 1].at - keys[o].at, dv = comp(keys[o + 1], c) - comp(keys[o], c);
+  const steep = out ? steepness(rise, x * dt) : steepness(-rise, (1 - x) * dt);
+  const was = out ? other[3] : other[1], part = turned(steep, (out ? 1 - other[2] : other[0]) * length, dv, was, rise);
+  const reach = part.run / length;
+  changes.push(shaped(keys, o, c, out ? [other[0], other[1], 1 - reach, -part.rise] : [reach, part.rise, other[2], other[3]]));
+  return changes;
 }
 // Key i's handle on `side` given an influence (0 to 1) and a speed (value a unit of time), as typed.
 export function sideSet(keys: Key[], i: number, side: 'in' | 'out', c: number, set: { influence?: number; speed?: number }): EaseChange | null {
-  const s = side === 'out' ? i : i - 1, b = s >= 0 ? bezierOf(keys, s, c) : null;
-  if (!b) return null;
-  const dt = keys[s + 1].at - keys[s].at, dv = comp(keys[s + 1], c) - comp(keys[s], c);
+  const s = side === 'out' ? i : i - 1, shape = s >= 0 ? shapeOf(keys, s, c) : null;
+  if (!shape) return null;
   const influence = clamp(set.influence ?? influenceOf(keys, i, side, c)!, 0, 1);
   const was = speedOf(keys, i, side, c)!, speed = set.speed ?? (Number.isFinite(was) ? was : 0);
-  const height = dv !== 0 ? clamp((speed * influence * dt) / dv, -MOST_Y, MOST_Y) : side === 'out' ? b[1] : 1 - b[3];
-  return { i: s, bezier: side === 'out' ? [influence, height, b[2], b[3]] : [b[0], b[1], 1 - influence, 1 - height] };
+  const rise = speed * influence * (keys[s + 1].at - keys[s].at);
+  return shaped(keys, s, c, side === 'out' ? [influence, rise, shape[2], shape[3]] : [shape[0], shape[1], 1 - influence, -rise]);
 }
 // Key i's in-handle turned onto the line of its out-handle (or, at the last key, nothing to line up with).
 export function aligned(keys: Key[], i: number, c = 0): EaseChange[] {
@@ -145,13 +158,43 @@ export function aligned(keys: Key[], i: number, c = 0): EaseChange[] {
   if (!h.in || !h.out) return [];
   return handleMoved(keys, i, 'out', h.out, c, true).filter(e => e.i === i - 1);
 }
-// Control points as the format writes them.
+// Control points as the format writes them. `times` is what a handle's height is multiplied by on the way: one over what
+// the values are shown times.
 export const bezierText = (b: Bezier) => b.map(n => String(+n.toFixed(5))).join(' ');
+export const handlesText = (h: Handles, times = 1) => scaled(h, times).map((n, k) => String(+(k % 2 ? clamp(n, -MOST_HANDLE, MOST_HANDLE) : n).toFixed(5) || 0)).join(' ');
+export const shapeText = (s: Shape, times = 1) => (s.handles ? { handles: handlesText(s.handles, times) } : s.bezier ? { bezier: bezierText(s.bezier) } : {});
+export const scaled = (h: number[], times: number): Handles => [h[0], h[1] * times, h[2], h[3] * times];
+// A key that goes on to the next as `ease` says, with these control points or, without, those it has.
+function easedKey(k: Key, ease: string, shape: Shape = {}): Key {
+  const { handles: was, ...rest } = k;
+  if (ease !== 'bezier') return { ...rest, ease, bezier: [] };
+  const handles = shape.handles ?? (shape.bezier ? undefined : was);
+  return handles ? { ...rest, ease, bezier: [], handles: [...handles] } : { ...rest, ease, bezier: [...(shape.bezier ?? k.bezier)] };
+}
+
+/* --- a key put into a stretch --- */
+// Where a key put at `at` would cut a stretch with handles in two: the index of the key the stretch starts from, else -1.
+export function cutAt(keys: Key[], at: number): number {
+  const i = keys.filter(k => k.at < at).length - 1;
+  return i >= 0 && i + 1 < keys.length && keys[i].handles && !keys.some(k => near(k.at, at)) ? i : -1;
+}
+// The handles of its two parts, which keep the shape the curve has (scenegraph.cpp CutHandles).
+function cut(keys: Key[], i: number, at: number): [Handles, Handles] {
+  const h = shapeOf(keys, i)!, change = comp(keys[i + 1], 0) - comp(keys[i], 0);
+  const u = clamp((at - keys[i].at) / (keys[i + 1].at - keys[i].at), 1e-9, 1 - 1e-9), s = parameterAt(h[0], h[2], u);
+  const mid = (a: [number, number], b: [number, number]): [number, number] => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+  const a = mid([0, 0], [h[0], h[1]]), b = mid([h[0], h[1]], [h[2], change + h[3]]), c = mid([h[2], change + h[3]], [1, change]);
+  const ab = mid(a, b), bc = mid(b, c), on = mid(ab, bc), part = (x: number) => clamp(x, 0, 1);
+  return [
+    [part(a[0] / u), a[1], part(ab[0] / u), ab[1] - on[1]],
+    [part((bc[0] - u) / (1 - u)), bc[1] - on[1], part((c[0] - u) / (1 - u)), c[1] - change],
+  ];
+}
 
 /* --- keys moved --- */
 // Keys of a curve after a change, and the stretches whose control points changed with it: by the time of the key each
 // starts from.
-export interface Moved { keys: Key[]; beziers: { at: number; bezier: Bezier }[] }
+export interface Moved { keys: Key[]; shapes: ({ at: number } & Shape)[] }
 const near = (a: number, b: number) => Math.abs(a - b) < KEY_APART;
 
 // The keys at `at` (as written) moved by `by` in time and `dv` in value (not a colour's), kept within 0..length; one
@@ -167,20 +210,21 @@ export function movedKeys(keys: Key[], at: number[], by: number, dv: number, len
   }));
   const landed = placed.filter(p => p.moved).map(p => p.key.at);
   const kept = placed.filter(p => p.moved || !landed.some(a => near(a, p.key.at))).sort((a, b) => a.key.at - b.key.at || a.was - b.was);
-  const beziers: Moved['beziers'] = [];
+  const shapes: Moved['shapes'] = [];
   for (let j = 0; j + 1 < kept.length; j++) {
     const a = kept[j], b = kept[j + 1];
     if (a.key.ease !== 'bezier' || !(a.moved || b.moved) || b.was !== a.was + 1) continue;
-    const from = bezierOf(keys, a.was)!, dt = keys[b.was].at - keys[a.was].at, dt2 = b.key.at - a.key.at;
+    const from = shapeOf(keys, a.was)!, dt = keys[b.was].at - keys[a.was].at, dt2 = b.key.at - a.key.at;
     const dv0 = comp(keys[b.was], 0) - comp(keys[a.was], 0), dv2 = comp(b.key, 0) - comp(a.key, 0);
     if (!(dt2 > 0)) continue;
-    const high = (y: number, end: number) => (dv0 !== 0 && dv2 !== 0 ? clamp(end + ((y - end) * dv0) / dv2, -MOST_Y, MOST_Y) : y);
-    const next: Bezier = [clamp((from[0] * dt) / dt2, 0, 1), high(from[1], 0), clamp(1 - ((1 - from[2]) * dt) / dt2, 0, 1), high(from[3], 1)];
-    if (next.every((n, k) => Math.abs(n - from[k]) < 1e-6)) continue;
-    a.key = { ...a.key, bezier: next };
-    beziers.push({ at: a.key.at, bezier: next });
+    const next: Handles = [clamp((from[0] * dt) / dt2, 0, 1), from[1], clamp(1 - ((1 - from[2]) * dt) / dt2, 0, 1), from[3]];
+    // As it is written it stays so by itself: the same run, and for a `bezier` the same change of value.
+    if (Math.abs(next[0] - from[0]) < 1e-6 && Math.abs(next[2] - from[2]) < 1e-6 && (a.key.handles || Math.abs(dv2 - dv0) < 1e-9 * Math.max(1, Math.abs(dv0)))) continue;
+    const { i: _, ...shape } = shaped([a.key, b.key], 0, 0, next);
+    a.key = easedKey(a.key, 'bezier', shape);
+    shapes.push({ at: a.key.at, ...shape });
   }
-  return { keys: kept.map(p => p.key), beziers };
+  return { keys: kept.map(p => p.key), shapes };
 }
 
 /* --- changes as whole curves --- */
@@ -191,14 +235,14 @@ export type Picked = Map<string, number[]>;
 export interface CurveKeys { id: string; keys: Key[]; length: number; low?: number; colours?: boolean }
 export type CurveOp =
   | { kind: 'move'; picked: Picked; by: number; dv: number }
-  | { kind: 'ease'; changes: { id: string; at: number; ease: Ease; bezier?: Bezier }[] }
+  | { kind: 'ease'; changes: ({ id: string; at: number; ease: Ease } & Shape)[] }
   | { kind: 'value'; id: string; at: number; v: number[] }
   | { kind: 'add'; id: string; at: number; v: number[]; ease: Ease }
   | { kind: 'remove'; picked: Picked };
 // The curves a change makes, those it changes only, and the control points it changed along the way.
-export interface Applied { after: Map<string, Key[]>; beziers: { id: string; at: number; bezier: Bezier }[] }
+export interface Applied { after: Map<string, Key[]>; shapes: ({ id: string; at: number } & Shape)[] }
 export function applied(curves: CurveKeys[], op: CurveOp): Applied {
-  const after = new Map<string, Key[]>(), beziers: Applied['beziers'] = [];
+  const after = new Map<string, Key[]>(), shapes: Applied['shapes'] = [];
   const of = (id: string) => after.get(id) ?? curves.find(x => x.id === id)?.keys ?? null;
   switch (op.kind) {
     case 'move':
@@ -207,14 +251,14 @@ export function applied(curves: CurveKeys[], op: CurveOp): Applied {
         if (!at?.length) continue;
         const m = movedKeys(c.keys, at, op.by, op.dv, c.length, c.colours, c.low);
         after.set(c.id, m.keys);
-        m.beziers.forEach(b => beziers.push({ id: c.id, ...b }));
+        m.shapes.forEach(b => shapes.push({ id: c.id, ...b }));
       }
       break;
     case 'ease':
       for (const e of op.changes) {
         const keys = of(e.id);
         if (!keys) continue;
-        after.set(e.id, keys.map(k => (near(k.at, e.at) ? { ...k, ease: e.ease, bezier: e.ease === 'bezier' ? [...(e.bezier ?? k.bezier)] : [] } : k)));
+        after.set(e.id, keys.map(k => (near(k.at, e.at) ? easedKey(k, e.ease, e) : k)));
       }
       break;
     case 'value': {
@@ -225,8 +269,11 @@ export function applied(curves: CurveKeys[], op: CurveOp): Applied {
     case 'add': {
       const keys = of(op.id);
       if (!keys) break;
-      const list = keys.filter(k => !near(k.at, op.at));
-      list.push({ at: op.at, v: [...op.v], ease: op.ease, bezier: [] });
+      // Put into a stretch with handles, it cuts them in two and goes on as the curve does there (sceneedit.cpp SetKey).
+      const i = cutAt(keys, op.at), halves = i >= 0 ? cut(keys, i, op.at) : null;
+      const list = (halves ? keys.map((k, n) => (n === i ? easedKey(k, 'bezier', { handles: halves[0] }) : k)) : keys).filter(k => !near(k.at, op.at));
+      const made: Key = { at: op.at, v: [...op.v], ease: op.ease, bezier: [] };
+      list.push(halves ? easedKey(made, 'bezier', { handles: halves[1] }) : made);
       after.set(op.id, list.sort((a, b) => a.at - b.at));
       break;
     }
@@ -237,7 +284,7 @@ export function applied(curves: CurveKeys[], op: CurveOp): Applied {
       }
       break;
   }
-  return { after, beziers };
+  return { after, shapes };
 }
 
 /* --- the room values take --- */
