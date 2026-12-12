@@ -16,7 +16,7 @@ import { bezierText, type CurveOp, type Picked } from './curves';
 import { CURVE_COLOURS, CurveCanvas, KeyFields, type Curve, type CurveHost } from './CurveCanvas';
 import { ROW, useClosed } from './DopeSheet';
 import { ClipItems, ClipTag, rowTracks } from './ClipBar';
-import { inputText, isShare, leaveClip, openedClip, readInput, snapHead } from './clipview';
+import { inputText, isShare, readInput, snapHead } from './clipview';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { addedAs, CAMERA, effectInfo, effectPart, findLayer, isGround, selectedLayer, SHAPE, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
@@ -102,7 +102,6 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
       if (mod && low === 'c') copySelected();
       else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
       else if (!mod && !e.altKey && low === 'k') keyTracks();
-      else if (e.key === 'Escape' && openedClip() && !keying().selected.size) leaveClip();
       else return false;
       return true;
     },

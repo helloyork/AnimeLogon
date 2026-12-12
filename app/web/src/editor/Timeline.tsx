@@ -95,6 +95,15 @@ export function Timeline({ of }: { of: DockHeld }) {
     refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
     showCurves(!curves);
   };
+  // Escape goes back from a clip wherever the focus is in the timeline: not where something is typed or a menu or the
+  // clip's properties are open, which it puts away, nor where the keys selected were just let go.
+  const goBack = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const at = e.target as HTMLElement;
+    if (e.key !== 'Escape' || e.defaultPrevented || !openNow() || at.tagName === 'INPUT' || !section.current?.contains(at)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    leaveClip();
+  };
   const switching = useRef(switchView);
   switching.current = switchView;
   useEffect(() => {
@@ -356,7 +365,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   );
   return (
     <section ref={section} className={cx('timeline', folded && 'folded', !timed && 'still', open && 'in-clip')} aria-label={title} style={open ? { '--clip': clipColour(scene, open.clip) } as CSSProperties : undefined}
-      onKeyDown={e => switchView(e.nativeEvent)}>
+      onKeyDown={e => { switchView(e.nativeEvent); goBack(e); }}>
       {!folded && <DockEdge of={of} />}
       <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onClickCapture={giveBack.clicked}
         onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>

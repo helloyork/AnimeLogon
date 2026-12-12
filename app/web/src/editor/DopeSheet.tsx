@@ -26,7 +26,7 @@ import {
   type Open, type Pass, type Run, type SheetRow, type View,
 } from './sheet';
 import { ClipTag, clipColour, ClipItems, rowTracks } from './ClipBar';
-import { headNow, leaveClip, openClip, openedClip, snapHead } from './clipview';
+import { headNow, openClip, snapHead } from './clipview';
 import { clipName, inputName } from './keyframes';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, playheadIn, selectSheet, setShownTracks, useKeying } from './keying';
 import { CAMERA, edit, effectPart, findLayer, isGround, liveEdits, scene, selectedLayer, type Edit } from './scene';
@@ -525,7 +525,6 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
     else if (mod && low === 'a') selectSheet(selectKeys(new Map(), hits.current.flatMap(h => h.keys), 'only'));
     else if (e.key === 'Escape' && sel.size) selectSheet(new Map());
-    else if (e.key === 'Escape' && openedClip()) leaveClip();
     else if (!mod && !e.altKey && low === 'k') keyTracks();
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel.size && !mod) {
       const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) * (now.current.open?.step ?? 1 / FRAMES);
