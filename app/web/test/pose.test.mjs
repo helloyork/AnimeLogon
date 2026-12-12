@@ -30,6 +30,8 @@ const { seekStage } = await import('../src/editor/stageclock.ts');
 const { setBoneTool } = await import('../src/editor/bonetool.ts');
 const { holdingTool } = await import('../src/editor/toolhold.ts');
 const { stepOf } = await import('../src/editor/steps.ts');
+const keying = await import('../src/editor/keying.ts');
+const { resultAt } = await import('../src/editor/sheet.ts');
 const { t } = await import('../src/i18n.ts');
 
 const chain = (id, n, on = '', bone = 0, more = {}) => ({ id, name: id, named: false, stiff: true, on, bone, joints: Array.from({ length: n + 1 }, (_, i) => [0.5, i / n]), bones: Array(n).fill(''), ...more });
@@ -195,4 +197,116 @@ test('the pose mode leaves the stage playing', () => {
   setBoneTool({ mode: 'weights' });
   assert.equal(holdingTool(), 'bones.weights');
   setBoneTool({ on: false, mode: 'adjust' });
+});
+
+// A bone whose rotation has keys, two additive tracks and a wave.
+const key = (at, value) => ({ at: String(at), value: String(value), ease: 'linear' });
+const overlaid = (more = {}) => {
+  const bone = { id: 'bone-2-2', values: { x: '0.1' }, sways: false, motions: [
+    { kind: 'keys', property: 'rotation', keys: [key(0, 10), key(8, 10)] },
+    { kind: 'keys', property: 'rotation', add: 'true', id: 'track-1', weight: '0.5', keys: [key(0, 4), key(8, 4)] },
+    { kind: 'keys', property: 'rotation', add: 'true', id: 'track-2', keys: [key(0, 3)] },
+    { kind: 'wave', property: 'rotation', amplitude: '5', period: '4', phase: '0.1' },
+    { kind: 'keys', property: 'x', add: 'true', id: 'track-3', keys: [key(0, 0.02)] },
+  ] };
+  const s = { ...scene, layers: [{ ...layer, bones: [...layer.bones.filter(b => b.id !== 'bone-2-2'), bone] }], ...more };
+  setState({ project: { id: 'p', name: 'p', scene: s }, open: null });
+  return { s, bone };
+};
+const turned = { id: 'cut-1/bone-2-2', property: 'rotation' }, onto = track => ({ ...turned, track });
+
+test('posing goes into the track picked last, by what the bone changes, and counts what the others add once', () => {
+  const { s, bone } = overlaid();
+  seekStage(0);
+  keying.keepTracks(null, true);
+  const set = (auto = true) => setterOf(s, turned.id, bone, 'rotation', auto);
+  // The one that sets the rotation, unless another is picked: what it has there itself, and what they come to together.
+  assert.equal(keying.targetOf(turned, s), null);
+  assert.deepEqual([set().now, set().total, set().per], [10, 15, 1]);
+  assert.deepEqual(set().set(11), [{ do: 'keySet', ...turned, at: 0, value: 11 }]);
+  keying.selectSheet(new Map(), [`${turned.id}|rotation|track-1`]);
+  assert.equal(keying.isTarget(onto('track-1'), s), true);
+  assert.equal(keying.isTarget(turned, s), false);
+  assert.deepEqual([set().now, set().total, set().per], [4, 15, 2]);
+  assert.deepEqual(set().set(6), [{ do: 'keySet', ...onto('track-1'), at: 0, value: 6 }]);
+  // Where it has no key, automatic keying makes one; without it there is nothing to set.
+  seekStage(2);
+  assert.deepEqual(set().set(6), [{ do: 'keySet', ...onto('track-1'), at: 2, value: 6, ease: 'auto' }]);
+  assert.equal(set(false), 'keys');
+  seekStage(0);
+  // Several tracks of it picked together leave it as it is; the value's own track picked takes it back.
+  keying.selectSheet(new Map(), [`${turned.id}|rotation|track-2`, `${turned.id}|rotation|`]);
+  assert.equal(keying.targetOf(turned, s).ref.track, 'track-1');
+  keying.selectSheet(new Map(), [`${turned.id}|rotation|`]);
+  assert.equal(keying.targetOf(turned, s), null);
+});
+
+test('back to rest, what takes the pose comes to nothing and the rest stays', () => {
+  const { s } = overlaid();
+  seekStage(0);
+  keying.setTarget(onto('track-2'));
+  assert.deepEqual(restEdits(s, s.layers[0], [{ chain: 'bone-2', at: 1 }], true).edits, [
+    { do: 'keySet', ...onto('track-2'), at: 0, value: 0 }, { do: 'boneSet', id: turned.id, values: { x: null } },
+  ]);
+  keying.setTarget(turned);
+});
+
+test('a track that is muted or weighs nothing takes no pose; one played alone takes every one', () => {
+  const muted = overlaid({ tracks: { 'track-1': { name: 'Wind', muted: true } } });
+  seekStage(0);
+  const set = ({ s, bone }) => setterOf(s, turned.id, bone, 'rotation', true);
+  keying.setTarget(onto('track-1'));
+  assert.equal(set(muted), 'muted');
+  posted.length = 0;
+  keying.setSolo('track-1', true);
+  assert.deepEqual(posted.filter(m => m.op === 'projectSolo').map(m => m.tracks), [['track-1']]);
+  assert.equal(set(muted).now, 4);
+  // Alone, it is added to what is written: the bone stands at half of 4.
+  assert.equal(set(muted).total, 2);
+  keying.setTarget(turned);
+  assert.equal(keying.targetOf(turned, muted.s).ref.track, 'track-1');
+  keying.setSolo('track-1', false);
+  assert.equal(keying.targetOf(turned, muted.s), null);
+  const { s, bone } = overlaid();
+  const none = { ...bone, motions: bone.motions.map(m => (m.id === 'track-1' ? { ...m, weight: '0' } : m)) }, still = { ...s, layers: [{ ...s.layers[0], bones: [none] }] };
+  keying.setTarget(onto('track-1'));
+  assert.equal(set({ s: still, bone: none }), 'weight');
+  // Gone, it is let go of.
+  const without = { ...s, layers: [{ ...s.layers[0], bones: [{ ...bone, motions: bone.motions.filter(m => m.id !== 'track-1') }] }] };
+  keying.keepTracks(without);
+  assert.equal(keying.keying().targets.size, 0);
+});
+
+test('whatever takes it, a bone is turned by as much as it is turned', () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let n = 0; n < 200; n++) {
+    const weight = +(0.05 + random() * 0.95).toFixed(2), time = +(random() * 7).toFixed(2), by = +(random() * 60 - 30).toFixed(1), track = ['', 'track-1', 'track-2'][Math.floor(random() * 3)];
+    const { s, bone } = overlaid();
+    bone.motions[1].weight = String(weight);
+    seekStage(time);
+    keying.setTarget(track ? onto(track) : turned);
+    const set = setterOf(s, turned.id, bone, 'rotation', true), [edit] = set.set(set.now + by * set.per);
+    assert.equal(edit.track ?? '', track);
+    const m = bone.motions.find(x => x.property === 'rotation' && (x.id ?? '') === track), before = resultAt(s, turned.id, 'rotation', time, '0', { plain: true })[0];
+    const there = m.keys.find(k => Math.abs(+k.at - edit.at) < 1e-3);
+    if (there) there.value = String(edit.value);
+    else m.keys = [...m.keys, { ...key(edit.at, edit.value), ease: 'auto' }].sort((a, b) => +a.at - +b.at);
+    const after = resultAt({ ...s, layers: [{ ...s.layers[0], bones: [{ ...bone, motions: bone.motions.map(x => ({ ...x })) }] }] }, turned.id, 'rotation', time, '0', { plain: true })[0];
+    assert.ok(Math.abs(after - before - by) < 1e-6, `${after} - ${before}, not ${by}`);
+  }
+  keying.setTarget(turned);
+  setState({ project: { id: 'p', name: 'p', scene }, open: null });
+});
+
+test('undo names additive tracks, and says what was muted or made key frames', () => {
+  overlaid({ tracks: { 'track-1': { name: 'Wind', muted: false } } });
+  const edit = e => stepOf('projectEdit', { edits: [e] }), what = t('param.bone.rotation');
+  assert.equal(edit({ do: 'keySet', ...onto('track-1'), at: 0, value: 1 }), t('step.key_change', { name: 'Hand', what: `${what} · Wind` }));
+  assert.equal(edit({ do: 'trackMute', tracks: ['track-1'], muted: true }), t('step.track_mute', { name: 'Wind' }));
+  assert.equal(edit({ do: 'trackMute', tracks: ['track-2'], muted: false }), t('step.track_unmute', { name: t('track.unnamed', { n: 2 }) }));
+  assert.equal(edit({ do: 'rename', id: 'track-1', name: 'Breeze' }), t('step.rename', { name: 'Wind' }));
+  assert.equal(edit({ do: 'trackRemove', ...onto('track-2') }), t('step.track_remove', { name: 'Hand', what: `${what} · ${t('track.unnamed', { n: 2 })}` }));
+  assert.equal(edit({ do: 'bake', id: turned.id, property: 'rotation' }), t('step.bake', { name: 'Hand', what }));
+  setState({ project: { id: 'p', name: 'p', scene }, open: null });
 });

@@ -5,7 +5,7 @@
 // (keying.ts keyedValue).
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
-import { ArrowSync16Regular, Clock16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
+import { Add16Regular, ArrowSync16Regular, Clock16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion, SceneSetting } from '../types';
@@ -14,9 +14,14 @@ import { bindingOf, changedFrom, dataInputs, takesWhole, type Binding } from './
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { useLit, type Lit } from './PresetPick';
-import { firstKey, keyedValue, playheadIn, toggleKey, usePlayhead, valueNow } from './keying';
-import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
-import { keyNear, trackOf, type Track, type TrackRef } from './tracks';
+import { addAdditive, firstKey, keyedValue, playheadIn, toggleKey, usePlayhead, valueNow } from './keying';
+import { addedAs, chainsOf, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
+import { valueOf, writtenOf } from './trackvalue';
+import { keyNear, trackOf, trackSet, type Track, type TrackRef } from './tracks';
+import { AddedTracks } from './AddedTracks';
+import { wavesOf } from './bakeable';
+import { BakeKeys } from './BakeKeys';
+import { boneKey, boneNamed } from './bonetree';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordChoices, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -27,10 +32,13 @@ export interface Owner {
   bone?: { id: string; name: string; values: Record<string, string>; motions: SceneMotion[]; before: string };
   of: string;
   label?: string;  // what its rows are called, where not what `of` calls its values
+  // The additive track whose weight it is: `bone` then is what holds the track, and `before` the track (trackvalue.ts).
+  track?: TrackRef;
 }
-const written = (o: Owner) => o.bone?.values ?? o.effect?.params ?? o.layer.attributes;
+const written = writtenOf;
 const setting = (o: Owner, values: Values): Edit => {
   const b = o.bone;
+  if (o.track) return trackSet(o.track, values as { weight?: number | null });
   if (b) return { do: 'boneSet', id: b.id, values: Object.fromEntries(Object.entries(values).map(([k, v]) => [b.before + k, v])) };
   return o.effect ? { do: 'effectSet', effect: o.effect.id, values } : { do: 'set', id: o.layer.id, values };
 };
@@ -41,11 +49,7 @@ const settingOf = (value: string): SceneSetting | undefined => (value.startsWith
 const scale = (o: Owner, a: CatalogAttribute) =>
   scaleOf(o.of, a, o.effect ? addedAs(o.effect) : o.layer.attributes.preset, o.layer.attributes.full === 'true' && !findLayer(o.layer.id)?.groups.length,
     !o.effect && !o.bone && o.layer.attributes.space === 'screen');
-// What a value is now, a setting's where that is what is written.
-export function valueOf(o: Owner, a: CatalogAttribute): string {
-  const raw = written(o)[a.name] ?? unwritten(a, o.bone ? {} : o.layer.attributes);
-  return settingOf(raw)?.default ?? raw;
-}
+export { valueOf };
 
 // A number as its row shows it, with its unit.
 export function saidValue(o: Owner, a: CatalogAttribute, v: number): string {
@@ -212,7 +216,7 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 // is marked while it is changed from what it is by default, and lit while a preset that sets it is shown.
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], label = o.label ?? valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
-  const owner = o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
+  const owner = o.track?.track ?? o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
   // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
   const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;
   const time = usePlayhead(!!track);
@@ -232,15 +236,17 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   // Whether its binding is open is kept here, so that it stays open while the row changes with what it is bound to.
   const [open, setOpen] = useState(false);
   const b = bindable ? bindingNow(o, a) : 'none', bind = bindable ? <Bind o={o} a={a} b={b} open={open} setOpen={setOpen} /> : undefined;
+  // What is laid over it has rows of its own under this one.
+  const over = bindable && a.type !== 'color' && keyable && !o.track ? <AddedTracks id={ref.id} property={ref.property} written={valueOf(o, a)} scale={scale(o, a)} sways={swaysOver(o, a)} /> : null;
   const mark = <KeyMark o={o} a={a} b={b} track={keyable ? track : undefined} time={time} value={value} />;
   // What sets it by itself leaves nothing to set here: the row says what does, and opens it. Key frames leave what it
   // is at the playhead to set.
   if (takesWhole(b) && b !== 'keys') {
     const says = saidOf(o, a, b);
-    return <>{mark}<Prop label={label} detail={detail} summary={says} bind={bind} lit={lit}><button type="button" className="moved-by" onClick={() => setOpen(true)}>{says}</button></Prop></>;
+    return <>{mark}<Prop label={label} detail={detail} summary={says} bind={bind} lit={lit}><button type="button" className="moved-by" onClick={() => setOpen(true)}>{says}</button></Prop>{over}</>;
   }
   if (a.type === 'number' || a.type === 'integer') {
-    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} bind={bind} lit={lit} change={v => set(v)} /></>;
+    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} bind={bind} lit={lit} change={v => set(v)} />{over}</>;
   }
   if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} bind={bind} lit={lit} write={write} /></>;
   if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} lit={lit} options={wordChoices(a)} write={v => write(v)} /></>;
@@ -259,10 +265,16 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   return null;
 }
 
+// A chain that sways turns its bones on top of everything their rotation has.
+function swaysOver(o: Owner, a: CatalogAttribute): string {
+  if (o.of !== 'bone' || a.name !== 'rotation') return '';
+  const at = boneNamed(chainsOf(o.layer), o.bone!.id.slice(o.layer.id.length + 1));
+  return at && o.layer.bones?.find(b => b.id === boneKey(at.chain, 0))?.sways ? tr('bones.sway') : '';
+}
 const PLACED = ['x', 'y', 'width', 'height'];
 
 // What can have key frames: a number or a colour that the format lets motions move.
-const keyableOf = (a: CatalogAttribute) => !!a.moves && (a.type === 'number' || a.type === 'integer' || a.type === 'color');
+export const keyableOf = (a: CatalogAttribute) => !!a.moves && (a.type === 'number' || a.type === 'integer' || a.type === 'color');
 // The track of key frames that sets a value.
 const trackRefOf = (o: Owner, a: CatalogAttribute): TrackRef => ({ id: mover(o), property: property(o, a.name) });
 
@@ -271,15 +283,18 @@ const trackRefOf = (o: Owner, a: CatalogAttribute): TrackRef => ({ id: mover(o),
 // takes away the one there. A value set by the sound, data or the theme's user has none to add; nor has one whose keys
 // follow an input rather than time. K adds one to the value whose control has the focus (keys.ts).
 function KeyMark({ o, a, b, track, time, value }: { o: Owner; a: CatalogAttribute; b: Binding; track: Track | null | undefined; time: number; value: string }) {
+  return track === undefined ? <span className="key-mark" /> : <Mark track={track} of={trackRefOf(o, a)} name={valueName(o.of, a.name)} time={time} value={value} off={b === 'sound' || b === 'data' || b === 'user'} />;
+}
+// The mark of one track, or of a value that has none yet.
+export function Mark({ track, of, name, time, value, off = false }: { track: Track | null; of: TrackRef; name: string; time: number; value: string; off?: boolean }) {
   const s = scene();
-  if (track === undefined || !s) return <span className="key-mark" />;
+  if (!s) return <span className="key-mark" />;
   const at = playheadIn(track, s, time), here = track && at !== null && keyNear(track.motion, at) >= 0;
-  const state = !track ? 'none' : here ? 'on' : 'half', name = valueName(o.of, a.name);
-  const off = b === 'sound' || b === 'data' || b === 'user' || at === null;
+  const state = !track ? 'none' : here ? 'on' : 'half', none = off || at === null;
   return (
-    <button type="button" className={cx('key-mark', state)} aria-pressed={!!here} disabled={off} data-key-id={mover(o)} data-key-property={property(o, a.name)}
-      aria-label={tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })} title={off ? undefined : tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })}
-      onClick={() => toggleKey(trackRefOf(o, a), value)}>
+    <button type="button" className={cx('key-mark', state)} aria-pressed={!!here} disabled={none} data-key-id={of.id} data-key-property={of.property} data-key-track={of.track}
+      aria-label={tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })} title={none ? undefined : tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })}
+      onClick={() => toggleKey(of, value)}>
       <i aria-hidden="true" />
     </button>
   );
@@ -308,7 +323,8 @@ const DATA_NAMES: Record<string, Key> = {
 };
 const dataName = (name: string) => (DATA_NAMES[name] ? tr(DATA_NAMES[name]) : name);
 
-const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.bone?.motions ?? o.layer.motions, property(o, a.name));
+// What moves the value itself; its additive tracks are apart (AddedTracks.tsx).
+const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.bone?.motions ?? o.layer.motions, property(o, a.name)).filter(m => m.motion.add !== 'true');
 const bindingNow = (o: Owner, a: CatalogAttribute): Binding => bindingOf(movers(o, a).map(m => m.motion), !!settingOf(written(o)[a.name] ?? ''));
 // What it is bound to, in words, for the row and its button.
 function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
@@ -416,6 +432,15 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
           <span className="ic"><Dismiss16Regular /></span>
           <span className="tx">{tr('moves.fixed')}</span>
         </button>
+        {number && a.moves && !o.track && (
+          <>
+            <span className="bind-line" aria-hidden="true" />
+            <button type="button" className="bind-way" onClick={() => void addAdditive(mover(o), property(o, a.name))}>
+              <span className="ic"><Add16Regular /></span>
+              <span className="tx">{tr('track.add')}</span>
+            </button>
+          </>
+        )}
       </div>
       {b === 'sound' && <BySound o={o} a={a} />}
       {b === 'data' && <ByData o={o} a={a} inputs={inputs} />}
@@ -466,7 +491,7 @@ function ByData({ o, a, inputs }: { o: Owner; a: CatalogAttribute; inputs: strin
 }
 
 function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  const m = movers(o, a)[0];
+  const m = movers(o, a)[0], s = scene();
   if (!m) return null;
   const c = scale(o, a), span = c.high - c.low;
   return (
@@ -475,6 +500,7 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
         write={kind => void edit([{ do: 'motionSet', id: mover(o), at: m.at, motion: { kind, property: m.motion.property, amplitude: m.motion.amplitude, period: m.motion.period } }])} />
       <SceneNumber id="by-amplitude" label={tr('moves.amplitude')} value={+(m.motion.amplitude ?? 0)} scale={{ ...c, low: 0, high: span / 2, min: 0, max: span }} change={amplitude => [changed(o, m.at, m.motion, { amplitude })]} />
       <SceneNumber id="by-period" label={tr('moves.period')} value={+(m.motion.period ?? 1)} scale={range(0.5, 30, 1, 1, tr('unit.seconds'), { min: 0.1, max: 600, bend: 2 })} change={period => [changed(o, m.at, m.motion, { period })]} />
+      <BakeKeys what={s && wavesOf(s, trackRefOf(o, a))} name={tr(m.motion.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander')} />
     </div>
   );
 }

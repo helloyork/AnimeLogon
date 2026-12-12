@@ -13,14 +13,14 @@ import { boneTool, setBoneTool } from './bonetool';
 import { allBones, boneKey, boneLabelIn, isUnder, parentOf, sameBone, type BoneAt } from './bonetree';
 import { track } from './brush';
 import { headHeld, openNow, playHead } from './clipview';
-import { firstKey, keying, newEase, playheadIn, valueNow } from './keying';
+import { firstKey, keying, newEase, playheadIn, sayRefused, targetOf, totalNow, valueNow, weightNow } from './keying';
 import { valueName } from './scenewords';
 import { liesOf, moving, turning, type Box, type Matrix } from './posemath';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, chainsOf, edit, liveEdits, scene, sceneLayer, type Edit } from './scene';
 import { boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
 import { within, type Point } from './scenesnap';
-import { keyNear, keySet, trackOf } from './tracks';
+import { keyNear, keySet, trackOf, type TrackRef } from './tracks';
 
 /* --- the bone that is posed --- */
 export const POSE = ['rotation', 'x', 'y', 'scale-x', 'scale-y'] as const;
@@ -38,24 +38,31 @@ export function pickBone(layer: string, b: BoneAt, pose = false) {
   if (getState().sel.inst !== layer || chainPart(getState().sel.part) !== b.chain) select(layer, bonePart(b.chain));
   setBoneTool({ bone: b.at, ...(pose ? { on: true, mode: 'pose', joint: null } : {}) });
 }
-const holderOf = (layer: SceneLayer, b: BoneAt) => `${layer.id}/${boneKey(b.chain, b.at)}`;
+export const holderOf = (layer: SceneLayer, b: BoneAt) => `${layer.id}/${boneKey(b.chain, b.at)}`;
 
 /* --- what a change sets --- */
 // What sets a property of a bone at the playhead, and what it is there; or why it cannot be set: 'keys', it has key frames and
-// none here, with automatic keying off; 'bound', a setting, the sound or data says what it is.
-export type Setter = { now: number; keyed: boolean; set: (v: number) => Edit[] } | 'keys' | 'bound';
+// none here, with automatic keying off; 'bound', a setting, the sound or data says what it is; 'muted' or 'weight', the
+// additive track that takes it is not heard.
+// `now` is what the track that takes it has there itself, so that what the others add is left to them and counted once;
+// `total` what they come to together, as the bone stands but for waves and sway; and `per` how much of its own value the
+// track changes by for the bone to change by one, as it is added at a weight. `added`: the track is an additive one.
+export type Setter = { now: number; total: number; per: number; keyed: boolean; added?: TrackRef; set: (v: number) => Edit[] } | 'keys' | 'bound' | 'muted' | 'weight';
 export function setterOf(s: ProjectScene, id: string, bone: SceneBone | undefined, property: PoseProperty, auto: boolean): Setter {
-  const ref = { id, property }, t = trackOf(s, ref), raw = bone?.values[property];
+  const into = targetOf({ id, property }, s), ref: TrackRef = into?.ref ?? { id, property }, t = into ?? trackOf(s, ref), raw = bone?.values[property];
+  const weight = into ? weightNow(into, s) : 1;
+  if (typeof weight !== 'number') return weight;
+  const total = (now: number) => totalNow({ id, property }, s, raw ?? String(REST[property]), undefined, true) ?? now, per = 1 / weight, added = into ? { added: ref } : {};
   if (t) {
     const at = playheadIn(t, s);
     if (at === null) return 'bound';
     const there = keyNear(t.motion, at) >= 0;
-    return auto || there ? { now: +valueNow(t, s), keyed: true, set: value => [keySet(ref, { at, value, ...(there ? {} : newEase(t, s, at)) })] } : 'keys';
+    return auto || there ? { now: +valueNow(t, s), total: total(+valueNow(t, s)), per, keyed: true, ...added, set: value => [keySet(ref, { at, value, ...(there ? {} : newEase(t, s, at)) })] } : 'keys';
   }
   if (raw?.startsWith('$') || bone?.motions.some(m => m.kind === 'drive' && m.property === property)) return 'bound';
   const now = raw === undefined ? REST[property] : +raw;
-  if (auto) return { now, keyed: true, set: v => firstKey(ref, s, v) };
-  return { now, keyed: false, set: v => [{ do: 'boneSet', id, values: { [property]: v === REST[property] ? null : v } }] };
+  if (auto) return { now, total: total(now), per, keyed: true, set: v => firstKey(ref, s, v) };
+  return { now, total: total(now), per, keyed: false, set: v => [{ do: 'boneSet', id, values: { [property]: v === REST[property] ? null : v } }] };
 }
 const settersOf = (layer: SceneLayer, b: BoneAt, properties: readonly PoseProperty[]) => {
   const bone = layer.bones?.find(x => x.id === boneKey(b.chain, b.at));
@@ -67,10 +74,11 @@ let toldAt = -Infinity;
 function refuse(layer: SceneLayer, b: BoneAt, properties: readonly PoseProperty[], setters: Setter[]) {
   if (performance.now() - toldAt < 3000) return;
   toldAt = performance.now();
-  const bound = setters.indexOf('bound');
+  const bound = setters.indexOf('bound'), silent = setters.findIndex(x => x === 'muted' || x === 'weight');
+  if (silent >= 0) return sayRefused(targetOf({ id: holderOf(layer, b), property: properties[silent] }, scene()!)!.ref, setters[silent] as 'muted' | 'weight');
   toast(bound < 0 ? tr('keys.not_here') : tr('bones.pose.bound', { name: boneLabelIn(chainsOf(layer), b), what: valueName('bone', properties[bound]) }));
 }
-const held = (p: PoseProperty, v: number) => Math.min(MOST[p], Math.max(p.startsWith('scale') ? 0 : -MOST[p], v));
+const held = (p: PoseProperty, v: number, added: boolean) => Math.min(MOST[p], Math.max(p.startsWith('scale') && !added ? 0 : -MOST[p], v));
 const DIGITS: Record<PoseProperty, number> = { rotation: 1, x: 4, y: 4, 'scale-x': 3, 'scale-y': 3 };
 
 /* --- a bone held --- */
@@ -117,7 +125,7 @@ function ghostsOf(layer: SceneLayer, b: BoneAt): Ghost[] {
 }
 
 export type Way = 'turn' | 'move';
-const PROPERTIES: Record<Way, readonly PoseProperty[]> = { turn: ['rotation'], move: ['x', 'y'] };
+export const PROPERTIES: Record<Way, readonly PoseProperty[]> = { turn: ['rotation'], move: ['x', 'y'] };
 const SNAP = 15;
 
 // Takes hold of a bone: null, and said why, where it cannot be changed. `to` is told each place the pointer comes to.
@@ -135,21 +143,22 @@ function take(layer: SceneLayer, b: BoneAt, way: Way, p: Point | null, size: Siz
   const live = liveEdits(undefined, tr('step.pose', { name: boneLabelIn(chainsOf(layer), b) }));
   const round = from && way === 'turn' ? turning(lie.head, parent, box, from) : null;
   const sum = [0, 0];
-  const put = (values: number[]) => live.step(setters.filter(can).flatMap((s, i) => s.set(+held(properties[i], values[i]).toFixed(DIGITS[properties[i]]))));
-  const start = setters.filter(can).map(s => s.now);
+  // What the bone changes by from where it was, `by` of each property. At a weight below 1 a track's own value has more places.
+  const put = (by: number[]) => live.step(setters.filter(can).flatMap((s, i) => s.set(+held(properties[i], s.now + by[i] * s.per, !!s.added).toFixed(DIGITS[properties[i]] + (s.per > 1 ? 2 : 0)))));
+  const total = setters.filter(can).map(s => s.total);
   return {
     to(q, kept) {
       if (round) {
         const at = inBox(layer.id, q, size);
         if (!at) return;
-        const v = start[0] + round(at);
-        return put([kept ? Math.round(v / SNAP) * SNAP : v]);
+        const by = round(at);
+        return put([kept ? Math.round((total[0] + by) / SNAP) * SNAP - total[0] : by]);
       }
       const dx = q.x - p!.x, dy = q.y - p!.y, along = Math.abs(dx) >= Math.abs(dy);
       const at = inBox(layer.id, kept ? { x: p!.x + (along ? dx : 0), y: p!.y + (along ? 0 : dy) } : q, size);
       if (!at) return;
       const [x, y] = moving(parent, box, from!, at);
-      put([start[0] + x, start[1] + y]);
+      put([x, y]);
     },
     // From where it is, `d` degrees on or so many pixels of the stage.
     by(d, at) {
@@ -161,7 +170,7 @@ function take(layer: SceneLayer, b: BoneAt, way: Way, p: Point | null, size: Siz
         sum[0] += x;
         sum[1] += y;
       }
-      put(start.map((v, i) => v + sum[i]));
+      put([...sum]);
     },
     end() {
       hold(null);
@@ -218,19 +227,20 @@ export function endPose() {
 
 /* --- back to rest --- */
 // Of one bone or all: each property by the same rules, so a key frame at the playhead where it has them, and nothing
-// where it rests there already. No key frame is taken away.
+// where it rests there already. No key frame is taken away. Of a property whose additive track takes what is posed, that
+// track comes to nothing there, and what sets the property stays.
 export function restEdits(s: ProjectScene, layer: SceneLayer, bones: BoneAt[], auto: boolean): { edits: Edit[]; missed: boolean } {
   const edits: Edit[] = [];
   let missed = false;
   for (const b of bones) {
     const id = holderOf(layer, b), bone = layer.bones?.find(x => x.id === boneKey(b.chain, b.at));
     for (const p of bone ? POSE : []) {
-      const t = trackOf(s, { id, property: p });
-      if (t && Math.abs(+valueNow(t, s) - REST[p]) < 1e-6) continue;
+      const into = targetOf({ id, property: p }, s), t = into ?? trackOf(s, { id, property: p }), rest = into ? 0 : REST[p];
+      if (t && Math.abs(+valueNow(t, s) - rest) < 1e-6) continue;
       if (!t && bone!.values[p] === undefined) continue;
       // A fixed value is let go of, with automatic keying on too: there is nothing to come back from later.
       const set = setterOf(s, id, bone, p, auto && !!t);
-      if (can(set)) edits.push(...set.set(REST[p]));
+      if (can(set)) edits.push(...set.set(rest));
       else missed ||= set === 'keys';
     }
   }
@@ -251,7 +261,7 @@ export async function resetPose(all: boolean) {
 export function keyPose(): boolean {
   const now = posedBone(), s = scene();
   if (!now || !s) return false;
-  const id = holderOf(now.layer, now.bone), keyed = POSE.filter(p => trackOf(s, { id, property: p })), bone = now.layer.bones?.find(b => b.id === boneKey(now.bone.chain, now.bone.at));
+  const id = holderOf(now.layer, now.bone), keyed = POSE.filter(p => targetOf({ id, property: p }, s) ?? trackOf(s, { id, property: p })), bone = now.layer.bones?.find(b => b.id === boneKey(now.bone.chain, now.bone.at));
   const setters = (keyed.length ? keyed : ['rotation' as const]).map(p => setterOf(s, id, bone, p, true)), open = setters.filter(can);
   if (open.length) void edit(open.flatMap(x => x.set(x.now)));
   else refuse(now.layer, now.bone, ['rotation'], setters);

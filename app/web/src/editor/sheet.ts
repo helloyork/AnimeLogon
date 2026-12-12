@@ -30,9 +30,11 @@ export const clipSeed = (id: string, seed = 0) => hash(fold(0xc11b5eed, id), Mat
 // What a layer's, a bone's or the camera's motions draw their numbers from: the layer's id, and the bone's.
 export function saltOf(holder: string): number {
   if (!holder || holder === '#camera') return hash(0xca3e1a00, 0);
-  const slash = holder.indexOf('/');
+  const slash = holder.indexOf('/'), part = holder.slice(slash + 1);
   const layer = fold(0x51a7e000, slash > 0 ? holder.slice(0, slash) : holder);
-  return slash > 0 ? fold(hash(layer, 0xb0e5), holder.slice(slash + 1)) : layer;
+  if (slash < 0) return layer;
+  // A shape of its rig, "shape:<id>", or a bone.
+  return part.startsWith('shape:') ? fold(hash(layer, 0x5a9e), part.slice(6)) : fold(hash(layer, 0xb0e5), part);
 }
 // A motion's own numbers: its holder's, the property it moves and how many motions of that property come before it.
 export function motionSeed(holder: string, motions: SceneMotion[], index: number): number {
@@ -254,20 +256,103 @@ export const localOf = (t: Track, s: ProjectScene, time: number): number | null 
   return isInput(along) ? null : localAt(along, time);
 };
 
+/* --- what a value comes to --- */
+// Additive tracks that are not heard: those the project has muted, and on a value one of whose tracks is played alone
+// (`solo`, by their ids), everything but what is written for it and that track (app/src/sceneedit.h Drawn).
+export interface Heard { solo?: ReadonlySet<string>; inputs?: (by: string) => number | null; plain?: boolean }
+export const mutedTrack = (s: Pick<ProjectScene, 'tracks'>, id: string | undefined) => !!id && !!s.tracks?.[id]?.muted;
+function noise(x: number, seed: number): number {
+  const i = Math.floor(x), f = x - i, a = unit(seed, i), b = unit(seed, i + 1);
+  return (a + (b - a) * f * f * (3 - 2 * f)) * 2 - 1;
+}
+// The keys of a motion as numbers, read once for each motion there is where no setting is among them.
+const read = new WeakMap<SceneMotion, Key[]>();
+function readKeys(m: SceneMotion, s: ProjectScene): Key[] {
+  const was = read.get(m);
+  if (was) return was;
+  const keys = keysOfMotion(m, s);
+  if (!m.keys?.some(k => k.value.startsWith('$'))) read.set(m, keys);
+  return keys;
+}
+// What `property` of `holder` comes to at the scene's moment `time` with everything that moves it, as the renderer works
+// it out (scenegraph.cpp Move): what is written for it, which its keys or its drive replace, then each additive track at
+// its weight, then the waves and wanders. Null where that is not known: something follows the sound, or data nobody has
+// said (`inputs`). With `plain`, without the waves and wanders. The sway of a chain, which turns its bones on top of
+// this, is not in it.
+export function resultAt(s: ProjectScene, holder: string, property: string, time: number, writtenAs: string, how: Heard = {}): number[] | null {
+  const motions = motionsOf(s, holder), mine = motions.map((motion, at) => ({ motion, at })).filter(m => m.motion.property === property);
+  const alone = mine.filter(m => m.motion.id && how.solo?.has(m.motion.id));
+  let value = numbers(writtenAs, s);
+  const input = (by: string | undefined) => (by ? how.inputs?.(by) ?? null : null);
+  const keyed = (motion: SceneMotion, at: number): number[] | null => {
+    const along = alongOf({ ref: { id: holder, property }, motion, at }, s), keys = readKeys(motion, s);
+    if (!isInput(along)) return keysAt(keys, localAt(along, time));
+    const now = input(along.input);
+    return now === null ? null : keysAt(keys, now);
+  };
+  if (!alone.length) for (const { motion, at } of mine) {
+    if (motion.kind === 'keys' && motion.add !== 'true') {
+      const v = keyed(motion, at);
+      if (!v) return null;
+      value = v;
+    } else if (motion.kind === 'drive') {
+      const now = input(motion.by), [low, high] = motion.range ? numbers(motion.range) : spanOfInput(motion.by ?? '', s);
+      if (now === null) return null;
+      const part = Math.min(1, Math.max(0, (now - low) / (high - low || 1))), from = numbers(motion.from ?? '0', s), to = numbers(motion.to ?? '0', s);
+      value = from.map((v, c) => v + ((to[c] ?? 0) - v) * part);
+    }
+  }
+  for (const { motion, at } of mine) {
+    if (motion.kind !== 'keys' || motion.add !== 'true' || (alone.length ? !how.solo!.has(motion.id!) : mutedTrack(s, motion.id))) continue;
+    const v = keyed(motion, at), w = weightAt(s, holder, motion, time, how);
+    if (!v || w === null) return null;
+    value = value.map((x, c) => x + w * (v[c] ?? 0));
+  }
+  if (!alone.length && !how.plain) for (const { motion, at } of mine) {
+    if (motion.kind !== 'wave' && motion.kind !== 'wander') continue;
+    const amplitude = numbers(motion.amplitude ?? '0', s)[0], x = time / Math.max(0.05, numbers(motion.period ?? '1', s)[0]), seed = motionSeed(holder, motions, at);
+    value[0] += amplitude * (motion.kind === 'wave' ? Math.sin(2 * Math.PI * (x + (motion.phase ? numbers(motion.phase, s)[0] : 0)))
+      : 0.7 * noise(x, seed) + 0.3 * noise(x * 2.3 + 17, (seed ^ 0x5bd1e995) >>> 0));
+  }
+  return value;
+}
+// The weight an additive track is added at then, from 0 to 1; null where that is not known.
+export function weightAt(s: ProjectScene, holder: string, motion: SceneMotion, time: number, how: Heard = {}): number | null {
+  const w = resultAt(s, holder, `${motion.id}.weight`, time, motion.weight ?? '1', { inputs: how.inputs });
+  return w && Math.min(1, Math.max(0, w[0]));
+}
+// The additive tracks of a value, in the order they are written.
+export const addedTo = (s: ProjectScene, holder: string, property: string): SceneMotion[] =>
+  motionsOf(s, holder).filter(m => m.kind === 'keys' && m.add === 'true' && m.property === property && m.id);
+// The property an additive track of `holder` adds to; null where there is none called `track`.
+export const addsTo = (s: ProjectScene, holder: string, track: string): string | null =>
+  motionsOf(s, holder).find(m => m.kind === 'keys' && m.add === 'true' && m.id === track)?.property ?? null;
+// Whether a track is not heard: an additive one that is muted or one beside another played alone, and what moves the
+// weight of such a one; of that value too what sets it and its waves.
+export function silent(ref: TrackRef, s: ProjectScene, solo: ReadonlySet<string>): boolean {
+  const of = ref.track ?? weightOf(ref.property) ?? undefined;
+  if (!solo.size && !of) return false;
+  const property = ref.track || !of ? ref.property : addsTo(s, ref.id, of), alone = property ? addedTo(s, ref.id, property).filter(m => solo.has(m.id!)) : [];
+  return alone.length ? !alone.some(m => m.id === of) : !!property && mutedTrack(s, of);
+}
+// Of `<track>.weight`, the track.
+export const weightOf = (property: string): string | null => (property.endsWith('.weight') ? property.slice(0, -7) : null);
+
 /* --- what moves without keys --- */
 // A motion worked out rather than keyed: a wave, a wander, a value that follows the sound or data, a chain's sway
 // (`motion` then has the sway's period). It is read here and changed where the value's binding is.
 export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'sway'; motion: SceneMotion }
 // What moves one value, on a row of its own: its track of keys, if it has one, and what is worked out. An additive track
-// is apart from the one that sets the value, which the others are with. The sway of a bone is the property `sway`.
-export interface Lane { ref: TrackRef; track: Track | null; autos: Auto[] }
+// is apart from the one that sets the value, which the others are with. The sway of a bone is the property `sway`. `under`:
+// 1 for an additive track, whose value has a lane before it whatever sets that, 2 for what moves such a track's weight.
+export interface Lane { ref: TrackRef; track: Track | null; autos: Auto[]; under: number }
 export const SWAY = 'sway';
 export function lanesOf(s: ProjectScene): Lane[] {
   const out: Lane[] = [];
   const take = (id: string, motions: SceneMotion[], sway?: SceneMotion) => {
     const mine = new Map<string, Lane>();
     const lane = (ref: TrackRef) => {
-      const key = `${ref.property}|${ref.track ?? ''}`, l = mine.get(key) ?? { ref, track: null, autos: [] };
+      const key = `${ref.property}|${ref.track ?? ''}`, l = mine.get(key) ?? { ref, track: null, autos: [], under: ref.track ? 1 : 0 };
       if (!mine.has(key)) {
         mine.set(key, l);
         out.push(l);
@@ -284,6 +369,28 @@ export function lanesOf(s: ProjectScene): Lane[] {
         lane({ id, property: motion.property }).autos.push({ kind: motion.kind, motion });
       }
     });
+    if (!motions.some(m => m.add === 'true')) return;
+    // Each value's additive tracks after it, and each one's weight after that.
+    const all = [...mine.values()], from = out.length - all.length, weights = new Map<string, Lane>(), placed: Lane[] = [];
+    for (const l of all) {
+      const of = weightOf(l.ref.property);
+      if (of && motions.some(m => m.id === of && m.add === 'true')) weights.set(of, { ...l, under: 2 });
+    }
+    const seen = new Set<string>();
+    for (const l of all) {
+      const property = l.ref.property;
+      if (weights.has(weightOf(property) ?? '') || seen.has(property)) continue;
+      seen.add(property);
+      placed.push(mine.get(property + '|') ?? { ref: { id, property }, track: null, autos: [], under: 0 });
+      for (const m of motions) {
+        const adds = m.kind === 'keys' && m.add === 'true' && m.id && m.property === property ? mine.get(`${property}|${m.id}`) : undefined;
+        if (!adds) continue;
+        placed.push(adds);
+        const weight = weights.get(m.id!);
+        if (weight) placed.push(weight);
+      }
+    }
+    out.splice(from, all.length, ...placed);
   };
   const walk = (layers: SceneLayer[]) => {
     for (const l of layers) {
@@ -312,6 +419,7 @@ export interface SheetRow {
   autos?: Auto[];     // and what moves it without keys
   open?: boolean;     // a holder's or a part's: whether the rows under it show
   added?: boolean;    // a track that adds to what sets its property
+  muted?: boolean;    // such a track the project has muted
   bone?: BoneAt;      // a bone's part, or a chain's with its first
   clip?: string;      // the clip a track is in
 }
@@ -320,6 +428,7 @@ export interface Names {
   property: (id: string, property: string) => string;
   effect: (layer: string, effect: string) => string;
   bone: (layer: string, bone: string) => string;  // a bone, a chain or a shape of its rig
+  track: (id: string, track: string) => string;   // an additive track
 }
 export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
 
@@ -359,8 +468,20 @@ export function shownFor(s: ProjectScene, selected: string[]): string[] {
 // the tracks in it alone.
 export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names, clip = ''): SheetRow[] {
   const byLayer = new Map<string, Lane[]>(), rows: SheetRow[] = [];
-  for (const l of lanesOf(s)) {
-    if (clip && l.track?.motion.clip !== clip) continue;
+  // Of what is in the clip, the lanes it is under stay as headings.
+  const lanes = lanesOf(s), within = (l: Lane) => l.track?.motion.clip === clip, kept = new Map<Lane, Lane>();
+  lanes.forEach((l, n) => {
+    if (!clip) kept.set(l, l);
+    if (!clip || !within(l)) return;
+    for (let i = n, under = l.under + 1; i >= 0 && under > 0; i--) {
+      if (lanes[i].under >= under) continue;
+      under = lanes[i].under;
+      if (!kept.has(lanes[i])) kept.set(lanes[i], within(lanes[i]) ? lanes[i] : { ...lanes[i], track: null, autos: [] });
+    }
+  });
+  for (const given of lanes) {
+    const l = kept.get(given);
+    if (!l) continue;
     const slash = l.ref.id.indexOf('/'), layer = slash > 0 ? l.ref.id.slice(0, slash) : l.ref.id, list = byLayer.get(layer);
     if (list) list.push(l);
     else byLayer.set(layer, [l]);
@@ -374,9 +495,10 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     rows.push({ key, kind: 'holder', depth: 0, label: names.holder(holder), holder, of: keyed(mine), auto: moved(mine), open });
     if (!open) continue;
     const track = (t: Lane, depth: number): SheetRow => ({
-      key: 't:' + trackKey(t.ref), kind: 'track', depth, holder, ref: t.ref, of: t.track ? [t.ref] : [], added: !!t.ref.track,
+      key: 't:' + trackKey(t.ref), kind: 'track', depth: depth + t.under, holder, ref: t.ref, of: t.track ? [t.ref] : [], added: !!t.ref.track,
+      ...(mutedTrack(s, t.ref.track) ? { muted: true } : {}),
       ...(t.autos.length ? { autos: t.autos } : {}), ...(t.track?.motion.clip ? { clip: t.track.motion.clip } : {}),
-      label: names.property(t.ref.id, t.ref.property),
+      label: t.ref.track ? names.track(t.ref.id, t.ref.track) : names.property(t.ref.id, t.ref.property),
     });
     const effects = layer?.effects ?? [];
     const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
@@ -575,8 +697,8 @@ export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => nu
   const out: { ref: TrackRef; key: CopiedKey }[] = [];
   const other = c.holder && onto && onto !== c.holder && onto !== '#camera' && c.holder !== '#camera';
   for (const t of c.tracks) {
-    // Additive tracks are their layer's own: they go back where they came from.
-    const ref: TrackRef = other && !t.ref.track ? { id: onto! + t.ref.id.slice(c.holder.length), property: t.ref.property } : t.ref;
+    // An additive track is its layer's own: on another it is one that is not there yet, which whoever pastes makes.
+    const ref: TrackRef = other ? { ...t.ref, id: onto! + t.ref.id.slice(c.holder.length) } : t.ref;
     const from = at(ref);
     if (from === null) continue;
     for (const k of t.keys) out.push({ ref, key: { ...k, at: +(from + k.at).toFixed(4) } });

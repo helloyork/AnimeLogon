@@ -11,7 +11,7 @@ import { Button, IconButton, NumberInput, TextInput } from '../ui/controls';
 import { deleteClip, makeClip, moveInto, repeatOf, restsOf, restsText, tracksIn, type Rests } from './clips';
 import { leaveClip, openClip, openedClip } from './clipview';
 import { ChoiceField, Prop, ToggleField } from './fields';
-import { clipName, holderName, inputName, propertyName, setClip } from './keyframes';
+import { clipName, holderName, inputName, setClip, trackLabel } from './keyframes';
 import { closeLoops, loopsClosed, selectSheet, tracksActedOn } from './keying';
 import { edit, nextId, scene } from './scene';
 import { trackKey, type Open, type SheetRow } from './sheet';
@@ -44,10 +44,10 @@ function putTracks(refs: TrackRef[], clip: string) {
 function one(edits: { do: string }[], s: ProjectScene): string {
   const e = edits.find(x => x.do === 'trackClip') as { id?: string; property?: string; track?: string; clip?: string } | undefined;
   if (!e) return '';
-  const what = trackWords({ id: e.id ?? '', property: e.property ?? '' }, s);
+  const what = trackWords({ id: e.id ?? '', property: e.property ?? '', track: e.track }, s);
   return e.clip ? tr('step.track_clip', { ...what, clip: clipName(e.clip, s) }) : tr('step.track_main', what);
 }
-const trackWords = (t: TrackRef, s: ProjectScene) => ({ name: holderName(t.id, s), what: propertyName(t.id, t.property, s) });
+const trackWords = (t: TrackRef, s: ProjectScene) => ({ name: holderName(t.id, s), what: trackLabel(t, s) });
 function dropClip(clip: string) {
   const s = scene();
   if (!s) return;
@@ -195,7 +195,8 @@ export function ClipTag({ clip, s }: { clip: string; s: ProjectScene }) {
 export function rowTracks(row: SheetRow) {
   const s = scene(), acted = new Set((s ? tracksActedOn(s) : []).map(trackKey));
   if (row.of.length && row.of.every(r => acted.has(trackKey(r)))) return;
-  selectSheet(new Map(), row.of.map(trackKey));
+  // A value whose tracks are all additive ones has no keys of its own, and is picked as itself.
+  selectSheet(new Map(), (row.of.length || !row.ref ? row.of : [row.ref]).map(trackKey));
 }
 // `first` where nothing is over them in the menu.
 export function ClipItems({ first }: { first?: boolean }) {

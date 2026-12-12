@@ -1,26 +1,32 @@
 // What the timeline and the properties panel share about key frames, kept outside React as the stage's clock is
 // (stageclock.ts): whether edits at the playhead write keys (automatic keying), the keys selected on the dope sheet
-// and the tracks picked there, what was copied, and the playhead's moment in a track's own time. Adding keys at the
-// playhead (the K key, a property's key mark) and taking them away go through here.
+// and the tracks picked there, which additive tracks are played alone and which of a value's tracks takes what is done on the
+// stage, what was copied, and the playhead's moment in a track's own time. Adding keys at the playhead (the K key, a
+// property's key mark) and taking them away go through here.
 import { useEffect, useReducer, useSyncExternalStore } from 'react';
 import { t as tr, tn } from '../i18n';
+import { send } from '../native';
 import { toast } from '../store';
 import type { ProjectScene } from '../types';
 import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview';
 import { cutAt } from './curves';
 import { isClosed, loopOf, opened, plainKeys } from './loops';
-import { alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lanesOf, lieOf, localAt, mainRun, pasted, trackKey, tracksByKey, valueAlong, valueAt, type Copied, type Selection } from './sheet';
+import { trackName } from './keyframes';
+import { addedTo, alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lanesOf, lieOf, localAt, mainRun, mutedTrack, pasted, resultAt, trackKey, tracksByKey, valueAlong, valueAt, weightAt, type Copied, type Heard, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
-import { stageTime, useStageClock } from './stageclock';
-import { keyNear, keyRemove, keySet, trackClip, trackOf, type Ease, type Track, type TrackRef } from './tracks';
+import { askStage, stageTime, useStageClock } from './stageclock';
+import { writtenValue } from './trackvalue';
+import { keyNear, keyRemove, keySet, trackAdd, trackClip, trackOf, type Ease, type Track, type TrackRef } from './tracks';
 
 /* --- a small store --- */
 interface Keying {
   auto: boolean;         // edits at the playhead write keys
   selected: Selection;   // keys selected on the dope sheet
   picked: string[];      // tracks picked by their names (sheet.ts trackKey)
+  solo: ReadonlySet<string>;            // additive tracks the stage plays alone, by their ids
+  targets: ReadonlyMap<string, string>; // by value, the additive track that takes what is done on the stage
 }
-let state: Keying = { auto: false, selected: new Map(), picked: [] };
+let state: Keying = { auto: false, selected: new Map(), picked: [], solo: new Set(), targets: new Map() };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -33,7 +39,23 @@ function set(change: Partial<Keying>) {
 export const keying = () => state;
 export const useKeying = () => useSyncExternalStore(listen, keying);
 export const setAutoKey = (on: boolean) => set({ auto: on });
-export const selectSheet = (selected: Selection, picked: string[] = []) => set({ selected, picked });
+// Picking one track of a value, and no other of it, has it take what is done on the stage from then on.
+export const selectSheet = (selected: Selection, picked: string[] = []) => set({ selected, picked, ...(picked.length ? { targets: aimed(picked) } : {}) });
+function aimed(picked: string[]): ReadonlyMap<string, string> {
+  const of = new Map<string, Set<string>>();
+  for (const key of picked) {
+    const cut = key.lastIndexOf('|'), value = key.slice(0, cut);
+    of.set(value, (of.get(value) ?? new Set()).add(key.slice(cut + 1)));
+  }
+  const out = new Map(state.targets);
+  for (const [value, tracks] of of) {
+    const [only] = tracks;
+    if (tracks.size > 1) continue;
+    if (only) out.set(value, only);
+    else out.delete(value);
+  }
+  return out;
+}
 // What is selected of keys that are no longer there is let go of; the rest follow where `moved` says they went.
 export function keepSheet(s: ProjectScene, moved?: Parameters<typeof keepSelection>[2], near?: number) {
   const kept = keepSelection(state.selected, s, moved, near);
@@ -43,6 +65,73 @@ export function keepSheet(s: ProjectScene, moved?: Parameters<typeof keepSelecti
     set({ selected: kept, picked });
 }
 const trackOfKey = (s: ProjectScene, key: string) => tracksByKey(s).get(key);
+
+/* --- additive tracks --- */
+// Which of a value's tracks takes what is done on the stage, where bones are posed and with K there: the one that sets the
+// value, or the additive one picked last, until another is. The panel and the timeline need none: each track there has its
+// own number and its own keys. While one of the value's is played alone, that one does, as no other shows.
+const valueKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}`;
+export function targetOf(ref: TrackRef, s: ProjectScene): Track | null {
+  const all = addedTo(s, ref.id, ref.property).map(m => m.id!);
+  if (!all.length) return null;
+  const wanted = state.targets.get(valueKey(ref)), alone = all.filter(id => state.solo.has(id));
+  const id = alone.length ? (alone.includes(wanted ?? '') ? wanted : alone[0]) : all.find(x => x === wanted);
+  return id ? trackOf(s, { id: ref.id, property: ref.property, track: id }) : null;
+}
+export function setTarget(ref: TrackRef) {
+  const targets = new Map(state.targets);
+  if (ref.track) targets.set(valueKey(ref), ref.track);
+  else targets.delete(valueKey(ref));
+  set({ targets });
+}
+// Whether `ref`, one of a value's tracks, is the one; false where the value has no additive ones to tell apart.
+export function isTarget(ref: TrackRef, s: ProjectScene): boolean {
+  return addedTo(s, ref.id, ref.property).length > 0 && (targetOf(ref, s)?.ref.track ?? '') === (ref.track ?? '');
+}
+function play(solo: ReadonlySet<string>) {
+  set({ solo });
+  send('projectSolo', { tracks: [...solo] });
+  askStage();
+}
+// Played alone on the stage, the value is what is written for it and this track: the others, what sets it and its waves
+// are left out. Only here, while the project is open: it is no part of it.
+export function setSolo(track: string, on: boolean) {
+  const solo = new Set(state.solo);
+  if (on) solo.add(track);
+  else solo.delete(track);
+  play(solo);
+}
+// What a value comes to now: with whom it is heard, and what its inputs are.
+export const heardNow = (s: ProjectScene): Heard => ({ solo: state.solo, inputs: by => inputHeld(by, s) ?? inputReal(by, s) });
+export const totalNow = (ref: TrackRef, s: ProjectScene, writtenAs: string, time = stageTime(), plain = false): number | null =>
+  resultAt(s, ref.id, ref.property, time, writtenAs, { ...heardNow(s), plain })?.[0] ?? null;
+// The weight an additive track has now, or why what is done on the stage cannot go into it.
+export function weightNow(t: Track, s: ProjectScene, time = stageTime()): number | 'muted' | 'weight' {
+  if (mutedTrack(s, t.ref.track) && !state.solo.has(t.ref.track!)) return 'muted';
+  const w = weightAt(s, t.ref.id, t.motion, time, heardNow(s)) ?? 0;
+  return w > 0.001 ? w : 'weight';
+}
+export const sayRefused = (t: TrackRef, why: 'muted' | 'weight') => toast(tr(`track.refused.${why}`, { name: trackName(t.id, t.track!) }));
+// A new additive track of a value, with a key at the playhead that adds nothing yet, in the clip open if there is one: what
+// is done on the stage goes into it.
+export async function addAdditive(id: string, property: string) {
+  const s = scene(), open = s && openNow(s);
+  if (!s) return;
+  const a = await edit([trackAdd(id, property, { ...(open ? { clip: open.clip } : {}), keys: [{ at: playheadIn(null, s) ?? 0, value: 0, ease: 'auto' }] })]);
+  if (a.ok && a.made[0]) selectSheet(new Map(), [trackKey({ id, property, track: a.made[0] })]);
+}
+// What is kept of tracks that are gone is let go of; of another project (`all`), everything.
+export function keepTracks(s: ProjectScene | null, all = false) {
+  if (all || !s) {
+    if (state.solo.size) play(new Set());
+    if (state.targets.size || state.selected.size || state.picked.length) set({ targets: new Map(), selected: new Map(), picked: [] });
+    return;
+  }
+  if (!state.solo.size && !state.targets.size) return;
+  const there = new Set(tracksByKey(s).keys()), ids = new Set([...tracksByKey(s).values()].map(t => t.ref.track).filter(Boolean));
+  if ([...state.solo].some(id => !ids.has(id))) play(new Set([...state.solo].filter(id => ids.has(id))));
+  if ([...state.targets].some(([v, id]) => !there.has(`${v}|${id}`))) set({ targets: new Map([...state.targets].filter(([v, id]) => there.has(`${v}|${id}`))) });
+}
 
 /* --- the playhead in a track's own time --- */
 // Where the playhead is in the time of the track, or, where it has none yet, of what the timeline shows, where a new one
@@ -77,9 +166,16 @@ export function tracksActedOn(s: ProjectScene): TrackRef[] {
 // K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
 // the dope sheet shows.
 export function keyTracks() {
-  const { picked, selected } = state;
+  const { picked, selected } = state, s = scene();
   const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;
-  return addKeysHere(refs);
+  // A value that only has additive tracks gets its first key where it is picked itself.
+  const first = s && picked.length ? lanesOf(s).filter(l => !l.track && !l.under && picked.includes(trackKey(l.ref)) && addedTo(s, l.ref.id, l.ref.property).length && !l.autos.some(a => a.kind === 'drive' || a.kind === 'sway')) : [];
+  const edits = [...keysHere(refs, s), ...first.flatMap(l => {
+    const value = writtenValue(l.ref, s!);
+    return value === null ? [] : firstKey(l.ref, s!, value);
+  })];
+  if (edits.length) void edit(edits);
+  return edits.length > 0;
 }
 
 // The keys at the playhead of these tracks, as they are there now: one undo step.
@@ -161,10 +257,29 @@ export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null
 // What a drag, a resize or a turn on the stage adds to say that with automatic keying on, a property set by keys is set
 // at the playhead: the key there changes, or one is made there (sceneedit.cpp, scenedrag::Drag::at); along an input that
 // is held while a clip that follows it is open, at that.
-export function keyedAt(): { at?: number; along?: { by: string; at: number } } {
-  if (!state.auto) return {};
+// `onto`: the additive tracks that take it, with the weight each has now.
+export function keyedAt(): { at?: number; along?: { by: string; at: number }; onto?: { id: string; property: string; track: string; weight: number }[] } {
+  const s = scene(), onto = s ? placedInto(s).map(({ t, weight }) => ({ id: t.ref.id, property: t.ref.property, track: t.ref.track!, weight: typeof weight === 'number' ? +weight.toFixed(6) : 0 })) : [];
+  const into = onto.length ? { onto } : {};
+  if (!state.auto) return into;
   const open = openNow();
-  return { at: +stageTime().toFixed(6), ...(open?.input ? { along: { by: open.input, at: headNow() } } : {}) };
+  return { at: +stageTime().toFixed(6), ...(open?.input ? { along: { by: open.input, at: headNow() } } : {}), ...into };
+}
+const PLACING = ['x', 'y', 'width', 'height', 'rotation'];
+// The additive tracks of layers' places, sizes and angles that take what is done on the stage.
+function placedInto(s: ProjectScene) {
+  const values = new Set([...state.targets.keys(), ...(state.solo.size ? lanesOf(s).filter(l => state.solo.has(l.ref.track ?? '')).map(l => valueKey(l.ref)) : [])]);
+  return [...values].flatMap(value => {
+    const [id, property] = value.split('|'), t = PLACING.includes(property) && !id.includes('/') && id !== '#camera' ? targetOf({ id, property }, s) : null;
+    return t ? [{ t, weight: weightNow(t, s) }] : [];
+  });
+}
+// Whether a drag that changes these values of these layers may be begun: not where one would go into a track that is muted
+// or weighs nothing, which is said.
+export function mayPlace(ids: string[], properties: string[]): boolean {
+  const s = scene(), bad = s && placedInto(s).find(({ t, weight }) => typeof weight !== 'number' && ids.includes(t.ref.id) && properties.includes(t.ref.property));
+  if (bad) sayRefused(bad.t.ref, bad.weight as 'muted' | 'weight');
+  return !bad;
 }
 
 /* --- copying --- */
@@ -198,14 +313,27 @@ export function pasteHere(onto: string | null) {
   }
   // A track there was none of yet goes into the clip open, as its first key does (firstKey).
   const edits: Edit[] = [];
+  // An additive track that is not there, on another layer or since it was deleted, is made anew.
+  const again: { key: string; ref: TrackRef; at: number[] }[] = [];
   for (const v of want.values()) {
     const mine = keys.filter(k => trackKey(k.ref) === trackKey(v.ref)), made = open && !trackOf(s, v.ref);
+    if (v.ref.track && !trackOf(s, v.ref)) {
+      const name = s.tracks?.[v.ref.track]?.name;
+      edits.push(trackAdd(v.ref.id, v.ref.property, { ...(open ? { clip: open.clip } : {}), ...(name ? { name } : {}), keys: mine.map(k => k.key) }));
+      again.push({ key: trackKey(v.ref), ref: v.ref, at: v.at });
+      continue;
+    }
     if (made) edits.push(keySet(v.ref, { ...mine[0].key, at: 0 }), trackClip(v.ref, open.clip));
     edits.push(...mine.map(k => keySet(k.ref, k.key)));
     if (made && !v.at.some(a => a < 0.001)) edits.push(keyRemove(v.ref, [0]));
   }
   void edit(edits, { step: tn('step.keys_add', keys.length) }).then(a => {
     const now = scene();
+    again.forEach((x, n) => {
+      const ref = { ...x.ref, track: a.made[n] };
+      want.delete(x.key);
+      if (ref.track) want.set(trackKey(ref), { ref, at: x.at });
+    });
     if (a.ok && now) selectSheet(keepSelection(want, now));
   });
 }

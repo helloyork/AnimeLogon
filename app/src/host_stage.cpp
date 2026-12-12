@@ -92,7 +92,6 @@ void Host::StopStage() {
     stageValues_.clear();
     stageFrames_ = SceneEntry{};
     stageScene_ = nullptr;
-    solo_.clear();
     heard_ = {};
     still_ = {};
     stage_.Joints(bonesOf_);

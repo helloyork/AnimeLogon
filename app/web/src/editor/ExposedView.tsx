@@ -14,7 +14,7 @@ import { conditionFor, conditionSources, exposedRows, groupKey, groupsOf, newOpt
 import { openExposed, selectExposed, tryValue, useExposed } from './exposed';
 import { conditionText, KIND_NAMES } from './ExposedList';
 import { ChoiceField, ColorField, GradientField, NumberField, Prop, ToggleField, type View } from './fields';
-import { clipName, holderName, propertyName } from './keyframes';
+import { clipName, holderName, propertyName, trackLabel } from './keyframes';
 import { CAMERA, edit, effectPart, scene } from './scene';
 import { effectLabel, layerName, settingView } from './scenewords';
 import { Section, useSections } from './sections';
@@ -194,7 +194,7 @@ function placeText(p: SettingPlace, st: SceneSetting): string {
     return tr('exposed.place.shown', { name: what, when: showText(p.show, st) });
   }
   if (fx) return `${layerName(fx.layer)} › ${propertyName(fx.layer.id, `${p.on}.${p.name}`, s)}`;
-  return `${holderName(p.on || CAMERA, s)} › ${propertyName(p.on || CAMERA, p.name, s)}`;
+  return `${holderName(p.on || CAMERA, s)} › ${trackLabel({ id: p.on || CAMERA, property: p.name }, s)}`;
 }
 function showText(show: string, st: SceneSetting): string {
   if (show === 'on') return tr('exposed.show.on');

@@ -91,15 +91,15 @@ test('values between keys are the renderer\'s: eases, automatic slopes, colours 
 });
 
 test('rows: a layer, then its own tracks, each effect\'s and each bone\'s, folded where asked', () => {
-  const names = { holder: id => `[${id}]`, property: (id, p) => `${id}:${p}`, effect: (l, e) => `fx ${e}`, bone: (l, b) => `bone ${b}` };
+  const names = { holder: id => `[${id}]`, property: (id, p) => `${id}:${p}`, effect: (l, e) => `fx ${e}`, bone: (l, b) => `bone ${b}`, track: (id, t) => t };
   const rows = sheetRows(scene, ['hero', '#camera'], new Set(), names);
   assert.deepEqual(rows.map(r => `${r.kind}/${r.depth}/${r.label}${r.added ? '+' : ''}`), [
-    'holder/0/[hero]', 'track/1/hero:y', 'track/1/hero:opacity', 'track/1/hero:x+', 'part/1/fx glow-1', 'track/2/hero:glow-1.strength', 'part/1/bone red-1', 'track/2/hero/red-1:rotation',
+    'holder/0/[hero]', 'track/1/hero:y', 'track/1/hero:opacity', 'track/1/hero:x', 'track/2/track-1+', 'part/1/fx glow-1', 'track/2/hero:glow-1.strength', 'part/1/bone red-1', 'track/2/hero/red-1:rotation',
     'holder/0/[#camera]', 'track/1/#camera:scale',
   ]);
   assert.equal(rows[0].of.length, 5);
   const folded = sheetRows(scene, ['hero'], new Set(['p:hero|glow-1', 'p:hero/red-1']), names);
-  assert.deepEqual(folded.map(r => r.kind), ['holder', 'track', 'track', 'track', 'part', 'part']);
+  assert.deepEqual(folded.map(r => r.kind), ['holder', 'track', 'track', 'track', 'track', 'part', 'part']);
   assert.deepEqual(sheetRows(scene, ['hero'], new Set(['h:hero']), names).length, 1);
   // What has tracks, as the list shows it: the topmost first, the camera last; and what a selected group holds.
   assert.deepEqual(animated(scene), ['leaf', 'hero', '#camera']);
@@ -118,7 +118,7 @@ test('rows: bones as they hang from one another, with what sways a chain under t
     ],
   });
   const s = { ...scene, layers: [figure], rigs: { 'rig-1': [chain('torso', 2), chain('bone-1', 2, 'torso'), chain('bone-2', 3, 'bone-1'), chain('bone-3', 1, 'bone-2'), chain('bone-4', 2)] } };
-  const names = { holder: id => `[${id}]`, property: (id, p) => `${id}:${p}`, effect: (l, e) => e, bone: (l, b) => b };
+  const names = { holder: id => `[${id}]`, property: (id, p) => `${id}:${p}`, effect: (l, e) => e, bone: (l, b) => b, track: (id, t) => t };
   const rows = closed => sheetRows(s, ['hero'], new Set(closed), names).map(r => `${r.depth} ${r.kind} ${r.label} ${r.of.length}${r.bone ? ` ${r.bone.chain}/${r.bone.at}` : ''}`);
   // The chains that only lead to one with tracks show too; the only bone of a chain is the chain.
   assert.deepEqual(rows([]), [
@@ -162,7 +162,7 @@ test('keys copied are pasted from the playhead, on the tracks they came from or 
   assert.equal(c.holder, 'hero');
   assert.deepEqual(c.tracks.map(t => t.keys.map(k => `${k.at}=${k.value}`)), [['6=50', '12=100'], ['0=5']]);
   const there = pasted(c, 'leaf', () => 1);
-  assert.deepEqual(there.map(k => `${k.ref.id}:${k.ref.property}${k.ref.track ? '+' : ''}@${k.key.at}`), ['leaf:y@7', 'leaf:y@13', 'hero:x+@1']);
+  assert.deepEqual(there.map(k => `${k.ref.id}:${k.ref.property}${k.ref.track ? '+' : ''}@${k.key.at}`), ['leaf:y@7', 'leaf:y@13', 'leaf:x+@1']);
   assert.deepEqual(pasted(c, null, () => 0).map(k => k.key.at), [6, 12, 0]);
 });
 

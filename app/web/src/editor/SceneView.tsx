@@ -9,8 +9,12 @@ import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { Button, Crumbs, cx, IconButton } from '../ui/controls';
+import { AddedTracks } from './AddedTracks';
 import { AddMotion } from './AddMenu';
 import { attachedTo, bonesFor, holdersFor } from './attaching';
+import { wavesOf } from './bakeable';
+import { BakeKeys } from './BakeKeys';
+import { addAdditive } from './keying';
 import { Lives } from './LifeCurves';
 import { takeArea } from './areatool';
 import { ChoiceField } from './fields';
@@ -464,16 +468,20 @@ export function CameraWave({ m, at }: { m: SceneMotion; at: number }) {
         scale={turns ? range(0, 10, 1, 1, '°', { max: 180 }) : range(0, 0.1, 100, 1, tr(m.property === 'x' ? 'unit.picture_width' : 'unit.picture_height'), { max: 1, bend: 2 })}
         change={v => cameraSet(at, m, { amplitude: turns ? v : +(v * side).toFixed(2) })} />
       <SceneNumber id={id + '-period'} label={tr('moves.period')} value={+(m.period ?? 1)} scale={cameraSeconds()} change={v => cameraSet(at, m, { period: v })} />
+      <BakeKeys what={wavesOf(now, { id: '#camera', property: m.property })} name={tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander')} />
     </>
   );
 }
 export function CameraView() {
   const s = useStore(), now = s.project!.scene!, sections = useSections('camera', ['scale', 'x', 'y', 'rotation']);
+  const alone = [...new Set(now.camera.motions.filter(m => m.add === 'true').map(m => m.property))].filter(p => !now.camera.motions.some(m => m.property === p && m.add !== 'true'));
   const set = cameraSet, seconds = cameraSeconds(), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 });
   return (
     <>
       <Head title={tr('layers.camera')} menu={<MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>} />
       {now.camera.motions.map((m, at) => {
+        // Additive tracks are in the last section of what they add to (CameraAdded), or have one of their own below.
+        if (m.add === 'true' || !CAMERA_NAMES[m.property]) return null;
         // Keys run over their own duration, their clip's length or the main timeline's: a change of it is of that
         // run, the keys spread over it as they lay over the old one.
         const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, keys = m.keys, run = runOf(m, now);
@@ -492,9 +500,22 @@ export function CameraView() {
               )}
               {(m.kind === 'wander' || m.kind === 'wave') && <CameraWave m={m} at={at} />}
             </div>
+            {now.camera.motions.every((x, n) => n <= at || x.add === 'true' || x.property !== m.property) && <CameraAdded property={m.property} />}
           </Section>
         );
       })}
+      {alone.map(p => <Section key={p} value={p} title={tr(CAMERA_NAMES[p] ?? 'layers.camera')} sections={sections}><CameraAdded property={p} /></Section>)}
+    </>
+  );
+}
+function CameraAdded({ property }: { property: string }) {
+  const { width, height } = scene()!, side = property === 'x' ? width : height;
+  const scale = property === 'scale' ? range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10 }) : property === 'rotation' ? range(-10, 10, 1, 1, '°', { min: -180, max: 180 })
+    : range(-side / 10, side / 10, 100 / side, 2, tr(property === 'x' ? 'unit.picture_width' : 'unit.picture_height'), { min: -side, max: side });
+  return (
+    <>
+      <AddedTracks id="#camera" property={property} written={property === 'scale' ? '1' : '0'} scale={scale} />
+      <Button size="sm" className="in-section" icon={<Add16Regular />} onClick={() => void addAdditive('#camera', property)}>{tr('track.add')}</Button>
     </>
   );
 }

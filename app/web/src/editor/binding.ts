@@ -16,9 +16,11 @@ export const dataInputs = (data: { name: string; words: string[] }[]) =>
   data.filter(d => !d.words.length && d.name !== 'time' && !isSound(d.name)).map(d => d.name);
 
 // What the value is bound to. `motions` are those that move it; `setting` whether it is written as a setting. A drive
-// by a setting ("$id") is that setting's too, over a range of its own.
+// by a setting ("$id") is that setting's too, over a range of its own. An additive track is laid over the value, whatever
+// that is bound to, and binds nothing (AddedTracks.tsx).
 export function bindingOf(motions: SceneMotion[], setting: boolean): Binding {
   if (setting) return 'user';
+  motions = motions.filter(m => m.add !== 'true');
   const sets = motions.find(m => m.kind === 'drive' || m.kind === 'keys');
   if (sets?.kind === 'keys') return 'keys';
   if (sets) return isSound(sets.by) ? 'sound' : sets.by?.startsWith('$') ? 'user' : 'data';

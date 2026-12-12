@@ -14,11 +14,16 @@ import { joinBones, splitBone } from './bonepointer';
 import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
 import { boneKey, boneLabel, boneLabelIn, countOf, parentOf, parentsOf, type BoneAt } from './bonetree';
 import { WeightSections } from './BoneWeights';
+import { bodyOf, swayOf } from './bakeable';
+import { BakeKeys } from './BakeKeys';
 import { ChoiceField } from './fields';
 import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, HEAD, holds, isBody, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
-import { askCatalog, canAnimate, chainOf, chainsOf, edit, theCatalog, type Values } from './scene';
+import { askCatalog, canAnimate, chainOf, chainsOf, edit, scene, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
-import { POSE, posedBone, resetPose } from './posing';
+import { holderOf, POSE, posedBone, PROPERTIES, resetPose } from './posing';
+import { addedTo } from './sheet';
+import { setTarget, targetOf, useKeying } from './keying';
+import { trackName } from './keyframes';
 import { PresetPick, useLit } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { Head } from './SceneView';
@@ -106,6 +111,23 @@ function Takers() {
   );
 }
 
+// Which track takes what is posed, for each value the pointer sets that has additive ones.
+function PoseTargets() {
+  useKeying();
+  const s = scene(), now = posedBone(), way = useBoneTool().way;
+  if (!s || !now) return null;
+  const id = holderOf(now.layer, now.bone);
+  return PROPERTIES[way].map(property => {
+    const all = addedTo(s, id, property), ref = { id, property }, label = way === 'move' ? `${tr('track.target')} ${valueName('bone', property)}` : tr('track.target');
+    return all.length > 0 && (
+      <label key={property} className="tool-field"><span>{label}</span>
+        <Select size="sm" className="pose-target" label={label} value={targetOf(ref, s)?.ref.track ?? ''} onChange={track => setTarget(track ? { ...ref, track } : ref)}
+          options={[{ value: '', label: tr('bake.into.main') }, ...all.map(m => ({ value: m.id!, label: trackName(id, m.id!, s) }))]} />
+      </label>
+    );
+  });
+}
+
 // What the bones tool is set to, after the tools.
 function BoneOptions() {
   const s = useStore(), tool = useBoneTool(), area = useAreaTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
@@ -154,6 +176,7 @@ function BoneOptions() {
             <>
               <Segmented label={tr('bones.pose.way')} value={tool.way} onChange={v => setBoneTool({ way: v as 'turn' | 'move' })}
                 options={[{ value: 'turn', label: tr('bones.pose.turn') }, { value: 'move', label: tr('bones.pose.move') }]} />
+              <PoseTargets />
               <Button size="sm" variant="ghost" aria-label={tr('bones.pose.reset')} title={tr('bones.pose.reset')} icon={<ArrowCounterclockwise16Regular />} disabled={!posedBone()} onClick={() => void resetPose(false)}>
                 <span className="word">{tr('bones.pose.reset')}</span>
               </Button>
@@ -241,7 +264,7 @@ export function SwayFields({ layer, chain }: { layer: SceneLayer; chain: BoneCha
   const values = Object.fromEntries(Object.entries(bone.values).filter(([k]) => k.startsWith('sway.')).map(([k, v]) => [k.slice(5), v]));
   const o: Owner = { layer, of: 'sway', bone: { id, name: chain.name, values, motions: bone.motions, before: 'sway.' } };
   const find = (name: string) => list.find(a => a.name === name);
-  const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), periodLit = useLit(id, 'period');
+  const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), s = scene(), periodLit = useLit(id, 'period');
   // A wind is written for three swings; this chain may repeat after another number of them.
   const said = (v: Values) => `${valueName('sway', 'strength')} ${saidValue(o, find('strength')!, Number(v.strength))} · ${valueName('sway', 'period')} ${(Number(v.period) / 3).toFixed(1)} ${tr('unit.seconds')}`;
   // What a wind sets is free to be set: no sound or setting has it.
@@ -260,6 +283,7 @@ export function SwayFields({ layer, chain }: { layer: SceneLayer; chain: BoneCha
           change={v => [{ do: 'boneSet', id, values: { 'sway.period': +(v * swings).toFixed(4) } }]} />
         {['lag', 'phase', 'irregularity', 'lean'].map(n => find(n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
       </div>
+      {s && <BakeKeys what={swayOf(s, layer, chain, +valueOf(o, period))} name={tr('bones.sway')} />}
       {others.length > 0 && <Button size="sm" className="in-section" onClick={() => void swayBeside(layer, chain)}>{tr('bones.sway.beside')}</Button>}
     </>
   );
@@ -287,7 +311,7 @@ function PoseSection({ layer, chain, bone, pick, sections }: { layer: SceneLayer
 }
 
 function BodySection({ layer, chain, m, value, title, sections, scale }: { layer: SceneLayer; chain: BoneChain; m: BodyMotion; value: string; title: string; sections: Sections; scale: ReturnType<typeof range> }) {
-  const now = bodyMotion(layer, chain, m);
+  const now = bodyMotion(layer, chain, m), s = scene();
   return (
     <Section value={value} title={title} sections={sections} turn={{ on: !!now, set: on => void turnBodyMotion(layer, chain, m, on) }}>
       {now && (
@@ -298,6 +322,7 @@ function BodySection({ layer, chain, m, value, title, sections, scale }: { layer
           <SceneNumber id={`${value}-period`} label={valueName('sway', 'period')} value={now.period} scale={range(1, 12, 1, 1, tr('unit.seconds'), { min: 0.5, max: 60 })} change={period => setBodyMotion(layer, chain, m, { period })} />
         </div>
       )}
+      {now && s && <BakeKeys what={bodyOf(s, layer, chain, m)} name={title} />}
     </Section>
   );
 }

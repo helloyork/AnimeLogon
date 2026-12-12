@@ -136,6 +136,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     if (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose") {
         StopArea();
         StopStage();
+        solo_.clear();
         ForgetEffectThumbs();
     }
     if (op == L"projectNew") {
@@ -492,6 +493,7 @@ void Host::StopProject() {
     FinishRig();
     weighedRig_ = nullptr;
     StopStage();
+    solo_.clear();
     ForgetEffectThumbs();
     // Closed while a file was brought into a new project, which is none yet.
     project::Folder::Discard(std::move(newProject_));

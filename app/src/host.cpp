@@ -683,6 +683,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (controller_) {
                 // The browser there was has ended (BrowserEnded): the page comes back with what is kept here.
                 StopStage();
+                solo_.clear();
                 scenePreviews_.clear();
                 view_.Reset();
                 controller_.Reset();
