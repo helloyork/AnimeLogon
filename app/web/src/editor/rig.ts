@@ -5,14 +5,14 @@ import { newGesture } from '../preview';
 import { getState, select, toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
 import { strengthsOf } from './strengths';
-import { ask, chainPart, chainsOf, edit, findLayer, groundOf, scene, type Edit, type Values } from './scene';
+import { ask, chainPart, chainsOf, edit, scene, selectedLayer, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
 // What the person's name for a chain is kept under.
 export const chainName = (layer: SceneLayer, chain: string) => `${layer.attributes.rig}/${chain}`;
 // The layer whose bones are worked on: a picture that is selected, or the background while nothing is.
 export function boneLayer(): SceneLayer | undefined {
-  const { inst } = getState().sel, layer = inst ? findLayer(inst)?.layer : groundOf();
+  const layer = selectedLayer();
   return layer?.kind === 'layer' ? layer : undefined;
 }
 // The pictures there are, the topmost first.

@@ -5,6 +5,7 @@ import { send } from '../native';
 import { cancelGesture, newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
 import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+import { CAMERA, groundIn, layerOfSelection } from './selection';
 
 export type Edit = { do: string } & Record<string, unknown>;
 export type Values = Record<string, string | number | boolean | null>;
@@ -30,8 +31,11 @@ export function findLayer(id: string | null, s: ProjectScene | null = scene()): 
 export const sceneLayer = (id: string | null) => findLayer(id)?.layer;
 // The background is the lowest layer of all while it fills the picture: what the project was made of. Given a
 // place of its own it is a layer like the others.
-export const groundOf = (s: ProjectScene | null = scene()) => (s?.layers[0]?.attributes.full === 'true' ? s.layers[0] : undefined);
+export const groundOf = (s: ProjectScene | null = scene()) => groundIn(s);
 export const isGround = (id: string | null) => !!id && groundOf()?.id === id;
+// The layer the selection is of: the one selected, or the one whose effect or bones are; the background while its
+// row is selected (selection.ts).
+export const selectedLayer = (inst: string | null = getState().sel.inst, s: ProjectScene | null = scene()) => layerOfSelection(inst, s);
 
 // Where a particles layer's particles are born, as an area: "<layer>#emit" (app/src/sceneedit.h AreaId).
 export const EMIT = '#emit';
@@ -54,7 +58,7 @@ export function chainOf(layer: SceneLayer | undefined, part: string | null, s: P
 export const addedAs = (effect: SceneEffect) => effect.id.replace(/-\d+$/, '');
 
 // What is selected for the camera, whose motions move the picture as a whole.
-export const CAMERA = '#camera';
+export { CAMERA };
 
 // Kept and not drawn, whatever its condition says.
 export const hidden = (attributes: Record<string, string>) => attributes.hidden === 'true';

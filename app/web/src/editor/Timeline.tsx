@@ -26,6 +26,7 @@ import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer } from './scene';
+import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
 import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageReach, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
 
@@ -122,7 +123,7 @@ export function Timeline({ of }: { of: DockHeld }) {
 
   // The rows of the dope sheet.
   const closed = useFoldedRows();
-  const holders = useMemo(() => (!scene ? [] : all ? animated(scene) : shownFor(scene, s.sel.inst === CAMERA ? [CAMERA] : chosen())), [scene, all, s.sel, s.also]);
+  const holders = useMemo(() => (!scene ? [] : all ? animated(scene) : shownFor(scene, holdersOf(s.sel.inst, chosen(), scene))), [scene, all, s.sel, s.also]);
   const rows = useMemo(() => (scene ? sheetRows(scene, holders, closed, namesOf(scene)) : []), [scene, holders, closed, closed.size]);
 
   if (!scene) return null;

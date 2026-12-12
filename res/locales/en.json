@@ -33,7 +33,6 @@
   "app.open_asked": "Import the theme package?",
   "app.open_asked.detail": "AnimeLogon is running as an administrator, so User Account Control won't ask before the import. The imported theme becomes the current theme.\n\n{files}",
   "app.sandbox_title": "AnimeLogon (sandbox · {folder})",
-  "add.motion": "Effects",
   "add.on_layer": "Effects · {name}",
   "add.falling": "Falling and floating",
   "add.layers": "Layers",

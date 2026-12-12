@@ -33,7 +33,6 @@
   "app.open_asked": "テーマ パッケージをインポートしますか?",
   "app.open_asked.detail": "AnimeLogon は管理者として実行されているため、インポートの前にユーザー アカウント制御の確認は表示されません。インポートしたテーマは現在のテーマに設定されます。\n\n{files}",
   "app.sandbox_title": "AnimeLogon (サンドボックス · {folder})",
-  "add.motion": "エフェクト",
   "add.on_layer": "エフェクト · {name}",
   "add.falling": "降るもの、漂うもの",
   "add.layers": "レイヤー",

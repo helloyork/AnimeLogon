@@ -33,7 +33,6 @@
   "app.open_asked": "要导入主题包吗？",
   "app.open_asked.detail": "AnimeLogon 正以管理员身份运行，导入前不会再显示用户帐户控制提示。导入的主题将设为当前主题。\n\n{files}",
   "app.sandbox_title": "AnimeLogon（沙盒 · {folder}）",
-  "add.motion": "效果",
   "add.on_layer": "效果 · {name}",
   "add.falling": "飘落与粒子",
   "add.layers": "图层",

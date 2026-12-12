@@ -33,7 +33,6 @@
   "app.open_asked": "要匯入主題套件嗎？",
   "app.open_asked.detail": "AnimeLogon 正以系統管理員身分執行，匯入前不會再顯示使用者帳戶控制提示。匯入的主題將設為目前主題。\n\n{files}",
   "app.sandbox_title": "AnimeLogon（沙箱 · {folder}）",
-  "add.motion": "效果",
   "add.on_layer": "效果 · {name}",
   "add.falling": "飄落與粒子",
   "add.layers": "圖層",

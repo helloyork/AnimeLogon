@@ -8,7 +8,7 @@ import type { ProjectAnswer, SceneLayer } from '../types';
 import { boneTool, leaveBones, onBones } from './bonetool';
 import { sized } from './brush';
 import { maskSize } from './ready';
-import { ask, canAnimate, effectOf, EMIT, findLayer, groundOf, scene } from './scene';
+import { ask, canAnimate, effectOf, EMIT, groundOf, scene, selectedLayer } from './scene';
 
 export type AreaWay = 'pick' | 'paint' | 'erase';
 // How the area is shown: tinted, or in its own colors with the rest greyed and dark. What is to be cut out is judged
@@ -49,7 +49,7 @@ export const sizeArea = (by: number) => setAreaTool({ size: sized(tool.size, by,
 // mask, but what is being chosen of it to be cut out.
 export interface AreaRef { on: string; chosen: boolean; layer: SceneLayer }
 export function areaRef(of: AreaTool['on'] = tool.on): AreaRef | null {
-  const { inst, part } = getState().sel, ground = groundOf(), layer = inst ? findLayer(inst)?.layer : ground;
+  const { part } = getState().sel, ground = groundOf(), layer = selectedLayer();
   if (!of || !layer) return null;
   if (born && of === 'brush') return layer.kind === 'particles' && born === layer.id + EMIT ? { on: born, chosen: false, layer } : null;
   if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, layer } : null;
