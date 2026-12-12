@@ -58,7 +58,12 @@ export function propertyName(id: string, property: string, s: ProjectScene | nul
     if (effect) return `${effectLabel(layer!, effect)} · ${valueName(effect.type, name)}`;
     if (of === 'sway') return valueName('sway', name);
   }
-  if (slash > 0) return valueName(id.startsWith(SHAPE, slash + 1) ? 'shape' : 'bone', property);
+  if (slash > 0) {
+    if (id.startsWith(SHAPE, slash + 1)) return valueName('shape', property);
+    // A bone's own words where it has them, else a layer's: its rotation, its place, its scale across or down.
+    const own = valueName('bone', property);
+    return own !== property ? own : valueName('node', property);
+  }
   const kind = layer?.kind === 'group' ? 'node' : layer?.kind ?? 'node', own = valueName(kind, property);
   return own !== property ? own : valueName('node', property);
 }

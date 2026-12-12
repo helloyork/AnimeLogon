@@ -20,12 +20,14 @@ const wchar_t *const kRepeats[] = {L"once", L"loop", L"bounce", nullptr};
 const wchar_t *const kEases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"bezier", L"auto", nullptr};
 const wchar_t *const kGradients[] = {L"vertical", L"horizontal", nullptr};
 const wchar_t *const kPresets[] = {L"rain", L"snow", L"petals", L"fireflies", L"stars", L"dust", nullptr};
-const wchar_t *const kEmits[] = {L"top", L"bottom", L"left", L"right", L"point", L"line", L"area", nullptr};
+const wchar_t *const kEmits[] = {L"top", L"bottom", L"left", L"right", L"point", L"line", L"area", L"mask", nullptr};
+const wchar_t *const kLives[] = {L"size", L"opacity", L"color", nullptr};
 const wchar_t *const kRoots[] = {L"top", L"bottom", L"left", L"right", nullptr};
 const wchar_t *const kDirections[] = {L"horizontal", L"vertical", nullptr};
 
-// Data: a number data name or a number setting's $id. Clip: a <clip>'s id.
-enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector, Data, Clip };
+// Data: a number data name or a number setting's $id. Clip: a <clip>'s id. Sources: the pictures particles wear, one
+// or more asset ids apart by spaces.
+enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector, Data, Clip, Sources };
 // One attribute a kind of node or effect takes. `animated` ones can be the target of a motion.
 struct Prop {
     const wchar_t *name;
@@ -92,7 +94,7 @@ const Prop kFill[] = {
     {L"gradient", Type::Enum, 0, 0, kGradients, false, L"vertical"},
 };
 const Prop kParticles[] = {
-    {L"source", Type::Asset, 0, 0, nullptr, false, L""},
+    {L"source", Type::Sources, 0, 0, nullptr, false, L""},
     {L"preset", Type::Enum, 0, 0, kPresets, false, L""},
     {L"rate", Type::Number, 0, 5000, nullptr, true, L"20"},
     {L"lifetime", Type::Number, 0.1, 60, nullptr, false, L"4"},
@@ -128,6 +130,29 @@ const Prop kParticles[] = {
     {L"distance", Type::Pair, 0, 1, nullptr, false, L"0 0"},
     {L"focus", Type::Number, 0, 1, nullptr, true, L"0"},
     {L"defocus", Type::Number, 0, 1, nullptr, true, L"0"},
+    // With emit="mask", born where this <mask> is bright, as many in a place as it is bright there.
+    {L"emit-mask", Type::Asset, 0, 0, nullptr, false, L""},
+    // Carried about by eddies that change with time: how far, in points; how large an eddy is, in points; how fast the
+    // eddies change, a second. The scale and the speed lay the eddies out: moved, they would make every particle jump.
+    {L"turbulence", Type::Number, 0, 10000, nullptr, true, L"0"},
+    {L"turbulence-scale", Type::Number, 1, 100000, nullptr, false, L"200"},
+    {L"turbulence-speed", Type::Number, 0, 100, nullptr, false, L"0.5"},
+    // Turned about a point of the box as they age, as in a whirl: degrees a second at the point (less than 0 the other
+    // way), the point as fractions of the box, and how far from it the turning is half as fast, in points. How far each
+    // has turned comes from how long it has been turning: like `spin`, these cannot move.
+    {L"vortex", Type::Number, -3600, 3600, nullptr, false, L"0"},
+    {L"vortex-center", Type::Pair, -1, 2, nullptr, false, L"0.5 0.5"},
+    {L"vortex-radius", Type::Number, 1, 100000, nullptr, false, L"300"},
+};
+// <over-life property>: which of a particle's values a curve over its life multiplies; and what its keys' values may be,
+// by that property.
+const Prop kLife[] = {
+    {L"property", Type::Enum, 0, 0, kLives, false, L""},
+};
+const Prop kLifeValues[] = {
+    {L"size", Type::Number, 0, 100, nullptr, false, L""},
+    {L"opacity", Type::Number, 0, 1, nullptr, false, L""},
+    {L"color", Type::Color, 0, 0, nullptr, false, L""},
 };
 
 // The timeline. <scene length> is the main timeline's length; a <clip> is a run of time keys share, or an input
@@ -459,6 +484,17 @@ public:
             return dn && !dn->words;
         }
         case Type::Clip: return d.FindClip(v) != nullptr;
+        case Type::Sources: {
+            // Each one once, every one of a kind particles wear.
+            const auto w = Words(v);
+            if (w.empty() || w.size() > kMaxParticleSources) return false;
+            for (size_t i = 0; i < w.size(); ++i) {
+                const Asset *a = d.FindAsset(w[i]);
+                if (!a || std::find(kinds.begin(), kinds.end(), a->kind) == kinds.end() || std::find(w.begin(), w.begin() + i, w[i]) != w.begin() + i)
+                    return false;
+            }
+            return true;
+        }
         }
         return false;
     }
@@ -471,7 +507,7 @@ public:
         const Setting *s = FindSetting(v.substr(1));
         if (!s) return Fail(line, L"unknown setting " + v);
         if (s->image) {
-            if (p.type == Type::Asset && std::find(kinds.begin(), kinds.end(), AssetKind::Image) != kinds.end()) return true;
+            if ((p.type == Type::Asset || p.type == Type::Sources) && std::find(kinds.begin(), kinds.end(), AssetKind::Image) != kinds.end()) return true;
             return Fail(line, Format(L"%s: an image setting can only choose a layer's source", p.name));
         }
         const auto &b = s->base;
@@ -1047,6 +1083,65 @@ public:
         return suits || Fail(e, L"a rig bends a layer whose source is an <image> or <frames> of the scene's own");
     }
 
+    // Particles born where a mask is bright have that mask, and only they do: emit="mask", or a setting that can say
+    // so, goes with an emit-mask.
+    bool EmitMask(const xml::Element &e, const Node &n) {
+        bool masked = false;
+        if (const auto *emit = n.Find(L"emit")) {
+            if ((*emit)[0] != L'$') masked = *emit == L"mask";
+            else if (const Setting *s = FindSetting(emit->substr(1)))
+                for (const auto &o : s->base.options) masked = masked || o.value == L"mask";
+        }
+        if (masked != (n.Find(L"emit-mask") != nullptr))
+            return Fail(e, masked ? L"particles born on a mask need an emit-mask" : L"emit-mask goes with emit=\"mask\"");
+        return true;
+    }
+
+    // <over-life property="size|opacity|color"><key at value ease/>...</over-life>: what a particle's size, opacity or
+    // colour is multiplied by as it goes through its life, `at` 0 at its birth to 1 at its end. One for each of them,
+    // in place of the older size-end, opacity-end or color-end.
+    bool ReadLife(const xml::Element &e, Node *n) {
+        Motion m;
+        m.line = e.line;
+        const auto *property = e.Find(L"property");
+        if (!property || e.attributes.size() != 1 || !InWords(kLives, *property)) return Fail(e, L"over-life has a property: size, opacity or color");
+        m.property = *property;
+        for (const Motion &other : n->lives)
+            if (other.property == m.property) return Fail(e, L"one over-life for each of size, opacity and color");
+        if (n->Find(m.property + L"-end")) return Fail(e, Format(L"%s-end or an over-life curve for %s, not both", m.property.c_str(), m.property.c_str()));
+        const Prop &target = kLifeValues[IndexOf(kLives, m.property)];
+        if (e.children.empty() || e.children.size() > kMaxLifeKeys) return Fail(e, Format(L"over-life holds 1 to %zu keys", kMaxLifeKeys));
+        if ((keys += e.children.size()) > kMaxAllKeys) return Fail(e, Format(L"a scene holds at most %zu keys", kMaxAllKeys));
+        for (const auto &k : e.children) {
+            Key key;
+            const auto *at = k.Find(L"at"), *value = k.Find(L"value");
+            if (k.name != L"key" || !at || !value || !k.children.empty()) return Fail(k, L"a key needs at and value");
+            if (!Number(*at, &key.at) || key.at < 0 || key.at > 1 || (!m.keys.empty() && key.at <= m.keys.back().at))
+                return Fail(k, L"over-life keys go in order from 0 to 1");
+            if (!Value(k.line, target, *value)) return false;
+            key.value = *value;
+            for (const auto &[a, v] : k.attributes) {
+                if (a == L"at" || a == L"value") continue;
+                if (a == L"ease") {
+                    const int i = IndexOf(kEases, v);
+                    if (i < 0) return Fail(k, L"invalid ease");
+                    key.ease = (Ease)i;
+                } else if (a == L"bezier") {
+                    const auto w = Words(v);
+                    double b[4];
+                    if (w.size() != 4) return Fail(k, L"bezier takes four numbers");
+                    for (int i = 0; i < 4; ++i)
+                        if (!Number(w[i], &b[i]) || ((i % 2 == 0) && (b[i] < 0 || b[i] > 1)) || std::abs(b[i]) > 10) return Fail(k, L"invalid bezier");
+                    for (int i = 0; i < 4; ++i) key.bezier[i] = (float)b[i];
+                } else return Fail(k, L"unknown attribute " + a);
+            }
+            if ((key.ease == Ease::Bezier) != (k.Find(L"bezier") != nullptr)) return Fail(k, L"ease=\"bezier\" goes with a bezier attribute");
+            m.keys.push_back(std::move(key));
+        }
+        n->lives.push_back(std::move(m));
+        return true;
+    }
+
     bool ReadNode(const xml::Element &e, size_t depth, Node *out) {
         Node n; n.line = e.line;
         if (e.name == L"layer") n.kind = NodeKind::Layer;
@@ -1074,7 +1169,7 @@ public:
             if (!p) return Fail(e, Format(L"%s does not take %s", e.name.c_str(), k.c_str()));
             if (p->type == Type::Asset && k == L"rig") {
                 if (!Literal(*p, v, {AssetKind::Rig})) return Fail(e, L"rig: not a <rig> asset: " + v);
-            } else if (!Value(e.line, *p, v, k == L"mask" ? std::vector<AssetKind>{AssetKind::Mask} : sources)) return false;
+            } else if (!Value(e.line, *p, v, k == L"mask" || k == L"emit-mask" ? std::vector<AssetKind>{AssetKind::Mask} : sources)) return false;
             n.attributes.emplace_back(k, v);
         }
         if (n.kind == NodeKind::Layer && !n.Find(L"source")) return Fail(e, L"a layer needs a source");
@@ -1084,6 +1179,7 @@ public:
             if (const auto *m = n.Find(L"max")) Number(*m, &most);
             particles += (size_t)most;
             if (particles > kMaxParticles) return Fail(e, L"too many particles in all");
+            if (!EmitMask(e, n)) return false;
         }
         // Children: effects first is not required; nodes only inside groups.
         std::set<std::wstring> slots;
@@ -1107,6 +1203,8 @@ public:
                 n.params.emplace_back(*key, *value);
             } else if (c.name == L"bone" && n.kind == NodeKind::Layer) {
                 if (!ReadBone(c, &n)) return false;
+            } else if (c.name == L"over-life" && n.kind == NodeKind::Particles) {
+                if (!ReadLife(c, &n)) return false;
             } else if (c.name == L"shape" && n.kind == NodeKind::Layer) {
                 if (!ReadShape(c, &n)) return false;
             } else if (IsMotion(c)) {
@@ -1400,6 +1498,44 @@ struct Evaluator {
         const double s = (vn - vp) / (n.at - p.at), most = 3 * std::min(std::abs(before), std::abs(after));
         return std::clamp(s, -most, most);
     }
+    // A curve over a particle's life, worked out at kLifeSamples places from its birth (0) to its end (1): held at the
+    // first key before it and at the last after it, and eased between keys as keys in time are (KeysAt). Each key's
+    // value is read once.
+    std::vector<std::array<float, 4>> Life(const Motion &m, size_t width) {
+        std::vector<std::array<float, 4>> v;
+        for (const Key &k : m.keys) v.push_back(Vec(Resolve(d, values, k.value)));
+        const size_t last = m.keys.size() - 1;
+        const auto slope = [&](size_t i, size_t c) {
+            if (i == 0 || i == last) return 0.0;
+            const double before = (v[i][c] - v[i - 1][c]) / (m.keys[i].at - m.keys[i - 1].at), after = (v[i + 1][c] - v[i][c]) / (m.keys[i + 1].at - m.keys[i].at);
+            if (before * after <= 0) return 0.0;
+            const double s = (v[i + 1][c] - v[i - 1][c]) / (m.keys[i + 1].at - m.keys[i - 1].at), most = 3 * std::min(std::abs(before), std::abs(after));
+            return std::clamp(s, -most, most);
+        };
+        std::vector<std::array<float, 4>> out(kLifeSamples);
+        size_t a = 0;
+        for (size_t i = 0; i < kLifeSamples; ++i) {
+            const double t = i / (double)(kLifeSamples - 1);
+            while (a < last && m.keys[a + 1].at <= t) ++a;
+            const size_t b = a < last && m.keys[a].at <= t ? a + 1 : a;
+            const Key &ka = m.keys[a], &kb = m.keys[b];
+            if (b == a || t <= ka.at) {
+                out[i] = v[t < ka.at ? 0 : a];
+                continue;
+            }
+            const double dt = kb.at - ka.at, u = std::clamp((t - ka.at) / dt, 0.0, 1.0);
+            for (size_t c = 0; c < width; ++c) {
+                if (ka.ease == Ease::Auto) {
+                    const double u2 = u * u, u3 = u2 * u;
+                    out[i][c] = (float)((2 * u3 - 3 * u2 + 1) * v[a][c] + (u3 - 2 * u2 + u) * dt * slope(a, c) + (3 * u2 - 2 * u3) * v[b][c] +
+                                        (u3 - u2) * dt * slope(b, c));
+                } else {
+                    out[i][c] = (float)(v[a][c] + (v[b][c] - v[a][c]) * Ease01(ka, u));
+                }
+            }
+        }
+        return out;
+    }
     // An additive keys' weight now: as written or set by a setting, moved by what moves "<id>.weight", within 0..1.
     double Weight(const std::vector<Motion> &motions, uint32_t salt, const Motion &m) {
         auto w = Vec(Resolve(d, values, m.weight.empty() ? std::wstring(L"1") : m.weight));
@@ -1596,7 +1732,11 @@ struct Evaluator {
                 const double local = Local(in.time, length, repeat, 0, gapMin, gapMax, Hash(salt, 0xF4A3u));
                 p.frame = std::clamp((int)std::floor(local * fps), 0, (int)a->files.size() - 1);
             }
-        } else if (n.kind == NodeKind::Particles) p.source = p.text[L"source"];
+        } else if (n.kind == NodeKind::Particles) {
+            p.sources = Words(p.text[L"source"]);
+            p.source = p.sources.empty() ? std::wstring() : p.sources.front();
+            for (const Motion &m : n.lives) p.life[m.property] = Life(m, m.property == L"color" ? 4 : 1);
+        }
         for (const Effect &fx : n.effects) {
             if (hidden || fx.hidden || !Holds(d, values, in, fx.when)) continue;
             PlacedEffect pe;
@@ -1795,6 +1935,42 @@ Frame AtRest(const Document &d, const Values &values) {
     Evaluator ev{d, values, none};
     ev.all = ev.still = true;
     return FrameOf(ev);
+}
+
+bool KeysAlong(const Document &d, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along) {
+    if (index >= motions.size()) return false;
+    const Motion &m = motions[index];
+    if (m.kind != MotionKind::Keys || !m.by.empty()) return false;
+    if (const Clip *c = m.clip.empty() ? nullptr : d.FindClip(m.clip); c && !c->by.empty()) return false;
+    // The numbers its rests come from, as Evaluator::Apply and FrameOf take them: the layer's id, then the bone's.
+    uint32_t salt = Hash(0xCA3E1A00u, 0);
+    if (!holder.empty()) {
+        const size_t slash = holder.find(L'/');
+        salt = 0x51A7E000u;
+        for (wchar_t c : holder.substr(0, slash)) salt = Hash(salt, (uint32_t)c);
+        if (slash != std::wstring::npos) {
+            salt = Hash(salt, 0xB0E5u);
+            for (wchar_t c : holder.substr(slash + 1)) salt = Hash(salt, (uint32_t)c);
+        }
+    }
+    uint32_t seed = salt, nth = 1;
+    for (wchar_t c : m.property) seed = Hash(seed, (uint32_t)c);
+    for (size_t j = 0; j < index; ++j) nth += motions[j].property == m.property;
+    seed = Hash(seed, nth);
+    Inputs in;
+    in.time = t;
+    const Values none;
+    Evaluator ev{d, none, in};
+    bool known = true;
+    *along = ev.Along(m, seed, &known);
+    return known;
+}
+
+std::array<float, 4> KeysValue(const Document &d, const Values &values, const Motion &keys, double along, size_t width) {
+    if (keys.keys.empty()) return {};
+    const Inputs none;
+    Evaluator ev{d, values, none};
+    return ev.KeysAt(keys, along, std::min<size_t>(width, 4));
 }
 
 bool CheckRigs(const Document &d, const Rigs &rigs, std::wstring *why) {
@@ -2064,11 +2240,16 @@ std::vector<const Asset *> Sources(const Document &d, const Node &n) {
         const Asset *a = d.FindAsset(id);
         if (a && std::find(out.begin(), out.end(), a) == out.end()) out.push_back(a);
     };
-    if (src->empty() || (*src)[0] != L'$') add(*src);
+    // Particles may wear several pictures, each a word.
+    const auto words = [&](const std::wstring &v) {
+        if (n.kind != NodeKind::Particles) return add(v);
+        for (const auto &w : Words(v)) add(w);
+    };
+    if (src->empty() || (*src)[0] != L'$') words(*src);
     else if (const Setting *s = d.FindSetting(src->substr(1))) {
-        add(s->base.fallback);
+        words(s->base.fallback);
         if (!s->image)
-            for (const auto &o : s->base.options) add(o.value);
+            for (const auto &o : s->base.options) words(o.value);
     }
     return out;
 }
@@ -2301,6 +2482,7 @@ const wchar_t *NameOf(Type type) {
     case Type::Vector: return L"vector";
     case Type::Data: return L"data";
     case Type::Clip: return L"clip";
+    case Type::Sources: return L"assets";
     }
     return L"";
 }
@@ -2322,8 +2504,9 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Vector: return L"one to four numbers, or a colour";
     case Type::Data: return L"a number data name, or a number setting's `$id`";
     case Type::Clip: return L"a `<clip>`'s id";
+    case Type::Sources: return Format(L"an `<image>` or `<frames>` asset's id, or up to %zu of them apart by spaces", kMaxParticleSources);
     case Type::Asset:
-        if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
+        if (std::wstring(p.name) == L"mask" || std::wstring(p.name) == L"emit-mask") return L"a `<mask>` asset's id";
         if (std::wstring(p.name) == L"rig") return L"a `<rig>` asset's id";
         return element == L"particles" ? L"an `<image>` or `<frames>` asset's id"
                                        : L"an `<image>`, `<frames>`, `<video>`, `<lottie>` or `kind=\"layer\"` `<shader>` asset's id";
@@ -2345,6 +2528,7 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"layer", std::begin(kLayer), std::end(kLayer));
     add(L"fill", std::begin(kFill), std::end(kFill));
     add(L"particles", std::begin(kParticles), std::end(kParticles));
+    add(L"over-life", std::begin(kLife), std::end(kLife));
     add(L"bone", std::begin(kBone), std::end(kBone));
     add(L"sway", std::begin(kSway), std::end(kSway));
     add(L"shape", std::begin(kShape), std::end(kShape));

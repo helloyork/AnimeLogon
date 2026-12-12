@@ -28,6 +28,8 @@ constexpr double kStageSide = 1080;
 constexpr int kMaxWorn = 256;
 // What the ids of layers cut out of a picture begin with ("cut-1"), which names them (DefaultName).
 constexpr const wchar_t *kCut = L"cut";
+// What an area of a particles layer's is called when it is where they are born: "<layer>#emit" (sceneedit.h AreaId).
+constexpr const wchar_t *kEmitArea = L"#emit";
 
 bool IsLayer(const Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; }
 bool IsMotion(const Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
@@ -47,6 +49,29 @@ void Put(Element *e, const std::wstring &name, const std::optional<std::wstring>
     } else {
         list.emplace_back(name, *value);
     }
+}
+
+// The assets an element names: its source (particles may wear several, apart by spaces), its mask, the mask
+// particles are born on, and its rig.
+std::vector<std::wstring> Named(const Element &e) {
+    std::vector<std::wstring> out;
+    const std::wstring source = Get(e, L"source");
+    if (e.name != L"particles") out.push_back(source);
+    else
+        for (size_t i = 0; i < source.size();) {
+            const size_t end = std::min(source.find(L' ', i), source.size());
+            if (end > i) out.push_back(source.substr(i, end - i));
+            i = end + 1;
+        }
+    for (const wchar_t *name : {L"mask", L"emit-mask", L"rig"}) out.push_back(Get(e, name));
+    out.erase(std::remove(out.begin(), out.end(), std::wstring()), out.end());
+    return out;
+}
+// What particles wear, as the format writes it.
+std::wstring Joined(const std::vector<std::wstring> &words) {
+    std::wstring s;
+    for (const auto &w : words) s += (s.empty() ? L"" : L" ") + w;
+    return s;
 }
 
 using scenedrag::Text;
@@ -175,7 +200,7 @@ public:
     int Uses(const std::wstring &asset) const {
         int n = 0;
         Each(root, [&](const Element &e) {
-            for (const wchar_t *name : {L"source", L"mask", L"rig"}) n += Get(e, name) == asset;
+            for (const auto &named : Named(e)) n += named == asset;
         });
         return n;
     }
@@ -280,8 +305,7 @@ private:
         });
         std::set<std::wstring> used;
         Each(root, [&](const Element &e) {
-            for (const wchar_t *name : {L"source", L"mask", L"rig"})
-                if (const std::wstring *v = e.Find(name)) used.insert(*v);
+            for (const auto &named : Named(e)) used.insert(named);
         });
         for (size_t i = 0; i < root.children.size(); ++i) {
             if (root.children[i].name != L"assets") continue;
@@ -1459,6 +1483,14 @@ Result SetLength(const Moment &m, double length, bool fit) {
     return s.Done();
 }
 
+Result SetStill(const Moment &m, double still) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(still) || still < 0 || still > 3600) return Refuse("project.refused.value");
+    Put(&s.root, L"still", Text(still));
+    return s.Done();
+}
+
 Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property) {
     Scene s(m);
     sg::Document d;
@@ -1670,14 +1702,35 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
     return s.Done();
 }
 
+namespace {
+// What an area is of, and the attribute that holds its mask: a layer's or an effect's `mask`; or, for "<layer>#emit"
+// (kEmitArea), the `emit-mask` particles are born on. Null when there is no such thing.
+Scene::At AreaHolder(Scene &s, const std::wstring &on, std::wstring *attribute) {
+    const size_t emit = on.size() > wcslen(kEmitArea) ? on.rfind(kEmitArea) : std::wstring::npos;
+    if (emit != std::wstring::npos && emit + wcslen(kEmitArea) == on.size()) {
+        *attribute = L"emit-mask";
+        const Scene::At at = s.Layer(on.substr(0, emit));
+        return at && at->name == L"particles" ? at : Scene::At{};
+    }
+    *attribute = L"mask";
+    const Scene::At layer = s.Layer(on);
+    return layer ? layer : s.Effect(on);
+}
+// Puts a mask where an area keeps it; particles born on one are born on it, and without it at the top again.
+void PutArea(Element *e, const std::wstring &attribute, const std::optional<std::wstring> &mask) {
+    Put(e, attribute, mask);
+    if (attribute == L"emit-mask") Put(e, L"emit", mask ? std::optional<std::wstring>(L"mask") : std::nullopt);
+}
+}  // namespace
+
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
-    if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
+    std::wstring attribute;
+    if (!AreaHolder(s, id, &attribute)) return Refuse("project.refused.gone");
     const std::wstring mask = s.AddAsset(L"mask", L"masks", pixels, area);
     // Found after the asset is in: that may have moved the layers along.
-    const Scene::At layer = s.Layer(id), at = layer ? layer : s.Effect(id);
-    Put(&*at, L"mask", mask);
+    PutArea(&*AreaHolder(s, id, &attribute), attribute, mask);
     s.made.push_back(mask);
     return s.Done();
 }
@@ -1718,8 +1771,9 @@ std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, b
     }
     Scene s(m);
     if (!s.ok()) return {};
-    const Scene::At layer = s.Layer(id.on), at = layer ? layer : s.Effect(id.on);
-    const std::wstring asset = at ? Get(*at, L"mask") : std::wstring();
+    std::wstring attribute;
+    const Scene::At at = AreaHolder(s, id.on, &attribute);
+    const std::wstring asset = at ? Get(*at, attribute.c_str()) : std::wstring();
     const auto named = m.scene.pixels.find(asset);
     if (asset.empty() || named == m.scene.pixels.end()) return {};
     if (mask) *mask = asset;
@@ -1731,7 +1785,15 @@ bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::w
     Scene s(m);
     if (!s.ok()) return false;
     const bool own = id.chosen || !id.mesh.empty();  // what only a layer has
+    std::wstring attribute;
     const Scene::At at = s.Layer(id.on), effect = at || own ? Scene::At{} : s.Effect(id.on);
+    // Particles are no picture: the area they are born on lies over their box.
+    const Scene::At born = at || effect || own ? Scene::At{} : AreaHolder(s, id.on, &attribute);
+    if (born) {
+        *layer = Get(*born, L"id");
+        pixels->clear();
+        return true;
+    }
     if (!at && !effect) return false;
     const Element &e = at ? *at : *effect.parent;
     *layer = Get(e, L"id");
@@ -1793,8 +1855,8 @@ Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, co
     } else {
         const std::wstring own = pixels.empty() ? std::wstring() : s.AddAsset(L"mask", L"masks", pixels);
         // Found after the asset is in: that may have moved the layers along.
-        const Scene::At at = s.Layer(id.on), on = at ? at : s.Effect(id.on);
-        Put(&*on, L"mask", own.empty() ? std::nullopt : std::optional(own));
+        std::wstring attribute;
+        PutArea(&*AreaHolder(s, id.on, &attribute), attribute, own.empty() ? std::nullopt : std::optional(own));
     }
     return s.Done();
 }
@@ -1844,14 +1906,69 @@ Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canv
     return last.Done();
 }
 
-Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels, bool add) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
-    if (const Scene::At at = s.Layer(id); !at || at->name != L"particles") return Refuse("project.refused.gone");
+    const Scene::At at = s.Layer(id);
+    if (!at || at->name != L"particles") return Refuse("project.refused.gone");
+    std::vector<std::wstring> worn = add ? Named(Element{L"particles", {{L"source", Get(*at, L"source")}}, {}, 0}) : std::vector<std::wstring>{};
+    if (worn.size() >= sg::kMaxParticleSources) return Refuse("project.refused.worn", sg::kMaxParticleSources);
     std::wstring image = s.ImageOf(pixels);
     if (image.empty()) image = s.AddAsset(L"image", L"pictures", pixels);
+    // One they wear already is not worn twice.
+    if (std::find(worn.begin(), worn.end(), image) == worn.end()) worn.push_back(image);
     // Found after the asset is in: that may have moved the layers along.
-    Put(&*s.Layer(id), L"source", image);
+    Put(&*s.Layer(id), L"source", Joined(worn));
+    return s.Done();
+}
+
+scenedraft::Pixels Worn(const scenedraft::Pixels &p) {
+    const int longer = std::max(p.width, p.height);
+    if (p.format != scenedraft::Format::Color || longer <= kMaxWorn) return p;
+    const int w = std::max(1, p.width * kMaxWorn / longer), h = std::max(1, p.height * kMaxWorn / longer);
+    scenedraft::Pixels out{scenedraft::Format::Color, w, h, std::vector<uint8_t>((size_t)w * h * 4)};
+    // Each pixel is the average of those it covers, the colours weighted by their alpha so that what is clear adds none.
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int x0 = (int)((int64_t)x * p.width / w), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * p.width / w));
+            const int y0 = (int)((int64_t)y * p.height / h), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * p.height / h));
+            double sum[4] = {}, n = 0;
+            for (int v = y0; v < y1; ++v)
+                for (int u = x0; u < x1; ++u) {
+                    const uint8_t *q = &p.bytes[((size_t)v * p.width + u) * 4];
+                    for (int c = 0; c < 3; ++c) sum[c] += q[c] * (double)q[3];
+                    sum[3] += q[3];
+                    ++n;
+                }
+            uint8_t *o = &out.bytes[((size_t)y * w + x) * 4];
+            for (int c = 0; c < 3; ++c) o[c] = sum[3] > 0 ? (uint8_t)std::lround(sum[c] / sum[3]) : 0;
+            o[3] = (uint8_t)std::lround(sum[3] / n);
+        }
+    return out;
+}
+
+Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &property, const std::vector<std::vector<std::pair<std::wstring, std::wstring>>> &keys) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(id);
+    if (!at || at->name != L"particles") return Refuse("project.refused.gone");
+    if (property != L"size" && property != L"opacity" && property != L"color") return Refuse("project.refused.value");
+    if (keys.size() > sg::kMaxLifeKeys) return Refuse("project.refused.life_keys", sg::kMaxLifeKeys);
+    auto &list = at->children;
+    const auto curve = std::find_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"over-life" && Get(c, L"property") == property; });
+    // In place of the one there was, or after the effects and before what moves the layer.
+    size_t place = curve != list.end() ? curve - list.begin() : list.size();
+    if (curve != list.end()) list.erase(curve);
+    else
+        for (size_t i = 0; i < list.size(); ++i)
+            if (IsMotion(list[i])) { place = i; break; }
+    if (!keys.empty()) {
+        Element e{L"over-life", {{L"property", property}}, {}, 0};
+        for (const auto &k : keys) e.children.push_back({L"key", k, {}, 0});
+        list.insert(list.begin() + place, std::move(e));
+    }
+    // A curve takes the place of the older value at the end of a life.
+    Put(&*at, property + L"-end", std::nullopt);
     return s.Done();
 }
 
@@ -2068,8 +2185,16 @@ Result RemoveAsset(const Moment &m, const std::wstring &asset) {
     Each(s.root, [&](Element &e) {
         auto &list = e.children;
         list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"layer" && Get(c, L"source") == asset; }), list.end());
-        // Particles that wear it go back to their own shape.
-        if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
+        // Particles that wear it wear the others, or go back to their own shape; those born on it are born at the top.
+        if (e.name == L"particles") {
+            std::vector<std::wstring> worn = Named(Element{L"particles", {{L"source", Get(e, L"source")}}, {}, 0});
+            worn.erase(std::remove(worn.begin(), worn.end(), asset), worn.end());
+            Put(&e, L"source", worn.empty() ? std::nullopt : std::optional(Joined(worn)));
+            if (Get(e, L"emit-mask") == asset) {
+                Put(&e, L"emit-mask", std::nullopt);
+                Put(&e, L"emit", std::nullopt);
+            }
+        } else if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
         if (Get(e, L"mask") == asset) Put(&e, L"mask", std::nullopt);
         if (Get(e, L"rig") == asset) {
             Put(&e, L"rig", std::nullopt);
@@ -2125,7 +2250,16 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
             for (size_t i = 0; i < n.motions.size() && i < there->motions.size(); ++i) {
                 const sg::Motion &to = n.motions[i], &from = there->motions[i];
                 const Scene::At motion = MotionAt(&*at, (int)i);
-                if (!motion || to.property != from.property || to.kind != from.kind || to.keys.size() != from.keys.size()) continue;
+                if (!motion || to.property != from.property || to.kind != from.kind) continue;
+                // A key made where the drag set the property at a moment (scenedrag::Drag::at): the one at a time the
+                // keys there were did not have.
+                if (to.keys.size() == from.keys.size() + 1 && to.keys.size() == motion->children.size() + 1) {
+                    size_t made = 0;
+                    while (made < from.keys.size() && std::abs(to.keys[made].at - from.keys[made].at) < 1e-9) ++made;
+                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}, {L"ease", L"auto"}}, {}, 0};
+                    motion->children.insert(motion->children.begin() + made, std::move(key));
+                }
+                if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
@@ -2274,6 +2408,21 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
         }
         w.EndArray();
         WriteMotions(w, e);
+        // Particles' curves over their lives, each as its keys' attributes.
+        if (e.name == L"particles") {
+            w.Key(L"life").BeginObject();
+            for (const Element &c : e.children) {
+                if (c.name != L"over-life") continue;
+                w.Key(Get(c, L"property")).BeginArray();
+                for (const Element &k : c.children) {
+                    w.BeginObject();
+                    for (const auto &[name, value] : k.attributes) w.Member(name, value);
+                    w.EndObject();
+                }
+                w.EndArray();
+            }
+            w.EndObject();
+        }
         if (e.Find(L"rig")) {
             w.Key(L"bones").BeginArray();
             for (const Element &b : e.children) {
@@ -2354,7 +2503,7 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // keysMove {keys: [{...track, at: [...]}], shift, scale, pivot, value}, reckoned from the scene when the gesture began
 // as a drag is; keysEase {keys, ease, bezier}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
-// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; bake {id, property}. rename takes a
+// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
@@ -2400,6 +2549,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"clipSet") return SetClip(m, v[L"clip"].Str(), ValuesOf(v[L"values"]), v[L"fit"].Bool());
     if (what == L"clipRemove") return RemoveClip(m, v[L"clip"].Str(), v[L"fit"].Bool());
     if (what == L"sceneLength") return SetLength(m, NumberOr(v[L"length"], std::nan("")), v[L"fit"].Bool());
+    if (what == L"sceneStill") return SetStill(m, NumberOr(v[L"still"], std::nan("")));
     if (what == L"bake") return Bake(m, id, v[L"property"].Str());
     if (what == L"maskAdd" || what == L"maskFill") {
         const bool add = what == L"maskAdd";
@@ -2414,7 +2564,12 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"wear") {
         const char *why = nullptr;
         const std::wstring pixels = Worn(v, with.keep, &why);
-        return pixels.empty() ? Refuse(why) : Wear(m, id, pixels);
+        return pixels.empty() ? Refuse(why) : Wear(m, id, pixels, v[L"add"].Bool());
+    }
+    if (what == L"lifeSet") {
+        std::vector<std::vector<std::pair<std::wstring, std::wstring>>> keys;
+        for (const json::Value &k : v[L"keys"].Items()) keys.push_back(Written(k));
+        return SetLife(m, id, v[L"property"].Str(), keys);
     }
     if (what == L"setting") {
         Setting s{id, v[L"kind"].Str() == L"color", v[L"label"].Str(), v[L"min"].Num(), v[L"max"].Num(), v[L"step"].Num(), {}, v[L"on"].Str(), v[L"name"].Str()};
@@ -2434,6 +2589,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         drag.middle = v[L"middle"].Bool();
         drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
         drag.free = v[L"free"].Bool();
+        if (v[L"at"].IsNumber()) drag.at = std::max(0.0, v[L"at"].Num());
         return Drag(m, with.before ? *with.before : m, with.canvas, drag);
     }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());
@@ -2558,7 +2714,7 @@ void WriteCatalog(json::Writer &w) {
     w.Member(L"layers", (int)sg::kMaxNodes).Member(L"nesting", (int)sg::kMaxNesting).Member(L"layerEffects", (int)sg::kMaxEffectsPerNode);
     w.Member(L"effects", (int)sg::kMaxEffects).Member(L"particleLayers", (int)sg::kMaxEmitters).Member(L"pictures", (int)sg::kMaxImages);
     w.Member(L"motions", (int)sg::kMaxMotionsPerNode).Member(L"keys", (int)sg::kMaxKeys).Member(L"allKeys", (int)sg::kMaxAllKeys);
-    w.Member(L"clips", (int)sg::kMaxClips).EndObject();
+    w.Member(L"clips", (int)sg::kMaxClips).Member(L"worn", (int)sg::kMaxParticleSources).Member(L"lifeKeys", (int)sg::kMaxLifeKeys).EndObject();
 }
 
 }  // namespace app::sceneedit

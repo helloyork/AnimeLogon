@@ -194,7 +194,7 @@ updates::DiscoverAnswer Discover(bool mirrorFirst, const std::wstring &file) {
 updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
     wchar_t temp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test.json";
+    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test-" + std::to_wstring(GetCurrentProcessId()) + L".json";
     HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
@@ -245,7 +245,7 @@ TEST(UpdatesAskGitHubAndGitCodeForReal) {
     // What the checks log goes to a file of this run's, which a failure points to.
     wchar_t temp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring log = std::wstring(temp) + L"animelogon-updates-test.log";
+    const std::wstring log = std::wstring(temp) + L"animelogon-updates-test-" + std::to_wstring(GetCurrentProcessId()) + L".log";
     animelogon::log::Open(log);
     std::printf("      log: %ls\n", log.c_str());
     // An old version: offered the latest, from the mirror first in Chinese, from GitHub first otherwise.

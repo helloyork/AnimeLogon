@@ -254,6 +254,14 @@ Picture DrawnAside(app::Pictures &pictures, const theme::Theme &t, UINT width, U
     return aside;
 }
 
+// The moon reads the time to the minute, so a stack with it drawn just before a minute turns and again just
+// after is two pictures. Waits, if less than a quarter of this minute is left, for the next one to begin.
+void InOneMinute() {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    if (t.wSecond >= 45) Sleep((DWORD)((60 - t.wSecond) * 1000 - t.wMilliseconds + 100));
+}
+
 // The same pictures, to the byte.
 bool Same(const Picture &a, const Picture &b) { return a.width == b.width && a.height == b.height && a.bgra == b.bgra && !a.bgra.empty(); }
 
@@ -949,6 +957,8 @@ TEST(AStackIsDrawnAlikeEverywhere) {
         const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
         for (const float blur : {0.0f, 1.5f}) {
             t.blur = blur;
+            // Every picture of this round, the moon in each, at one minute (a round takes seconds).
+            InOneMinute();
             Settings s;
             s.theme = box.Theme(t);
             const Picture locked = Locked(s, one, 2);

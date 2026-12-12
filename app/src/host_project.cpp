@@ -11,7 +11,8 @@
 //   projectAnimate                           its picture becomes a scene
 //   projectEdit {edits, gesture, live}       edits to the scene, made together (sceneedit::Apply); with
 //                                            `live`, not written until `commit` or the next edit
-//   projectPicture {parent, at, asset}       a picture they pick: a new layer, or in place of `asset`
+//   projectPicture {parent, at, asset, wear} a picture they pick: a new layer, in place of `asset`, or one more the
+//                                            particles layer `wear` wear
 //   projectBuild                             its theme goes into the library
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectPublish                           the publish dialog for it (host_publish.cpp); not answered
@@ -168,7 +169,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
         const scenedraft::PixelsRef pixels = file.empty() ? nullptr : projectbuild::ReadPicture(file, &why);
         const sceneedit::Place place{m[L"parent"].Str(), m[L"at"].IsNumber() ? (int)std::clamp(m[L"at"].Num(), -1.0, 1000.0) : -1};
-        const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why);
+        const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why, m[L"wear"].Str());
         SetCursor(was);
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectHit") {

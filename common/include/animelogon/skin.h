@@ -345,11 +345,10 @@ struct Spectrum {
     // `Blocks` splits a band's whole reach into. `track`: the opacity, times the opacity, of each
     // band's whole reach drawn under it (bars and dots) or of its cells not lit (blocks); 0 none.
     // `spin`: seconds a ring takes to turn once, clockwise, or anticlockwise below 0; 0 still.
-    // `waves`: how many crests a ring's line (or area) has, evenly round it, each taking its share of
-    // the bands in turn from the bass up and rising as loud as they are; 0 follows the bands
-    // themselves. `drift`: seconds the crests take to travel once round the ring, each with its
-    // bands, clockwise, or anticlockwise below 0; 0 still. `glow`: how strongly a line glows, its
-    // own colours blurred round it; 0 none.
+    // `waves`: how many crests a ring's line (or area) has, one even wave round it whose crests all
+    // swell together with how loud the whole sound is; 0 follows the bands themselves. `drift`:
+    // seconds the wave takes to travel once round the ring, clockwise, or anticlockwise below 0; 0
+    // still. `glow`: how strongly a line glows, its own colours blurred round it; 0 none.
     bool ring = false;
     int cells = 12;
     float track = 0.0f;

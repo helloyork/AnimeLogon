@@ -5,6 +5,8 @@ import * as tracks from './editor/tracks';
 import * as bonetool from './editor/bonetool';
 import * as shapepointer from './editor/shapepointer';
 import { boxOf } from './editor/scenepointer';
+import * as sheet from './editor/sheet';
+import * as keying from './editor/keying';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -56,7 +58,8 @@ export function exposeForTests() {
     render: () => {},
     fitPreview: () => {},
     // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
-    // track readers they are made of (editor/tracks.ts).
+    // track readers they are made of (editor/tracks.ts); where the dope sheet puts keys (editor/sheet.ts), and the keys
+    // selected on it and automatic keying (editor/keying.ts).
     keyframes,
     tracks,
     // The bone tool's state and the vertices of a shape that are picked (editor/bonetool.ts, editor/shapepointer.ts), and
@@ -64,5 +67,7 @@ export function exposeForTests() {
     bonetool,
     shapepointer,
     boxOf,
+    sheet,
+    keying,
   });
 }

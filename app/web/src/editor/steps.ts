@@ -5,7 +5,7 @@ import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
-import { CAMERA, chainsOf, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
+import { CAMERA, chainsOf, EMIT, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
 import { clipName, propertyName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
 import { keyNear, trackOf } from './tracks';
@@ -27,8 +27,12 @@ function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null
   };
   return walk(scene()?.layers ?? []);
 }
+// A mask is changed; where particles are born is a change of them.
+const areaStep = (on: string): Key => (on.endsWith(EMIT) ? 'step.change' : 'step.area');
 function nameOf(id: string): string {
   if (!id || id === CAMERA) return tr('layers.camera');
+  // Where a particles layer's particles are born is that layer's (areatool.ts EMIT).
+  if (id.endsWith(EMIT)) return nameOf(id.slice(0, -EMIT.length));
   const slash = id.indexOf('/');
   const shape = shapeHolder(id);
   if (shape) return shape.name;
@@ -97,7 +101,7 @@ function editName(e: Args, all: Args[]): string {
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
       return said('step.change', nameOf(id));
     case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
-    case 'maskAdd': return said('step.area', nameOf(id));
+    case 'maskAdd': return said(areaStep(id), nameOf(id));
     case 'meshSet': {
       const locked = (e.values as Args | undefined)?.locked;
       return said(locked === undefined ? 'step.mesh' : locked ? 'step.mesh_lock' : 'step.mesh_unlock', nameOf(id));
@@ -105,7 +109,7 @@ function editName(e: Args, all: Args[]): string {
     case 'drag': return many(e.ids, 'step.move', 'step.move');
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
-    case 'wear': return said('step.change', nameOf(id));
+    case 'wear': case 'lifeSet': return said('step.change', nameOf(id));
     case 'setting': return said('step.change', nameOf(str(e.on) || id));
     // A setting taken away is named as it was shown to whoever uses the theme.
     case 'settingRemove': return said('step.change', scene()?.settings?.find(x => x.id === id)?.label || nameOf(id));
@@ -121,6 +125,7 @@ function editName(e: Args, all: Args[]): string {
     case 'clipSet': return said('step.clip_set', clipName(str(e.clip)));
     case 'clipRemove': return said('step.clip_remove', clipName(str(e.clip)));
     case 'sceneLength': return tr('step.length');
+    case 'sceneStill': return tr('step.still');
     case 'bake': return tr('step.bake', what(e));
   }
   return '';
@@ -159,7 +164,7 @@ export function stepOf(op: string, a: Args): string {
     }
     case 'projectPicture': return tr(a.asset ? 'step.replace' : 'step.picture');
     case 'projectBrush': case 'projectPick': case 'projectShape':
-      return a.chosen ? tr('step.selection') : said(a.mesh ? 'step.mesh' : 'step.area', nameOf(str(a.on)));
+      return a.chosen ? tr('step.selection') : said(a.mesh ? 'step.mesh' : areaStep(str(a.on)), nameOf(str(a.on)));
     case 'projectCut': return tr('area.cut');
     case 'projectRig': {
       const edits = (a.edits as Args[] | undefined) ?? [];

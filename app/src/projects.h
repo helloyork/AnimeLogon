@@ -163,9 +163,10 @@ public:
     bool SetArea(Library &library, const sceneedit::AreaId &id, const animelogon::scenedraft::Pixels *pixels, const project::Clicks &clicks, std::wstring *why);
     // A part of a layer's picture becomes a layer of its own (sceneedit::CutOut); the pixels are the project's already.
     bool CutOut(Library &library, const sceneedit::CutPart &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why);
-    // A picture as a new layer, or with `asset` in place of one the scene has.
+    // A picture as a new layer, or with `asset` in place of one the scene has, or with `wear` one more that the
+    // particles layer of that id wear, made small enough for them.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
-                 std::vector<std::wstring> *made, std::wstring *why);
+                 std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear = L"");
     bool Undo(Library &library) { return open_ && Go(library, &open_->undo, &open_->redo); }
     bool Redo(Library &library) { return open_ && Go(library, &open_->redo, &open_->undo); }
     bool CanUndo() const { return open_ && !open_->undo.empty(); }

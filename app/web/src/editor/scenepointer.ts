@@ -5,6 +5,7 @@
 import { getState, select, setState } from '../store';
 import { pv } from '../preview';
 import type { LayerPlaces, ProjectScene } from '../types';
+import { keyedAt } from './keying';
 import { askHit, chosen, findLayer, groundOf, isGround, liveEdits, outermost, scene, type Edit } from './scene';
 import { inside, mix, picks, quadOf, snapBox, snapPoint, spanOf, within, type Line, type Point, type Quad, type Span } from './scenesnap';
 
@@ -205,7 +206,7 @@ function gesture() {
 
 function dragLayers(which: string[] | Promise<string[]>, p: Point, size: Size, event: PointerEvent, click: () => void) {
   let g: ReturnType<typeof gesture> | null = null, ids: string[] = [];
-  const edit = (to: Point): Edit[] => [{ do: 'drag', ids, from: fraction(p, size), to: fraction(to, size) }];
+  const edit = (to: Point): Edit[] => [{ do: 'drag', ids, from: fraction(p, size), to: fraction(to, size), ...keyedAt() }];
   follow(event, p, async () => {
     ids = outermost(await which).filter(id => !isGround(id));
     if (!ids.length) return null;
@@ -234,7 +235,7 @@ export function pressHandle(handle: string, p: Point, size: Size, event: Pointer
   if (!id || !q) return;
   const g = gesture(), upright = Math.abs(q[1].y - q[0].y) < 0.5 && Math.abs(q[3].x - q[0].x) < 0.5;
   if (handle === 'turn') {
-    const turn = (to: Point, step: number): Edit[] => [{ do: 'turn', id, from: fraction(p, size), to: fraction(to, size), ...(step ? { step } : {}) }];
+    const turn = (to: Point, step: number): Edit[] => [{ do: 'turn', id, from: fraction(p, size), to: fraction(to, size), ...(step ? { step } : {}), ...keyedAt() }];
     follow(event, p, () => (to, e) => {
       say({ lines: [], why: doing?.why ?? '', at: to });
       g.step(turn(to, e.shiftKey ? 15 : 0));
@@ -243,7 +244,7 @@ export function pressHandle(handle: string, p: Point, size: Size, event: Pointer
   }
   // Corners keep its shape, with Shift they do not; with Alt its middle stays.
   const corner = handle.length === 2, lines = others([id], size);
-  const size_ = (to: Point, e: PointerEvent): Edit[] => [{ do: 'size', id, handle, from: fraction(p, size), to: fraction(to, size), keep: corner && !e.shiftKey, middle: e.altKey }];
+  const size_ = (to: Point, e: PointerEvent): Edit[] => [{ do: 'size', id, handle, from: fraction(p, size), to: fraction(to, size), keep: corner && !e.shiftKey, middle: e.altKey, ...keyedAt() }];
   const held = handlePoint(q, handle);
   follow(event, p, () => (to, e) => {
     const off = { x: to.x - p.x, y: to.y - p.y }, h = { x: held.x + off.x, y: held.y + off.y };
@@ -305,7 +306,7 @@ export function nudgeLayers(dx: number, dy: number): boolean {
   nudge.x += dx;
   nudge.y += dy;
   say({ lines: [], why: '', at: { x: 0, y: 0 } });
-  nudge.g.step([{ do: 'drag', ids, from: [0.5, 0.5], to: [+(0.5 + nudge.x).toFixed(6), +(0.5 + nudge.y).toFixed(6)] }]);
+  nudge.g.step([{ do: 'drag', ids, from: [0.5, 0.5], to: [+(0.5 + nudge.x).toFixed(6), +(0.5 + nudge.y).toFixed(6)], ...keyedAt() }]);
   clearTimeout(nudge.timer);
   nudge.timer = window.setTimeout(endNudge, 600);
   return true;
