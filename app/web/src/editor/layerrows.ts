@@ -1,16 +1,18 @@
 // The rows of the Editor's list of layers, and where one that is dragged goes (LayerList.tsx). Top first, as
 // everything is drawn: the theme's stack, in which the layers of the project's picture lie among the components,
 // then the lowest of them, which is not in it, the background last. Under an unfolded layer are its bones, a chain in
-// a row, and under a group also what it holds. A layer's effects are not rows: they are in the right column
+// a row, with each bone of the one that is posed under it, and under a group also what it holds. A layer's effects are not rows: they are in the right column
 // (SceneView.tsx EffectStack), and a layer's row says how many it has.
 import type { ProjectScene, SceneLayer, StackItem } from '../types';
+import { countOf } from './bonetree';
 
 export interface Row {
-  key: string;      // the layer's or component's id, or `<layer>/<chain>`
+  key: string;      // the layer's or component's id, `<layer>/<chain>`, or `<layer>/<chain>#<n>` for one bone of it
   id: string;
   kind: 'component' | 'cut' | 'layer' | 'bone' | 'ground';
   depth: number;
   bone?: string;    // the chain's id
+  n?: number;       // and which of its bones, from 0
   folds?: boolean;  // has something under it
   open?: boolean;
   group?: boolean;
@@ -20,14 +22,19 @@ export interface Row {
 
 export const GROUND = '#ground';
 
-export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded: ReadonlySet<string>): Row[] {
+// `posed`: the chain whose bones are listed, as `<layer>/<chain>`.
+export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded: ReadonlySet<string>, posed = ''): Row[] {
   const rows: Row[] = [], own = new Set(scene?.layers.map(l => l.id)), placed = new Set<string>();
   const ground = scene?.layers[0]?.attributes.full === 'true' ? scene.layers[0] : undefined;
   const add = (l: SceneLayer, parent: string, at: number, depth: number) => {
     const bones = scene?.rigs?.[l.attributes.rig] ?? [], group = l.kind === 'group', folds = bones.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
     rows.push({ key: l === ground ? GROUND : l.id, id: l.id, kind: l === ground ? 'ground' : 'layer', depth, folds, open, group, parent, at });
     if (!open) return;
-    bones.forEach((c, i) => rows.push({ key: `${l.id}/${c.id}`, id: l.id, kind: 'bone', bone: c.id, depth: depth + 1, parent, at: i }));
+    bones.forEach((c, i) => {
+      const key = `${l.id}/${c.id}`;
+      rows.push({ key, id: l.id, kind: 'bone', bone: c.id, depth: depth + 1, parent, at: i });
+      if (key === posed && countOf(c) > 1) for (let n = 0; n < countOf(c); n++) rows.push({ key: `${key}#${n}`, id: l.id, kind: 'bone', bone: c.id, n, depth: depth + 2, parent, at: i });
+    });
     l.layers?.map((c, i) => [c, i] as const).reverse().forEach(([c, i]) => add(c, l.id, i, depth + 1));
   };
   [...stack].reverse().forEach(item => {

@@ -77,7 +77,8 @@ import { pointPen } from './brush';
 import { pressWeights } from './weightbrush';
 import { pressShapes } from './shapepointer';
 import { boneLayer } from './rig';
-import { bonePart, chainPart, stageSound } from './scene';
+import { pickBone } from './posing';
+import { chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
 import { stageAsks } from './clipview';
@@ -766,10 +767,11 @@ export function Canvas() {
     e.preventDefault();
     if (dragRef.current || signIn || area || weighing || meshing || shaping) return;
     if (bones) {
-      const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
+      const [what, bone, at] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
-      select(layer.id, bonePart(bone));
-      return setMenu({ x: e.clientX, y: e.clientY, id: layer.id, bone });
+      const one = { chain: bone, at: what === 'joint' ? Math.max(0, +at - 1) : +at };
+      pickBone(layer.id, one);
+      return setMenu({ x: e.clientX, y: e.clientY, id: layer.id, bone, at: one.at });
     }
     const p = local(e), hit = hitTest(p.x, p.y, k, b => onPage(b) && b.instance !== 'wallpaper');
     if (!hit) {

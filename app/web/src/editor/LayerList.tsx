@@ -17,8 +17,12 @@ import { MAX_SETTINGS } from './ExposedList';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { dropLayers, GROUND, layerRows, past, type Box, type Drop, type Row } from './layerrows';
 import { iconOf, ShapePicture } from './Outline';
+import { boneNameKey } from './bonehand';
+import { useBoneTool } from './bonetool';
+import { boneLabel, countOf } from './bonetree';
+import { pickBone, posedBone } from './posing';
 import { chainName } from './rig';
-import { bonePart, CAMERA, chainsOf, chosen, edit, effectPart, findLayer, groundOf, hidden, moveLayers, sceneLayer, showLayers } from './scene';
+import { bonePart, CAMERA, chainPart, chainsOf, chosen, edit, effectPart, findLayer, groundOf, hidden, moveLayers, sceneLayer, showLayers } from './scene';
 import { boneIcon, cameraIcon, LayerPicture } from './sceneicons';
 import { layerName } from './scenewords';
 import { placeOf, rowAt, target } from './stackrows';
@@ -35,7 +39,10 @@ export function LayerList() {
   const s = useStore();
   const t = s.open!, scene = s.project?.scene ?? null;
   const [turns, setTurns] = useState(0);
-  const rows = useMemo(() => layerRows(t.stack, scene, folded), [t.stack, scene, turns]);
+  // The chain that is posed lists its bones, and the one picked is selected in it.
+  const tool = useBoneTool(), chain = chainPart(s.sel.part), posed = tool.on && tool.mode === 'pose' && chain ? `${s.sel.inst}/${chain}` : '', picked = posed ? posedBone()?.bone.at : undefined;
+  const rows = useMemo(() => layerRows(t.stack, scene, folded, posed), [t.stack, scene, turns, posed]);
+  const listed = rows.some(r => r.n !== undefined);
   const list = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<ItemAt | null>(null);
   const [naming, setNaming] = useState('');
@@ -52,7 +59,7 @@ export function LayerList() {
   // A layer, or the background, is on while one of its effects is too: they are in the right column.
   const ofEffect = !!s.sel.part?.startsWith(effectPart(''));
   const ground = !s.sel.inst || s.sel.inst === 'wallpaper' || (ofEffect && s.sel.inst === groundOf(scene)?.id), theme = s.sel.inst === THEME_SETTINGS, camera = s.sel.inst === CAMERA;
-  const isOn = (r: Row) => (r.kind === 'ground' ? ground : partOf(r) ? s.sel.inst === r.id && s.sel.part === partOf(r)
+  const isOn = (r: Row) => (r.kind === 'ground' ? ground : partOf(r) ? s.sel.inst === r.id && s.sel.part === partOf(r) && (listed ? r.n === picked : true)
     : r.kind === 'layer' ? (!s.sel.part || ofEffect) && (s.sel.inst === r.id || s.also.includes(r.id)) : s.sel.inst === r.id);
   const current = camera ? CAMERA : theme ? THEME_SETTINGS : rows.find(isOn)?.key ?? GROUND;
   const keys = [...rows.map(r => r.key), ...(scene?.camera.motions.length ? [CAMERA] : []), THEME_SETTINGS];
@@ -77,6 +84,7 @@ export function LayerList() {
     const r = rows.find(x => x.key === key);
     if (!r) return;
     if (r.kind === 'ground') return select(null);
+    if (r.n !== undefined) return pickBone(r.id, { chain: r.bone!, at: r.n });
     if (partOf(r)) return select(r.id, partOf(r));
     const now = chosen().filter(id => id !== scene?.layers[0]?.id || !ground);
     if (r.kind === 'layer' && now.length && (e?.ctrlKey || e?.metaKey)) {
@@ -208,7 +216,7 @@ export function LayerList() {
     e.preventDefault();
     if (!isOn(r)) pick(r.key);
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect(), keyed = !e.clientX && !e.clientY;
-    setMenu({ x: keyed ? b.left + 40 : e.clientX, y: keyed ? b.bottom : e.clientY, id: r.kind === 'ground' ? scene?.layers[0]?.id ?? '' : r.id, bone: r.bone });
+    setMenu({ x: keyed ? b.left + 40 : e.clientX, y: keyed ? b.bottom : e.clientY, id: r.kind === 'ground' ? scene?.layers[0]?.id ?? '' : r.id, bone: r.bone, at: r.n });
   };
 
   // For the rows: one that is not drawn again calls what is so now, with the rows as they are.
@@ -270,7 +278,7 @@ const partOf = (r: Row) => (r.bone ? bonePart(r.bone) : null);
 // What its name is kept under; empty for what is not named here.
 function nameKey(r: Row): string {
   const layer = r.bone && sceneLayer(r.id);
-  return layer ? chainName(layer, r.bone!) : r.kind === 'layer' ? r.id : '';
+  return layer ? (r.n === undefined ? chainName(layer, r.bone!) : boneNameKey(layer, { chain: r.bone!, at: r.n })) : r.kind === 'layer' ? r.id : '';
 }
 function nameOf(r: Row): string {
   if (r.kind === 'component') return (instOf(r.id) as { label?: string } | undefined)?.label ?? r.id;
@@ -278,7 +286,10 @@ function nameOf(r: Row): string {
   const layer = sceneLayer(r.id);
   if (r.kind === 'ground' && !layer?.named) return tr('outline.background');
   if (!layer) return r.id;
-  if (r.bone) return chainsOf(layer).find(c => c.id === r.bone)?.name ?? r.bone;
+  if (r.bone) {
+    const c = chainsOf(layer).find(x => x.id === r.bone);
+    return !c ? r.bone : r.n !== undefined ? boneLabel(c, r.n) : countOf(c) === 1 ? boneLabel(c, 0) : c.name;
+  }
   return layerName(layer);
 }
 
@@ -350,7 +361,7 @@ const RowView = memo(function RowView({ r, layer, name, on, first, pointed, show
     </div>
   );
 }, (a, b) => (Object.keys(a) as (keyof RowProps)[]).every(k => (k === 'r' ? same(a.r, b.r) : k === 'picture' ? !a.picture === !b.picture && a.r.kind !== 'ground' && a.r.kind !== 'cut' : a[k] === b[k])));
-const same = (a: Row, b: Row) => a.key === b.key && a.depth === b.depth && a.folds === b.folds && a.open === b.open && a.parent === b.parent && a.at === b.at && a.kind === b.kind;
+const same = (a: Row, b: Row) => a.key === b.key && a.depth === b.depth && a.folds === b.folds && a.open === b.open && a.parent === b.parent && a.at === b.at && a.kind === b.kind && a.n === b.n;
 
 // The name of a layer or a chain of bones, typed in its row. An empty one gives it back the name of what it is.
 function NameBox({ id, name, done }: { id: string; name: string; done: () => void }) {

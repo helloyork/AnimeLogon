@@ -30,6 +30,7 @@ import { ClipBar, clipColour } from './ClipBar';
 import { followScene, headHeld, headNow, headText, headToStart, inputText, leaveClip, looping, openNow, playHead, readHead, seekHead, setLooping, snapHead, stepHead, useClipView } from './clipview';
 import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
 import { CurveView } from './CurveView';
+import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { holderName, propertyName, setClip, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
@@ -452,7 +453,7 @@ export function Timeline({ of }: { of: DockHeld }) {
 }
 
 // What the rows of the dope sheet are called: layers and the camera, properties as the panel labels them, effects
-// as the layer's list names them, bones by their chain and their place in it.
+// as the layer's list names them, bones by their own names or their chain and their place in it.
 function namesOf(s: ProjectScene): Names {
   return {
     holder: id => holderName(id === CAMERA ? '' : id, s),
@@ -462,11 +463,11 @@ function namesOf(s: ProjectScene): Names {
       return l && e ? effectLabel(l, e) : effect;
     },
     bone: (layer, bone) => {
-      const l = findLayer(layer, s)?.layer, chain = bone.replace(/-\d+$/, ''), n = /-(\d+)$/.exec(bone)?.[1];
+      const l = findLayer(layer, s)?.layer, chains = chainsOf(l, s);
       // A shape of the layer's rig goes by its name.
       if (bone.startsWith(SHAPE)) return shapeOf(l, bone.slice(SHAPE.length), s)?.name ?? bone;
-      const c = chainsOf(l, s).find(x => x.id === chain);
-      return c ? (n ? `${c.name} ${n}` : c.name) : bone;
+      const chain = chains.find(x => x.id === bone), at = boneNamed(chains, bone);
+      return chain ? (countOf(chain) === 1 ? boneLabel(chain, 0) : chain.name) : at ? boneLabelIn(chains, at) : bone;
     },
   };
 }

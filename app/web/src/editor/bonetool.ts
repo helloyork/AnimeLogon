@@ -6,7 +6,7 @@ import { getState, select, subscribe } from '../store';
 import { boneLayer, holds, pictures } from './rig';
 import { ask, bonePart, canAnimate, chainPart, chainsOf, findLayer, groundOf, scene } from './scene';
 
-export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights' | 'shapes';
+export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights' | 'pose' | 'shapes';
 export type Brush = 'raise' | 'lower' | 'smooth';
 // What a press does to the shape that is selected (shapepointer.ts): nothing, with the stage showing the scene as it
 // plays; a stroke of the deform brush; or the vertices of the locked mesh picked and moved, scaled and turned. While it
@@ -21,7 +21,12 @@ export interface BoneTool {
   mode: BoneMode;
   parts: number;         // how many bones the next line becomes, 0 for as many as it needs
   stiff: boolean;        // and whether they bend only at their joints
+  single: boolean;       // the next one drawn is one bone, from where it is pressed to where it is let go
   joint: number | null;  // of the selected chain
+  // The bone of the selected chain that is posed and whose values the panel shows, null for its first; and what a drag
+  // of a bone does to it in the pose mode (posing.ts).
+  bone: number | null;
+  way: 'turn' | 'move';
   // Painting weights: the brush, its radius as a part of the layer's longer side and what one pass does, and the
   // chains that keep what they have.
   brush: Brush;
@@ -41,7 +46,7 @@ export interface BoneTool {
   axis: number;
 }
 let tool: BoneTool = {
-  on: false, mode: 'adjust', parts: 0, stiff: false, joint: null, brush: 'raise', size: 0.05, strength: 0.5, locked: [],
+  on: false, mode: 'adjust', parts: 0, stiff: false, single: false, joint: null, bone: null, way: 'turn', brush: 'raise', size: 0.05, strength: 0.5, locked: [],
   mesh: false, mask: 'finer',
   shape: null, shaping: 'push', sculpt: { size: 0.03, softness: 0.6, strength: 0.6 }, symmetric: false, axis: 0.5,
 };
@@ -98,11 +103,11 @@ subscribe(() => {
   if (sel.inst !== was.inst && tool.shape) setBoneTool({ shape: null });
   was = sel;
   if (!other) return;
-  if (chainPart(sel.part)) setBoneTool({ joint: null, ...(tool.on && tool.mode !== 'mesh' && tool.mode !== 'shapes' ? {} : { on: true, mode: 'adjust' }) });
+  if (chainPart(sel.part)) setBoneTool({ joint: null, bone: null, ...(tool.on && tool.mode !== 'mesh' && tool.mode !== 'shapes' ? {} : { on: true, mode: 'adjust' }) });
   else if (tool.on) {
     if (sel.part || (sel.inst && findLayer(sel.inst)?.layer.kind !== 'layer')) leaveBones();
     // Without a chain there are no weights to paint.
-    else setBoneTool({ joint: null, ...(tool.mode === 'weights' ? { mode: 'adjust' } : {}) });
+    else setBoneTool({ joint: null, bone: null, ...(tool.mode === 'weights' ? { mode: 'adjust' } : {}) });
   }
 });
 

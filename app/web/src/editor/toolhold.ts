@@ -2,12 +2,14 @@
 // picture or move its points, where a picture moving under the pointer would put the stroke or the point somewhere
 // else than where it was aimed. The brush of a mask or of where particles are born, cutting out, the mesh's masks,
 // weights, and a shape's deform brush and vertices. Bones are drawn and moved with the layer at rest, and a shape
-// only looked at shows the scene as it plays: those leave the clock alone.
+// only looked at shows the scene as it plays: those leave the clock alone. So does the pose mode, which is for seeing
+// the picture move, but while a bone is held: what is set then belongs to one moment.
 //
 // The one place this is decided: each tool only says it is in use, and the clock is held from here.
 import type { Key } from '../i18n';
 import { areaRef, areaTool, onArea } from './areatool';
 import { boneTool, onBones } from './bonetool';
+import { onPosing, poseHeld } from './posing';
 import { EMIT } from './scene';
 import { holdStageFor } from './stageclock';
 
@@ -17,6 +19,7 @@ export function holdingTool(): Key | '' {
   if (area.on === 'cut') return 'tools.cut';
   if (area.on === 'brush') return areaRef('brush')?.on.endsWith(EMIT) ? 'scene.born' : 'scene.area';
   if (!bones.on) return '';
+  if (poseHeld()) return 'bones.pose';
   if (bones.mode === 'mesh') return 'bones.mesh';
   if (bones.mode === 'weights') return 'bones.weights';
   if (bones.mode === 'shapes' && bones.shaping !== 'view') return 'bones.shapes';
@@ -39,3 +42,4 @@ function follow() {
 }
 onArea(follow);
 onBones(follow);
+onPosing(follow);

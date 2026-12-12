@@ -57,6 +57,14 @@ test('the bones of a layer are under it, and fold with it', () => {
   assert.ok(!d || d.parent === '');
 });
 
+test('the chain that is posed lists its bones under it, unless it is one', () => {
+  const chain = (id, n) => ({ id, name: id, named: false, stiff: false, on: '', bone: 0, joints: Array.from({ length: n + 1 }, (_, i) => [0, i]) });
+  const figure = { ...scene, layers: [scene.layers[0], layer('girl', 'layer', { attributes: { rig: 'rig-1' } })], rigs: { 'rig-1': [chain('rest', 2), chain('bone-1', 1)] } };
+  const bones = posed => layerRows([item('girl', 'layer')], figure, new Set(), posed).filter(r => r.kind === 'bone').map(r => [r.key, r.depth, r.n]);
+  assert.deepEqual(bones('girl/rest'), [['girl/rest', 1, undefined], ['girl/rest#0', 2, 0], ['girl/rest#1', 2, 1], ['girl/bone-1', 1, undefined]]);
+  assert.deepEqual(bones('girl/bone-1'), [['girl/rest', 1, undefined], ['girl/bone-1', 1, undefined]]);
+});
+
 test('without a picture that is animated there is the background alone', () => {
   assert.deepEqual(layerRows([item('clock', 'component')], null, new Set()).map(r => [r.key, r.id]), [['clock', 'clock'], ['#ground', '']]);
 });

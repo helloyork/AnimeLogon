@@ -17,7 +17,9 @@ import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
 import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, EMIT, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, wearPicture, type Values } from './scene';
 import { dropEffectAt } from './effectstack';
-import { removeChain } from './rig';
+import { dropBone, removeChain } from './bonehand';
+import { boneTool } from './bonetool';
+import { posedBone } from './posing';
 import { effectIcon } from './sceneicons';
 import { PresetPick } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
@@ -493,7 +495,11 @@ export function FreeGround() {
 export function removeSelected(part: string | null): boolean {
   const ids = chosen(), layer = sceneLayer(getState().sel.inst), chain = chainPart(part);
   if (part?.startsWith('fx:')) removeEffect(part.slice(3));
-  else if (layer && chain) void removeChain(layer, chain);
+  else if (layer && chain) {
+    // Where bones are posed, one is picked rather than its chain.
+    const posed = boneTool().on && boneTool().mode === 'pose' ? posedBone() : null;
+    void (posed ? dropBone(posed.layer, posed.bone) : removeChain(layer, chain));
+  }
   else if (ids.length) removeLayers(ids);
   else return false;
   return true;

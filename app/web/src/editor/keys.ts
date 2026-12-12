@@ -18,6 +18,7 @@ import { stageTimed } from './Timeline';
 import { headToStart, stepHead } from './clipview';
 import { undoRedo } from './tools';
 import { keyTracks } from './keying';
+import { endPose, keyPose, nudgePose, posedBone } from './posing';
 
 // Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ and the stage's time (Home, comma, period)
 // anywhere but in a text box; Esc, Delete and the arrow keys act on the picture, never on a control in the panel or
@@ -28,10 +29,10 @@ export function useKeys() {
     // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
     // is not the page's. A popover of the panel's (.pop: how a value changes, a color) covers it for every key
     // but undo and redo, which go on with what was changed in it. A list that is part of the panel (a layer's shapes,
-    // its eyes) is not over anything.
+    // its eyes) is not over anything, nor is a closed field's, which stays in the page unseen while the field has focus.
     let covered = false, popped = false;
     const look = () => {
-      covered = !!document.querySelector('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])');
+      covered = [...document.querySelectorAll('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])')].some(e => e.checkVisibility());
       popped = !!document.querySelector('.pop[role="dialog"]');
     };
     const key = (e: KeyboardEvent) => {
@@ -42,7 +43,7 @@ export function useKeys() {
       const typing = (tag === 'input' && type !== 'range' && type !== 'color' && type !== 'checkbox') || tag === 'textarea' || target.isContentEditable;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       // What the arrow keys moved is one step before whatever else is done.
-      if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); }
+      if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); endPose(); }
       if (mod && k === 'z' && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); undoRedo('redo'); return; }
       if (popped) return;
@@ -84,12 +85,12 @@ export function useKeys() {
           return;
         }
       }
-      // K: a key frame at the playhead for the value whose control has the focus in the panel, else for the tracks of
-      // the dope sheet (keying.ts keyTracks); on the dope sheet itself it is the sheet's.
+      // K: a key frame at the playhead for the value whose control has the focus in the panel, else where bones are posed
+      // for the one that is picked (posing.ts keyPose), else for the tracks of the dope sheet (keying.ts keyTracks); on the dope sheet itself it is the sheet's.
       if (!typing && !mod && !e.altKey && k === 'k' && s.project?.scene && !target.closest?.('.timeline')) {
         const mark = markOf(target);
         if (mark) { if (!mark.disabled && mark.getAttribute('aria-pressed') !== 'true') mark.click(); }
-        else keyTracks();
+        else if (!posing() || !keyPose()) keyTracks();
         e.preventDefault();
         return;
       }
@@ -124,6 +125,13 @@ export function useKeys() {
         return;
       }
       // A pixel of the picture, ten with Shift; a thousandth of the frame, a hundredth with Shift, where there is none.
+      const arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+      // Where bones are posed, the one that is picked: a degree, or a pixel of the stage, ten with Shift.
+      if (arrow && posing() && posedBone()) {
+        const size = stageSize(), by = e.shiftKey ? 10 : 1;
+        if (size) nudgePose({ x: arrow[0] * by, y: arrow[1] * by }, size);
+        return e.preventDefault();
+      }
       const px = pixelStep(), n = e.shiftKey ? 10 : 1, sx = px ? px.x * n : n / 1000, sy = px ? px.y * n : n / 1000;
       const d = ({ ArrowLeft: [-sx, 0], ArrowRight: [sx, 0], ArrowUp: [0, -sy], ArrowDown: [0, sy] } as Record<string, number[]>)[e.key];
       if (d && ids.length) {
@@ -177,6 +185,13 @@ export function useKeys() {
       document.removeEventListener('keydown', key);
     };
   }, []);
+}
+
+const posing = () => boneTool().on && boneTool().mode === 'pose';
+// The stage as large as it is shown.
+function stageSize() {
+  const r = document.querySelector('.stage')?.getBoundingClientRect();
+  return r && { width: r.width, height: r.height };
 }
 
 // The key frame mark of the panel's row that `el` is in, if it has one (scenefields.tsx KeyMark): a row is its mark,

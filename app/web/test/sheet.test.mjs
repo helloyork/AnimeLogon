@@ -107,6 +107,30 @@ test('rows: a layer, then its own tracks, each effect\'s and each bone\'s, folde
   assert.deepEqual(shownFor(scene, ['ground']), ['ground']);
 });
 
+test('rows: bones as they hang from one another, with what sways a chain under the chain', () => {
+  const chain = (id, n, on = '') => ({ id, name: id, named: false, stiff: true, on, bone: 0, joints: Array.from({ length: n + 1 }, (_, i) => [0, i]) });
+  const bone = (id, ...motions) => ({ id, values: {}, sways: false, motions });
+  const figure = layer('hero', [keys('y', [0], [1])], {
+    attributes: { rig: 'rig-1' },
+    bones: [
+      bone('bone-2-1', keys('sway.strength', [0], [1])), bone('bone-2-3', keys('rotation', [0, 1], [0, 1]), keys('x', [0], [1])),
+      bone('bone-3-1', keys('rotation', [2], [0])), bone('bone-9-1', keys('rotation', [0], [0])), bone('shape:lid', keys('weight', [0], [1])),
+    ],
+  });
+  const s = { ...scene, layers: [figure], rigs: { 'rig-1': [chain('torso', 2), chain('bone-1', 2, 'torso'), chain('bone-2', 3, 'bone-1'), chain('bone-3', 1, 'bone-2'), chain('bone-4', 2)] } };
+  const names = { holder: id => `[${id}]`, property: (id, p) => `${id}:${p}`, effect: (l, e) => e, bone: (l, b) => b };
+  const rows = closed => sheetRows(s, ['hero'], new Set(closed), names).map(r => `${r.depth} ${r.kind} ${r.label} ${r.of.length}${r.bone ? ` ${r.bone.chain}/${r.bone.at}` : ''}`);
+  // The chains that only lead to one with tracks show too; the only bone of a chain is the chain.
+  assert.deepEqual(rows([]), [
+    '0 holder [hero] 7', '1 track hero:y 1',
+    '1 part torso 4 torso/0', '2 part bone-1 4 bone-1/0', '3 part bone-2 4 bone-2/0', '4 track hero/bone-2-1:sway.strength 1',
+    '4 part bone-2-3 2 bone-2/2', '5 track hero/bone-2-3:rotation 1', '5 track hero/bone-2-3:x 1', '4 part bone-3 1 bone-3/0', '5 track hero/bone-3-1:rotation 1',
+    '1 part bone-9-1 1', '2 track hero/bone-9-1:rotation 1', '1 part shape:lid 1', '2 track hero/shape:lid:weight 1',
+  ]);
+  // Folded, a chain still shows the keys of all that hangs from it.
+  assert.deepEqual(rows(['c:hero/bone-1']).slice(2, 5), ['1 part torso 4 torso/0', '2 part bone-1 4 bone-1/0', '1 part bone-9-1 1']);
+});
+
 test('keys are selected, added to, toggled, kept where they went, and moved as the native side moves them', () => {
   const y = { id: 'hero', property: 'y' }, cam = { id: '#camera', property: 'scale' };
   let sel = selectKeys(new Map(), [{ ref: y, at: 6 }, { ref: y, at: 0 }], 'only');

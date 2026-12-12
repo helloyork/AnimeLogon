@@ -18,6 +18,7 @@ import { ROW, useClosed } from './DopeSheet';
 import { ClipItems, ClipTag, rowTracks } from './ClipBar';
 import { inputText, isShare, readInput, snapHead } from './clipview';
 import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
+import { pickBone } from './posing';
 import { addedAs, CAMERA, effectInfo, effectPart, findLayer, isGround, selectedLayer, SHAPE, theCatalog, type Edit } from './scene';
 import { scaleOf } from './scenewords';
 import { isInput, keysOfMotion, lieOf, localAt, movedTo, passesIn, shiftRoom, trackKey, written, type Open, type Run, type Selection, type SheetRow, type View } from './sheet';
@@ -131,9 +132,11 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
     else if (how === 'add') next = [...new Set([...was, ...mine])];
     else next = mine.every(key => was.includes(key)) ? was.filter(key => !mine.includes(key)) : [...new Set([...was, ...mine])];
     selectSheet(keying().selected, next);
-    // A layer's or an effect's name selects it on the stage and in the panel too.
+    // A layer's, an effect's or a bone's name selects it on the stage and in the panel too.
     // The background is selected as its row in the list selects it: as nothing else.
     if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
+    // A bone's, or its chain's, is picked to be posed.
+    else if (row.bone) pickBone(row.holder, row.bone, true);
     else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
   };
 
