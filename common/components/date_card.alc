@@ -73,6 +73,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.03" opacity="0.4" y="0.015"/>
     <shadow id="halo" label="外围阴影" blur="0.25" opacity="0" y="0.05"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="0.52" padding-x="0.34"
               padding-y="0.3" blur="0.6" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
     <reflection/>
@@ -85,7 +86,7 @@
 <div anchor="top-left"
      size="5"
      margin="4.5"
-     extend="animation texteffects shadow halo reflection blend" extend:backdrop={not card}
+     extend="animation texteffects shadow halo glow reflection blend" extend:backdrop={not card}
      class="panel"
      style="opacity: {Settings.opacity}; text-align: {align}">
   <!-- The page: as a card, its own colour with the month on a band; as words alone, no page at all. -->

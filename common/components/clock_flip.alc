@@ -85,6 +85,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.02" opacity="0.4" y="0.01"/>
     <shadow id="halo" label="外围阴影" blur="0.16" opacity="0" y="0.03"/>
+    <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="0.33" padding-x="0.21"
               padding-y="0.19" blur="0.38" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color} glow-reach="0.3 0.12 0.4"/>
     <reflection/>
@@ -130,7 +131,7 @@
 <div anchor="top"
      size="8"
      margin="7"
-     extend="backdrop animation texteffects shadow halo reflection blend"
+     extend="backdrop animation texteffects shadow halo glow reflection blend"
      class="panel"
      style="opacity: {Settings.opacity}; --w: {digit and Settings.card.width or Settings.card.width * 2}rem; --h: {Settings.card.height}rem; --r: {Settings.card.radius}rem; --card: color-mix(in srgb, {Settings.card.color} {round(Settings.card.opacity * 100)}%, transparent); --slit: {Settings.card.slit}rem; --slit-color: color-mix(in srgb, {Settings.card.slit_color} {round(Settings.card.slit_opacity * 100)}%, transparent)">
   {#each groups as group, g}

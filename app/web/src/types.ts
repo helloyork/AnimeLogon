@@ -509,11 +509,11 @@ export type ThemePage = 'lock' | 'sign-in';
 
 // A format 2 component's group of settings: a card of its own, or with `properties` a row of the
 // Properties card that opens to a page. A ready-made one (`preset`: animation, shadow, reflection,
-// backdrop) has settings AnimeLogon draws with. `toggle` is the key of the switch its row carries.
+// backdrop, glow) has settings AnimeLogon draws with. `toggle` is the key of the switch its row carries.
 export interface Group {
   id: string;
   label: string;
-  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects' | 'textstyle' | 'blend' | 'datetime';
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'glow' | 'texteffects' | 'textstyle' | 'blend' | 'datetime';
   properties: boolean;
   toggle: string;
   modified: boolean;

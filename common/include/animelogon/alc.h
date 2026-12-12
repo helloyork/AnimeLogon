@@ -103,7 +103,7 @@ struct Setting {
 // <texteffects/>, <textstyle/>, <blend/> (how a panel is laid over what is under it) or <datetime/> (the date's
 // format and the language of the whole component, in place of the clock settings'; no element names it in extend).
 // None for a <group> the author writes, whose settings mean what the author makes of them.
-enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle, Blend, DateTime };
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle, Blend, DateTime, Glow };
 
 struct Group {
     std::wstring id;
@@ -129,7 +129,8 @@ struct Group {
 // The tag of a ready-made group ("animation"...); empty for None.
 const wchar_t *PresetName(Preset preset);
 // Whether `tag` is a ready-made group's, and whether any element that holds words may extend it: a text
-// style, text effects, a backdrop. The others are a panel's.
+// style, text effects, a backdrop, a glow. The others are a panel's. A <spectrum>, an <img>, an <svg>
+// and a <chart> may extend a glow alone.
 bool IsReadyMade(const std::wstring &tag);
 bool ForAnyElement(const std::wstring &tag);
 // The settings of a ready-made group as setting ids, each with the attribute it is drawn as: an
