@@ -117,6 +117,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, the comma, period and Home keys step the stage's time and go back to its start whenever the focus is not in a text field, also after choosing a speed in the timeline or with the focus on one of its lists.
 - In the Editor, the timeline's ruler keeps the length of the scene. With looping off, once the time passes the end it shows the stretch of that length the time is in, rather than growing to hundreds of seconds.
 - In the Editor, an effect's card no longer shows the effect's internal type in grey after its name; pointing at the name shows it with the effect's kind.
+- In the Editor, each entry in a list of presets, such as a glow's or a bone's wind, takes one line under its name at any window size; the list is as wide as its entries need.
 
 ## 1.2.1
 
