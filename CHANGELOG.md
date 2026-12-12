@@ -114,6 +114,7 @@ Changes merged into the develop branch for the next release.
 - When the whole PC stops for a few seconds while the lock screen is up, as a virtual machine does while its host takes a screenshot of it, a scene or plug-in wallpaper goes on moving once the PC is back, and that lock is not counted as one it failed. Before, a scene stopped and showed its still picture, and after three such locks in a row only the still.
 - In the Editor, with the background selected in the list of layers, the **+** menu names it over its effects, as it names any other layer, and the timeline shows the background's tracks. Selecting one of a layer's effects or bones also shows that layer's tracks.
 - In the Editor, **Paint** under a particle layer's or a group's own **Mask** paints it with the mask brush. Before, it did nothing.
+- In the Editor, the comma, period and Home keys step the stage's time and go back to its start whenever the focus is not in a text field, also after choosing a speed in the timeline or with the focus on one of its lists.
 
 ## 1.2.1
 

@@ -81,6 +81,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   const [typing, setTyping] = useState<string | null>(null);
   const typingRef = useRef(false);
   const [lengthTyped, setLengthTyped] = useState<string | null>(null);
+  const giveBack = useGiveBack();
 
   useLayoutEffect(() => {
     const el = track.current;
@@ -204,6 +205,17 @@ export function Timeline({ of }: { of: DockHeld }) {
     setLengthTyped(null);
     if (t !== null && t >= 0.1 && Math.abs(t - length) > 1e-6) void setSceneLength(+t.toFixed(4), spread);
   };
+  // On one of the line's lists while it is shut, Home, comma and period are the stage's time as they are elsewhere
+  // (keys.ts), rather than a search among its entries that opens it.
+  const timeOnList = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const el = e.target as HTMLElement;
+    if (!timed || e.altKey || e.ctrlKey || e.metaKey || !el.closest('.select') || el.getAttribute('aria-expanded') === 'true') return;
+    if (e.key === 'Home') stageToStart();
+    else if (e.key === ',' || e.key === '.') stepStage(e.key === ',' ? -1 : 1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || !timed) return;
     const second = e.shiftKey ? FRAMES : 1;
@@ -252,7 +264,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   return (
     <section className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}>
       {!folded && <DockEdge of={of} />}
-      <div className="time-line" data-own-keys>
+      <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={stageToStart} />
         <IconButton size="sm" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepStage(-1)} />
         <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
@@ -295,10 +307,10 @@ export function Timeline({ of }: { of: DockHeld }) {
         {folded ? ruler : <span className="grow" />}
         {!folded && (
           <Select size="sm" className="time-shows" label={tr('timeline.shows')} value={all ? 'all' : 'selected'}
-            onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); }}
+            onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); giveBack.chosen(); }}
             options={[{ value: 'selected', label: tr('timeline.shows.selected') }, { value: 'all', label: tr('timeline.shows.all') }]} />
         )}
-        <Select size="sm" className="time-speed" label={tr('canvas.time.speed')} value={String(clock.speed)} disabled={!timed} onChange={v => setStageSpeed(Number(v))}
+        <Select size="sm" className="time-speed" label={tr('canvas.time.speed')} value={String(clock.speed)} disabled={!timed} onChange={v => { setStageSpeed(Number(v)); giveBack.chosen(); }}
           options={SPEEDS.map(n => ({ value: String(n), label: `${n}×` }))} />
         <IconButton size="sm" className="time-fold" aria-expanded={!folded} label={title} tip={tr(folded ? 'columns.show' : 'columns.hide', { name: title })}
           icon={folded ? <ChevronUp16Regular /> : <ChevronDown16Regular />} onClick={() => of.fold(!folded)} />
@@ -339,6 +351,28 @@ function namesOf(s: ProjectScene): Names {
       return c ? (n ? `${c.name} ${n}` : c.name) : bone;
     },
   };
+}
+
+// A list of the line's opened with the pointer gives up the focus once something is chosen in it, back to the page as
+// after a click on the stage, so that the keys of the stage and of the timeline go on as they did; opened from the
+// keyboard, it keeps it.
+function useGiveBack() {
+  // Whether the list was opened with the pointer.
+  const pressed = useRef(false);
+  return useMemo(() => ({
+    pressed(e: ReactPointerEvent<HTMLElement>) {
+      if ((e.target as HTMLElement).closest('.select')) pressed.current = true;
+    },
+    keyed(e: ReactKeyboardEvent<HTMLElement>) {
+      if ((e.target as HTMLElement).closest('.select')) pressed.current = false;
+    },
+    chosen() {
+      if (!pressed.current) return;
+      pressed.current = false;
+      // After the list has closed and put the focus on its button.
+      window.setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 0);
+    },
+  }), []);
 }
 
 // The timeline's top edge.
