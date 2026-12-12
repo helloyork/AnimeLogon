@@ -125,6 +125,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, **Apply to sibling bones** under a bone's **Sway** gives its sibling bones the same strength, period and keys of the sway and leaves each bone's own phase as it was. A message says how many bones it changed, and one undo, named for what was done, puts them all back.
 - In the Editor, the panel opened with **Add component under all layers…** is titled so. Pointing at a component there shows it under the layers, partly covered by them as it will be, at the place it will take: its own place, or where it is still mostly seen if the layers would hide most of it there. One undo takes it away, moved or not. Before, it was shown over everything and could land in a far corner.
 - In the Editor, opening **Add component under all layers…** no longer draws the components already there under the figure: only the one pointed at is shown under the layers.
+- In the Editor, when the selected layer's box reaches past what is seen of the stage, as a cut-out layer's does once the camera pushes in, dashes along the edge of the view close it, so it no longer looks like a single line.
 
 ## 1.2.1
 
