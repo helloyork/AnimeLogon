@@ -119,6 +119,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, an effect's card no longer shows the effect's internal type in grey after its name; pointing at the name shows it with the effect's kind.
 - In the Editor, each entry in a list of presets, such as a glow's or a bone's wind, takes one line under its name at any window size; the list is as wide as its entries need.
 - In the Editor, moving a component with the arrow keys is named “Move” in the undo history, as it is for a layer, rather than “Change”.
+- In the Editor, **Apply to sibling bones** under a bone's **Sway** gives its sibling bones the same strength, period and keys of the sway and leaves each bone's own phase as it was. A message says how many bones it changed, and one undo puts them all back.
 
 ## 1.2.1
 

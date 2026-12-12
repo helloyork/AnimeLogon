@@ -97,6 +97,8 @@
   "bones.stiff": "リジッド",
   "bones.sway": "揺れ",
   "bones.sway.beside": "同じ階層のボーンに適用",
+  "bones.sway.beside_done": "揺れを同じ階層の {n} 個のボーンに適用しました",
+  "bones.sway.beside_done.one": "揺れを「{name}」に適用しました",
   "bones.weights": "ウェイト",
   "bones.weights.reset": "自動ウェイトに戻す",
   "bones.wind": "風の強さ",

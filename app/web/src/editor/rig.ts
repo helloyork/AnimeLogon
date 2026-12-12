@@ -1,6 +1,7 @@
 // The bones of a layer of the project's picture, in chains as the person draws them, and the edits sent for them
 // (app/src/rigedit.h Make). The native side makes the mesh and the weights; here are only lines of joints.
 // Places are in the layer's box, 0 to 1 across and down.
+import { tn } from '../i18n';
 import { newGesture } from '../preview';
 import { getState, select, toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
@@ -55,22 +56,34 @@ export const stopSway = (layer: SceneLayer, chain: string) => edit([{ do: 'boneS
 
 // The chains that hang where this one does and bend as it does: the strands beside it.
 export const beside = (layer: SceneLayer, chain: BoneChain) => chainsOf(layer).filter(c => c.id !== chain.id && c.on === chain.on && c.stiff === chain.stiff && !holds(c));
-// They sway as it does, with what moves its values, each a little after the one to the left of it.
-export function swayBeside(layer: SceneLayer, chain: BoneChain) {
-  const of = boneOf(layer, chain.id), row = [chain, ...beside(layer, chain)].sort((a, b) => middle(a) - middle(b)), here = row.indexOf(chain);
-  const own = (m: SceneMotion) => m.property.startsWith('sway.'), edits: Edit[] = [];
-  row.forEach((c, i) => {
-    if (c === chain) return;
-    const id = boneId(layer, c.id), was = boneOf(layer, c.id), first = +(of.values['sway.phase'] ?? 0) || 0;
+// They sway as it does: its sway's values and what moves them, each keeping its own phase and seed, so that they stay
+// apart as they were (one that did not sway yet takes the place the next strand would). One step to undo; it is said
+// which were changed.
+export async function swayBeside(layer: SceneLayer, chain: BoneChain) {
+  const others = beside(layer, chain), edits = swayBesideEdits(layer, chain);
+  if (!edits.length) return null;
+  const a = await edit(edits);
+  if (a.ok) toast(tn('bones.sway.beside_done', others.length, { name: others[0]?.name ?? '' }));
+  return a;
+}
+export function swayBesideEdits(layer: SceneLayer, chain: BoneChain): Edit[] {
+  const of = boneOf(layer, chain.id), edits: Edit[] = [];
+  const own = (property: string) => property === 'sway.phase' || property === 'sway.seed';
+  const copied = Object.fromEntries(Object.entries(of.values).filter(([k]) => k.startsWith('sway.') && !own(k)));
+  let next = chainsOf(layer).filter(c => boneOf(layer, c.id).sways).length;
+  for (const c of beside(layer, chain)) {
+    const id = boneId(layer, c.id), was = boneOf(layer, c.id);
+    const keep = was.sways ? { 'sway.phase': was.values['sway.phase'] ?? null, 'sway.seed': was.values['sway.seed'] ?? null } : named(apart(next++));
     edits.push(
       ...(was.sways ? [{ do: 'boneSet', id, values: { sway: null } }] : []),
-      { do: 'boneSet', id, values: { ...of.values, 'sway.phase': +((((first + (i - here) * APART) % 1) + 1) % 1).toFixed(2), 'sway.seed': i } },
-      ...of.motions.filter(own).map(motion => ({ do: 'motionAdd', id, motion })),
+      { do: 'boneSet', id, values: { ...copied, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== null)) } },
+      ...of.motions.filter(m => m.property.startsWith('sway.') && !own(m.property)).map(motion => ({ do: 'motionAdd', id, motion })),
+      // A sibling's own phase or seed that moves, moves still.
+      ...(was.sways ? was.motions.filter(m => own(m.property)).map(motion => ({ do: 'motionAdd', id, motion })) : []),
     );
-  });
-  return edits.length ? edit(edits) : null;
+  }
+  return edits;
 }
-const middle = (c: BoneChain) => c.joints.reduce((sum, j) => sum + j[0], 0) / c.joints.length;
 
 /* --- a body --- */
 // What a chain that bends only at its joints does by itself, drawn from below upwards: the last bone is the head, the one

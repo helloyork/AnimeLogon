@@ -97,6 +97,8 @@
   "bones.stiff": "刚性",
   "bones.sway": "循环摆动",
   "bones.sway.beside": "应用到同级骨骼",
+  "bones.sway.beside_done": "已将循环摆动应用到 {n} 个同级骨骼",
+  "bones.sway.beside_done.one": "已将循环摆动应用到「{name}」",
   "bones.weights": "权重",
   "bones.weights.reset": "恢复自动权重",
   "bones.wind": "风力",

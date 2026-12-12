@@ -97,6 +97,8 @@
   "bones.stiff": "Rigid",
   "bones.sway": "Sway",
   "bones.sway.beside": "Apply to sibling bones",
+  "bones.sway.beside_done": "Sway applied to {n} sibling bones",
+  "bones.sway.beside_done.one": "Sway applied to “{name}”",
   "bones.weights": "Weights",
   "bones.weights.reset": "Restore automatic weights",
   "bones.wind": "Wind",
