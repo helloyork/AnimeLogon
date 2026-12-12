@@ -47,6 +47,7 @@
 .outline { display: flex; flex-direction: column; gap: var(--s1); margin: 0 -4px; }
 .outline > .stack { margin: 0; gap: var(--s1); }
 .outline.layered > .stack > .item:not(.layer-row), .outline.layered > .add-row { margin-left: 14px; }
+.outline.layered > .add-row { width: calc(100% - 14px); }
 .outline .layer-row, .outline .ground { padding: 5px var(--s2) 5px 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-3); }
 .outline .layer-row:hover, .outline .layer-row.hover { background: var(--surface-hover); }
 .outline .layer-row.on { border-color: var(--accent); background: var(--surface-hover); }
