@@ -91,8 +91,12 @@ TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
             int drawn = 0;
             std::vector<double> held;  // MB after each frame
             bool failed = false;
+            double longest = 0;  // milliseconds until a frame asked for was there, but for the first few
+            LARGE_INTEGER every, from, to;
+            QueryPerformanceFrequency(&every);
             for (; drawn < frames && !failed; ++drawn) {
                 in.data.time = 1 + drawn * _wtof(step.c_str());
+                QueryPerformanceCounter(&from);
                 const LONG asked = host.SetRunning(false, in, 60, true);
                 const ULONGLONG end = GetTickCount64() + 20000;
                 while (!(failed = host.Failed(&why)) && GetTickCount64() < end) {
@@ -100,13 +104,15 @@ TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
                     if (host.Ready() && host.FrameSequence() >= asked) break;
                     Sleep(1);
                 }
+                QueryPerformanceCounter(&to);
+                if (drawn > 3) longest = std::max(longest, (to.QuadPart - from.QuadPart) * 1000.0 / every.QuadPart);
                 PROCESS_MEMORY_COUNTERS memory{};
                 if (child && !failed && K32GetProcessMemoryInfo(child, &memory, sizeof(memory))) held.push_back(memory.PagefileUsage / 1048576.0);
             }
             if (child) CloseHandle(child);
             CHECK(!held.empty() && !failed);
-            std::wprintf(L"    %s: scene.exe %s%d frames, MB%s, peak %llu of %llu%s%s\n", what.c_str(), failed ? L"FAILED after " : L"", drawn, Fifths(held).c_str(),
-                         host.PeakMemory() >> 20, host.MemoryLimit() >> 20, failed ? L": " : L"", failed ? why.c_str() : L"");
+            std::wprintf(L"    %s: scene.exe %s%d frames, MB%s, peak %llu of %llu, the longest wait %.0f ms%s%s\n", what.c_str(), failed ? L"FAILED after " : L"", drawn, Fifths(held).c_str(),
+                         host.PeakMemory() >> 20, host.MemoryLimit() >> 20, longest, failed ? L": " : L"", failed ? why.c_str() : L"");
             std::fflush(stdout);
         }
         if (GetEnvironmentVariableW(L"ANIMELOGON_SCENE_SANDBOX_ONLY", nullptr, 0)) continue;
