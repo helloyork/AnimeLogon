@@ -6,8 +6,8 @@
      nothing is heard, they lie low. The line is one even wave round the ring, its crests swelling
      together as loud as the whole sound is and travelling slowly round (or, with no waves, it follows
      the bands themselves); it may glow softly in its own colours. The whole ring
-     may turn slowly. In the middle, unless its switch is off (Show center, which the Center row under
-     Properties carries too), as set: the cover of what plays (a plain circle when there is none, as on
+     may turn slowly. In the middle, unless the switch on its Center row under Properties is
+     off, as set there: the cover of what plays (a plain circle when there is none, as on
      the sign-in screen at startup, where nothing of the person's plays), a picture the person chooses
      (a plain circle until they do), a plain circle, or nothing.
 
@@ -30,7 +30,7 @@
     <option value="line" label="曲线">
       <number id="waves" label="波浪数量" detail="曲线上波峰的个数。整条曲线是一道均匀的波浪，随整体音量一起起伏；为 0 时曲线直接随各频段起伏。" default="7" min="0" max="24" step="1" zero="none"/>
       <number id="wave_speed" label="波浪流动" detail="波峰绕圆移动的速度，以每分钟的圈数计；负数为逆时针，为 0 时不移动。" default="6" min="-30" max="30" step="0.5" zero="none"/>
-      <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.02" min="0.01" max="0.3" step="0.005" unit="em"/>
+      <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.06" min="0.01" max="0.3" step="0.005" unit="em"/>
       <number id="glow" label="光晕" detail="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。" default="0.7" min="0" max="1" step="0.01" unit="percent" zero="none"/>
     </option>
     <option value="area" label="填充曲线">
@@ -67,18 +67,6 @@
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
   <blend/>
 
-  <group id="content" label="显示内容">
-    <toggle id="middle" label="显示中心" default="true"/>
-    <choice id="center" label="中心" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。" default="cover">
-      <option value="cover" label="封面"/>
-      <option value="picture" label="图片">
-        <picture id="picture" label="图片" detail="裁切为圆形显示。所选图片也会显示在开机登录界面上。"/>
-      </option>
-      <option value="circle" label="纯色圆"/>
-      <option value="none" label="无"/>
-    </choice>
-  </group>
-
   <animation/>
 
   <properties>
@@ -101,7 +89,16 @@
       <number id="low" label="最低频率" detail="以赫兹计。" default="40" min="20" max="1000" step="5" unit="hz"/>
       <number id="high" label="最高频率" detail="以赫兹计。" default="16000" min="1000" max="20000" step="100" unit="hz"/>
     </group>
-    <group id="center" label="中心" toggle={Settings.content.middle}>
+    <group id="center" label="中心" toggle={Settings.center.middle}>
+      <toggle id="middle" label="显示" default="true"/>
+      <choice id="content" label="内容" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。" default="cover">
+        <option value="cover" label="封面"/>
+        <option value="picture" label="图片">
+          <picture id="picture" label="图片" detail="裁切为圆形显示。所选图片也会显示在开机登录界面上。"/>
+        </option>
+        <option value="circle" label="纯色圆"/>
+        <option value="none" label="无"/>
+      </choice>
       <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
       <color id="color" label="颜色" detail="纯色圆的颜色，以及没有封面或未选择图片时的颜色。" default="#101218"/>
       <number id="opacity" label="不透明度" detail="纯色圆的不透明度；封面和图片始终不透明。" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
@@ -124,8 +121,8 @@
 {@const D = Settings.spectrum.size}
 {@const middle = D * Settings.spectrum.inner * Settings.center.size}
 <!-- Nothing in the middle while its switch is off, whatever is chosen for it. -->
-{@const center = Settings.content.middle and Settings.content.center or "none"}
-{@const shown = center == "cover" and Media.cover or center == "picture" and Settings.content.picture or nil}
+{@const center = Settings.center.middle and Settings.center.content or "none"}
+{@const shown = center == "cover" and Media.cover or center == "picture" and Settings.center.picture or nil}
 <!-- The line's and the filled line's crests are set apart, each under its own style. -->
 {@const area = Settings.mode == "area"}
 {@const travel = area and Settings.area_wave_speed or Settings.wave_speed}
@@ -229,8 +226,8 @@
   <string key="为 0 时不显示边框。相对于组件大小。">At 0 no border is drawn. Relative to the component's size.</string>
   <string key="边框颜色">Border color</string>
   <string key="边框不透明度">Border opacity</string>
-  <string key="显示内容">Content</string>
-  <string key="显示中心">Show center</string>
+  <string key="显示">Show</string>
+  <string key="内容">Content</string>
   <string key="频谱">Spectrum</string>
   <string key="环形频谱">Ring spectrum</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">Bands grow outward from the inner circle, inward from the outer circle, or to both sides from between the two circles.</string>
@@ -326,8 +323,8 @@
   <string key="为 0 时不显示边框。相对于组件大小。">0 にすると枠線は表示されません。コンポーネントのサイズを基準とします。</string>
   <string key="边框颜色">枠線の色</string>
   <string key="边框不透明度">枠線の不透明度</string>
-  <string key="显示内容">表示内容</string>
-  <string key="显示中心">中央を表示</string>
+  <string key="显示">表示</string>
+  <string key="内容">内容</string>
   <string key="频谱">スペクトラム</string>
   <string key="环形频谱">リング スペクトラム</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">帯域は、内円から外向き、外円から内向き、または 2 つの円の間から両側に伸びます。</string>
@@ -423,8 +420,8 @@
   <string key="为 0 时不显示边框。相对于组件大小。">為 0 時不顯示邊框。相對於元件大小。</string>
   <string key="边框颜色">邊框顏色</string>
   <string key="边框不透明度">邊框不透明度</string>
-  <string key="显示内容">顯示內容</string>
-  <string key="显示中心">顯示中心</string>
+  <string key="显示">顯示</string>
+  <string key="内容">內容</string>
   <string key="频谱">頻譜</string>
   <string key="环形频谱">環形頻譜</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">頻段自內圓向外伸展、自外圓向內伸展，或自兩圓之間向兩側伸展。</string>
