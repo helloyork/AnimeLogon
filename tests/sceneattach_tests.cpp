@@ -474,6 +474,33 @@ TEST(SceneAttachedLayerIsDrawnWhereItIs) {
 
 // Attached and detached in a project, a layer stays where it is at rest; so does what is attached to a layer, a bone or a
 // rig that goes. Each is one step.
+TEST(SceneAttachedGroupIsBentWhereItIsFilled) {
+    Drawing s;
+    // As large as the layer it is on, with a little in it: an effect pushes that as it pushes the layer.
+    const std::string open = "<group id=\"g\" attach=\"f\">", bounds = "<fill id=\"b\" width=\"200\" height=\"200\" opacity=\"0\"/>";
+    const std::string part = "<layer id=\"p\" source=\"part\" x=\"70\" y=\"60\"/>", turned = "<layer id=\"p\" source=\"part\" x=\"70\" y=\"60\" rotation=\"30\" scale=\"1.2\"/>";
+    const std::string bent = "<layer id=\"p\" source=\"face\" x=\"20\" y=\"20\" width=\"120\" height=\"120\" rig=\"bones\"><shape id=\"smile\" weight=\"1\"/><bone id=\"head\" rotation=\"25\"/></layer>";
+    // Seen through, and with an effect of its own: where it has anything is not asked, so that the whole group is bent.
+    const std::string unknown = "<fill id=\"u\" width=\"4\" height=\"4\" color=\"#00000000\"><effect type=\"grade\"/></fill>";
+    const std::string smile = "<bone id=\"head\" rotation=\"8\"/><shape id=\"smile\" weight=\"1\"/>";
+    for (const char *effect : {"<effect type=\"breathe\" amount=\"0.2\" period=\"3\"/>", "<effect type=\"wave\" amplitude=\"0.15\" length=\"0.3\"/>",
+                               "<effect type=\"bend\" strength=\"1\" period=\"2\"/>", "<effect type=\"jitter\" amount=\"0.1\"/><effect type=\"breathe\" amount=\"0.1\"/>",
+                               "<effect type=\"blur\" radius=\"0.05\"/>"}) {
+        int shows = 0;
+        for (const std::string &inside : {part, turned, bent})
+            for (const double t : {.4, 1.3}) {
+                const Shot all = s.Draw(kBack + Host(smile) + open + effect + bounds + inside + unknown + "</group>", t), own = s.Draw(kBack + Host(smile) + open + effect + bounds + inside + "</group>", t),
+                           none = s.Draw(kBack + Host(smile), t);
+                int off = 0;
+                const int most = Furthest(all, own, 24, &off);
+                if (off > 40) std::printf("    %s at %.1f: %d of 255, %d pixels\n", effect, t, most, off);
+                CHECK(off <= 40);
+                shows = std::max(shows, Furthest(own, none));
+            }
+        CHECK(shows > 24);
+    }
+}
+
 TEST(ProjectsKeepWhatIsAttachedWhereItIs) {
     const std::string posed = "<bone id=\"head\" rotation=\"9\"/><bone id=\"body\" scale-x=\"1.1\"/>", face = " x=\"90\" y=\"40\" rotation=\"12\" scale=\"1.2\"";
     const edit::Moment m = Project(kBack + Host(posed, face) + "<group id=\"g\" x=\"20\" y=\"10\" scale=\"0.9\"><layer id=\"o\" source=\"part\" x=\"200\" y=\"150\"/>"
