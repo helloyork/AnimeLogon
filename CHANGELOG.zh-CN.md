@@ -504,7 +504,7 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 ### 给创作者和开发者
 
 #### 组件格式 2
-- **HTML + CSS**：每个顶层 `<div>` 是一个面板，用 flexbox 和行内文字排版，支持 CSS 选择器、层叠、继承、`var()`、`calc()`、过渡、关键帧动画和入场/出场动画、`backdrop-filter`（含亚克力）、`background-clip: text`、`line-clamp`、文字滚动。不支持的属性会在所在行报错并提示应该怎么写。
+- **类 HTML 标记与 CSS 样式**：每个顶层 `<div>` 是一个面板，用 flexbox 和行内文字排版，支持 CSS 选择器、层叠、继承、`var()`、`calc()`、过渡、关键帧动画和入场/出场动画、`backdrop-filter`（含亚克力）、`background-clip: text`、`line-clamp`、文字滚动。不支持的属性会在所在行报错并提示应该怎么写。
 - **模板语法**：`{#if}`、`{#each}`、`{@const}`、`{#key}`，表达式用 Lua 语法。一次计算有开销上限，避免一个组件卡住锁屏。
 - **脚本**：界面脚本和后台脚本（Lua 5.4）各自运行在沙盒进程里，有资源预算，崩溃或超时会记录到日志，连续 3 次后停用。
 - **数据**：内置对象 `Time`、`Battery`、`Media`、`System`、`Network`、`Settings`、`Feed`、`Store`、`Fetch`、`Locale`、`Pointer` 等；`Time.at(时区)` 读任意时区的时间；`<store>` 和 `<var>` 声明组件数据和每个放置的变量；`<feed>` 声明「数据」页上让用户填写的内容，包括加密保存的令牌。

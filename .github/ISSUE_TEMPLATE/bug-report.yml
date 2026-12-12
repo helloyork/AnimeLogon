@@ -49,6 +49,7 @@ body:
     id: windows
     attributes:
       label: Windows version
+      multiple: true
       options:
         - Windows 11
         - Windows 10

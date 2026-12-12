@@ -33,6 +33,7 @@ body:
     id: windows
     attributes:
       label: Windows 版本
+      multiple: true
       options:
         - Windows 11
         - Windows 10
