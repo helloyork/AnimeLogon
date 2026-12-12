@@ -412,6 +412,13 @@ export function pasted(c: Copied, onto: string | null, at: (ref: TrackRef) => nu
 export interface View { from: number; span: number; width: number }
 export const xOf = (v: View, t: number) => ((t - v.from) / v.span) * v.width;
 export const tOf = (v: View, x: number) => v.from + (x / Math.max(1, v.width)) * v.span;
+// What the ruler shows unless it is zoomed: the main timeline, `length` seconds, and `beyond` of it past its end, never
+// more however long the clock has played. Where the clock plays on past the end without coming round to the start, the
+// stretch as long as the main timeline that moment `t` is in, each in its turn.
+export function rulerView(t: number, length: number, loop: boolean, beyond: number): { from: number; span: number } {
+  const span = length * (1 + beyond);
+  return { from: loop || t <= span ? 0 : Math.floor(t / length) * length, span };
+}
 // Zoomed by `by` (above 1 nearer) about the moment under x, never before 0 nor less than a tenth of a second across.
 export function zoomed(v: View, by: number, x: number, most: number): View {
   const at = tOf(v, x), span = Math.min(most, Math.max(0.1, v.span / by));

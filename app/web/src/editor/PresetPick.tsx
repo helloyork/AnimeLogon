@@ -95,7 +95,7 @@ export function PresetPick({ id, owner, label = tr('scene.preset'), presets, has
       <span />
       <Prop id={id} label={label} summary={name}>
         <Dropdown id={id} aria-label={label} className="select sm preset-pick" size="small" expandIcon={<ChevronDown12Regular />}
-          listbox={{ className: 'listbox preset-list', onPointerLeave: () => { if (live.current) takeBack(); } }} positioning={{ position: 'above', align: 'start', offset: 4 }}
+          listbox={{ className: 'listbox preset-list', onPointerLeave: () => { if (live.current) takeBack(); } }} positioning={{ position: 'above', align: 'end', offset: 4 }}
           button={{ children: <span className="value">{name}</span>, title: name }} value={name} selectedOptions={marked >= 0 ? [String(marked)] : []}
           onActiveOptionChange={(_, d) => { if (d.nextOption) show(+d.nextOption.value); }}
           onOptionSelect={(_, d) => { if (d.optionValue != null) choose(+d.optionValue); }}

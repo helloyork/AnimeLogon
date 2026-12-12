@@ -18,13 +18,13 @@ const webview: WebView | undefined = (window as unknown as { chrome?: { webview?
 export const EDITOR = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'editor';
 
 // What a message that changes the project is called, for undo and redo to say (editor/steps.ts); set by the
-// Editor, empty for the rest.
+// Editor, empty for the rest. A message that says itself what it is called (`step`) is called that.
 let stepOf: (op: string, args: Record<string, unknown>) => string = () => '';
 export const nameSteps = (f: typeof stepOf) => { stepOf = f; };
 
 export function send(op: string, args?: Record<string, unknown>) {
   let step = '';
-  try { step = EDITOR ? stepOf(op, args ?? {}) : ''; } catch { step = ''; }
+  try { step = !EDITOR ? '' : typeof args?.step === 'string' ? args.step : stepOf(op, args ?? {}); } catch { step = ''; }
   webview?.postMessage({ op, ...args, ...(step ? { step } : {}) });
 }
 

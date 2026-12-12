@@ -115,6 +115,15 @@ Changes merged into the develop branch for the next release.
 - In the Editor, a line of bones drawn beside a figure or off the picture is refused with a message saying so. Before, it made bones that moved nothing.
 - In the Editor, a layer cut out of a picture is named in the Editor's language.
 - When the whole PC stops for a few seconds while the lock screen is up, as a virtual machine does while its host takes a screenshot of it, a scene or plug-in wallpaper goes on moving once the PC is back, and that lock is not counted as one it failed. Before, a scene stopped and showed its still picture, and after three such locks in a row only the still.
+- In the Editor, with the background selected in the list of layers, the **+** menu names it over its effects, as it names any other layer, and the timeline shows the background's tracks. Selecting one of a layer's effects or bones also shows that layer's tracks.
+- In the Editor, **Paint** under a particle layer's or a group's own **Mask** paints it with the mask brush. Before, it did nothing.
+- In the Editor, the comma, period and Home keys step the stage's time and go back to its start whenever the focus is not in a text field, also after choosing a speed in the timeline or with the focus on one of its lists.
+- In the Editor, the timeline's ruler keeps the length of the scene. With looping off, once the time passes the end it shows the stretch of that length the time is in, rather than growing to hundreds of seconds.
+- In the Editor, an effect's card no longer shows the effect's internal type in grey after its name; pointing at the name shows it with the effect's kind.
+- In the Editor, each entry in a list of presets, such as a glow's or a bone's wind, takes one line under its name at any window size; the list is as wide as its entries need.
+- In the Editor, moving a component with the arrow keys is named “Move” in the undo history, as it is for a layer, rather than “Change”.
+- In the Editor, **Apply to sibling bones** under a bone's **Sway** gives its sibling bones the same strength, period and keys of the sway and leaves each bone's own phase as it was. A message says how many bones it changed, and one undo, named for what was done, puts them all back.
+- In the Editor, the panel opened with **Add component under all layers…** is titled so. Pointing at a component there shows it under the layers, partly covered by them as it will be, at the place it will take: its own place, or where it is still mostly seen if the layers would hide most of it there. One undo takes it away, moved or not. Before, it was shown over everything and could land in a far corner.
 
 ## 1.2.1
 

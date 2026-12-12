@@ -54,7 +54,7 @@ import {
   type Lift,
 } from '../preview';
 import { ratioLabel } from '../ratio';
-import { addComponent, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
+import { addComponent, underPlace, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
 import { Covered } from '../covers';
 import { GlassLayer, type PictureGlass } from '../glass';
@@ -1216,9 +1216,8 @@ export function Canvas() {
         )}
         {lockShown && pv.urls[level] && <Picture url={pv.urls[level]} hidden={!!here} />}
         {here && <img className="layer" src={here.base} alt="" draggable={false} />}
-        {/* A component pointed at in the list of those to add, faded, where it would go. */}
-        {level === pv.shownPieces && lockShown && s.adding && s.addHover && pv.width > 0 && (
-          <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
+        {level === (s.addUnder && s.project ? 0 : pv.shownPieces) && lockShown && s.adding && s.addHover && pv.width > 0 && (
+          <Ghost key={s.addHover} id={s.addHover} under={s.addUnder && !!s.project} width={pv.width} height={pv.height} tick={s.tick} />
         )}
         {(framed.length > 0 || here) && (
           // The panels that move -- with the sound, or on their own -- and those that blend with a
@@ -1515,4 +1514,20 @@ function Guide(p: { x1: number; y1: number; x2: number; y2: number }) {
       <line {...p} stroke="#fff" strokeWidth={1} />
     </>
   );
+}
+
+// A component pointed at in the list of those to add, faded, where it would go: on top, or under every layer of the
+// picture, which cover it as they will once it is added, at the place it is given there (store.ts underPlace), once
+// that is known.
+function Ghost({ id, under, width, height, tick }: { id: string; under: boolean; width: number; height: number; tick: number }) {
+  const [place, setPlace] = useState<{ dx: number; dy: number } | null>(null);
+  useEffect(() => {
+    if (!under) return;
+    let alive = true;
+    void underPlace(id).then(p => { if (alive) setPlace({ dx: p ? p.to.x - p.from.x : 0, dy: p ? p.to.y - p.from.y : 0 }); });
+    return () => { alive = false; };
+  }, [id, under]);
+  if (under && !place) return null;
+  const shift = place && (place.dx || place.dy) ? { transform: `translate(${place.dx * 100}%, ${place.dy * 100}%)` } : undefined;
+  return <img className="layer ghost" src={componentLayerUrl(id, width, height, tick)} style={shift} alt="" draggable={false} />;
 }

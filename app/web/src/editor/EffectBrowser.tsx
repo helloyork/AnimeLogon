@@ -13,7 +13,7 @@ import { add, addCamera, addParticles, targetOf } from './AddMenu';
 import { GROUPS, groupOf, matches, openPart, stepTo, THUMB, thumbDocument, thumbKey, thumbStage, thumbTiming, type Entry, type Group, type Under } from './effectlist';
 import { askThumbs, listenThumbs, thumbOf, thumbsVersion } from './fxthumbs';
 import { CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, plain, type Ready } from './ready';
-import { askCatalog, findLayer, groundOf, scene, theCatalog } from './scene';
+import { askCatalog, groundOf, scene, theCatalog } from './scene';
 import { layerName } from './scenewords';
 import { drawPetal } from './wornpictures';
 
@@ -113,7 +113,7 @@ export function EffectBrowser() {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(0);
   const list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
-  const target = now && findLayer(inst, now) ? targetOf(now, inst) : now ? groundOf(now) ?? now.layers[0] : undefined;
+  const target = now ? targetOf(now, inst) : undefined;
   const onLayer = underOf(now, inst, false), whole = underOf(now, inst, true);
   const moving = !!now?.camera.motions.length;
   const shown = tiles.filter(x => matches(x, query));

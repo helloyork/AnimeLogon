@@ -8,7 +8,7 @@ import type { ProjectAnswer, SceneLayer } from '../types';
 import { boneTool, leaveBones, onBones, type MeshMask } from './bonetool';
 import { sized } from './brush';
 import { maskSize } from './ready';
-import { ask, canAnimate, effectOf, EMIT, findLayer, groundOf, scene } from './scene';
+import { ask, canAnimate, effectOf, EMIT, groundOf, scene, selectedLayer } from './scene';
 
 export type AreaWay = 'pick' | 'paint' | 'erase';
 // How the area is shown: tinted, or in its own colors with the rest greyed and dark. What is to be cut out is judged
@@ -51,14 +51,15 @@ export const sizeArea = (by: number) => setAreaTool({ size: sized(tool.size, by,
 export interface AreaRef { on: string; chosen: boolean; mesh: '' | MeshMask; layer: SceneLayer }
 // With none of these tools in use, the mesh's mask while the bone tool works on it.
 export function areaRef(of: AreaTool['on'] | 'mesh' = tool.on || (meshPainted() ? 'mesh' : '')): AreaRef | null {
-  const { inst, part } = getState().sel, ground = groundOf(), layer = inst ? findLayer(inst)?.layer : ground;
+  const { part } = getState().sel, ground = groundOf(), layer = selectedLayer();
   if (!of || !layer) return null;
   if (of === 'mesh') return layer.kind === 'layer' && layer.attributes.rig ? { on: layer.id, chosen: false, mesh: boneTool().mask, layer } : null;
   if (born && of === 'brush') return layer.kind === 'particles' && born === layer.id + EMIT ? { on: born, chosen: false, mesh: '', layer } : null;
   if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, mesh: '', layer } : null;
-  // The background itself is seen everywhere: only its effects have an area.
+  // The background itself is seen everywhere: only its effects have an area. Other layers, groups and particles
+  // among them, have a mask of their own.
   const effect = effectOf(layer, part);
-  if (!effect && (layer === ground || layer.kind === 'group' || layer.kind === 'particles')) return null;
+  if (!effect && layer === ground) return null;
   return { on: effect?.id ?? layer.id, chosen: false, mesh: '', layer };
 }
 // Whether the bone tool paints a mask of the mesh: then that is the area worked on.

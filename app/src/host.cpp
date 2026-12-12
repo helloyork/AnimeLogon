@@ -1602,7 +1602,17 @@ std::vector<std::wstring> Host::LivePanelsAsked(const theme::Theme &t, const std
 }
 
 Division Host::Divided(const std::wstring &id, const theme::Theme &t) const {
-    return library_.settings().components ? DivisionOf(library_, id, t) : Division{};
+    if (!library_.settings().components) return {};
+    // With nothing under the lowest layer yet, divided as if there were: one more component under every layer, which
+    // the pieces count as their `over` does, then back to the components there are.
+    if (addingUnder_ && id == library_.open() && !t.layers.empty() && t.layers.front().over == 0) {
+        theme::Theme under = t;
+        for (theme::Layer &l : under.layers) ++l.over;
+        Division d = DivisionOf(library_, id, under);
+        for (Division::Cut &c : d.cuts) c.over = c.over ? c.over - 1 : 0;
+        return d;
+    }
+    return DivisionOf(library_, id, t);
 }
 
 std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
@@ -3388,6 +3398,13 @@ void Host::OnMessage(const json::Value &m) {
         previewH_ = (UINT)std::clamp(m[L"height"].Num(), 0.0, 2400.0);
         previewMotion_ = m[L"motion"].Bool();
         RenderPreview();
+        SendPreview(seq);
+    } else if (op == L"addingUnder") {
+        // The page lists components to add under every layer, or no longer does (Divided).
+        if (const bool on = m[L"on"].Bool(); on != addingUnder_) {
+            addingUnder_ = on;
+            RenderPreview();
+        }
         SendPreview(seq);
     } else if (op == L"snapshot") {
         Snapshot(seq);

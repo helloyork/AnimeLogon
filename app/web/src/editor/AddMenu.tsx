@@ -9,16 +9,13 @@ import { takeArea } from './areatool';
 import type { ProjectScene, SceneLayer } from '../types';
 import { IconButton } from '../ui/controls';
 import { behindFigure, CAMERA_MOVES, FALLING, OTHER_PARTICLES, type Ready } from './ready';
-import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, findLayer, nextId, scene, theCatalog } from './scene';
+import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, nextId, scene, theCatalog } from './scene';
+import { effectTarget } from './selection';
 import { cameraIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
 import { layerName, particlesName } from './scenewords';
 
-// The layer an effect goes on: the one selected, unless it is particles, which few effects do anything to; else
-// the lowest.
-export function targetOf(s: ProjectScene, inst: string | null): SceneLayer {
-  const at = findLayer(inst, s)?.layer;
-  return at && at.kind !== 'particles' ? at : s.layers[0];
-}
+// The layer an effect goes on (selection.ts).
+export const targetOf = (s: ProjectScene, inst: string | null): SceneLayer => effectTarget(inst, s);
 
 export async function add(r: Ready, inst: string | null) {
   let made: ReturnType<Ready['make']> | null = null, on = '';
@@ -59,13 +56,14 @@ export async function addParticles(preset: string) {
 // What can be done to a layer, or with none to the whole picture.
 export function MotionItems({ whole }: { whole?: boolean }) {
   const s = useStore(), now = scene(), inst = s.sel.inst;
-  const layer = now && findLayer(inst) ? targetOf(now, inst) : null;
+  // Named whatever is selected: an effect goes on some layer. A picture that is not yet a scene is the background.
+  const layer = now ? targetOf(now, inst) : null;
   const catalog = theCatalog(), moving = !!now?.camera.motions.length;
   const falls = new Set(FALLING.map(r => r.name)), others = Object.keys(catalog?.presets ?? {}).filter(p => !falls.has(p));
   return (
     <>
       <MenuGroup>
-        <MenuGroupHeader>{layer ? tr('add.on_layer', { name: layerName(layer) }) : tr('add.motion')}</MenuGroupHeader>
+        <MenuGroupHeader>{tr('add.on_layer', { name: layer ? layerName(layer) : tr('outline.background') })}</MenuGroupHeader>
         <MenuItem icon={<Sparkle16Regular />} onClick={() => startBrowsing()}>{tr('fx.browse')}</MenuItem>
         {whole && <MenuItem icon={cameraIcon} disabled={moving} onClick={addCamera}>{tr('ready.camera')}</MenuItem>}
       </MenuGroup>

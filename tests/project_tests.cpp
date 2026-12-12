@@ -412,6 +412,18 @@ TEST(ProjectStepsAreCalledWhatThePageCalledThem) {
     page.projects.Gesture(0);
     page.projects.Commit();
     CHECK(page.library.Save() && page.projects.UndoStep().empty());
+    // A component added under every layer and then put where it is seen, in the gesture it was added in, with what
+    // the page asks between them: one step, called what adding it was, which takes it away entirely.
+    const size_t before = page.library.Edited(page.projects.id()).components.size();
+    page.projects.Gesture(13, L"Add clock");
+    const std::wstring added = page.library.AddInstance(kClockComponent, 0);
+    CHECK(!added.empty() && page.Edited(true) && page.projects.UndoStep() == L"Add clock");
+    page.projects.Gesture(0);
+    page.projects.Gesture(13, L"Move clock");
+    CHECK(page.Edited(page.library.SetValue(added, L"p1.offset-x", L"-20", 13)) && page.projects.UndoStep() == L"Add clock");
+    CHECK(page.library.Edited(page.projects.id()).components.size() == before + 1);
+    CHECK(page.Undo() && page.projects.RedoStep() == L"Add clock" && page.projects.UndoStep().empty());
+    CHECK(page.library.Edited(page.projects.id()).components.size() == before);
 }
 
 // A project and an installed theme that show the same picture, both in one window.

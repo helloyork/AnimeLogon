@@ -68,7 +68,6 @@
 .fx-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 600 13px/28px var(--font); text-align: left; cursor: pointer; }
 .fx-name > .ellipsis { min-width: 0; }
 .fx-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.fx-type { flex: none; color: var(--text-3); font-size: 11px; font-weight: 400; }
 .fx-h > .name-box { margin: 0 4px; }
 .fx-acts { flex: none; display: flex; align-items: center; }
 .fx-acts :is(.eye, .more) { color: var(--text-3); opacity: 0; }
@@ -167,7 +166,9 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .bind-way:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bind-line { height: 1px; margin: var(--s1) var(--s2); background: var(--border); }
 .bind-pop > .props { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
-/* The presets: each entry says what it sets under its name. */
+/* The presets: each entry says what it sets under its name, on one line. The list is as wide as that takes, never
+   narrower than the field it opens from (Fluent's own width for it is the field's) nor wider than the window. */
+.listbox.preset-list.fui-Listbox { width: max-content !important; min-width: var(--fui-match-target-size, 160px); max-width: min(480px, calc(100vw - 24px)); }
 .preset-of { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
 .preset-of > small { color: var(--text-3); font-size: 11px; line-height: 16px; }
 /* Values are put back by a button that comes over the unit while the row is pointed at: the sliders have the

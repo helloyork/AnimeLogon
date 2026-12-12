@@ -17,9 +17,9 @@ import { stageToStart, stepStage } from './stageclock';
 import { undoRedo } from './tools';
 import { keyTracks } from './keying';
 
-// Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete,
-// the arrow keys and the stage's time (Home, comma, period) act on the picture, never on a control in the panel
-// or the toolbar.
+// Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ and the stage's time (Home, comma, period)
+// anywhere but in a text box; Esc, Delete and the arrow keys act on the picture, never on a control in the panel or
+// the toolbar.
 export function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
@@ -90,19 +90,22 @@ export function useKeys() {
         e.preventDefault();
         return;
       }
-      if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
-      // The vertices of a shape that are picked.
-      if (!e.altKey && shapeKey(e)) return;
-      // Alt with an arrow is back (App.tsx), not a nudge.
-      if (e.altKey) return;
       // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back
-      // and on (Timeline.tsx).
-      if (!mod && s.project && stageTimed() && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
+      // and on (Timeline.tsx). Wherever the focus is but in a text box, or on what takes the key itself: the list of
+      // layers and the ruler, and a list in the panel, which a comma opens to find an entry (the timeline's own lists
+      // pass them on themselves).
+      if (!typing && type !== 'range' && !mod && !e.altKey && !e.defaultPrevented && !target.closest?.('[role="combobox"]') && s.project && stageTimed()
+        && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
         e.preventDefault();
         if (e.key === 'Home') stageToStart();
         else stepStage(e.key === ',' ? -1 : 1);
         return;
       }
+      if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
+      // The vertices of a shape that are picked.
+      if (!e.altKey && shapeKey(e)) return;
+      // Alt with an arrow is back (App.tsx), not a nudge.
+      if (e.altKey) return;
       const sel = s.sel;
       if (e.key === 'Escape') {
         if (areaTool().on) return leaveArea();
