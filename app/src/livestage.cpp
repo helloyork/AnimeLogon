@@ -98,6 +98,23 @@ std::shared_ptr<const rig::Rig> LiveStage::RigFor(const std::wstring &name) cons
     return it->second;
 }
 
+std::shared_ptr<const rig::Edges> LiveStage::EdgesOf(const sg::Placed &layer, const std::map<std::wstring, std::wstring> &named, const sd::Source &pixels) const {
+    const auto name = [&](const std::wstring &asset) {
+        const auto it = named.find(asset);
+        return it == named.end() ? std::wstring() : it->second;
+    };
+    const auto key = std::make_pair(name(layer.source), name(layer.mask));
+    if (const auto it = edges_.find(key); it != edges_.end()) return it->second;
+    const auto read = [&](const std::wstring &of) {
+        const sd::PixelsRef p = of.empty() || !pixels ? nullptr : pixels(of);
+        return p && sd::Valid(*p) && p->format != sd::Format::Rig ? p : nullptr;
+    };
+    const sd::PixelsRef picture = read(key.first), mask = read(key.second);
+    if (!picture) return nullptr;
+    if (edges_.size() >= 64) edges_.clear();
+    return edges_[key] = std::make_shared<const rig::Edges>(rig::EdgesOf(*picture, mask.get()));
+}
+
 const sg::Attachments &LiveStage::Attached() const {
     sg::Rigs rigs;
     if (sg::Attaches(*lastShown_.document))
@@ -106,7 +123,7 @@ const sg::Attachments &LiveStage::Attached() const {
             if (a.kind != sg::AssetKind::Rig || named == lastShown_.pixels.end()) continue;
             if (auto r = RigFor(named->second)) rigs[a.id] = std::move(r);
         }
-    attachments_.Use(std::move(rigs));
+    attachments_.Use(std::move(rigs), [this](const sg::Placed &p) { return EdgesOf(p, lastShown_.pixels, pixels_); });
     return attachments_;
 }
 

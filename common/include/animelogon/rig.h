@@ -49,6 +49,7 @@
 // A rig without shapes is written as version 1, the file it always was.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -293,11 +294,33 @@ private:
     std::vector<int> order_;  // triangles
 };
 
+// What of a layer's picture, seen through its mask, reaches the sides of its box: the left, the top, the right and the
+// bottom one, each along it from its top or its left.
+struct Edges {
+    static constexpr int kPlaces = 256;
+    std::array<std::array<uint8_t, kPlaces>, 4> sides{};
+    double At(int side, double along) const;  // 0 to 1
+};
+// As Sides in effects.hlsl makes them. `cover` is how much there is to see at a place of a box of w x h pixels.
+Edges EdgesOf(const std::function<double(double x, double y)> &cover, double w, double h);
+Edges EdgesOf(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask);  // null: no mask
+
+// A figure that the picture cuts off stays joined to that edge however its bones move it: its points are held back near the
+// sides that its picture reaches. mesh_vs.hlsl does this as a layer is drawn; what is attached to one has to know of it.
+struct Hold {
+    static constexpr float kFree = 1e6f;
+    std::array<float, 4> room{kFree, kFree, kFree, kFree};  // how far the picture goes on out of sight beyond each side, in boxes
+    std::shared_ptr<const Edges> edges;
+    bool Any() const { return edges && *std::min_element(room.begin(), room.end()) < 1; }
+    // Where a place that rests at (restX, restY) is, once the bones and shapes would have it at (x, y); all in the box.
+    std::array<double, 2> Held(double x, double y, double restX, double restY) const;
+};
+
 // A surface as a pose of the bones and the shapes have it, and where what lies on it goes: with the triangle it is in, as
 // the picture there does, to the last bit of it; beyond the mesh as the bones that hold the nearest place of it take it.
 class Bending {
 public:
-    Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes);
+    Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes, Hold hold = {});
     struct At {
         double x = 0, y = 0;
     };
@@ -310,6 +333,8 @@ public:
     const std::vector<BonePose> &pose() const { return pose_; }
     const std::vector<float> &shapes() const { return shapes_; }
     const std::vector<BoneMotion> &motions() const { return motions_; }
+    const Hold &hold() const { return hold_; }
+    At Taken(int bone, double x, double y) const;  // where a place goes that holds on to one bone alone
 private:
     struct Blend {
         double r = 1, z = 0, dx = 0, dy = 0;
@@ -320,6 +345,7 @@ private:
     std::shared_ptr<const Surface> surface_;
     std::vector<BonePose> pose_;
     std::vector<float> shapes_;
+    Hold hold_;
     std::vector<BoneMotion> motions_;
     std::vector<Place> places_;
     bool still_ = true;

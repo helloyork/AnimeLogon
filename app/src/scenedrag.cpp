@@ -83,7 +83,7 @@ public:
                 for (const sg::Asset &a : of->assets)
                     if (a.kind == sg::AssetKind::Rig && !rigs.count(a.id))
                         if (auto r = c.rig(a.id)) rigs[a.id] = std::move(r);
-        attachments_.Use(std::move(rigs));
+        attachments_.Use(std::move(rigs), c.reaches);
     }
 
     // What is attached to layers that are another size than in `was` gets its numbers for that.
@@ -200,7 +200,7 @@ public:
                 const int then = was.IndexOf(now.places[i].placed->node->id), host = was.IndexOf(to.layer);
                 if (then < 0 || host < 0) return false;
                 *out = attached(was.places[then]) == attached(now.places[i]) ? was.places[then].ground
-                                                                              : attachments_.On(was.places[host], to.bone, was.places[then].Pivot(), c_.own, 0);
+                                                                              : attachments_.On(was.places[host], to.bone, was.places[then].Pivot(), c_.own, sg::StageOn(d_, c_.width, c_.height, c_.framing), 0);
                 return true;
             }
             const int g = now.places[i].parent;

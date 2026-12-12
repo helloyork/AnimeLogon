@@ -251,6 +251,36 @@ struct Renderer::State {
     // What is attached to a layer with a rig, and what bends what is drawn now (scenestage.h Warp), in the pixels of what
     // it is drawn into. Everything is placed as if nothing were bent, and each point of it then goes through these.
     sg::Attachments attachments;
+    // What of the pictures of those layers reaches the sides of their boxes (sg::Reaches), by the picture and the mask and
+    // how often they have been painted on.
+    struct Sided {
+        ComPtr<ID3D11ShaderResourceView> picture, mask;
+        std::string edition;
+        std::shared_ptr<const rig::Edges> edges;
+    };
+    std::vector<Sided> sided;
+    std::shared_ptr<const rig::Edges> Reaches(const sg::Placed &p) {
+        const Texture *t = nullptr;
+        if (const auto *raw = p.node->Find(L"source"); raw && raw->size() > 1 && (*raw)[0] == L'$')
+            if (const auto it = chosen.find(raw->substr(1)); it != chosen.end() && it->second.view) t = &it->second;
+        if (const auto it = pictures.find(p.source); !t && it != pictures.end()) t = &it->second;
+        if (const auto it = sequences.find(p.source); !t && it != sequences.end() && !it->second.empty())
+            t = &it->second[std::clamp<size_t>((size_t)std::max(0, p.frame), 0, it->second.size() - 1)];
+        if (!t || !t->view) return nullptr;
+        const MaskView *mask = MaskOf(p.mask);
+        std::string edition;
+        Edition(p.source, &edition);
+        edition.push_back(0);
+        Edition(p.mask, &edition);
+        for (const Sided &r : sided)
+            if (r.picture == t->view && r.mask.Get() == (mask ? mask->view : nullptr) && r.edition == edition) return r.edges;
+        rig::Edges edges;
+        if (!chain.ReadSides(t->view.Get(), (double)t->width * t->u, (double)t->height * t->v, t->width, t->height,
+                             {t->crop[0], t->crop[1], t->crop[2], t->crop[3]}, mask, &edges)) return nullptr;
+        if (sided.size() >= 256) sided.clear();
+        sided.push_back({t->view, mask ? mask->view : nullptr, std::move(edition), std::make_shared<const rig::Edges>(edges)});
+        return sided.back().edges;
+    }
     std::vector<sg::Warp> warps;
     // While it lives nothing is bent: for what is drawn into a picture that is itself bent afterwards, or is whole already.
     struct Unbent {
@@ -996,15 +1026,7 @@ struct Renderer::State {
         if (p.full) room.sides = {};
         if (p.full || !onCanvas) return room;
         const Seen s = SeenHere();
-        const double within = std::max(1e-9, .005 * s.height);
-        const sg::Point corners[]{q({0, 1}), q({0, 0}), q({1, 0}), q({1, 1})};
-        const double lengths[]{std::hypot(q.a, q.b), std::hypot(q.c, q.d)};
-        for (int i = 0; i < 4; ++i) {
-            const sg::Point a = corners[i], b = corners[(i + 1) % 4];
-            const double out = std::max({std::min(s.Beyond(0, a), s.Beyond(0, b)), std::min(s.Beyond(1, a), s.Beyond(1, b)),
-                                         std::min(s.Beyond(2, a), s.Beyond(2, b)), std::min(s.Beyond(3, a), s.Beyond(3, b))});
-            const double inset = std::max(0.0, -out) / within;
-            if (inset < 1) room.sides[i] = (float)std::min<double>(Room::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));        }
+        room.sides = sg::RoomOf(q, [&](int side, sg::Point p) { return s.Beyond(side, p); }, s.height);
         return room;
     }
     // What a bent layer spans. Held at its sides, a point is somewhere between where it rests and where its bones
@@ -1614,6 +1636,10 @@ struct Renderer::State {
                 put(&w.box, sizeof(w.box));
                 put(w.by->pose().data(), w.by->pose().size() * sizeof(rig::BonePose));
                 put(w.by->shapes().data(), w.by->shapes().size() * sizeof(float));
+                if (const rig::Hold &hold = w.by->hold(); hold.Any()) {
+                    put(hold.room.data(), sizeof(hold.room));
+                    put(hold.edges->sides.data(), sizeof(hold.edges->sides));
+                }
             }
             key->push_back(2);
         }
@@ -1736,7 +1762,7 @@ bool Renderer::Open(ID3D11Device *device, Files files, int width, int height, in
             return f != nullptr;
         }, &s->rigs, why)) return false;
     for (const auto &[id, r] : s->rigs) if (!s->MakeSkin(r, why)) return false;
-    s->attachments.Use(s->rigs);
+    s->attachments.Use(s->rigs, [at = s.get()](const sg::Placed &p) { return at->Reaches(p); });
     if (!s->Textures(videoMemory, why)) return false;
     for (const auto &a : s->d.assets) {
         if (a.kind == sg::AssetKind::Lottie) {
@@ -1920,7 +1946,8 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     s.reached = false;
     s.rigs = std::move(rigs);
     s.laid.clear();
-    s.attachments.Use(s.rigs);
+    s.sided.clear();
+    s.attachments.Use(s.rigs, [at = &s](const sg::Placed &p) { return at->Reaches(p); });
     for (auto it = s.skins.begin(); it != s.skins.end();)
         it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
     s.drawn.clear();

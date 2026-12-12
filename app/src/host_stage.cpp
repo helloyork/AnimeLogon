@@ -134,6 +134,9 @@ scenedrag::Canvas Host::StageCanvas() {
         if (unknown && named != scene->scene.pixels.end()) it->second = RigOf(named->second);
         return it->second;
     };
+    c.reaches = [this, folder = projects_.folder(), scene = projects_.now().animation](const scenegraph::Placed &p) {
+        return stage_.EdgesOf(p, scene->scene.pixels, [folder](const std::wstring &name) { return folder->Get(name); });
+    };
     // In fractions of the stage's frame, and here in those of this canvas.
     c.still = [this, frame = scenegraph::Affine::Scale(c.width, c.height)](const std::wstring &layer) { return frame * stage_.Still(layer) * frame.Inverse(); };
     return c;

@@ -90,10 +90,14 @@ bool Parses(const std::string &text, sg::Document *d = nullptr, std::wstring *wh
     return ok;
 }
 sg::Size Own(const sg::Placed &p) { return p.source == L"part" ? sg::Size{60, 40} : p.source == L"sheet" ? sg::Size{300, 300} : sg::Size{kSide, kSide}; }
+std::shared_ptr<const rig::Edges> Whole(const sg::Placed &) {
+    static const auto all = std::make_shared<const rig::Edges>(rig::EdgesOf([](double, double) { return 1.0; }, kSide, kSide));
+    return all;
+}
 // Every layer, by id, at a time, or at rest for a time below 0.
-std::map<std::wstring, sg::Place> Where(const sg::Document &d, double time, sg::Frame *frame) {
+std::map<std::wstring, sg::Place> Where(const sg::Document &d, double time, sg::Frame *frame, const sg::Reaches &reaches = {}) {
     const sg::Stage stage = sg::StageOn(d, d.width, d.height, {});
-    const sg::Attachments attachments(sg::Rigs{{L"bones", FaceRig()}});
+    const sg::Attachments attachments(sg::Rigs{{L"bones", FaceRig()}}, reaches);
     sg::Inputs in;
     in.time = time;
     *frame = time < 0 ? sg::RestOn(d, {}, attachments, Own, stage) : sg::FrameOn(d, {}, in, attachments, Own, stage, true);
@@ -204,11 +208,12 @@ edit::Moment Project(const std::string &body) {
     for (const wchar_t *id : {L"face", L"part", L"sheet", L"half", L"bones"}) m.scene.pixels[id] = std::wstring(L"pixels-") + id;
     return m;
 }
-app::scenedrag::Canvas Canvas() {
+app::scenedrag::Canvas Canvas(const sg::Reaches &reaches = {}) {
     app::scenedrag::Canvas c;
     c.width = 400, c.height = 300;
     c.own = Own;
     c.rig = [](const std::wstring &asset) { return asset == L"bones" ? FaceRig() : nullptr; };
+    c.reaches = reaches;
     return c;
 }
 sg::Document Read(const edit::Moment &m) {
@@ -230,10 +235,10 @@ std::wstring AttachedTo(const edit::Moment &m, const std::wstring &id) {
     return to ? *to : L"";
 }
 // How far layers are in one scene from where they are in another, at rest.
-double Moved(const edit::Moment &a, const edit::Moment &b, const std::vector<std::wstring> &ids) {
+double Moved(const edit::Moment &a, const edit::Moment &b, const std::vector<std::wstring> &ids, const sg::Reaches &reaches = {}) {
     const sg::Document before = Read(a), after = Read(b);
     sg::Frame f, g;
-    auto was = Where(before, -1, &f), now = Where(after, -1, &g);
+    auto was = Where(before, -1, &f, reaches), now = Where(after, -1, &g, reaches);
     double most = 0;
     for (const std::wstring &id : ids) most = std::max(most, was.count(id) && now.count(id) ? Apart(was[id], now[id]) : 1e9);
     return most;
@@ -381,6 +386,24 @@ TEST(SceneAttachedLayerIsWhereTheBoneTakesIt) {
     CHECK(shown.nodes.size() == 1 && shown.nodes[0].ride && std::abs(shown.nodes[0].ride->map.e - 30) < 1e-4);
 }
 
+// What the bones do near a side that the edge of what can be seen cuts off is what mesh_vs.hlsl makes of it.
+TEST(RigHoldKeepsWhatReachesASideThere) {
+    // A picture that reaches its lower side from a quarter to three quarters of the way along.
+    sd::Pixels p{sd::Format::Color, 64, 64, std::vector<uint8_t>(64 * 64 * 4)};
+    for (int y = 20; y < 64; ++y)
+        for (int x = 16; x < 48; ++x) p.bytes[((size_t)y * 64 + x) * 4 + 3] = 255;
+    const auto edges = std::make_shared<const rig::Edges>(rig::EdgesOf(p, nullptr));
+    CHECK(edges->At(3, .5) == 1 && edges->At(3, .05) == 0 && edges->At(3, .95) == 0 && edges->At(0, .5) == 0 && edges->At(1, .5) == 0 && edges->At(2, .5) == 0);
+    const sd::Pixels none{sd::Format::Mask, 8, 8, std::vector<uint8_t>(64)};
+    CHECK(rig::EdgesOf(p, &none).At(3, .5) == 0);
+    rig::Hold hold;
+    CHECK(!hold.Any() && hold.Held(.6, .9, .5, .8) == (std::array<double, 2>{.6, .9}));
+    hold.edges = edges;
+    hold.room[3] = 0;
+    const auto side = hold.Held(.5, .9, .5, 1), close = hold.Held(.5, .8, .5, .9), away = hold.Held(.5, 0, .5, .1), along = hold.Held(.6, 1, .5, 1), beside = hold.Held(.02, .9, .02, 1);
+    CHECK(side[1] > .999 && close[1] > .8 && close[1] < .9 && std::abs(away[1]) < .01 && std::abs(along[0] - .6) < 1e-9 && std::abs(beside[1] - .9) < 1e-9);
+}
+
 // Drawn, an attached layer is as one put by hand where it comes to; and on the mesh it lies on the picture under it to the
 // pixel, whatever bends that.
 TEST(SceneAttachedLayerIsDrawnWhereItIs) {
@@ -432,6 +455,16 @@ TEST(SceneAttachedLayerIsDrawnWhereItIs) {
     int more = 0;
     Furthest(alone, sheet, 12, &more, {300, 200, 500, 400});
     CHECK(more == 0);
+    // One that the picture's edge cuts off is held there as it moves (rig::Hold), and what lies on it with it.
+    const std::string cut = " x=\"100\" y=\"100\"";  // its lower side is the picture's
+    const Shot held = s.Draw(kBack + Host(smile, cut), 1.3, scale);
+    for (const std::string &on : {std::string("<layer id=\"p\" source=\"part\" x=\"70\" y=\"60\" attach=\"f\"/>"),
+                                  std::string("<group id=\"g\" x=\"40\" y=\"30\" width=\"90\" height=\"70\" attach=\"f\" opacity=\"0.999\"><effect type=\"grade\"/><layer id=\"p\" source=\"part\" x=\"30\" y=\"30\"/></group>")}) {
+        int off = 0;
+        const int most = Furthest(held, s.Draw(kBack + Host(smile, cut) + on, 1.3, scale), 8, &off);
+        std::printf("  on one cut off by the edge: by %d at the most, %d pixels by more than 8\n", most, off);
+        CHECK(off == 0);
+    }
     // At rest it is as one that is not attached.
     const Shot rest = s.Draw(kBack + Host("", face) + "<layer id=\"p\" source=\"part\" x=\"70\" y=\"60\" mask=\"half\" attach=\"f\"/>"),
                apart = s.Draw(kBack + Host("", face) + "<group id=\"g\" x=\"100\" y=\"50\" rotation=\"6\" scale=\"1.1\"><fill id=\"i\" width=\"200\" height=\"200\" opacity=\"0\"/>"
@@ -471,6 +504,16 @@ TEST(ProjectsKeepWhatIsAttachedWhereItIs) {
     for (int i = 1; i <= 4; ++i) chain += Host("", " attach=\"f" + (i > 1 ? std::to_string(i - 1) : std::string()) + "/head\"", "f" + std::to_string(i));
     const edit::Result deep = set(Project(chain + "<layer id=\"p\" source=\"part\"/>"), L"p", L"f4");
     CHECK(!deep && deep.why.find(L"4") != std::wstring::npos);
+
+    // On one that the picture's edge cuts off and holds, near that edge.
+    const edit::Moment cut = Project(kBack + Host("<bone id=\"head\" rotation=\"25\"/><bone id=\"body\" scale-x=\"1.1\" rotation=\"-8\"/>", " x=\"100\" y=\"100\"") + "<layer id=\"p\" source=\"part\" x=\"240\" y=\"260\"/>");
+    for (const wchar_t *to : {L"f/head", L"f/body", L"f"}) {
+        const edit::Result on = edit::Set(cut, L"p", {{L"attach", to}}, Canvas(Whole));
+        const double went = on ? Moved(cut, *on.moment, {L"p"}, Whole) : 1e9;
+        CHECK(on && Moved(cut, *on.moment, {L"p"}) > 0.5);  // it would be elsewhere were it not held
+        if (went > 0.05) std::wprintf(L"    by the edge, on %s: %.3f\n", to, went);
+        CHECK(went <= 0.05);
+    }
 
     // What goes, and what that leaves.
     const edit::Moment on = *set(*set(*set(m, L"p", L"f/head").moment, L"s", L"f").moment, L"o", L"f/body").moment;

@@ -210,8 +210,9 @@ bool Attaches(const Document &d) {
     return any(d.nodes);
 }
 
-void Attachments::Use(Rigs rigs) {
+void Attachments::Use(Rigs rigs, Reaches reaches) {
     rigs_ = std::move(rigs);
+    reaches_ = std::move(reaches);
     for (auto it = surfaces_.begin(); it != surfaces_.end();)
         it = std::any_of(rigs_.begin(), rigs_.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : surfaces_.erase(it);
 }
@@ -222,6 +223,39 @@ std::shared_ptr<const rig::Surface> Attachments::SurfaceOf(const std::wstring &r
     auto &surface = surfaces_[it->second.get()];
     if (!surface) surface = std::make_shared<const rig::Surface>(it->second);
     return surface;
+}
+
+std::array<float, 4> RoomOf(const Affine &q, const std::function<double(int side, Point p)> &beyond, double height) {
+    std::array<float, 4> room;
+    room.fill(rig::Hold::kFree);
+    const double within = std::max(1e-9, .005 * height);
+    const Point corners[]{q({0, 1}), q({0, 0}), q({1, 0}), q({1, 1})};
+    const double lengths[]{std::hypot(q.a, q.b), std::hypot(q.c, q.d)};
+    for (int i = 0; i < 4; ++i) {
+        const Point a = corners[i], b = corners[(i + 1) % 4];
+        const double out = std::max({std::min(beyond(0, a), beyond(0, b)), std::min(beyond(1, a), beyond(1, b)), std::min(beyond(2, a), beyond(2, b)),
+                                     std::min(beyond(3, a), beyond(3, b))});
+        const double inset = std::max(0.0, -out) / within;
+        if (inset < 1) room[i] = (float)std::min<double>(rig::Hold::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));
+    }
+    return room;
+}
+
+// How a layer that lies on no other's mesh is held where it is drawn, `box` being its unit square on the canvas.
+rig::Hold Attachments::HoldOf(const Placed &layer, const Affine &box, bool screen, const Stage &stage) const {
+    rig::Hold hold;
+    if (!reaches_ || box.Flat()) return hold;
+    if (layer.full) {
+        hold.room = {};
+    } else {
+        // The pixels whose middles are between the bars.
+        const auto edge = [](double v) { return std::ceil(v - .5); };
+        const double left = screen ? 0 : edge(stage.left), top = screen ? 0 : edge(stage.top), right = screen ? stage.canvasW : edge(stage.right),
+                     bottom = screen ? stage.canvasH : edge(stage.bottom);
+        hold.room = RoomOf(box, [&](int side, Point p) { return side == 0 ? left - p.x : side == 1 ? top - p.y : side == 2 ? p.x - right : p.y - bottom; }, bottom - top);
+    }
+    if (*std::min_element(hold.room.begin(), hold.room.end()) < 1) hold.edges = reaches_(layer);
+    return hold;
 }
 
 void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, double time) const {
@@ -258,7 +292,8 @@ void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, do
         if (a.bent) return a.bent;
         const auto surface = SurfaceOf(a.placed->rig);
         if (!surface) return nullptr;
-        return a.bent = std::make_shared<const rig::Bending>(surface, PoseOf(*a.placed, surface->rig(), time), ShapesOf(*a.placed, surface->rig()));
+        return a.bent = std::make_shared<const rig::Bending>(surface, PoseOf(*a.placed, surface->rig(), time), ShapesOf(*a.placed, surface->rig()),
+                                                            a.warps.empty() ? HoldOf(*a.placed, a.map * Affine::Scale(a.box.w, a.box.h), a.screen, stage) : rig::Hold{});
     };
     const std::function<void(int)> locate = [&](int i) {
         At &a = all[i];
@@ -308,7 +343,7 @@ void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, do
                         const Size box = BoxOf(p, p.width, p.height, still, own);
                         const Affine units = Affine::Scale(host.box.w / rig.mesh.width, host.box.h / rig.mesh.height);
                         const Point pivot = (units.Inverse() * grown)(PlaceIn({Affine{}, still, false}, p, box)({p.pivotX * box.w, p.pivotY * box.h}));
-                        const rig::Place taken = rig::Moved(rig.mesh, m, pivot.x, pivot.y);
+                        const rig::Bending::At taken = bent->Taken((int)b, pivot.x / rig.mesh.width, pivot.y / rig.mesh.height);
                         map = map * units * Affine::Move((double)taken.x * rig.mesh.width, (double)taken.y * rig.mesh.height) *
                               Affine::Turn(2 * std::atan2((double)m.real[1], (double)m.real[0]) * 180 / kPi) * Affine::Move(-pivot.x, -pivot.y) * units.Inverse();
                     }
@@ -337,7 +372,32 @@ void Attachments::Place(Frame *frame, const OwnSize &own, const Stage &stage, do
         if (all[i].placed->node->Find(L"attach")) locate((int)i);
 }
 
-Ground Attachments::On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, double time) const {
+namespace {
+// The place `takes` takes to `to`, looked for from `from` on: what takes it there is all but even near any one place.
+Point TakenTo(const std::function<Point(Point)> &takes, Point to, Point from) {
+    const auto missing = [&](Point at) { return std::hypot(to.x - at.x, to.y - at.y); };
+    Point best = from, now = takes(from);
+    double least = missing(now);
+    for (int i = 0; i < 40 && least > 1e-9; ++i) {
+        constexpr double kStep = .01;
+        const Point x = takes({best.x + kStep, best.y}), y = takes({best.x, best.y + kStep});
+        const Affine slope{(x.x - now.x) / kStep, (x.y - now.y) / kStep, (y.x - now.x) / kStep, (y.y - now.y) / kStep, 0, 0};
+        if (slope.Flat()) break;
+        const Point step = slope.Inverse()({to.x - now.x, to.y - now.y});
+        // Where it creases the whole step can lead past it: then less of one.
+        bool nearer = false;
+        for (double part = 1; part > 1e-3 && !nearer; part /= 2) {
+            const Point next{best.x + part * step.x, best.y + part * step.y}, at = takes(next);
+            if (!(missing(at) < least)) continue;
+            best = next, now = at, least = missing(at), nearer = true;
+        }
+        if (!nearer) break;
+    }
+    return best;
+}
+}  // namespace
+
+Ground Attachments::On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, const Stage &stage, double time) const {
     const Placed &p = *host.placed;
     const Size box = Written(p, host.ground.box, own);
     const Affine grown = Affine::Scale(host.box.w / box.w, host.box.h / box.h);
@@ -345,33 +405,24 @@ Ground Attachments::On(const scenegraph::Place &host, const std::wstring &bone, 
     const auto surface = host.map.Flat() ? nullptr : SurfaceOf(p.rig);
     if (!surface) return still;
     const rig::Rig &rig = surface->rig();
-    const auto bent = std::make_shared<const rig::Bending>(surface, PoseOf(p, rig, time), ShapesOf(p, rig));
+    const Affine square = host.map * Affine::Scale(host.box.w, host.box.h);
+    const auto bent = std::make_shared<const rig::Bending>(surface, PoseOf(p, rig, time), ShapesOf(p, rig),
+                                                           p.ride && !p.ride->warps.empty() ? rig::Hold{} : HoldOf(p, square, host.screen, stage));
     if (bone.empty()) {
         if (bent->Still()) return still;
-        const Warp warp{bent, host.map * Affine::Scale(host.box.w, host.box.h)};
-        // Where the pivot rests, so that the mesh takes it there: what the mesh does is little and even, so it is come
-        // nearer to by as much as is missing each time.
-        Point rest = pivot;
-        for (int i = 0; i < 60; ++i) {
-            const Point at = warp(rest), off{pivot.x - at.x, pivot.y - at.y};
-            rest = {rest.x + off.x, rest.y + off.y};
-            if (std::hypot(off.x, off.y) < 1e-9) break;
-        }
-        return {Near({warp}, rest) * host.map * grown, box, false};
+        const Warp warp{bent, square};
+        return {Near({warp}, TakenTo([&](Point at) { return warp(at); }, pivot, pivot)) * host.map * grown, box, false};
     }
     for (size_t b = 0; b < rig.bones.size(); ++b) {
         if (rig.bones[b].id != bone) continue;
+        // In the mesh's units, in which a turn is a turn.
         const Affine units = Affine::Scale(host.box.w / rig.mesh.width, host.box.h / rig.mesh.height);
-        const auto taken = [&](double x, double y) {
-            const rig::Place at = rig::Moved(rig.mesh, bent->motions()[b], x, y);
-            return Point{(double)at.x * rig.mesh.width, (double)at.y * rig.mesh.height};
-        };
-        // What it does to a place, stretch and all, and back from where the pivot is to be.
-        const double span = rig::kUnits;
-        const Point o = taken(0, 0), x = taken(span, 0), y = taken(0, span);
-        const Affine whole{(x.x - o.x) / span, (x.y - o.y) / span, (y.x - o.x) / span, (y.y - o.y) / span, o.x, o.y};
-        if (whole.Flat()) return still;
-        const Point to = (host.map * units).Inverse()(pivot), rest = whole.Inverse()(to);
+        const double w = rig.mesh.width, h = rig.mesh.height;
+        const Point to = (host.map * units).Inverse()(pivot);
+        const Point rest = TakenTo([&](Point at) {
+            const rig::Bending::At taken = bent->Taken((int)b, at.x / w, at.y / h);
+            return Point{taken.x * w, taken.y * h};
+        }, to, to);
         const float *real = bent->motions()[b].real;
         return {host.map * units * Affine::Move(to.x, to.y) * Affine::Turn(2 * std::atan2((double)real[1], (double)real[0]) * 180 / kPi) *
                     Affine::Move(-rest.x, -rest.y) * units.Inverse() * grown, box, false};

@@ -61,6 +61,10 @@ public:
     // frame; null for what has no size. The layer named to Joints also has `joints` and
     // `frames` (rigedit::JointsOf, FramesOf).
     std::wstring Places() const;
+    // What of a layer's picture reaches the sides of its box (scenegraph::Reaches), of a scene whose assets have the pixels
+    // `named`, read from `pixels`: kept by their names.
+    std::shared_ptr<const animelogon::rig::Edges> EdgesOf(const animelogon::scenegraph::Placed &layer, const std::map<std::wstring, std::wstring> &named,
+                                                          const animelogon::scenedraft::Source &pixels) const;
     // Where a point of that frame, in fractions of it, would be without motions, for what goes with a layer that is
     // attached or is in a group that is; every other is dragged by the steps the pointer takes (scenedrag::Canvas::still).
     animelogon::scenegraph::Affine Still(const std::wstring &layer) const;
@@ -139,6 +143,7 @@ private:
     std::deque<Shown> shown_;
     mutable std::map<std::wstring, Cover> covers_;  // by the pixels' name
     mutable std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs_;  // by the file's name
+    mutable std::map<std::pair<std::wstring, std::wstring>, std::shared_ptr<const animelogon::rig::Edges>> edges_;  // by the picture's and the mask's
     mutable animelogon::scenegraph::Attachments attachments_;
     animelogon::plugin::Layers last_;
     Shown lastShown_;

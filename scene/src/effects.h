@@ -114,6 +114,9 @@ public:
     // It is as it was made until the next call, or the next Run with such a box.
     ID3D11ShaderResourceView *Sides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
                                     const std::array<double, 4> &crop, const MaskView *over);
+    // The same read back, which waits for the graphics card.
+    bool ReadSides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
+                   const std::array<double, 4> &crop, const MaskView *over, rig::Edges *out);
     // Runs `effects` in order over the picture in `a` (box.Used(true) x box.Used(false) of it, its texture as Fit
     // makes it for that), leaving the outcome there. `soft` (1, 2 or 4) is the coarsest resolution divisor blurs,
     // glows and rays may work at.

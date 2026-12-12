@@ -28,6 +28,7 @@ struct Canvas {
     animelogon::scenegraph::OwnSize own;
     // A rig of the scene by its asset's id, which what is attached to a bent layer is placed by; null when there is none.
     std::function<std::shared_ptr<const animelogon::rig::Rig>(const std::wstring &asset)> rig;
+    animelogon::scenegraph::Reaches reaches;  // for the same
     // Where a point of the picture as the pointer is over it would be with everything at rest, for what goes with an
     // attached layer, that layer or one in an attached group: it is seen, and held, where what it is attached to has it
     // at that moment. Without it, or for a layer that is attached to nothing, it stays the point it is.

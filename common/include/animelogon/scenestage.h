@@ -103,6 +103,13 @@ Ground Inside(const Ground &ground, const Placed &group, const Affine &place, Si
 // mesh and is bent as the picture under it is: the same at every point, so a closed eye stays on its face to the pixel.
 // It stays where it is in the order things are drawn in, and has its own opacity, effects and condition.
 
+// How far a box goes on out of sight beyond its left, top, right and bottom side, in boxes: 0 where a side is the end of what
+// there is to see, and rig::Hold::kFree where it is inside what can be seen and may be anywhere. `box` carries the unit
+// square onto the target, whose part that can be seen is `height` high; `beyond` is how far a point is outside its sides.
+std::array<float, 4> RoomOf(const Affine &box, const std::function<double(int side, Point p)> &beyond, double height);
+// What of the picture of a layer with a rig, seen through its mask, reaches the sides of its box; null when it is not known.
+using Reaches = std::function<std::shared_ptr<const rig::Edges>(const Placed &layer)>;
+
 // What lies on a layer's mesh, bent with it. Its points are first placed as if the mesh were at rest (Ground), and each
 // of them is then taken to where the mesh has it.
 struct Warp {
@@ -134,16 +141,19 @@ struct Place;
 class Attachments {
 public:
     Attachments() = default;
-    explicit Attachments(Rigs rigs) { Use(std::move(rigs)); }
-    // The rigs of the document whose frames are to come. One that is missing holds what is attached to it still.
-    void Use(Rigs rigs);
+    explicit Attachments(Rigs rigs, Reaches reaches = {}) { Use(std::move(rigs), std::move(reaches)); }
+    // The rigs of the document whose frames are to come. One that is missing holds what is attached to it still. Without
+    // `reaches` a layer cut off by the edge of what can be seen is taken to move there as its bones do (rig::Hold).
+    void Use(Rigs rigs, Reaches reaches = {});
     void Place(Frame *frame, const OwnSize &own, const Stage &stage, double time) const;
     // The ground on the canvas (Place::ground) of a node attached to the layer at `host`, and to that bone of it or to its
     // mesh, whose pivot is to be at `pivot` on the canvas: placed in this so that it is there, it is there once attached.
-    Ground On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, double time) const;
+    Ground On(const scenegraph::Place &host, const std::wstring &bone, Point pivot, const OwnSize &own, const Stage &stage, double time) const;
 private:
     std::shared_ptr<const rig::Surface> SurfaceOf(const std::wstring &rig) const;
+    rig::Hold HoldOf(const Placed &layer, const Affine &box, bool screen, const Stage &stage) const;
     Rigs rigs_;
+    Reaches reaches_;
     mutable std::map<const rig::Rig *, std::shared_ptr<const rig::Surface>> surfaces_;
 };
 // Whether anything in the document is attached to a layer.

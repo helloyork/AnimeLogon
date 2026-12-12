@@ -125,11 +125,76 @@ Surface::Spot Surface::At(double bx, double by, int *last) const {
     return best;
 }
 
-Bending::Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes)
-    : surface_(std::move(surface)), pose_(std::move(pose)), shapes_(std::move(shapes)), motions_(Solve(surface_->rig(), pose_)) {
+double Edges::At(int side, double along) const {
+    const double at = std::clamp(along * kPlaces - .5, 0.0, kPlaces - 1.0);
+    const int i = std::min((int)at, kPlaces - 2);
+    const auto &row = sides[side];
+    return (row[i] + (row[i + 1] - row[i]) * (at - i)) / 255;
+}
+
+Edges EdgesOf(const std::function<double(double x, double y)> &cover, double w, double h) {
+    const auto smooth = [](double from, double to, double v) {
+        const double t = std::clamp((v - from) / (to - from), 0.0, 1.0);
+        return t * t * (3 - 2 * t);
+    };
+    Edges out;
+    const double ix = .5 / w, iy = .5 / h;  // the outermost pixels
+    constexpr int kNear = 16, kEach = 8;
+    for (int side = 0; side < 4; ++side) {
+        std::array<double, Edges::kPlaces + 2 * kNear> there{};
+        for (int n = 0; n < (int)there.size(); ++n) {
+            for (int j = 0; j < kEach; ++j) {
+                const double t = std::clamp((n - kNear + .5 + (j - 3.5) / kEach) / Edges::kPlaces, 0.0, 1.0);
+                const double x = side == 0 ? 0 : side == 2 ? 1 : t, y = side == 1 ? 0 : side == 3 ? 1 : t;
+                there[n] = std::max(there[n], cover(std::clamp(x, ix, 1 - ix), std::clamp(y, iy, 1 - iy)));
+            }
+            there[n] = smooth(.02, .25, there[n]);
+        }
+        for (int p = 0; p < Edges::kPlaces; ++p) {
+            double most = 0;
+            for (int i = -kNear; i <= kNear; ++i) most = std::max(most, there[p + i + kNear] * (1 - smooth(4, 16, std::abs(i))));
+            out.sides[side][p] = (uint8_t)std::lround(most * 255);
+        }
+    }
+    return out;
+}
+
+Edges EdgesOf(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask) {
+    // The alpha, or a mask's only byte: the last of each pixel.
+    const auto at = [](const scenedraft::Pixels &p, double x, double y) {
+        const int bytes = scenedraft::BytesPerPixel(p.format);
+        const double px = std::clamp(x * p.width - .5, 0.0, p.width - 1.0), py = std::clamp(y * p.height - .5, 0.0, p.height - 1.0);
+        const int left = (int)px, top = (int)py, right = std::min(left + 1, p.width - 1), bottom = std::min(top + 1, p.height - 1);
+        const auto one = [&](int i, int j) { return p.bytes[((size_t)j * p.width + i) * bytes + bytes - 1] / 255.0; };
+        const double u = px - left, v = py - top;
+        return (one(left, top) * (1 - u) + one(right, top) * u) * (1 - v) + (one(left, bottom) * (1 - u) + one(right, bottom) * u) * v;
+    };
+    return EdgesOf([&](double x, double y) { return at(picture, x, y) * (mask ? at(*mask, x, y) : 1); }, picture.width, picture.height);
+}
+
+std::array<double, 2> Hold::Held(double x, double y, double restX, double restY) const {
+    if (!Any()) return {x, y};
+    const double by[2]{x - restX, y - restY}, at[2]{std::clamp(restX, 0.0, 1.0), std::clamp(restY, 0.0, 1.0)};
+    double left[2]{1, 1};
+    for (int side = 0; side < 4; ++side) {
+        const int axis = side % 2;
+        const double away = (side < 2 ? at[axis] : 1 - at[axis]) + 3 * (double)room[side];
+        const double hold = 1 - away / std::sqrt(away * away + 9 * by[axis] * by[axis] + 1e-12);
+        left[axis] *= 1 - hold * edges->At(side, at[1 - axis]);
+    }
+    return {restX + by[0] * left[0], restY + by[1] * left[1]};
+}
+
+Bending::Bending(std::shared_ptr<const Surface> surface, std::vector<BonePose> pose, std::vector<float> shapes, Hold hold)
+    : surface_(std::move(surface)), pose_(std::move(pose)), shapes_(std::move(shapes)), hold_(std::move(hold)), motions_(Solve(surface_->rig(), pose_)) {
     const Rig &rig = surface_->rig();
     places_.resize(rig.mesh.vertices.size());
     Deform(rig, motions_, places_.data(), shapes_);
+    for (size_t i = 0; hold_.Any() && i < places_.size(); ++i) {
+        const Place rest = RestPlace(rig.mesh, rig.mesh.vertices[i]);
+        const auto at = hold_.Held(places_[i].x, places_[i].y, rest.x, rest.y);
+        places_[i] = {(float)at[0], (float)at[1]};
+    }
     for (size_t i = 0; still_ && !rig.mesh.triangles.empty() && i < places_.size(); ++i) {
         const Place rest = RestPlace(rig.mesh, rig.mesh.vertices[i]);
         still_ = rest.x == places_[i].x && rest.y == places_[i].y;
@@ -171,6 +236,13 @@ Bending::At Bending::Blend::operator()(double x, double y) const {
     const double ux = x + stretch[0] * x + stretch[1] * y + ox, uy = y + stretch[2] * x + stretch[3] * y + oy;
     const double c = r * r - z * z, s = 2 * r * z;
     return {c * ux - s * uy + 2 * (r * dx - z * dy), s * ux + c * uy + 2 * (r * dy + z * dx)};
+}
+
+Bending::At Bending::Taken(int bone, double x, double y) const {
+    const Mesh &mesh = surface_->rig().mesh;
+    const Place to = Moved(mesh, motions_[bone], x * mesh.width, y * mesh.height);
+    const auto at = hold_.Held(to.x, to.y, x, y);
+    return {at[0], at[1]};
 }
 
 Bending::At Bending::Where(double x, double y, int *last) const {
