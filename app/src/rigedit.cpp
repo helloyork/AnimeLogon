@@ -29,6 +29,7 @@ namespace {
 constexpr double kSide = rig::kUnits;
 // The shortest line that is taken for a chain, and the shortest bone an edit may leave.
 constexpr double kShortestChain = 0.02, kShortestBone = 0.004;
+constexpr double kShortestPlaced = 0.01;  // one bone placed by itself
 constexpr int kMostParts = 12;
 
 double Off(Point a, Point b) { return std::hypot(a.x - b.x, a.y - b.y); }
@@ -995,6 +996,8 @@ struct Editing {
     Skeleton s;
     Made out;
     bool laid = false;  // the rest is to be laid anew
+    // Chains a part of which is a chain of its own now, and that chain: what was painted goes to both.
+    std::vector<std::pair<std::wstring, std::wstring>> parted;
 
     bool Refuse(const char *key) {
         out.why = i18n::Tr(key);
@@ -1019,6 +1022,34 @@ struct Editing {
             if (Off(line[i - 1], line[i]) < kShortestBone * kSide) return true;
         return false;
     }
+    // Whether the bone `bone` of the chain `on` is, or hangs from, one of `c` from `at` on.
+    bool Under(const std::wstring &on, int bone, const Chain &c, int at) {
+        const Chain *up = s.Find(on);
+        for (size_t steps = 0; up && steps <= s.chains.size(); ++steps) {
+            if (up->id == c.id) return bone >= at;
+            bone = up->bone;
+            up = up->on.empty() ? nullptr : s.Find(up->on);
+        }
+        return false;
+    }
+    // The bones of a chain from `at` on as a chain of their own, which hangs where it did. Moves the chains along.
+    Chain *Part(const std::wstring &id, int at) {
+        Chain *c = s.Find(id);
+        Chain rest;
+        rest.id = FreshId(s, L"bone");
+        rest.stiff = c->stiff;
+        rest.on = c->id;
+        rest.bone = at - 1;
+        rest.joints.assign(c->joints.begin() + at, c->joints.end());
+        rest.was.assign(c->was.begin() + at, c->was.end());
+        c->joints.resize((size_t)at + 1);
+        c->was.resize((size_t)at);
+        for (Chain &o : s.chains)
+            if (o.on == id && o.bone >= at) o.on = rest.id, o.bone -= at;
+        parted.emplace_back(id, rest.id);
+        // In front of what it was in front of.
+        return &*s.chains.insert(s.chains.begin() + (c - s.chains.data()) + 1, std::move(rest));
+    }
     // What hangs from a chain whose bones are others now hangs from the one nearest to it.
     void HangAgain(const Chain &c) {
         for (Chain &o : s.chains)
@@ -1033,14 +1064,15 @@ struct Editing {
             if (line.empty() || Off(line.back(), Units(s, at)) > 1) line.push_back(Units(s, at));
             if (line.size() > 4096) return Refuse("project.refused.value");
         }
-        const bool stiff = v[L"stiff"].Bool();
+        const bool stiff = v[L"stiff"].Bool(), single = v[L"single"].Bool();
         Chain *begun = s.Find(v[L"from"][L"chain"].Str());
         const int at = begun ? (int)std::clamp(v[L"from"][L"at"].Num(), 0.0, (double)begun->bones()) : 0;
         if (begun && !line.empty()) line.front() = Units(s, begun->joints[at]);
-        if (line.size() < 2 || LengthOf(line) < kShortestChain * kSide) return Refuse("project.refused.bone_short");
+        if (line.size() < 2 || LengthOf(line) < (single ? kShortestPlaced : kShortestChain) * kSide) return Refuse("project.refused.bone_short");
         // A line of a few points was set point by point; one of many was drawn.
         line = line.size() > 12 ? Calmed(line) : stiff ? line : Through(line);
-        const int wanted = (int)std::clamp(v[L"parts"].Num(), 0.0, (double)kMostParts);
+        if (single) line = {line.front(), line.back()};
+        const int wanted = single ? 1 : (int)std::clamp(v[L"parts"].Num(), 0.0, (double)kMostParts);
         const double length = LengthOf(line) / kSide, turn = TurnOf(line);
         Line joints;
         if (wanted) joints = Divided(line, wanted);
@@ -1050,7 +1082,7 @@ struct Editing {
         if (joints.size() > kMostParts + 1) joints = Divided(joints, kMostParts);
 
         const bool first = s.chains.empty();
-        if (begun && at == begun->bones() && begun->stiff == stiff && begun->id != kRest) {
+        if (!single && begun && at == begun->bones() && begun->stiff == stiff && begun->id != kRest) {
             for (size_t i = 1; i < joints.size(); ++i) begun->joints.push_back(InBox(s, joints[i])), begun->was.emplace_back();
             if (begun->bones() > (int)rig::kMaxBones) return Many();
             out.drawn.push_back(begun->id);
@@ -1078,8 +1110,10 @@ struct Editing {
             }
             if (begun && at) c.on = begun->id, c.bone = at - 1;
             else if (begun) c.on = begun->on, c.bone = begun->bone;
+            const Chain *on = begun ? nullptr : s.Find(v[L"on"].Str());
+            if (on) c.on = on->id, c.bone = (int)std::clamp(v[L"bone"].Num(), 0.0, on->bones() - 1.0);
             s.chains.push_back(std::move(c));
-            if (!begun) Hang(s, &s.chains.back());
+            if (!begun && !on) Hang(s, &s.chains.back());
             if (!Drawn(s.chains.back().id, v)) return false;
         }
         // The first strand: the rest of the figure is held from now on.
@@ -1094,6 +1128,28 @@ struct Editing {
         if (!sway.empty()) out.sways.emplace_back(id + L"-1", std::move(sway));
         return true;
     }
+    // What hung from a chain hangs from what that hung from.
+    void Remove(const Chain *c) {
+        const Chain gone = *c;
+        s.chains.erase(s.chains.begin() + (c - s.chains.data()));
+        for (Chain &o : s.chains)
+            if (o.on == gone.id) o.on = gone.on, o.bone = gone.bone;
+    }
+    // A bone out of a chain of several: its children hang from its parent, the next one of the chain among them, and the
+    // one before it reaches on to where that begins. The first one's sway, which moves the whole chain, is the next
+    // one's.
+    bool Drop(Chain *c, int at) {
+        const Chain was = *c;
+        for (Chain &o : s.chains) {
+            if (o.on != was.id || o.bone < at) continue;
+            if (o.bone > at || at) --o.bone;
+            else o.on = was.on, o.bone = was.bone;
+        }
+        c->joints.erase(c->joints.begin() + (at == was.bones() - 1 ? at + 1 : at));
+        c->was.erase(c->was.begin() + at);
+        if (!at && !was.was[0].empty()) out.swayed.emplace_back(was.was[0], c->id + L"-1");
+        return true;
+    }
     bool Many() {
         out.why = i18n::Tr("project.refused.bones", {{L"n", std::to_wstring(rig::kMaxBones)}});
         return false;
@@ -1106,11 +1162,19 @@ struct Editing {
             for (const json::Value &id : v[L"chains"].Items()) {
                 const Chain *c = s.Find(id.Str());
                 if (!c) return Gone();
-                const Chain gone = *c;
-                s.chains.erase(s.chains.begin() + (c - s.chains.data()));
-                for (Chain &o : s.chains)
-                    if (o.on == gone.id) o.on = gone.on, o.bone = gone.bone;
+                Remove(c);
             }
+            laid = laid || s.Find(kRest);
+            return true;
+        }
+        if (what == L"drop") {
+            // One with a single bone goes altogether.
+            Chain *of = s.Find(v[L"chain"].Str());
+            if (!of) return Gone();
+            const double n = v[L"at"].Num(-1);
+            if (!(n >= 0 && n < of->bones())) return Refuse("project.refused.value");
+            if (of->bones() > 1) return Drop(Own(v), (int)n);
+            Remove(of);
             laid = laid || s.Find(kRest);
             return true;
         }
@@ -1162,13 +1226,18 @@ struct Editing {
             return true;
         }
         if (what == L"parent") {
-            const std::wstring on = v[L"on"].Str();
+            // The rest of the figure may have become the person's own just now (Own).
+            const std::wstring said = v[L"on"].Str(), on = said == kRest && !s.Find(kRest) ? c->id : said;
             const Chain *parent = on.empty() ? nullptr : s.Find(on);
             if (!on.empty() && !parent) return Gone();
-            for (const Chain *up = parent; up; up = up->on.empty() ? nullptr : s.Find(up->on))
-                if (up == c) return Refuse("project.refused.bone_loop");
+            const int bone = parent ? (int)std::clamp(v[L"bone"].Num(), 0.0, parent->bones() - 1.0) : 0, from = std::max(0, at);
+            if (from == last) return Refuse("project.refused.value");
+            if (parent && Under(on, bone, *c, from)) return Refuse("project.refused.bone_loop");
+            // It hangs there already.
+            if (from && on == c->id && bone == from - 1) return true;
+            if (from) c = Part(c->id, from);
             c->on = on;
-            c->bone = parent ? (int)std::clamp(v[L"bone"].Num(), 0.0, parent->bones() - 1.0) : 0;
+            c->bone = bone;
             return true;
         }
         ALOG(L"project: the page asked for a change of bones there is not: %s", what.c_str());
@@ -1373,8 +1442,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     const double w = from.picture->width, h = from.picture->height;
     e.s.width = kSide * std::min(1.0, w / h);
     e.s.height = kSide * std::min(1.0, h / w);
-    std::vector<std::pair<std::wstring, std::wstring>> first;  // each chain's first bone there was, and the chain
-    for (const Chain &c : e.s.chains) first.emplace_back(c.was.front(), c.id);
+    std::map<std::wstring, std::wstring> before;  // the chain each bone there was is of
+    for (const Chain &c : e.s.chains)
+        for (const std::wstring &bone : c.was) before.emplace(bone, c.id);
     bool anew = false;  // the weights as they are by themselves
     for (const json::Value &v : edits)
         if (v[L"do"].Str() == L"unpaint") {
@@ -1422,8 +1492,10 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     for (const Chain &c : e.s.chains) {
         for (int b = 0; b < c.bones(); ++b)
             if (!c.was[b].empty()) out.bones.emplace_back(c.was[b], c.id + L"-" + std::to_wstring(b + 1));
-        for (const auto &[bone, chain] : first)
-            if (bone == c.was.front()) out.chains.emplace_back(chain, c.id);
+        // A part taken off a chain is another one.
+        if (std::any_of(e.parted.begin(), e.parted.end(), [&](const auto &p) { return p.second == c.id; })) continue;
+        const auto of = std::find_if(c.was.begin(), c.was.end(), [](const std::wstring &bone) { return !bone.empty(); });
+        if (of != c.was.end()) out.chains.emplace_back(before.at(*of), c.id);
     }
     // What was painted is found beside the rest: it takes as long as new weights do.
     std::future<Painted> painted;
@@ -1448,7 +1520,13 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
         ALOG(L"project: no rig: %s", why.c_str());
         return refuse("project.refused.bones_outside");
     }
-    if (painted.valid()) Carry(painted.get(), out.chains, made.get());
+    if (painted.valid()) {
+        auto chains = out.chains;
+        for (const auto &[whole, part] : e.parted)
+            for (size_t i = 0, n = chains.size(); i < n; ++i)
+                if (chains[i].second == whole) chains.emplace_back(chains[i].first, part);
+        Carry(painted.get(), chains, made.get());
+    }
     // The shapes the mesh had, on the mesh it has now: the same mesh keeps them as they were.
     if (from.rig) CarryShapes(*from.rig, made.get(), &out.lost);
     out.rig = std::move(made);
@@ -1511,6 +1589,11 @@ void Write(json::Writer &w, const rig::Rig &r, const std::wstring &asset, const 
         else if (c.id != kRest && c.id.rfind(kTorso, 0) != 0) name = Numbered(c.id, &of, &n) && of == L"bone" ? i18n::Tr("project.layer.bone", {{L"n", std::to_wstring(n)}}) : c.id;
         w.BeginObject().Member(L"id", c.id).Member(L"name", name).Member(L"named", named != names.end()).Member(L"stiff", c.stiff).Member(L"on", c.on).Member(L"bone", c.bone).Key(L"joints").BeginArray();
         for (const Point &p : c.joints) w.BeginArray().Number(std::round(p.x * 1e5) / 1e5).Number(std::round(p.y * 1e5) / 1e5).EndArray();
+        w.EndArray().Key(L"bones").BeginArray();
+        for (const std::wstring &bone : c.was) {
+            const auto called = names.find(asset + L"/bone:" + bone);
+            w.String(called == names.end() ? std::wstring() : called->second);
+        }
         w.EndArray().EndObject();
     }
     w.EndArray();
@@ -1544,6 +1627,24 @@ std::wstring JointsOf(const rig::Rig &r, const std::vector<rig::BonePose> &pose)
             const rig::BoundBone &bone = r.bones[b];
             const rig::Place p = rig::Moved(r.mesh, motions[b], i ? bone.tailX : bone.headX, i ? bone.tailY : bone.headY);
             out += Format(i ? L",%.5f,%.5f" : L"%.5f,%.5f", p.x, p.y);
+        }
+        out += L"]";
+    }
+    return out + L"}";
+}
+
+std::wstring FramesOf(const rig::Rig &r, const std::vector<rig::BonePose> &pose) {
+    const std::vector<rig::BoneMotion> motions = rig::Solve(r, pose);
+    std::map<std::wstring, size_t> at;
+    for (size_t i = 0; i < r.bones.size(); ++i) at[r.bones[i].id] = i;
+    std::wstring out = L"{";
+    for (const Chain &c : Of(r).chains) {
+        out += (out.size() > 1 ? L",\"" : L"\"") + c.id + L"\":[";
+        for (int i = 0; i < c.bones(); ++i) {
+            const rig::BoneMotion &m = motions[at[c.was[i]]];
+            const double cs = (double)m.real[0] * m.real[0] - (double)m.real[1] * m.real[1], sn = 2.0 * m.real[0] * m.real[1];
+            const double a = 1.0 + m.stretch[0], b = m.stretch[1], d = m.stretch[2], e = 1.0 + m.stretch[3];
+            out += Format(i ? L",%.5f,%.5f,%.5f,%.5f" : L"%.5f,%.5f,%.5f,%.5f", cs * a - sn * d, cs * b - sn * e, sn * a + cs * d, sn * b + cs * e);
         }
         out += L"]";
     }

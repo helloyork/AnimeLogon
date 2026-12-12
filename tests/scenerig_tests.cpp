@@ -1375,6 +1375,38 @@ TEST(ProjectsKeepTheShapesTheirRigsStillHave) {
     CHECK(gone && shapesOf(gone).empty() && gone.moment->scene.document.find("<bone") == std::string::npos);
 }
 
+// A chain whose first bone is taken out goes on swaying as that one said, its keys going with it; the names the person
+// gave its bones stay with them under the ids they have now.
+TEST(ProjectsKeepASwayWhoseBoneIsTakenOut) {
+    namespace edit = app::sceneedit;
+    edit::Moment m;
+    m.scene.document = Scene(Layer("<bone id=\"red-1\" rotation=\"3\"><sway strength=\"7\" period=\"4\"/>"
+                                   "<keys property=\"rotation\"><key at=\"0\" value=\"1\"/><key at=\"1\" value=\"9\"/></keys>"
+                                   "<wave property=\"sway.lean\" amplitude=\"2\" period=\"3\"/></bone><bone id=\"red-2\" x=\"0.25\"/>"));
+    for (const wchar_t *id : {L"hair", L"other", L"blink", L"tip", L"bones"}) m.scene.pixels[id] = std::wstring(L"pixels-") + id;
+    m.names = {{L"bones/red", L"Strand"}, {L"bones/bone:red-1", L"Root"}, {L"bones/bone:red-2", L"Tip"}};
+    CHECK(Parses(m.scene.document));
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, nullptr));
+    r.shapes.clear();
+    app::rigedit::Made made;
+    made.rig = std::make_shared<const rig::Rig>(r);
+    made.bones = {{L"red-2", L"red-1"}};
+    made.chains = {{L"red", L"red"}};
+    made.swayed = {{L"red-1", L"red-1"}};
+    const edit::Result bent = edit::Bend(m, L"l", L"pixels-new", made);
+    sg::Document d;
+    CHECK(bent && Parses(bent.moment->scene.document, &d) && d.nodes[0].bones.size() == 1);
+    const std::string &text = bent.moment->scene.document;
+    CHECK(text.find("strength=\"7\"") != std::string::npos && text.find("sway.lean") != std::string::npos && text.find("x=\"0.25\"") != std::string::npos);
+    CHECK(text.find("rotation") == std::string::npos);
+    CHECK(bent.moment->names == (std::map<std::wstring, std::wstring>{{L"bones/red", L"Strand"}, {L"bones/bone:red-1", L"Tip"}}));
+    // One that sways by itself keeps its own.
+    m.scene.document = Scene(Layer("<bone id=\"red-1\"><sway strength=\"7\"/></bone><bone id=\"red-2\"><sway strength=\"5\"/></bone>"));
+    const edit::Result own = edit::Bend(m, L"l", L"pixels-new", made);
+    CHECK(own && own.moment->scene.document.find("strength=\"5\"") != std::string::npos && own.moment->scene.document.find("strength=\"7\"") == std::string::npos);
+}
+
 // A shape made in a project by the deform brush, built into a theme: at any weight the library's scene draws what the
 // Editor's stage draws, the strand moved as far. The stage is drawn as the Editor draws it (scene::Live, from the
 // project's folder); the theme as the lock screen does, from the library's files.

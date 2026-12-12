@@ -487,6 +487,82 @@ TEST(RigEditChangesOfAChain) {
     CHECK(!kept(L"bone-1-1", L"bone-1-1") && t(LR"({"do":"remove","chains":["bone-2","bone-3","torso"]})") && !t.made.rig && t.made.bones.empty());
 }
 
+// Bones placed one at a time, taken out one at a time, and hung from others; each keeps what moves it.
+TEST(RigEditBonesOneAtATime) {
+    Try t;
+    const auto kept = [&](const wchar_t *was, const wchar_t *is) {
+        return std::count(t.made.bones.begin(), t.made.bones.end(), std::make_pair(std::wstring(was), std::wstring(is))) == 1;
+    };
+    const auto place = [](double x0, double y0, double x1, double y1, const std::wstring &more) {
+        return Format(LR"({"do":"draw","single":true,"stiff":true,"points":[[%.5f,%.5f],[%.5f,%.5f]])", x0 / kWidth, y0 / kHeight, x1 / kWidth, y1 / kHeight) + more + L"}";
+    };
+    // The first one alone, with no other chain laid; the next from its end, which is not the same chain going on.
+    CHECK(t(place(150, 380, 150, 250, L"")) && t.Ids() == L"bone-1:1" && t.Chain(L"bone-1").on.empty() && t.made.drawn == std::vector<std::wstring>{L"bone-1"});
+    CHECK(t(place(150, 250, 150, 130, LR"(,"from":{"chain":"bone-1","at":1})")) && t.Ids() == L"bone-1:1 bone-2:1" && t.Chain(L"bone-2").on == L"bone-1");
+    CHECK(std::hypot(t.Chain(L"bone-2").joints[0].x - t.Chain(L"bone-1").joints[1].x, t.Chain(L"bone-2").joints[0].y - t.Chain(L"bone-1").joints[1].y) < 1e-9);
+    // Not from a joint: from the bone said, or else the nearest.
+    CHECK(t(place(150, 100, 150, 40, LR"(,"on":"bone-1","bone":0)")) && t.Chain(L"bone-3").on == L"bone-1");
+    CHECK(t(place(58, 60, 58, 200, L"")) && t.Chain(L"bone-4").on == L"bone-3");
+    CHECK(!t(place(150, 100, 150, 101, L"")) && t.made.why == i18n::Tr("project.refused.bone_short"));
+    // A turn of one takes along what hangs from it, and the page is told how each lies.
+    {
+        const rig::Rig &r = *t.from.rig;
+        std::vector<rig::BonePose> pose(r.bones.size());
+        pose[0].rotation = 90, pose[0].scaleX = 2;
+        json::Value frames;
+        CHECK(json::Parse(edit::FramesOf(r, pose), &frames) && frames[L"bone-2"].size() == 4);
+        // The bone points up: along it is up, and a quarter turn clockwise takes that to the right, twice as long.
+        const json::Value &f = frames[L"bone-2"];
+        CHECK(std::abs(f[(size_t)1].Num() + 2) < 1e-3 && std::abs(f[(size_t)3].Num()) < 1e-3 && std::abs(f[(size_t)2].Num() - 1) < 1e-3 && std::abs(f[(size_t)0].Num()) < 1e-3);
+        CHECK(json::Parse(edit::FramesOf(r, {}), &frames) && std::abs(frames[L"bone-4"][(size_t)0].Num() - 1) < 1e-6 && std::abs(frames[L"bone-4"][(size_t)1].Num()) < 1e-6);
+    }
+    // No circles, however far round.
+    CHECK(!t(LR"({"do":"parent","chain":"bone-1","on":"bone-4","bone":0})") && t.made.why == i18n::Tr("project.refused.bone_loop"));
+    CHECK(t(LR"({"do":"parent","chain":"bone-3","on":"bone-2","bone":0})") && t.Chain(L"bone-3").on == L"bone-2");
+    // One out: what hung from it hangs from its parent.
+    CHECK(t(LR"({"do":"drop","chain":"bone-2","at":0})") && t.Ids() == L"bone-1:1 bone-3:1 bone-4:1" && t.Chain(L"bone-3").on == L"bone-1" && kept(L"bone-3-1", L"bone-3-1"));
+
+    // In a chain: out of its middle, its end and its beginning.
+    Try c;
+    const auto kept2 = [&](const wchar_t *was, const wchar_t *is) {
+        return std::count(c.made.bones.begin(), c.made.bones.end(), std::make_pair(std::wstring(was), std::wstring(is))) == 1;
+    };
+    CHECK(c(Lock(false, LR"(,"parts":5)")));
+    CHECK(c(place(58, 200, 80, 200, LR"(,"on":"bone-1","bone":2)")) && c.Chain(L"bone-2").bone == 2);
+    const edit::Chain five = c.Chain(L"bone-1");
+    const auto close = [](edit::Point a, edit::Point b) { return std::hypot(a.x - b.x, a.y - b.y) < 2e-3; };
+    CHECK(c(LR"({"do":"drop","chain":"bone-1","at":2})"));
+    {
+        const edit::Chain is = c.Chain(L"bone-1");
+        CHECK(is.bones() == 4 && close(is.joints[1], five.joints[1]) && close(is.joints[2], five.joints[3]) && close(is.joints[4], five.joints[5]));
+        CHECK(kept2(L"bone-1-2", L"bone-1-2") && kept2(L"bone-1-4", L"bone-1-3") && kept2(L"bone-1-5", L"bone-1-4") && c.Chain(L"bone-2").bone == 1);
+    }
+    CHECK(c(LR"({"do":"drop","chain":"bone-1","at":3})") && c.Chain(L"bone-1").bones() == 3 && close(c.Chain(L"bone-1").joints[3], five.joints[4]) && c.made.swayed.empty());
+    CHECK(c(LR"({"do":"drop","chain":"bone-1","at":0})") && c.Chain(L"bone-1").bones() == 2 && close(c.Chain(L"bone-1").joints[0], five.joints[1]) && kept2(L"bone-1-2", L"bone-1-1"));
+    CHECK(c.made.swayed == (std::vector<std::pair<std::wstring, std::wstring>>{{L"bone-1-1", L"bone-1-1"}}) && c.Chain(L"bone-2").bone == 0 && c.Chain(L"bone-2").on == L"bone-1");
+    CHECK(std::count(c.made.chains.begin(), c.made.chains.end(), std::make_pair(std::wstring(L"bone-1"), std::wstring(L"bone-1"))) == 1);
+    CHECK(!c(LR"({"do":"drop","chain":"bone-1","at":2})") && !c(LR"({"do":"drop","chain":"bone-1"})"));
+
+    // A bone in a chain hung from elsewhere takes the rest of its chain along, and what hangs from that.
+    Try p;
+    const auto kept3 = [&](const wchar_t *was, const wchar_t *is) {
+        return std::count(p.made.bones.begin(), p.made.bones.end(), std::make_pair(std::wstring(was), std::wstring(is))) == 1;
+    };
+    CHECK(p(Lock(false, LR"(,"parts":4)")) && p(Lock(true, LR"(,"parts":4)")) && p(LR"({"do":"parent","chain":"bone-2","on":"bone-1","bone":3})"));
+    CHECK(!p(LR"({"do":"parent","chain":"bone-1","at":2,"on":"bone-2","bone":0})") && p.made.why == i18n::Tr("project.refused.bone_loop"));
+    CHECK(!p(LR"({"do":"parent","chain":"bone-1","at":2,"on":"bone-1","bone":2})") && !p(LR"({"do":"parent","chain":"bone-1","at":4,"on":"","bone":0})"));
+    CHECK(p(LR"({"do":"parent","chain":"bone-1","at":2,"on":"bone-1","bone":1})") && p.Ids().find(L"bone-1:4") != std::wstring::npos);
+    const edit::Chain whole = p.Chain(L"bone-1");
+    CHECK(p(LR"({"do":"parent","chain":"bone-1","at":2,"on":"bone-1","bone":0})"));
+    CHECK(p.Chain(L"bone-1").bones() == 2 && p.Chain(L"bone-3").bones() == 2 && p.Chain(L"bone-3").on == L"bone-1" && p.Chain(L"bone-3").bone == 0);
+    CHECK(close(p.Chain(L"bone-3").joints[0], whole.joints[2]) && kept3(L"bone-1-2", L"bone-1-2") && kept3(L"bone-1-3", L"bone-3-1") && kept3(L"bone-1-4", L"bone-3-2"));
+    CHECK(p.Chain(L"bone-2").on == L"bone-3" && p.Chain(L"bone-2").bone == 1 && WholeWeights(*p.from.rig));
+    // The rest of the figure, hung from one of its own bones: it is the person's from then on.
+    const int rest = p.Chain(edit::kRest).bones();
+    CHECK(rest >= 2 && p(Format(LR"({"do":"parent","chain":"rest","at":%d,"on":"","bone":0})", rest - 1)) && p.Chain(edit::kRest).joints.empty() && p.Chain(edit::kTorso).bones() == rest - 1);
+    if (rest > 2) CHECK(p(Format(LR"({"do":"parent","chain":"torso","at":%d,"on":"torso","bone":0})", rest - 2)));
+}
+
 TEST(RigEditSaysHowFarAMeshReaches) {
     const auto margin = [](const std::string &effects) {
         sg::Document d;
@@ -676,7 +752,7 @@ TEST(ProjectStandsAnyEditsOfBones) {
             if (!ids.count(b.id)) return false;
         const std::wstring asset = *n.Find(L"rig") + L"/";
         for (const auto &[id, name] : page.projects.now().animation->names)
-            if (id.compare(0, asset.size(), asset) == 0 && !chains.count(id.substr(asset.size()))) return false;
+            if (id.compare(0, asset.size(), asset) == 0 && !(id.compare(asset.size(), 5, L"bone:") ? chains.count(id.substr(asset.size())) : ids.count(id.substr(asset.size() + 5)))) return false;
         return true;
     };
 
@@ -695,7 +771,7 @@ TEST(ProjectStandsAnyEditsOfBones) {
         bool scenes = false;
         const auto chain = [&](const wchar_t *what, const std::wstring &more) { return Format(LR"({"do":"%s","chain":"%s")", what, c->id.c_str()) + more + L"}"; };
         const auto spot = [&] { return Format(L"[%.4f,%.4f]", below(1000) / 1000.0, below(1000) / 1000.0); };
-        const int kind = c ? below(19) : 0;
+        const int kind = c ? below(23) : 0;
         if (kind < 3) {
             const double x = 20 + below(260), y = 20 + below(300);
             e = LR"({"do":"draw","points":)" + Line(x, y, x + below(81) - 40, y + 20 + below(120)) + Format(LR"(,"parts":%d,"stiff":%s,"sway":{"strength":%d})", below(5), below(4) ? L"false" : L"true", 1 + below(20)) +
@@ -709,6 +785,9 @@ TEST(ProjectStandsAnyEditsOfBones) {
         else if (kind == 9) e = chain(L"parts", Format(LR"(,"parts":%d)", 1 + below(8)));
         else if (kind == 10) e = chain(L"stiff", below(2) ? LR"(,"on":true)" : LR"(,"on":false)");
         else if (kind == 11) e = chain(L"parent", Format(LR"(,"on":"%s","bone":%d)", below(4) ? other->id.c_str() : L"", below(4)));
+        else if (kind == 19) e = chain(L"drop", Format(LR"(,"at":%d)", below(c->bones())));
+        else if (kind == 20) e = chain(L"parent", Format(LR"(,"at":%d,"on":"%s","bone":%d)", below(c->bones()), below(4) ? other->id.c_str() : L"", below(4)));
+        else if (kind == 21) e = LR"({"do":"draw","single":true,"points":[)" + spot() + L"," + spot() + Format(LR"(],"stiff":%s,"on":"%s","bone":%d})", below(2) ? L"false" : L"true", below(3) ? other->id.c_str() : L"", below(4));
         else if (kind == 12) e = L"{\"do\":\"remove\",\"chains\":[\"" + c->id + L"\"]}";
         else if (kind < 16) e = chain(L"weigh", Format(LR"(,"kind":"%s","points":[%s,%s],"radius":0.08,"strength":0.7,"locked":[%s])", below(3) ? L"raise" : below(2) ? L"lower" : L"smooth", spot().c_str(), spot().c_str(),
                                                        below(3) ? L"" : (L"\"" + other->id + L"\"").c_str())), ++painted;
@@ -721,7 +800,8 @@ TEST(ProjectStandsAnyEditsOfBones) {
             else {
                 sg::Document d;
                 CHECK(sg::Parse(scene().document, sg::Mode::Package, &d, nullptr));
-                e = Format(LR"({"do":"rename","id":"%s/%s","name":"n%d"})", find(d)->Find(L"rig")->c_str(), c->id.c_str(), below(100));
+                const std::wstring named = below(2) ? c->id : L"bone:" + c->id + L"-" + std::to_wstring(1 + below(c->bones()));
+                e = Format(LR"({"do":"rename","id":"%s/%s","name":"n%d"})", find(d)->Find(L"rig")->c_str(), named.c_str(), below(100));
             }
         }
         page.why.clear();

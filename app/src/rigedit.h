@@ -90,6 +90,8 @@ struct Made {
     std::vector<std::wstring> drawn;  // the chains drawn, for the page to select
     // How a chain that was drawn sways: its id, and the attributes of its <sway>.
     std::vector<std::pair<std::wstring, Written>> sways;
+    // Bones taken out that moved their whole chain, by the ids they had, and the bones that do it now.
+    std::vector<std::pair<std::wstring, std::wstring>> swayed;
     // The shapes of the rig there was that the new one does not have: a mesh made anew carries each over (CarryShapes)
     // unless it is too coarse or too far from where the shape moved points.
     std::vector<std::wstring> lost;
@@ -103,13 +105,19 @@ struct Made {
 //   draw {points, parts, stiff, from: {chain, at}, sway}   a chain along a line; `parts`, how many bones, or 0
 //                                  for as many as its length and bends ask for; `from`, the joint it was begun
 //                                  at: from the last joint of a chain of its kind it goes on with that chain
+//                                  With `single` it is one bone from the first point to the last and never goes on
+//                                  with a chain; it hangs from what `from` says, else from the bone `bone` of the
+//                                  chain `on`, else from the nearest
 //   joint {chain, at, to}          a joint moved to a place
 //   split {chain, at, to}          a joint more, in the bone `at`, at `to` or in its middle
 //   join {chain, at}               a joint less
 //   parts {chain, parts}           so many bones along the same line
 //   remove {chains}                what hung from one hangs from what that hung from
+//   drop {chain, at}               one bone out: what hung from it hangs from what it hung from, and the one before it in
+//                                  its chain reaches on over where it was
 //   stiff {chain, on}              bends only at its joints, or all along
-//   parent {chain, on, bone}       hangs from another bone, or with an empty `on` from nothing
+//   parent {chain, at, on, bone}   hangs from another bone, or with an empty `on` from nothing: the chain, or with `at`
+//                                  past its first bone, that one and those after it as a chain of their own
 //   unpaint {}                     the weights as they are made by themselves
 //   weigh {chain, kind, points, radius, strength, locked}   a stroke of the weights' brush (rigpaint.h), `kind`
 //                                  being raise, lower or smooth; only together with others of it
@@ -143,8 +151,9 @@ std::vector<double> StillOf(const animelogon::rig::Mesh &mesh, const animelogon:
 // other mesh; 0 where the margin a mesh has anyway is enough.
 double MarginOf(const animelogon::scenegraph::Document &document, const animelogon::scenegraph::Node &layer);
 
-// The chains for the page: an array of {id, name, named, stiff, on, bone, joints: [[x, y], ...]}, `on` empty for
-// none. The person's names for them are in `names` as "<asset>/<chain>".
+// The chains for the page: an array of {id, name, named, stiff, on, bone, joints: [[x, y], ...], bones}, `on` empty for
+// none, and `bones` the person's name for each bone, empty for none. The person's names for them are in `names` as
+// "<asset>/<chain>" and "<asset>/bone:<bone>".
 void Write(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names);
 // Its shapes for the page: an array of {id, name, named, moves}, `moves` how many vertices it moves. The person's names
 // for them are in `names` as "<asset>/shape:<shape>".
@@ -153,6 +162,10 @@ void WriteShapes(json::Writer &w, const animelogon::rig::Rig &rig, const std::ws
 std::wstring ShapeName(const std::wstring &asset, const std::wstring &shape, const std::map<std::wstring, std::wstring> &names);
 // Where the joints are in a pose, as JSON: by chain, the x and y of each joint one after the other.
 std::wstring JointsOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
+
+// And how each bone lies in a pose: by chain, the four numbers of the matrix, row by row, that takes a step at rest to
+// the step it is there, in units of the mesh, one bone after the other.
+std::wstring FramesOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
 
 // The scene with the bones of `layer` only `part` as far from rest as they are: 0 for at rest, 1 for as it is.
 // For the stage, while joints are moved.

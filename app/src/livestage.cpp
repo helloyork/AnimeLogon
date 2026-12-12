@@ -334,7 +334,9 @@ std::wstring LiveStage::Places() const {
     const auto joints = [&](const sg::Placed &layer) {
         const auto named = lastShown_.pixels.find(layer.rig);
         const auto r = layer.node->id != joints_ || named == lastShown_.pixels.end() ? nullptr : RigFor(named->second);
-        return r ? L",\"joints\":" + rigedit::JointsOf(*r, sg::PoseOf(layer, *r, lastInputs_.data.time)) : std::wstring();
+        if (!r) return std::wstring();
+        const std::vector<rig::BonePose> pose = sg::PoseOf(layer, *r, lastInputs_.data.time);
+        return L",\"joints\":" + rigedit::JointsOf(*r, pose) + L",\"frames\":" + rigedit::FramesOf(*r, pose);
     };
     std::wstring out = L"{";
     for (size_t i = 0; i < drawn.size() && i < still.size(); ++i) {

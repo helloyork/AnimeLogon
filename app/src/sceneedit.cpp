@@ -855,7 +855,7 @@ Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name)
     if (id.empty()) {
         Put(&s.root, L"name", called);
     } else {
-        // A chain of bones is "<rig>/<chain>".
+        // A chain of bones is "<rig>/<chain>", a bone of one "<rig>/bone:<bone>".
         const size_t slash = id.find(L'/');
         if (slash == std::wstring::npos ? !s.Layer(id) && !s.Effect(id) && !s.Clip(id) : !s.IsAsset(id.substr(0, slash), L"rig")) return Refuse("project.refused.gone");
         s.Name(id, called);
@@ -1720,6 +1720,18 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
         bones.push_back(c);
         Put(&bones.back(), L"id", now->second);
     }
+    // A chain goes on swaying as it did when its first bone, which said how, is taken out.
+    for (const auto &[gone, now] : made.swayed) {
+        const auto from = std::find_if(at->children.begin(), at->children.end(), [&, id = gone](const Element &e) { return e.name == L"bone" && Get(e, L"id") == id; });
+        if (from == at->children.end()) continue;
+        auto to = std::find_if(bones.begin(), bones.end(), [&, id = now](const Element &e) { return Get(e, L"id") == id; });
+        if (to == bones.end()) to = bones.insert(bones.end(), Element{L"bone", {{L"id", now}}, {}, 0});
+        const auto is = [](const Element &c) { return c.name == L"sway"; };
+        if (std::any_of(to->children.begin(), to->children.end(), is)) continue;
+        size_t first = 0;
+        for (const Element &c : from->children)
+            if (is(c) || (IsMotion(c) && Get(c, L"property").compare(0, 5, L"sway.") == 0)) to->children.insert(to->children.begin() + first++, c);
+    }
     // What weighs a shape stays while the rig still has it: a shape moves points of the mesh it was made over.
     for (const Element &c : at->children)
         if (c.name == L"shape" && made.rig &&
@@ -1730,9 +1742,10 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
         if (bone == bones.end()) bone = bones.insert(bones.end(), Element{L"bone", {{L"id", id}}, {}, 0});
         bone->children.insert(bone->children.begin(), Element{L"sway", sway, {}, 0});
     }
-    // The names of the chains, by the rig they are in, and of the shapes it still has or has made.
+    // The names of the chains and the bones, by the rig they are in, and of the shapes it still has or has made.
     std::vector<std::pair<std::wstring, std::wstring>> names;
     for (const auto &[old, now] : made.chains) names.emplace_back(now, s.NameOf(was + L"/" + old));
+    for (const auto &[old, now] : made.bones) names.emplace_back(L"bone:" + now, s.NameOf(was + L"/bone:" + old));
     if (made.rig)
         for (const animelogon::rig::Shape &shape : made.rig->shapes) {
             const std::wstring id = std::wstring(Scene::kShape) + shape.id;
