@@ -340,13 +340,15 @@ TEST(SceneFrameFollowsWhatItsNodesAreAttachedTo) {
                       {"size", " x=\"35\" y=\"22\" width=\"60\" height=\"40\"", Driven("width", "60", "90")},
                       {"turn", " x=\"35\" y=\"22\"", Driven("rotation", "0", "30")},
                       {"bone", " x=\"35\" y=\"22\"", turned},
+                      {"turned bone", " x=\"35\" y=\"22\"", arm + Driven("rotation", "8", "30") + "</bone>"},
                       {"stretched bone", " x=\"35\" y=\"22\"", arm + Driven("scale-x", "1", "1.4") + "</bone>"},
                       {"shape", " x=\"35\" y=\"22\"", "<shape id=\"droop\">" + Driven("weight", "0", "1") + "</shape>"},
+                      {"shape of a bent one", " x=\"35\" y=\"22\"", posed + "<shape id=\"droop\">" + Driven("weight", "0.1", "1") + "</shape>"},
                       {"side of the display", " x=\"35\" y=\"30\"", posed + Driven("y", "30", "60")}};
     for (const Row &r : hosts)
         for (const std::string &hidden : {std::string(), std::string(" hidden=\"true\"")})
             for (const std::string &to : {std::string("h"), std::string("h/arm")}) {
-                if (r.what == "shape" && to != "h") continue;  // a bone stays where it is
+                if (r.what.rfind("shape", 0) == 0 && to != "h") continue;  // a bone stays where it is
                 const std::string host = "<layer id=\"h\" source=\"one\" rig=\"bones\"" + r.at + hidden + ">" + r.inside + "</layer>";
                 const std::string on = " x=\"30\" y=\"5\" width=\"30\" height=\"20\" attach=\"" + to + "\"", name = "the " + r.what + " of what it is attached to, " + to + hidden;
                 CHECK(Followed(s, name, kBack + host + "<layer id=\"n\" source=\"two\"" + on + "/>", kWake));
@@ -355,6 +357,18 @@ TEST(SceneFrameFollowsWhatItsNodesAreAttachedTo) {
                 CHECK(Followed(s, name + ", a group", kBack + host + "<group id=\"n\"" + on + "><effect type=\"grade\" brightness=\"0.1\"/><layer source=\"two\"/></group>", kWake));
                 CHECK(Followed(s, name + ", in a piece", kBack + host + "<layer id=\"n\" source=\"two\"" + on + "/>", kWake, "", {}, {L"n"}));
             }
+    // The camera takes the layer farther past the upper side of the display, and a group with it that is all in sight: in
+    // the group nothing is elsewhere than before but for what holds the layer at that side.
+    CHECK(Followed(s, "how far what it is attached to is past the side of the display",
+                   "<camera>" + Driven("y", "0", "8") + "</camera>" + kBack + "<layer id=\"h\" source=\"slab\" rig=\"bones\" hidden=\"true\" x=\"40\" y=\"-20\" width=\"80\" height=\"70\">"
+                   "<bone id=\"arm\" rotation=\"20\"/></layer><group x=\"20\" y=\"15\" width=\"120\" height=\"70\"><effect type=\"grade\" brightness=\"0.1\"/>"
+                   "<layer source=\"two\" x=\"20\" y=\"45\" width=\"40\" height=\"20\" attach=\"h\"/></group>", kWake));
+    // One without a size of its own is as large as that layer is written, which here is all that a setting changes.
+    for (const std::string &to : {std::string("h"), std::string("h/arm")})
+        CHECK(Followed(s, "how large what it is attached to is written, " + to,
+                       kBack + "<layer id=\"h\" source=\"one\" rig=\"bones\" hidden=\"true\" x=\"35\" y=\"22\" width=\"$c\" height=\"40\"/>" +
+                               Grouped("<fill color=\"#C08040\" attach=\"" + to + "\"/>"),
+                       Chosen("90"), Either("60", "90")));
 }
 
 TEST(SceneFrameFollowsTheCanvasAndTheCamera) {
@@ -648,7 +662,9 @@ TEST(SceneFrameFollowsPixelsThatAreEdited) {
     for (size_t i = 0; i < before.size(); ++i) before[i] = i / 60 < 25 ? 255 : 0, after[i] = i % 60 > 20 && i / 60 > 12 ? 255 : 0;
     for (const Row &row : rows)
         for (const bool grouped : {false, true}) {
-            const std::string body = kBack + (grouped ? Grouped(row.body) : row.body);
+            // What something is attached to stays outside the group.
+            const size_t apart = row.body.rfind("<layer id=\"h\"", 0) == 0 ? row.body.find("</layer>") + 8 : 0;
+            const std::string body = kBack + row.body.substr(0, apart) + (grouped ? Grouped(row.body.substr(apart)) : row.body.substr(apart));
             std::map<std::wstring, uint32_t> named;
             std::string used;
             uint32_t next = 1;
