@@ -2407,7 +2407,7 @@
   "settings.render.gpu": "显卡",
   "settings.render.gpu.auto": "自动（跟随 Windows）",
   "settings.render.gpu.gone": "先前选择的显卡（此电脑上不存在）",
-  "settings.render.gpu.detail.auto": "锁屏、开机登录界面和此处预览使用的显卡。Windows 显示卡设置中未给 AnimeLogon 指定显卡时，使用主显示器连接的显卡，当前为 {name}。",
+  "settings.render.gpu.detail.auto": "锁屏、开机登录界面和此处预览使用的显卡。Windows 显示卡设置中未指定 AnimeLogon 使用的显卡时，使用主显示器连接的显卡，当前为 {name}。",
   "settings.render.gpu.detail.windows": "锁屏、开机登录界面和此处预览使用的显卡。设为自动时，使用 Windows 显示卡设置中为 AnimeLogon 选择的「{choice}」，当前为 {name}。",
   "settings.render.gpu.detail.card": "锁屏、开机登录界面和此处预览均使用此显卡，Windows 显示卡设置中的选择不生效。",
   "settings.render.gpu.detail.gone": "此电脑上当前没有先前选择的显卡，暂时使用自动选择，当前为 {name}。",
