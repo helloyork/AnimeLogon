@@ -52,7 +52,7 @@ std::wstring Fifths(const std::vector<double> &held) {
 //   ANIMELOGON_SCENE_QUALITY  highest, high, medium or low; high without
 //   ANIMELOGON_SCENE_PIECES   how many pieces, divided at the topmost nodes; 0 without
 //   ANIMELOGON_SCENE_STEPS    the scene's seconds from one frame to the next; 0.0166667 without
-// and ANIMELOGON_SCENE_FRAMES, how many frames.
+// and ANIMELOGON_SCENE_FRAMES, how many frames, and ANIMELOGON_SCENE_SANDBOX_ONLY, anything for scene.exe alone.
 TEST(SceneRendererStaysWithinItsMemoryOnThisMachine) {
     const std::vector<std::wstring> scenes = Listed(L"ANIMELOGON_SCENES", L"");
     if (scenes.empty()) return;

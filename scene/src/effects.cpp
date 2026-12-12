@@ -148,11 +148,11 @@ struct EffectChain::State {
         if (QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &job, sizeof(job), nullptr) &&
             (job.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY)) limit = job.ProcessMemoryLimit;
     }
-    // Whether `bytes` more come near that limit. Where it is reached not only is a picture refused: the driver's own
-    // threads can end the process for want of a page.
-    bool Short(uint64_t bytes) const {
+    // Whether `bytes` more come to over so many sixteenths of that limit. It must not be reached: not only is a picture
+    // refused there, the card can be lost, and the driver's own threads can end the process for want of a page.
+    bool Short(uint64_t bytes, int sixteenths) const {
         PROCESS_MEMORY_COUNTERS memory{};
-        return limit && K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) && memory.PagefileUsage + bytes > limit * 3 / 4;
+        return limit && K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) && memory.PagefileUsage + bytes > limit / 16 * sixteenths;
     }
     // What has been let go of takes its memory until the card is done with the frames that used it. Waits for that, so
     // that what is made next does not come on top of it. With `driver`, has the driver give up what it goes on keeping of
@@ -188,12 +188,19 @@ struct EffectChain::State {
             }
         const uint64_t gone = Discard(spare);
         released += gone;
-        if (released && Short((uint64_t)w * h * (format == kFine ? 8 : 4))) {
+        const uint64_t more = (uint64_t)w * h * (format == kFine ? 8 : 4);
+        if (released && Short(more, 12)) {
             released += Discard(0);
             Settle(true);
             released = 0;
         } else if (gone && gone >= spare / 4) {
             Settle(false);
+        }
+        // A frame that by itself takes nearly all there is: what its layers so far have done with goes as well. The next
+        // frame makes it again, which is slow, but the scene goes on.
+        if (Short(more, 14) && Discard(0, true)) {
+            Settle(true);
+            released = 0;
         }
         pool.emplace_back();
         Pooled *p = &pool.back();
@@ -203,6 +210,7 @@ struct EffectChain::State {
         if (!made && Discard(0, true)) {
             // There is no room: without everything that could be made again there may be.
             Settle(true);
+            released = 0;
             made = Make(p, w, h, format);
         }
         p->busy = false;
