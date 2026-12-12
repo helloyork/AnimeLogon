@@ -18,7 +18,7 @@ import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
+import { askBody, bodyOf, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
 import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
@@ -178,9 +178,10 @@ function useEntering(id: string, query: string, wall: boolean) {
         // would be drawn as on one display the wall's size, out of place: there it is the picture
         // placed on its display, as the theme page shows it. Its first frame is drawn afresh.
         const framed = (e.audio || e.moving) && motion() && !wall;
-        const r = await fetch(framed ? `${ORIGIN}moving/${id}/${e.part}.bmp?${q}&lock=1&fresh=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
-        if (!r.ok) return null;
-        const url = URL.createObjectURL(await r.blob());
+        const r = await askBody(framed ? `${ORIGIN}moving/${id}/${e.part}.bmp?${q}&lock=1&fresh=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
+        const body = await bodyOf(r);
+        if (!body) return null;
+        const url = URL.createObjectURL(body);
         urls.push(url);
         const img = new Image();
         img.src = url;

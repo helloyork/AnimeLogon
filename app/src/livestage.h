@@ -37,16 +37,17 @@ public:
 
     // The newest frame of the scene at `width` x `height`, drawn as `inputs` say; null until the first. It
     // waits for nothing: `fresh` says whether it is another than last time, and its `current` whether it
-    // shows the newest change at the moment and framing of `inputs`. It is this stage's own until the next call.
+    // shows the newest change at the moment and framing of `inputs`. Its pixels are not touched again while the
+    // caller holds it, so that another thread may read them.
     // While a renderer is made, which the first call, one at another size or one after Rest starts, it is
     // the last frame there was.
-    const animelogon::plugin::Layers *Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
-                                            animelogon::RenderQuality quality, bool *fresh);
+    std::shared_ptr<const animelogon::plugin::Layers> Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
+                                                            animelogon::RenderQuality quality, bool *fresh);
     // Inputs of the scene held at values of the page's choosing, by their data names, in place of what Frame is given: the
     // time of day, waking. Until the next call; none holds none.
     void Hold(std::map<std::wstring, double> held);
     // The frame given last, if there has been one since Stop.
-    const animelogon::plugin::Layers *Last() const { return any_ ? &last_ : nullptr; }
+    std::shared_ptr<const animelogon::plugin::Layers> Last() const { return any_ ? last_ : nullptr; }
     // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
     // drawn with, which may be those of a call or two before.
     double DrawnAt() const { return lastInputs_.data.time; }
@@ -145,7 +146,7 @@ private:
     mutable std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs_;  // by the file's name
     mutable std::map<std::pair<std::wstring, std::wstring>, std::shared_ptr<const animelogon::rig::Edges>> edges_;  // by the picture's and the mask's
     mutable animelogon::scenegraph::Attachments attachments_;
-    animelogon::plugin::Layers last_;
+    std::shared_ptr<animelogon::plugin::Layers> last_ = std::make_shared<animelogon::plugin::Layers>();
     Shown lastShown_;
     animelogon::scene::Inputs lastInputs_;
     // And those no longer held, with what they were held at last, which no frame given may go on showing.

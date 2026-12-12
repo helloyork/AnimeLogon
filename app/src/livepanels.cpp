@@ -1,6 +1,7 @@
 #include "livepanels.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "animelogon/alc.h"
 #include "animelogon/settings.h"
@@ -63,11 +64,37 @@ bool LivePanels::Frame(const std::wstring &stream, const theme::Theme &theme, co
                        UINT width, UINT height, const LockMoment *lock, bool samples, Picture *out, RECT *where, bool *same,
                        int *next, std::vector<SkinView::Glass> *glasses, RECT *patch, skin::Blend *blend) {
     if (same) *same = false;
+    if (patch) *patch = RECT{};
     *next = kLiveIdleMs;
+    const std::function<Drawn()> draw = Ask(stream, theme, instance, panel, width, height, lock, samples, !same);
+    const Drawn d = draw ? draw() : Drawn{};
+    if (!d.drawn) return false;
+    *next = d.next;
+    if (glasses) *glasses = d.glasses;
+    if (blend) *blend = d.blend;
+    if (same) *same = d.same;
+    if (d.same) return true;
+    *where = d.where;
+    if (!patch || IsRectEmpty(&d.patch)) {
+        *out = *d.picture;
+        return true;
+    }
+    *patch = d.patch;
+    out->width = (UINT)(d.patch.right - d.patch.left);
+    out->height = (UINT)(d.patch.bottom - d.patch.top);
+    out->bgra.resize((size_t)out->width * out->height * 4);
+    for (UINT y = 0; y < out->height; ++y)
+        std::copy_n(d.picture->bgra.data() + (((size_t)d.patch.top + y) * d.picture->width + d.patch.left) * 4, (size_t)out->width * 4,
+                    out->bgra.data() + (size_t)y * out->width * 4);
+    return true;
+}
+
+std::function<LivePanels::Drawn()> LivePanels::Ask(const std::wstring &stream, const theme::Theme &theme, const std::wstring &instance, size_t panel,
+                                                   UINT width, UINT height, const LockMoment *lock, bool samples, bool fresh) {
     const theme::Instance *found = nullptr;
     for (const theme::Instance &i : theme.components)
         if (i.id == instance && i.visible) found = &i;
-    if (!found || !panel) return false;
+    if (!found || !panel) return nullptr;
     const ClockStyle &clock = library_.settings().clock;
 
     // Another component, other values, other clock settings (which a format 2 panel's words are
@@ -79,55 +106,78 @@ bool LivePanels::Frame(const std::wstring &stream, const theme::Theme &theme, co
     if (lock) signature += L"|lock=" + lock->user;
     if (samples && !lock) signature += L"|samples";
     Entry &entry = views_[stream + L"/" + instance + L".p" + std::to_wstring(panel)];
-    if (!entry.view || entry.view->Stale() || entry.signature != signature) {
+    std::function<void(LivePreview &)> show;
+    if (entry.signature != signature) {
         skin::Skin skin;
         skin::Values values;
-        if (!LoadInstance(library_, *found, &skin, &values)) return false;
+        if (!LoadInstance(library_, *found, &skin, &values)) return nullptr;
         // An empty <picture> shows the sample only on the stage, never as the lock screen shows it.
         skin.samples = samples && !lock;
         const RegionalFormat format = UserFormat();
-        // The view is kept, and shown the component afresh: a panel dragged on the stage is not set up
-        // from nothing for each step. Not one whose graphics card went away or is no longer the one
-        // chosen.
-        if (!entry.view || entry.view->Stale()) entry.view = std::make_unique<LivePreview>();
-        LivePreview *view = entry.view.get();
         if (skin.format2) {
             // Evaluated as the logon screen evaluates it, frame after frame, its one panel alone: one
             // the data shows only at times (a record while something plays) is drawn as nothing until
             // then, rather than looked for now.
             const skin::PreviewPlacement placed = skin::PlaceForPreview(skin, values);
-            view->Show(placed, (int)panel, true, lock ? lock->user : L"", clock, format);
             entry.listens = placed.instance->reads().audio;
             entry.paused = (int)skin.format2->paused;
+            show = [placed, panel, user = lock ? lock->user : std::wstring(), clock, format](LivePreview &view) {
+                view.Show(placed, (int)panel, true, user, clock, format);
+            };
         } else {
             // Format 1 has every panel always: the one asked for, resolved, its words filled in as drawn.
             skin::Resolved r = skin::Resolve(skin, values, clock, format);
             size_t k = 0;
             while (k < r.panels.size() && PanelNumber(r, k) != panel) ++k;
-            if (k == r.panels.size()) return false;
+            if (k == r.panels.size()) return nullptr;
             skin::Panel kept = std::move(r.panels[k]);
             r.panels.assign(1, std::move(kept));
             entry.listens = skin::Listens(r.panels[0]);
-            view->Show(r, clock, format);
             entry.paused = (int)alc::Paused::None;
+            show = [r = std::move(r), clock, format](LivePreview &view) { view.Show(r, clock, format); };
         }
         entry.sample = data::Sample(NowTicks());
         entry.signature = signature;
+        ++entry.set;
     }
     entry.used = GetTickCount64();
     // The components' cap for the power the machine is on, no faster than a preview draws.
     int rate = ComponentFrameRateNow(library_.settings().render, onBattery_, saver_, (alc::Paused)entry.paused);
     if (rate == kFpsDisplay || rate > kLivePreviewFps) rate = kLivePreviewFps;
-    entry.view->SetRate(rate);
     // Only a spectrum keeps the output device listened to.
     static const spectrum::Frame kSilence{};
-    const spectrum::Frame &audio = entry.listens ? Heard() : kSilence;
-    if (!entry.view->Draw(lock ? lock->data : entry.sample, audio, width, height, out, where, same, same ? patch : nullptr))
-        return false;
-    if (entry.view->Moving()) *next = std::max(1, 1000 / rate);
-    if (glasses) *glasses = entry.view->Glasses();
-    if (blend) *blend = entry.view->Blend();
-    return true;
+    return [view = entry.view, show = std::move(show), set = entry.set, rate, audio = entry.listens ? Heard() : kSilence,
+            data = lock ? lock->data : entry.sample, width, height, fresh] {
+        Drawn d;
+        if (show) view->show = show;
+        // The view is kept, and shown the component afresh: a panel dragged on the stage is not set up
+        // from nothing for each step. Not one whose graphics card went away or is no longer the one
+        // chosen.
+        const bool made = !view->preview || view->preview->Stale();
+        if (made) view->preview = std::make_unique<LivePreview>();
+        if ((made || view->shown != set) && view->show) view->show(*view->preview);
+        view->shown = set;
+        LivePreview &preview = *view->preview;
+        preview.SetRate(rate);
+        if (!preview.Step(data, audio, width, height, fresh ? nullptr : &d.same, fresh ? nullptr : &d.patch)) return d;
+        d.drawn = true;
+        if (preview.Moving()) d.next = std::max(1, 1000 / rate);
+        d.picture = &preview.Latest();
+        d.where = preview.Where();
+        d.glasses = preview.Glasses();
+        d.blend = preview.Blend();
+        return d;
+    };
+}
+
+void LivePanels::LetGo(Entry *entry) {
+    // What it drew on is in use where panels are drawn, and nothing of it may go while it is.
+    if (aside_) aside_([view = std::exchange(entry->view, nullptr)] { view->preview.reset(); });
+}
+
+void LivePanels::Forget() {
+    for (auto &[name, entry] : views_) LetGo(&entry);
+    views_.clear();
 }
 
 const spectrum::Frame &LivePanels::Heard() {
@@ -153,8 +203,12 @@ void LivePanels::Idle() {
     const ULONGLONG now = GetTickCount64();
     if (capture_.Listening() && now - asked_ > kListenMs) capture_.Stop();
     for (auto it = views_.begin(); it != views_.end();) {
-        if (now - it->second.used > kKeepMs) it = views_.erase(it);
-        else ++it;
+        if (now - it->second.used <= kKeepMs) {
+            ++it;
+            continue;
+        }
+        LetGo(&it->second);
+        it = views_.erase(it);
     }
 }
 

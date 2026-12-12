@@ -33,6 +33,7 @@
 #include "livepanels.h"
 #include "previewyield.h"
 #include "locksession.h"
+#include "pace.h"
 #include "pictures.h"
 #include "projectbuild.h"
 #include "projects.h"
@@ -147,6 +148,13 @@ private:
         size_t size = 0;
         int token = 0;
     };
+    // A frame of a wallpaper to be put in memory the page keeps (SharedFrame): what does that, and says where.
+    struct FrameAside {
+        std::function<std::vector<uint8_t>()> make;
+        SharedBody memory;  // what it writes into, held until it has
+        std::shared_ptr<Pace> pace;
+        UINT width = 0, height = 0;
+    };
     // Answers a request once `make` has made its body on a thread of its own (answering.h); meanwhile the
     // request waits, with a deferral. `bytes`, when the body's size is known beforehand: one large enough to
     // share is then written by that thread straight into memory made for it here.
@@ -157,7 +165,30 @@ private:
     // for the same picture (`key`) while one is waiting to be drawn takes its place, and both get the newer picture.
     void DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
                    const std::wstring &key);
-    // Answers the requests whose bodies `from` has made since (kAnswered, kDrawn).
+    // The same for a frame of a wallpaper (SharedFrame), on a thread that makes nothing else: frames follow one
+    // another, and wait for no other picture.
+    void FrameLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, FrameAside frame);
+    static constexpr UINT kFramed = WM_APP + 47;
+    // A frame of a panel that moves asked for by the page (moving/...), and where it goes: drawn on the panels' own
+    // thread, then answered.
+    struct PanelAsk {
+        std::function<LivePanels::Drawn()> draw;
+        std::wstring key, instance;  // the stream's panel; its component's placement
+        UINT width = 0, height = 0;  // of the display
+        bool shared = false;         // the page takes it through memory it keeps
+        bool body = false;           // or, as a bitmap, through memory made for it (ShareBody)
+        int token = 0;               // the memory it has for this panel, 0 for none
+    };
+    void PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk ask);
+    // The one thread moving panels are drawn on (LivePanels::DrawAside).
+    Answering &Panels();
+    static constexpr UINT kPaneled = WM_APP + 48;
+    struct PanelMemory {
+        SharedBody memory;
+        std::shared_ptr<Pace> pace;
+        ULONGLONG used = 0;
+    };
+    // Answers the requests whose bodies `from` has made since (kAnswered, kDrawn, kFramed, kPaneled).
     void Answered(Answering *from);
     static constexpr UINT kAnswered = WM_APP + 41;
     static constexpr UINT kDrawn = WM_APP + 45;
@@ -179,14 +210,19 @@ private:
         Heading heading;
         SharedBody shared;              // made beforehand for the body, when it is
         std::shared_ptr<bool> written;  // and the body was written into it, as the thread making it says
+        SharedBody frame;               // what a frame is written into beside its body (FrameLater), held until it is
+        std::function<void()> then;     // once it is answered
     };
     // Each is declared before the thread that writes into its memory, so that the thread has stopped before the
     // memory goes.
     std::map<uint64_t, Waiting> waiting_;  // by the number their bodies are made with
+    std::map<uint64_t, std::function<void()>> drawnThen_;  // what is done here once a thread has made one, by its number
+    std::map<std::wstring, PanelMemory> panelMemory_;      // by stream and panel, until it has not been asked for in a while
     uint64_t asked_ = 0;
     std::unique_ptr<Answering> answering_;  // once a body is made aside
     std::unique_ptr<Answering> drawing_;    // once a picture of a theme is (DrawLater)
-    std::map<uint64_t, std::function<void()>> drawnThen_;  // what is done here once drawing_ has made one, by its number
+    std::unique_ptr<Answering> framing_;    // once a wallpaper's frame is (FrameLater)
+    std::unique_ptr<Answering> paneling_;   // once a panel that moves is (PanelLater)
     std::map<uint64_t, SharedBody> copying_;  // bodies being copied into memory shared with the page, by number
     uint64_t copies_ = 0;
     std::unique_ptr<Answering> copier_;  // once one is
@@ -867,11 +903,9 @@ private:
         std::shared_ptr<const Parts> stillSent;  // StillFrame's, sent last
         // The memory its frames reach the page through (SharedFrame), and the token the
         // page knows it by; or `unshared`, where it cannot be had and frames go as bitmaps.
-        Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> shared;
-        uint8_t *sharedPixels = nullptr;
-        UINT64 sharedBytes = 0;
-        int sharedToken = 0;
+        SharedBody shared;
         bool unshared = false;
+        std::shared_ptr<Pace> pace;
     };
     // Puts in what a scene hears now: what this computer plays, or with `sample` and nothing playing, a made-up beat.
     void SceneSound(SceneEntry *entry, double time, bool sample, animelogon::scenegraph::Inputs *data);
@@ -907,12 +941,17 @@ private:
     // ask again.
     bool ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
                       std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes);
-    // A plugin's, a web wallpaper's or a scene's frame `frame` through memory shared with the page,
-    // `bytes` then saying where in it (JSON). False where memory cannot be shared, and frames go as
-    // bitmaps.
+    // A plugin's, a web wallpaper's or a scene's frame `frame` through memory shared with the page: what puts it
+    // there and says where in it (JSON) is then in frameAside_, for OnResource to have made on a thread of its own
+    // and answer with. False where memory cannot be shared, and frames go as bitmaps.
     // `looked`: the frame has the theme's brightness and blur already.
-    bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
-                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers, bool looked = false);
+    bool SharedFrame(const std::wstring &id, const std::wstring &query, const std::shared_ptr<const animelogon::plugin::Layers> &frame,
+                     bool credential, SceneEntry *entry, std::wstring *headers, bool looked = false);
+    FrameAside frameAside_;
+    // Memory the page keeps and is told of by its token (media.tsx sharedMemory), for pictures that follow one
+    // another: at least `size` bytes, in whole steps of `step`. False when there is no such memory to be had.
+    bool SharePixels(size_t size, size_t step, SharedBody *out);
+    bool pixelsUnshared_ = false;  // it could not be had once: not tried again with this browser
     // Where theme `t`'s wallpaper is divided for its components (parts.h); nowhere while they are not shown. Also under
     // the lowest layer of the open theme while the page lists components to add there (addingUnder_).
     Division Divided(const std::wstring &id, const animelogon::theme::Theme &t) const;
