@@ -149,6 +149,8 @@ void Write(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring 
 // Its shapes for the page: an array of {id, name, named, moves}, `moves` how many vertices it moves. The person's names
 // for them are in `names` as "<asset>/shape:<shape>".
 void WriteShapes(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names);
+// What the person calls a shape of the rig `asset`: the name they gave it, or "Shape <n>" for one made as "shape-<n>".
+std::wstring ShapeName(const std::wstring &asset, const std::wstring &shape, const std::map<std::wstring, std::wstring> &names);
 // Where the joints are in a pose, as JSON: by chain, the x and y of each joint one after the other.
 std::wstring JointsOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
 

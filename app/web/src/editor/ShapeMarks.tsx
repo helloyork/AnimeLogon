@@ -12,7 +12,7 @@ import { useMeshShown } from './MeshMarks';
 import { boxOf, onPlaces, type Size } from './scenepointer';
 import { pointAt } from './scenesnap';
 import { spanOfPicked } from './shapemath';
-import { dabShape, marqueeOf, pickedOf, stagePlaces, usePicked } from './shapepointer';
+import { axisPeeked, dabShape, marqueeOf, pickedOf, stagePlaces, usePicked } from './shapepointer';
 
 const DOT = 2, PICKED = 3.25, KNOB = 22;
 const BRUSHES = { push: 'bones.shape.push', smooth: 'bones.shape.smooth', restore: 'bones.shape.restore' } as const;
@@ -32,7 +32,7 @@ export function ShapeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     // The line a symmetric brush mirrors about, across the whole box.
     const axis = svg.querySelector<SVGGElement>('.axis');
     if (axis) {
-      const on = !!q && brush && tool.symmetric;
+      const on = !!q && ((brush && tool.symmetric) || axisPeeked());
       axis.style.display = on ? '' : 'none';
       if (on) {
         const top = pointAt(q!, tool.axis, 0), bottom = pointAt(q!, tool.axis, 1);

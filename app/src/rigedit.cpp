@@ -1519,14 +1519,17 @@ void Write(json::Writer &w, const rig::Rig &r, const std::wstring &asset, const 
 void WriteShapes(json::Writer &w, const rig::Rig &r, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names) {
     w.BeginArray();
     for (const rig::Shape &s : r.shapes) {
-        const auto named = names.find(asset + L"/shape:" + s.id);
-        std::wstring of, name = s.id;
-        long long n = 0;
-        if (named != names.end()) name = named->second;
-        else if (Numbered(s.id, &of, &n) && of == L"shape") name = i18n::Tr("project.layer.shape", {{L"n", std::to_wstring(n)}});
-        w.BeginObject().Member(L"id", s.id).Member(L"name", name).Member(L"named", named != names.end()).Member(L"moves", (int)s.moves.size()).EndObject();
+        const bool named = names.count(asset + L"/shape:" + s.id) > 0;
+        w.BeginObject().Member(L"id", s.id).Member(L"name", ShapeName(asset, s.id, names)).Member(L"named", named).Member(L"moves", (int)s.moves.size()).EndObject();
     }
     w.EndArray();
+}
+
+std::wstring ShapeName(const std::wstring &asset, const std::wstring &shape, const std::map<std::wstring, std::wstring> &names) {
+    if (const auto named = names.find(asset + L"/shape:" + shape); named != names.end()) return named->second;
+    std::wstring of;
+    long long n = 0;
+    return Numbered(shape, &of, &n) && of == L"shape" ? i18n::Tr("project.layer.shape", {{L"n", std::to_wstring(n)}}) : shape;
 }
 
 std::wstring JointsOf(const rig::Rig &r, const std::vector<rig::BonePose> &pose) {

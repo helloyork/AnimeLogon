@@ -176,16 +176,22 @@ void Host::FinishRig() {
     if (job->warm) return CheckRigs();  // what was asked for meanwhile
     std::vector<std::wstring> made;
     std::wstring why = job->made.why, file;
+    // What the person calls the shapes the new mesh cannot carry, read before the step forgets their names.
+    std::wstring lost;
+    if (!job->made.lost.empty() && projects_.open() && projects_.now().animation) {
+        const project::Animation &a = *projects_.now().animation;
+        sg::Document d;
+        const sg::Node *layer = sg::Parse(a.scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, job->layer) : nullptr;
+        const std::wstring *rig = layer ? layer->Find(L"rig") : nullptr;
+        for (const std::wstring &shape : job->made.lost)
+            lost += (lost.empty() ? L"" : i18n::Tr("list.separator")) + (rig ? rigedit::ShapeName(*rig, shape, a.names) : shape);
+    }
     projects_.Gesture(job->gesture);
     const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept);
     const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin, job->needs.mesh};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
     // A shape that the new mesh cannot carry is gone with this step, which brings it back undone.
-    if (ok && !job->made.lost.empty()) {
-        std::wstring names;
-        for (const std::wstring &shape : job->made.lost) names += (names.empty() ? L"" : i18n::Tr("list.separator")) + shape;
-        Toast(i18n::Tr("project.shapes_lost", {{L"names", names}}), i18n::Tr("edit.undo"), L"undo");
-    }
+    if (ok && !lost.empty()) Toast(i18n::Tr("project.shapes_lost", {{L"names", lost}}), i18n::Tr("edit.undo"), L"undo");
     if (job->again) {
         // Without one the layer keeps the mesh it has, which is asked for no second time.
         if (!ok) {

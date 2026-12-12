@@ -16,7 +16,7 @@ import { SceneField, valueOf, type Owner } from './scenefields';
 import { Head } from './SceneView';
 import { layerName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
-import { SCULPT_SIZES } from './shapepointer';
+import { peekAxis, SCULPT_SIZES } from './shapepointer';
 
 const MOST = 16;  // shapes of a rig (common/include/animelogon/rig.h kMaxShapes)
 
@@ -128,7 +128,7 @@ function ShapeRow({ layer, shape, on }: { layer: SceneLayer; shape: RigShape; on
           <small className="shape-weight">{weight} %</small>
         </button>
       )}
-      <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
+      <Menu positioning={{ position: 'below', align: 'end', offset: 4 }} onOpenChange={(_, d) => { if (!d.open) peekAxis(false); }}>
         <MenuTrigger disableButtonEnhancement>
           <IconButton size="sm" quiet className="more" label={tr('layers.options', { name: shape.name })} icon={<MoreHorizontal16Regular />} />
         </MenuTrigger>
@@ -136,7 +136,9 @@ function ShapeRow({ layer, shape, on }: { layer: SceneLayer; shape: RigShape; on
           <MenuList>
             <MenuItem secondaryContent="F2" onClick={() => setNaming(true)}>{tr('layers.rename')}</MenuItem>
             <MenuItem onClick={() => void duplicateShape(layer, shape)}>{tr('layers.duplicate')}</MenuItem>
-            <MenuItem onClick={() => void bend(layer.id, [{ do: 'shapeMirror', shape: shape.id, axis: +tool.axis.toFixed(5) }])}>{tr('bones.shape.mirror')}</MenuItem>
+            {/* About the line the symmetric brush mirrors about, which the stage shows while this is pointed at. */}
+            <MenuItem onMouseEnter={() => peekAxis(true)} onMouseLeave={() => peekAxis(false)} onFocus={() => peekAxis(true)} onBlur={() => peekAxis(false)}
+              onClick={() => { peekAxis(false); void bend(layer.id, [{ do: 'shapeMirror', shape: shape.id, axis: +tool.axis.toFixed(5) }]); }}>{tr('bones.shape.mirror')}</MenuItem>
             <MenuItem disabled={!shape.moves} onClick={() => void bend(layer.id, [{ do: 'shapeReset', shape: shape.id }])}>{tr('bones.shape.reset')}</MenuItem>
             <MenuDivider />
             <MenuItem secondaryContent="Delete" onClick={() => void removeShape(layer, shape.id)}>{tr('layers.delete')}</MenuItem>

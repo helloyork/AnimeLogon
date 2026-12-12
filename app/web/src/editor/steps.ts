@@ -5,7 +5,7 @@ import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
-import { CAMERA, chainsOf, findLayer, scene, shapeHolder, shapeOf } from './scene';
+import { CAMERA, chainsOf, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
 import { clipName, propertyName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
 import { keyNear, trackOf } from './tracks';
@@ -32,6 +32,10 @@ function nameOf(id: string): string {
   const slash = id.indexOf('/');
   const shape = shapeHolder(id);
   if (shape) return shape.name;
+  // A chain or a shape of a rig, as a rename names it: "<rig>/<chain>", "<rig>/shape:<id>".
+  const rig = slash > 0 ? id.slice(0, slash) : '', part = id.slice(slash + 1), s = scene();
+  const ofRig = part.startsWith(SHAPE) ? s?.shapes?.[rig]?.find(x => x.id === part.slice(SHAPE.length)) : s?.rigs?.[rig]?.find(c => c.id === part);
+  if (ofRig) return ofRig.name;
   if (slash > 0) {
     const layer = findLayer(id.slice(0, slash))?.layer, chain = id.slice(slash + 1).replace(/-\d+$/, '');
     return chainsOf(layer).find(c => c.id === chain)?.name ?? (layer ? layerName(layer) : id);

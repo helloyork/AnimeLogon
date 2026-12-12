@@ -168,7 +168,9 @@ function dragVertices(layer: string, shape: string, kind: DragKind, p: Point, si
     void finish(layer, shape, cancelled ? null : edit);
   });
 }
-function pressMarquee(layer: string, shape: string, p: Point, size: Size, event: PointerEvent) {
+// A drag draws a rectangle that picks what is in it; a click picks the vertex under it, or on nothing lets go of them.
+// `under`: the vertex pressed on, -1 for none.
+function pressMarquee(layer: string, shape: string, under: number, p: Point, size: Size, event: PointerEvent) {
   const how = pickingOf(event), was = pickedOf(layer, shape);
   marquee = { layer, from: p, to: p };
   track(event, by => {
@@ -179,15 +181,19 @@ function pressMarquee(layer: string, shape: string, p: Point, size: Size, event:
     marquee = null;
     const places = stagePlaces(layer, shape, size);
     if (cancelled || !m || !places) return tell();
-    const moved = Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y) >= START;
-    // A click on nothing lets go of what is picked.
-    pickVertices(layer, shape, moved ? combine(was, inRect(places, m.from, m.to), how) : how === 'replace' ? [] : was);
+    if (Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y) >= START) return pickVertices(layer, shape, combine(was, inRect(places, m.from, m.to), how));
+    // Shift with a click on one that is picked lets go of it.
+    if (under >= 0) return pickVertices(layer, shape, combine(was, [under], how === 'add' && was.includes(under) ? 'remove' : how));
+    pickVertices(layer, shape, how === 'replace' ? [] : was);
   });
 }
+// A press on what is picked, or inside the frame round it, moves it; on a handle of the frame scales or turns it; anywhere
+// else it picks. A vertex not picked is not moved straight away: where the mesh is fine, nearly every press is near one,
+// and a rectangle could not be drawn.
 function pressVertices(layer: string, shape: string, mark: string | undefined, p: Point, size: Size, event: PointerEvent) {
   const places = stagePlaces(layer, shape, size);
   if (!places) return;
-  const list = pickedOf(layer, shape), span = spanOfPicked(places, list);
+  const list = pickedOf(layer, shape), span = spanOfPicked(places, list), plain = !event.shiftKey && !event.altKey && !event.ctrlKey;
   if (mark?.startsWith('handle ') && span) {
     const h = mark.slice(7) as Handle;
     if (h === 'turn') return dragVertices(layer, shape, 'turn', p, size, event);
@@ -195,19 +201,10 @@ function pressVertices(layer: string, shape: string, mark: string | undefined, p
     return dragVertices(layer, shape, 'scale', p, size, event, { x, y });
   }
   const v = nearestVertex(places, p, REACH);
-  if (v >= 0) {
-    const how = pickingOf(event);
-    if (how !== 'replace' || !list.includes(v)) {
-      const next = combine(list, [v], how === 'replace' ? 'replace' : list.includes(v) && how === 'add' ? 'remove' : how);
-      pickVertices(layer, shape, next);
-      if (!next.includes(v)) return;
-    }
+  if (plain && v >= 0 && list.includes(v)) return dragVertices(layer, shape, 'move', p, size, event);
+  if (plain && span && list.length > 1 && p.x >= span.left - REACH && p.x <= span.right + REACH && p.y >= span.top - REACH && p.y <= span.bottom + REACH)
     return dragVertices(layer, shape, 'move', p, size, event);
-  }
-  // Inside the rectangle of what is picked it is moved; elsewhere a rectangle picks.
-  if (span && !event.shiftKey && !event.altKey && !event.ctrlKey && p.x >= span.left - REACH && p.x <= span.right + REACH && p.y >= span.top - REACH && p.y <= span.bottom + REACH && list.length > 1)
-    return dragVertices(layer, shape, 'move', p, size, event);
-  pressMarquee(layer, shape, p, size, event);
+  pressMarquee(layer, shape, v, p, size, event);
 }
 
 // With the arrow keys, a pixel of the layer's picture (Shift: ten); presses in quick succession are one step to undo.
@@ -241,6 +238,13 @@ export function shapeKey(e: KeyboardEvent): boolean {
 }
 
 /* --- the axis a symmetric brush mirrors about --- */
+// Also what a shape is mirrored about (ShapeView.tsx), shown while that is pointed at in its menu.
+let peeked = false;
+export const axisPeeked = () => peeked;
+export function peekAxis(on: boolean) {
+  peeked = on;
+  tell();
+}
 function pressAxis(layer: string, p: Point, size: Size, event: PointerEvent) {
   const start = boneTool().axis;
   track(event, by => {
