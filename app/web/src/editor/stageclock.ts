@@ -6,6 +6,11 @@
 // Kept apart from the page's state, as the bone tool is (bonetool.ts), and outside the stage's components:
 // selecting, editing, resizing the window or folding a column leave it where it is, and an edit made while it
 // is held is drawn at the moment held. Another project starts again at 0, playing.
+//
+// A tool that paints on the picture or moves its points holds it while it is in use (toolhold.ts), so that the
+// picture does not drift under the brush as the camera or the layer moves: taken while it plays, the stage stays at
+// the moment it was taken at, and plays on from where it is when the tool is put away. Play pressed meanwhile plays,
+// and then it is left as the person has it.
 import { useSyncExternalStore } from 'react';
 import type { FrameClock } from '../media';
 
@@ -21,8 +26,10 @@ interface Clock {
   speed: number;
   reach: number;   // the furthest moment it has been taken to or played to since the start
   loop: number;    // where it comes round to the start while playing, and the furthest it is taken to; 0 for never
+  tool: string;    // the tool in use that holds it, '' for none
+  resume: boolean; // whether it plays again when that tool is put away: it was playing when the tool was taken
 }
-let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: 0 };
+let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: 0, tool: '', resume: false };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -45,9 +52,13 @@ export const stageHeld = () => !clock.playing;
 export const stageSpeed = () => clock.speed;
 export const stageReach = () => Math.max(clock.reach, stageTime());
 
-// The project the stage shows: another one than before starts at 0, playing at the usual speed.
+// The project the stage shows: another one than before starts at 0, playing at the usual speed, or held there until a
+// tool that holds it is put away.
 export function stageFor(project: string) {
-  if (project !== clock.project) clock = { project, playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: clock.loop };
+  if (project !== clock.project) {
+    const { loop, tool } = clock;
+    clock = { project, playing: !tool, at: 0, since: performance.now(), speed: 1, reach: 0, loop, tool, resume: !!tool };
+  }
 }
 // Played round from `seconds` back to the start, and taken no further than that; or, with 0, played on for ever.
 export function loopStage(seconds: number) {
@@ -56,10 +67,22 @@ export function loopStage(seconds: number) {
   set({ loop: seconds, at: seconds > 0 ? Math.min(t, seconds) : t, since: performance.now() });
 }
 
+// Played or held by the person: a tool that holds it no longer plays it again when it is put away.
 export function playStage(on: boolean) {
   if (on === clock.playing) return;
-  set({ playing: on, at: stageTime(), since: performance.now() });
+  set({ playing: on, at: stageTime(), since: performance.now(), resume: false });
 }
+// Held while `tool` is in use, '' once none is. Taken while it plays, it stays at the moment it was taken at; put
+// away, it plays on from where it is then, unless play or pause was pressed meanwhile. One such tool taken after
+// another leaves it as it is.
+export function holdStageFor(tool: string) {
+  if (tool === clock.tool) return;
+  if (tool && !clock.tool) set({ tool, resume: clock.playing, playing: false, at: stageTime(), since: performance.now() });
+  else if (tool) set({ tool });
+  else set({ tool: '', resume: false, ...(clock.resume && !clock.playing ? { playing: true, since: performance.now() } : {}) });
+}
+// The tool that holds it, while that tool is what stopped it playing.
+export const stageHeldFor = () => (!clock.playing && clock.resume ? clock.tool : '');
 // Held at `t` (seconds, not before 0), or playing on from it when `play`.
 export function seekStage(t: number, play = false) {
   const at = Math.max(0, clock.loop > 0 ? Math.min(t, clock.loop) : t);

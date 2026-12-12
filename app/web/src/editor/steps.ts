@@ -51,6 +51,19 @@ function nameOf(id: string): string {
   if (fx) return effectLabel(fx.layer, fx.effect);
   return getState().open?.instances.find(i => i.id === id)?.label ?? id;
 }
+// What a motion moves: an effect's value is the effect's, as exposing it to the theme's user is (`setting`'s `on`),
+// though the motion is kept on its layer; anything else is the layer's or the bone's that keeps it.
+function moverName(id: string, at: unknown, motion: unknown): string {
+  let property = str((motion as Args | undefined)?.property);
+  if (!property && typeof at === 'number') {
+    const layer = findLayer(id)?.layer;
+    property = layer?.motions[at]?.property ?? '';
+  }
+  const dot = property.indexOf('.'), layer = dot > 0 && !id.includes('/') ? findLayer(id)?.layer : undefined;
+  const effect = layer?.effects.find(x => x.id === property.slice(0, dot));
+  return layer && effect ? effectLabel(layer, effect) : nameOf(id);
+}
+const settingName = (id: string) => scene()?.settings?.find(x => x.id === id)?.label || id;
 // Keys: of a track, "the X of Sea"; several, counted.
 const what = (e: Args) => ({ name: nameOf(str(e.id)), what: propertyName(str(e.id), str(e.property)) });
 const ats = (v: unknown) => (Array.isArray(v) ? v.length : v === undefined ? 0 : 1);
@@ -99,9 +112,10 @@ function editName(e: Args, all: Args[]): string {
     case 'motionAdd':
       // The camera's slow moves are added as several of them at once.
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
-      return said('step.change', nameOf(id));
-    case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
+      return said('step.change', moverName(id, e.at, e.motion));
+    case 'motionSet': case 'motionRemove': return said('step.change', moverName(id, e.at, e.motion));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
+    case 'eyesSet': return said('step.eyes', nameOf(id));
     case 'meshSet': {
       const locked = (e.values as Args | undefined)?.locked;
       return said(locked === undefined ? 'step.mesh' : locked ? 'step.mesh_lock' : 'step.mesh_unlock', nameOf(id));
@@ -110,9 +124,16 @@ function editName(e: Args, all: Args[]): string {
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
     case 'wear': case 'lifeSet': return said('step.change', nameOf(id));
-    case 'setting': return said('step.change', nameOf(str(e.on) || id));
-    // A setting taken away is named as it was shown to whoever uses the theme.
-    case 'settingRemove': return said('step.change', scene()?.settings?.find(x => x.id === id)?.label || nameOf(id));
+    // A setting is named as it is shown to whoever uses the theme; one made for a value, by what has the value.
+    case 'setting':
+      if (str(e.on)) return said('step.change', nameOf(str(e.on)));
+      return id ? said('step.change', settingName(id)) : said('step.add', str(e.label));
+    case 'settingRemove': return said('step.remove', settingName(id));
+    case 'settingMove': return said('step.order', settingName(id));
+    case 'settingPlace': case 'settingUnplace': return said('step.change', settingName(id));
+    case 'settingGroup': return !str(e.label) ? said('step.add', str(e.to)) : str(e.to) && str(e.to) !== str(e.label) ? said('step.rename', str(e.label)) : said('step.change', str(e.label));
+    case 'settingGroupRemove': return said('step.remove', str(e.label));
+    case 'settingGroupMove': return said('step.order', str(e.label));
     case 'keySet': return keysSet(all);
     case 'keyRemove': return tn('step.keys_remove', all.filter(x => x.do === 'keyRemove').reduce((n, x) => n + ats(x.at), 0));
     case 'keysMove': return tn('step.keys_move', counted(e.keys));

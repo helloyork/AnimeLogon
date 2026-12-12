@@ -320,8 +320,10 @@ TEST(SceneEditSettings) {
     m = Done(with, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"drive","property":"opacity","by":"$)" + id + LR"(","from":0.5,"to":1}})");
     d = Read(Done(m, L"{\"do\":\"settingRemove\"," + by + L"}"));
     CHECK(d.nodes[0].motions.empty() && *d.nodes[0].Find(L"opacity") == L"0.75");
-    // Without a property that takes it, it goes.
-    CHECK(Read(Done(with, LR"({"do":"effectRemove","effect":"bend-1"})")).settings.empty());
+    // Without a property that takes it, it stays in the project, to be used again; the theme built leaves it out.
+    const MomentRef unused = Done(with, LR"({"do":"effectRemove","effect":"bend-1"})");
+    sg::Document built;
+    CHECK(Read(unused).settings.size() == 1 && sg::Parse(edit::Built(*unused, [](const sg::Placed &) { return sg::Size{640, 360}; }).document, sg::Mode::Package, &built, nullptr) && built.settings.empty());
 
     // A colour.
     m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#102030"})");

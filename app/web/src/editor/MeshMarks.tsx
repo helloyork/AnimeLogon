@@ -44,7 +44,7 @@ export function placesOf(mesh: MeshShape, shape: string | null): Float32Array {
   return out;
 }
 // The shape that is edited, which the mesh is shown as: none while the tool only views.
-export const shapeShown = (t: BoneTool) => (t.mode === 'shapes' && t.shaping !== 'view' ? t.shape : null);
+export const shapeShown = (t: BoneTool) => (t.mode === 'shapes' && t.shaping !== 'view' && t.shaping !== 'eyes' ? t.shape : null);
 
 function edgesOf(triangles: number[]): Uint32Array {
   const seen = new Set<number>(), out: number[] = [];

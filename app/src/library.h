@@ -360,6 +360,9 @@ public:
     void WriteLibrary(json::Writer &w) const;
     // The open theme in detail, or null.
     void WriteOpen(json::Writer &w) const;
+    // A scene's settings as the theme page shows them, with `values` the person's: `settings`, each in the window's
+    // language, with its value, whether it was changed, and whether it is shown.
+    void WriteSceneSettings(json::Writer &w, const animelogon::scenegraph::Document &doc, const animelogon::scenegraph::Values &values) const;
     // A wallpaper's name as the page shows it, in the window's language: a plugin's as its plugin.xml
     // gives it.
     std::wstring WallpaperName(const std::wstring &ref) const;

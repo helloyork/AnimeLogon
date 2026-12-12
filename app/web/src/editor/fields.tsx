@@ -690,12 +690,13 @@ function StrengthField({ instId, setting: s, strength, onReset }: { instId: stri
 // one value it stands for when it is all there is to it (the native side writes either, as the value asked takes).
 // `sub` sets it under the switch above it. A setting that takes another's value until set says so.
 // `viewKey` is the key its units are read from (viewFor), where that is not its own.
-export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
-  instId: string; setting: Setting; onReset: (keys: string[]) => void; sub?: boolean; viewKey?: string;
+// With `write`, a value goes there instead of to the theme (the Editor's preview of a theme page, editor/exposed.ts).
+export function SettingField({ instId, setting: s, onReset, sub, viewKey, write: own }: {
+  instId: string; setting: Setting; onReset: (keys: string[]) => void; sub?: boolean; viewKey?: string; write?: (v: string | number, gesture?: number) => void;
 }) {
   if (s.kind === 'toggle' && s.strength) return <StrengthField instId={instId} setting={s} strength={s.strength} onReset={onReset} />;
   const id = `set-${instId}-${s.id}`;
-  const write = writer(instId, s.id);
+  const write = own ?? writer(instId, s.id);
   const follows = s.follows && !s.modified ? t('inspector.follows', { name: s.followsLabel ?? s.follows }) : '';
   const detail = [follows, s.detail].filter(Boolean).join(' ') || undefined;
   const common = { id, label: s.label, detail, modified: s.modified, sub, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };

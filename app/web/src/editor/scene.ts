@@ -152,6 +152,22 @@ export function askSculpt(layer: string, edits: Edit[]): Promise<Offsets> {
   });
 }
 
+/* --- the eyes in a box over a layer's picture --- */
+type EyesFound = Extract<FromNative, { type: 'projectEyes' }>;
+const eyeing = new Map<number, (a: EyesFound) => void>();
+export function setEyesFound(a: EyesFound) {
+  eyeing.get(a.seq)?.(a);
+  eyeing.delete(a.seq);
+}
+// What the finder makes of the box (app/src/eyefinder.h), left, top, right and bottom in parts of the picture: no step.
+export function askEyes(layer: string, box: [number, number, number, number]): Promise<EyesFound> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    eyeing.set(seq, done);
+    send('projectEyes', { layer, box, seq });
+  });
+}
+
 /* --- what can be seen at a point of the stage --- */
 const hits = new Map<number, (layers: string[]) => void>();
 export function setHit(m: { seq: number; layers: string[] }) {

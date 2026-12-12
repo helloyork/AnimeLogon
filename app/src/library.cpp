@@ -2288,6 +2288,37 @@ void WriteUse(json::Writer &w, const scenegraph::Document &doc, const skin::Sett
 
 }  // namespace
 
+void Library::WriteSceneSettings(json::Writer &w, const scenegraph::Document &doc, const scenegraph::Values &values) const {
+    // In the window's language where the scene has words for it (scenegraph::LabelIn), else as written; the
+    // built-in scenes' words are the app's own (i18n::Label).
+    const std::wstring lang = i18n::Tag(i18n::Current());
+    w.Key(L"settings").BeginArray();
+    for (const auto &setting : doc.settings) {
+        // A picture setting's value is the scene's own picture (its default) or a picture wallpaper's id.
+        const skin::Setting &s = setting.base;
+        w.BeginObject().Member(L"id",s.id).Member(L"kind",setting.image ? L"image" : KindName(s.kind)).Member(L"label",i18n::Label(scenegraph::LabelIn(setting,lang)));
+        w.Member(L"detail",i18n::Label(scenegraph::DetailIn(setting,lang))).Member(L"value",scenegraph::ValueOf(doc,values,s.id));
+        w.Member(L"modified",values.count(s.id)>0).Member(L"min",s.min).Member(L"max",s.max).Member(L"step",s.step);
+        w.Member(L"group",i18n::Label(scenegraph::GroupIn(setting,lang))).Member(L"shown",scenegraph::Shown(doc,values,setting));
+        if (s.kind == skin::SettingKind::Number) WriteUse(w, doc, s);
+        if (!setting.image) {
+            w.Key(L"options").BeginArray();
+            for (const skin::Option &option : s.options)
+                w.BeginObject().Member(L"value",option.value).Member(L"label",i18n::Label(scenegraph::OptionIn(setting,option,lang))).EndObject();
+            w.EndArray();
+        } else {
+            // The scene's own picture, then the library's picture wallpapers.
+            w.Key(L"options").BeginArray();
+            w.BeginObject().Member(L"value",s.fallback).Member(L"label",i18n::Tr("inspector.scene_picture.own")).EndObject();
+            for (const WallpaperInfo &info : wallpapers_)
+                if (info.kind == WallpaperKind::Image) w.BeginObject().Member(L"value",info.id).Member(L"label",WallpaperName(info.id)).EndObject();
+            w.EndArray();
+        }
+        w.EndObject();
+    }
+    w.EndArray();
+}
+
 void Library::WriteOpen(json::Writer &w) const {
     if (open_.empty()) {
         w.Null();
@@ -2334,29 +2365,9 @@ void Library::WriteOpen(json::Writer &w) const {
         w.Key(L"scene").BeginObject().Member(L"id",L"wallpaper").Member(L"label",i18n::Tr("inspector.wallpaper"));
         w.Member(L"static",wp && wp->sceneFps == 0 && set_.render.quality == RenderQuality::Auto);
         w.Member(L"panels",0);
-        w.Key(L"settings").BeginArray();
-        for (const auto &setting : doc.settings) {
-            // A picture setting's value is the scene's own picture (its default) or a picture wallpaper's id.
-            const skin::Setting &s = setting.base;
-            w.BeginObject().Member(L"id",s.id).Member(L"kind",setting.image ? L"image" : KindName(s.kind)).Member(L"label",i18n::Label(s.label));
-            w.Member(L"detail",i18n::Label(s.detail)).Member(L"value",scenegraph::ValueOf(doc,o.wallpaperValues,s.id));
-            w.Member(L"modified",o.wallpaperValues.count(s.id)>0).Member(L"min",s.min).Member(L"max",s.max).Member(L"step",s.step);
-            w.Member(L"group",i18n::Label(setting.group)).Member(L"shown",scenegraph::Shown(doc,o.wallpaperValues,setting));
-            if (s.kind == skin::SettingKind::Number) WriteUse(w, doc, s);
-            if (!setting.image) {
-                WriteOptions(w,s.options);
-            } else {
-                // The scene's own picture, then the library's picture wallpapers.
-                w.Key(L"options").BeginArray();
-                w.BeginObject().Member(L"value",s.fallback).Member(L"label",i18n::Tr("inspector.scene_picture.own")).EndObject();
-                for (const WallpaperInfo &info : wallpapers_)
-                    if (info.kind == WallpaperKind::Image) w.BeginObject().Member(L"value",info.id).Member(L"label",WallpaperName(info.id)).EndObject();
-                w.EndArray();
-            }
-            w.EndObject();
-        }
+        WriteSceneSettings(w, doc, o.wallpaperValues);
         // Format 2 has no per-layer adjustments: everything a user changes is a setting.
-        w.EndArray().Key(L"parts").BeginArray();
+        w.Key(L"parts").BeginArray();
         w.EndArray().EndObject();
     } else if (plugin::Manifest m; LoadPlugin(open_, &m)) {
         // A plugin's settings (plugin.h) as a scene's are shown, in the window's language.

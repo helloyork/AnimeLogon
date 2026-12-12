@@ -4,9 +4,14 @@ import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
 import * as bonetool from './editor/bonetool';
 import * as shapepointer from './editor/shapepointer';
+import * as eyespointer from './editor/eyespointer';
 import { boxOf } from './editor/scenepointer';
 import * as sheet from './editor/sheet';
 import * as keying from './editor/keying';
+import * as curves from './editor/curves';
+import * as exposed from './editor/exposed';
+import * as stageclock from './editor/stageclock';
+import * as areatool from './editor/areatool';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -59,15 +64,23 @@ export function exposeForTests() {
     fitPreview: () => {},
     // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
     // track readers they are made of (editor/tracks.ts); where the dope sheet puts keys (editor/sheet.ts), and the keys
-    // selected on it and automatic keying (editor/keying.ts).
+    // selected on it and automatic keying (editor/keying.ts); the curve editor's model (editor/curves.ts), whose canvases
+    // each say where they drew their keys and handles (`marks()` on the canvas element, CurveCanvas.tsx).
     keyframes,
     tracks,
-    // The bone tool's state and the vertices of a shape that are picked (editor/bonetool.ts, editor/shapepointer.ts), and
-    // where a layer's box is on a stage of a size (editor/scenepointer.ts).
+    // The bone tool's state, the vertices of a shape that are picked and the eyes framed (editor/bonetool.ts,
+    // editor/shapepointer.ts, editor/eyespointer.ts), and where a layer's box is on a stage of a size (editor/scenepointer.ts).
     bonetool,
     shapepointer,
+    eyespointer,
     boxOf,
     sheet,
     keying,
+    curves,
+    // The panel of exposed properties (editor/exposed.ts): opened, a row selected, values tried out.
+    exposed,
+    // The stage's clock, and the tools that make an area (editor/stageclock.ts, editor/areatool.ts).
+    stageclock,
+    areatool,
   });
 }

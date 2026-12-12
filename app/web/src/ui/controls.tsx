@@ -227,7 +227,7 @@ export function TimeInput({ id, label, value, onCommit, size = 'sm' }: {
 }
 
 // A line of text, written when Enter is pressed or the field is left.
-export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live }: {
+export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live, placeholder }: {
   id?: string;
   label?: string;
   value: string;
@@ -238,12 +238,13 @@ export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, 
   autoFocus?: boolean;
   onEnter?: () => void;
   live?: (v: string) => void;  // every keystroke, for dialogs that hold the value themselves
+  placeholder?: string;
 }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
     <label className={cx('field', size === 'sm' && 'sm', mono && 'mono')}>
-      <input id={id} aria-label={label} value={text} maxLength={maxLength} autoFocus={autoFocus} spellCheck={false}
+      <input id={id} aria-label={label} value={text} maxLength={maxLength} autoFocus={autoFocus} spellCheck={false} placeholder={placeholder}
         onFocus={e => e.currentTarget.select()}
         onChange={e => { setText(e.currentTarget.value); live?.(e.currentTarget.value); }}
         onBlur={() => onCommit?.(text)}

@@ -7,14 +7,15 @@
 // wide as the list of layers above it, their keys beside them, and the playhead running down through them.
 // Its top edge is dragged to make it higher or lower; drawn down past its lowest it folds to its line of
 // controls, as it does on a double click and with its button, and folded the ruler is in that line. How it
-// was left is kept (columns.tsx useDock).
+// was left is kept (columns.tsx useDock). While a tool that paints or moves points has stopped the clock
+// (toolhold.ts), the line says which, beside the moment.
 //
 // The moment and the playhead follow the clock on every frame of the page without going through React, so
 // that playing re-renders nothing. The ruler shows the main timeline, and where the clock plays on past its end
 // the stretch of that length it is in; Ctrl with the wheel zooms it, and a double click on it shows the whole again.
 import { ArrowRepeatAll16Regular, ChevronDown16Regular, ChevronLeft16Regular, ChevronRight16Regular, ChevronUp16Regular, Pause16Regular, Play16Regular, Previous16Regular, Record16Filled } from '@fluentui/react-icons';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { t as tr } from '../i18n';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { t as tr, type Key } from '../i18n';
 import { motion, pv, subscribePreview } from '../preview';
 import { useStore } from '../store';
 import type { ProjectScene } from '../types';
@@ -23,12 +24,14 @@ import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
 import { animated, rulerView, sheetRows, shownFor, tOf, type Names, type View } from './sheet';
 import { DopeSheet, PAD, useFoldedRows } from './DopeSheet';
+import { CurveView } from './CurveView';
 import { holderName, propertyName, setSceneLength } from './keyframes';
 import { setAutoKey, useKeying } from './keying';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
-import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import { FRAMES, loopStage, onFrame, playStage, readTime, seekStage, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, stageToStart, stepStage, timeText, useStageClock } from './stageclock';
+import './toolhold';
 
 // The least room between two numbers on the ruler, in pixels.
 const LABEL_ROOM = 44;
@@ -39,6 +42,8 @@ const STEP = 16;
 const BEYOND = 0.05;
 // The ruler's height: the names' head and the ruler stay at the top while the tracks go under them.
 const RULER = 28;
+// How near a whole or half second, in pixels, a mark dragged on the ruler lands on it.
+const SNAP = 6;
 
 // Whether the stage has a time to show: a project's picture that moves, where things may move.
 export function stageTimed() {
@@ -48,6 +53,8 @@ export function stageTimed() {
 // Which tracks show: the selected layers', or every one that has keys. Kept while the window lasts, as is whether the
 // clock plays round.
 let showAll = localStorage.getItem('editor.tracks') === 'all';
+// Whether the curves show in the dope sheet's place.
+let curvesShown = localStorage.getItem('editor.timeline.view') === 'curves';
 let looping = localStorage.getItem('editor.loop') !== 'off';
 
 export function Timeline({ of }: { of: DockHeld }) {
@@ -63,10 +70,38 @@ export function Timeline({ of }: { of: DockHeld }) {
   const [loop, setLoop] = useState(looping);
   useEffect(() => { loopStage(loop ? length : 0); }, [loop, length]);
   const [all, setAll] = useState(showAll);
+  const [curves, setCurves] = useState(curvesShown);
+  const section = useRef<HTMLElement>(null), refocus = useRef(false);
+  const showCurves = (on: boolean) => {
+    curvesShown = on;
+    localStorage.setItem('editor.timeline.view', on ? 'curves' : 'sheet');
+    setCurves(on);
+  };
+  // Ctrl+Tab switches between the dope sheet and the curves: in the timeline, and where nothing has the focus, as after a
+  // button of the timeline was clicked, which gives it back.
+  const switchView = (e: KeyboardEvent) => {
+    if (folded || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
+    showCurves(!curves);
+  };
+  const switching = useRef(switchView);
+  switching.current = switchView;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.target === document.body) switching.current(e); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  // Switched by its key, the keys of the view switched to have the focus, as the other's had.
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    section.current?.querySelector<HTMLElement>('.time-keys canvas')?.focus();
+  }, [curves]);
 
   const track = useRef<HTMLDivElement>(null), readout = useRef<HTMLButtonElement>(null), strip = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null), endLine = useRef<HTMLDivElement>(null), past = useRef<HTMLDivElement>(null);
-  const stillLine = useRef<HTMLDivElement>(null), stillFlag = useRef<HTMLDivElement>(null), endGrip = useRef<HTMLDivElement>(null);
+  const stillLine = useRef<HTMLDivElement>(null), stillFlag = useRef<HTMLDivElement>(null), stillAt = useRef<HTMLSpanElement>(null), endGrip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   // What part of the time shows: the whole of the main timeline, unless zoomed; where the clock plays on past its end,
   // the stretch of that length the moment is in (sheet.ts rulerView). It never grows by itself.
@@ -81,6 +116,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   const [typing, setTyping] = useState<string | null>(null);
   const typingRef = useRef(false);
   const [lengthTyped, setLengthTyped] = useState<string | null>(null);
+  const [stillTyped, setStillTyped] = useState<string | null>(null);
   const giveBack = useGiveBack();
 
   useLayoutEffect(() => {
@@ -161,25 +197,42 @@ export function Timeline({ of }: { of: DockHeld }) {
     const el = e.currentTarget, was = stageTime(), playing = !stageHeld();
     el.setPointerCapture(e.pointerId);
     // Moved as far as the pointer goes from where it took hold, wherever on the mark that was.
-    const from = what === 'still' ? scene.still : length, grasped = timeAt(e.clientX, true) - from;
-    let at = from;
+    const from = what === 'still' ? scene.still : length, grasped = timeAt(e.clientX, true) - from, x0 = e.clientX;
+    let at = from, moved = false;
     const place = (t: number) => {
       const left = `${((t - viewRef.current.from) / viewRef.current.span) * 100}%`;
       for (const m of what === 'still' ? [stillLine.current, stillFlag.current] : [endLine.current, endGrip.current]) if (m) m.style.left = left;
       if (what === 'end' && past.current) past.current.style.left = left;
     };
     const move = (ev: PointerEvent) => {
-      const t = timeAt(ev.clientX, true) - grasped, near = ev.ctrlKey ? t : onFrame(t);
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      // On a whole or half second that the pointer, or the mark, is near: the one under the pointer, wherever the mark
+      // was taken hold of; else on a frame. Anywhere with Ctrl.
+      const pointed = timeAt(ev.clientX, true), t = pointed - grasped, perSecond = viewRef.current.width / viewRef.current.span;
+      const half = (v: number) => Math.round(v * 2) / 2, by = (v: number) => Math.abs(v - half(v)) * perSecond <= SNAP;
+      const near = ev.ctrlKey ? t : by(pointed) ? half(pointed) : by(t) ? half(t) : onFrame(t);
       at = what === 'still' ? Math.max(0, Math.min(length, near)) : Math.max(0.1, Math.min(3600, near));
       place(at);
-      if (what === 'still') seekStage(at);
+      if (what === 'still') {
+        seekStage(at);
+        if (stillAt.current) {
+          stillAt.current.hidden = false;
+          stillAt.current.textContent = timeText(at);
+        }
+      }
     };
     const up = (ev: PointerEvent) => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
       const done = ev.type === 'pointerup';
-      if (what === 'still') {
+      if (stillAt.current) stillAt.current.hidden = true;
+      if (what === 'still' && done && !moved) {
+        // Clicked, its moment is typed.
+        setStillTyped(timeText(scene.still));
+        seekStage(was, playing);
+      } else if (what === 'still') {
         if (done && Math.abs(at - scene.still) > 1e-6) void edit([{ do: 'sceneStill', still: +at.toFixed(4) }]);
         else { place(scene.still); seekStage(was, playing); }
       } else if (done && Math.abs(at - length) > 1e-6) void setSceneLength(+at.toFixed(4), !ev.altKey).then(a => { if (!a.ok) place(length); });
@@ -196,6 +249,12 @@ export function Timeline({ of }: { of: DockHeld }) {
     const t = keep && typing !== null ? readTime(typing) : null;
     setTyping(null);
     if (t !== null) seekStage(t);
+  };
+  // The still picture's moment typed, within the main timeline; what is not a moment leaves it as it was.
+  const stillDone = (keep: boolean) => {
+    const t = keep && stillTyped !== null ? readTime(stillTyped) : null;
+    setStillTyped(null);
+    if (t !== null && Math.abs(Math.min(length, t) - scene.still) > 1e-6) void edit([{ do: 'sceneStill', still: +Math.min(length, t).toFixed(4) }]);
   };
   // A length typed: the keys spread over it, or with Alt as Enter is pressed, kept where they are.
   const lengthDone = (keep: boolean, spread = true) => {
@@ -239,7 +298,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   }
   const pct = (t: number) => `${((t - view.from) / view.span) * 100}%`;
   const label = (t: number) => (every < 1 ? `${+t.toFixed(1)}s` : `${Math.round(t)}s`);
-  const playing = clock.playing, title = tr('timeline.title');
+  const playing = clock.playing, title = tr('timeline.title'), heldFor = timed ? stageHeldFor() : '';
   const ruler = (
     <div ref={strip} className="time-strip" role="slider" tabIndex={timed ? 0 : -1} aria-label={tr('canvas.time')} aria-valuemin={0} aria-valuemax={length}
       aria-disabled={!timed || undefined} onPointerDown={onDown} onKeyDown={onKey} onDoubleClick={() => setZoom(null)}>
@@ -251,7 +310,21 @@ export function Timeline({ of }: { of: DockHeld }) {
         ))}
         {!folded && (
           <>
-            <div ref={stillFlag} className="time-still-flag" style={{ left: pct(scene.still) }} title={tr('timeline.still.tip')} onPointerDown={dragMark('still')}>{tr('timeline.still')}</div>
+            {stillTyped === null ? (
+              <div ref={stillFlag} className="time-still-flag" style={{ left: pct(scene.still) }} title={tr('timeline.still.tip', { at: timeText(scene.still) })}
+                onPointerDown={dragMark('still')}>{tr('timeline.still')}<span ref={stillAt} className="time-still-at num" hidden /></div>
+            ) : (
+              <input className="time-still-input num" style={{ left: pct(scene.still) }} autoFocus aria-label={tr('timeline.still')} value={stillTyped}
+                onChange={e => setStillTyped(e.target.value)} onFocus={e => e.target.select()} onBlur={() => stillDone(true)} onPointerDown={e => e.stopPropagation()}
+                onKeyDown={e => {
+                  // Its keys are its own, not the ruler's.
+                  e.stopPropagation();
+                  if (e.key === 'Enter') stillDone(true);
+                  else if (e.key === 'Escape') stillDone(false);
+                  else return;
+                  e.preventDefault();
+                }} />
+            )}
             <div ref={endGrip} className="time-end-grip" style={{ left: pct(length) }} title={tr('timeline.end.tip')} aria-label={tr('timeline.length')} onPointerDown={dragMark('end')} />
           </>
         )}
@@ -260,9 +333,11 @@ export function Timeline({ of }: { of: DockHeld }) {
     </div>
   );
   return (
-    <section className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}>
+    <section ref={section} className={cx('timeline', folded && 'folded', !timed && 'still')} aria-label={title}
+      onKeyDown={e => switchView(e.nativeEvent)}>
       {!folded && <DockEdge of={of} />}
-      <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
+      <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onClickCapture={giveBack.clicked}
+        onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={stageToStart} />
         <IconButton size="sm" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepStage(-1)} />
         <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
@@ -283,6 +358,7 @@ export function Timeline({ of }: { of: DockHeld }) {
             }} />
         )}
         <span className="time-total num" aria-hidden="true">/ {timeText(length)}</span>
+        {heldFor && <span className="time-held" role="status"><Pause16Regular />{tr('timeline.held', { tool: tr(heldFor as Key) })}</span>}
         <IconButton size="sm" className="time-loop" aria-pressed={loop} label={tr('timeline.loop')} icon={<ArrowRepeatAll16Regular />}
           onClick={() => { looping = !loop; localStorage.setItem('editor.loop', looping ? 'on' : 'off'); setLoop(looping); }} />
         {lengthTyped === null ? (
@@ -304,6 +380,12 @@ export function Timeline({ of }: { of: DockHeld }) {
           onClick={() => setAutoKey(!keys.auto)}>{tr('timeline.auto')}</Button>
         {folded ? ruler : <span className="grow" />}
         {!folded && (
+          <div className="time-views" role="group" aria-label={tr('timeline.view')}>
+            <Button size="sm" className={cx(!curves && 'on')} aria-pressed={!curves} title={tr('timeline.view.tip')} onClick={() => showCurves(false)}>{tr('timeline.view.sheet')}</Button>
+            <Button size="sm" className={cx(curves && 'on')} aria-pressed={curves} title={tr('timeline.view.tip')} onClick={() => showCurves(true)}>{tr('timeline.view.curves')}</Button>
+          </div>
+        )}
+        {!folded && (
           <Select size="sm" className="time-shows" label={tr('timeline.shows')} value={all ? 'all' : 'selected'}
             onChange={v => { showAll = v === 'all'; localStorage.setItem('editor.tracks', showAll ? 'all' : 'selected'); setAll(showAll); giveBack.chosen(); }}
             options={[{ value: 'selected', label: tr('timeline.shows.selected') }, { value: 'all', label: tr('timeline.shows.all') }]} />
@@ -317,16 +399,21 @@ export function Timeline({ of }: { of: DockHeld }) {
         <div className="time-body">
           <div className="time-names-head">{tr('timeline.tracks')}</div>
           <div className="time-ruler" data-own-keys>{ruler}</div>
-          <DopeSheet rows={rows} view={view} s={scene} most={most} top={RULER}
-            onView={v => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span })}>
-            {/* Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead. */}
-            <div className="time-lane" aria-hidden="true">
-              <div ref={past} className="time-past" style={{ left: pct(length) }} />
-              <div ref={endLine} className="time-end" style={{ left: pct(length) }} />
-              <div ref={stillLine} className="time-still" style={{ left: pct(scene.still) }} />
-              {timed && <div ref={line} className="time-head" />}
-            </div>
-          </DopeSheet>
+          {(() => {
+            const onView = (v: View) => setZoom(Math.abs(v.from - page) < 1e-9 && Math.abs(v.span - fit) < 1e-9 ? null : { from: v.from, span: v.span });
+            // Down through the tracks: past the end of the main timeline, its end, the still picture's moment and the playhead.
+            const lane = (
+              <div className="time-lane" aria-hidden="true">
+                <div ref={past} className="time-past" style={{ left: pct(length) }} />
+                <div ref={endLine} className="time-end" style={{ left: pct(length) }} />
+                <div ref={stillLine} className="time-still" style={{ left: pct(scene.still) }} />
+                {timed && <div ref={line} className="time-head" />}
+              </div>
+            );
+            return curves
+              ? <CurveView rows={rows} view={view} s={scene} most={most} top={RULER} pad={PAD} onView={onView}>{lane}</CurveView>
+              : <DopeSheet rows={rows} view={view} s={scene} most={most} top={RULER} onView={onView}>{lane}</DopeSheet>;
+          })()}
         </div>
       )}
     </section>
@@ -355,7 +442,8 @@ function namesOf(s: ProjectScene): Names {
 
 // A list of the line's opened with the pointer gives up the focus once something is chosen in it, back to the page as
 // after a click on the stage, so that the keys of the stage and of the timeline go on as they did; opened from the
-// keyboard, it keeps it.
+// keyboard, it keeps it. So does a button of the line clicked with the pointer (play, loop, auto key): the arrow keys
+// go on moving what is selected on the stage.
 function useGiveBack() {
   // Whether the list was opened with the pointer.
   const pressed = useRef(false);
@@ -365,6 +453,13 @@ function useGiveBack() {
     },
     keyed(e: ReactKeyboardEvent<HTMLElement>) {
       if ((e.target as HTMLElement).closest('.select')) pressed.current = false;
+    },
+    clicked(e: ReactMouseEvent<HTMLElement>) {
+      // A click the keyboard made has no count.
+      const button = (e.target as HTMLElement).closest('button');
+      if (!e.detail || !button || button.closest('.select')) return;
+      // Unless what it opened has taken the focus meanwhile (the moment or the length, typed).
+      window.setTimeout(() => { if (document.activeElement === button) button.blur(); }, 0);
     },
     chosen() {
       if (!pressed.current) return;
