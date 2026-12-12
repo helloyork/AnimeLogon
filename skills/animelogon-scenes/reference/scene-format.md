@@ -463,7 +463,8 @@ its `id`: `attach="layer/bone"` with one of its bones, `attach="layer"` with its
   stretched, so is the way to the pivot, but what is attached stays as large as it is: a hairpin does
   not swell as the chest breathes.
 - **With the mesh**, it lies on the layer's picture and is bent as that is, each point by the bones and shapes
-  that move the picture under it. What has to fit the picture exactly, such as an eyelid, a blush or a patch
+  that move the picture under it. An effect that moves the layer's picture, such as `bend` or `breathe`, does
+  not move it: where a patch lies, let bones do the moving. What has to fit the picture exactly, such as an eyelid, a blush or a patch
   over part of a face, goes here: near a joint the picture follows several bones at once, and no one bone
   keeps to it. Past the edge of the mesh, it goes on as the nearest edge does. Particles are not bent: they
   are born in the box where the mesh takes its pivot, turned and scaled as the mesh is there.
