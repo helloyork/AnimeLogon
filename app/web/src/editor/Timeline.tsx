@@ -119,7 +119,14 @@ export function Timeline({ of }: { of: DockHeld }) {
   const [page, setPage] = useState(0);
   const fit = open?.input ? length - low : length * (1 + BEYOND);
   const most = open?.input ? length - low : length * 4;
-  useEffect(() => setZoom(null), [clipView.clip]);
+  // A clip opened shows whole, and its keys have the focus where what opened it is gone and left it nowhere, so that
+  // Escape goes back; a menu gives its own back first.
+  useEffect(() => {
+    setZoom(null);
+    if (!clipView.clip) return;
+    const timer = setTimeout(() => { if (document.activeElement === document.body) section.current?.querySelector<HTMLElement>('.time-keys canvas')?.focus(); }, 200);
+    return () => clearTimeout(timer);
+  }, [clipView.clip]);
   const view: View = { from: zoom?.from ?? (open ? low : page), span: Math.min(zoom?.span ?? fit, most), width: Math.max(1, width - 2 * PAD) };
   const viewRef = useRef(view);
   viewRef.current = view;
