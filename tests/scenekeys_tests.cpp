@@ -14,6 +14,7 @@
 #include "animelogon/scenegraph.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/text.h"
+#include "clipruns.h"
 #include "json.h"
 #include "project_box.h"
 #include "sceneedit.h"
@@ -340,6 +341,82 @@ TEST(SceneKeysAreSetByADragAtAMoment) {
     CHECK(keys(dragged(m, L",\"at\":7"), {{0, 100}, {2 / 3., 500}, {1, 500 + by}}));
     // The steps of one gesture, as a drag on the stage makes them: each from the scene it began with.
     CHECK(keys(dragged(dragged(m, L",\"at\":7", m), L",\"at\":7", m, 0.55), {{0, 100}, {2 / 3., 500}, {1, 500 + by / 2}}));
+}
+
+// With a clip that follows an input open on the timeline, the keys along it are set where that is held on the stage, and
+// those of the other tracks where the scene's time is.
+TEST(SceneKeysAlongAnInputAreSetWhereItIsHeld) {
+    const app::scenedrag::Canvas canvas{3840, 2160, {}, [](const sg::Placed &) { return sg::Size{3840, 2160}; }};
+    const auto dragged = [&](const MomentRef &on, const std::wstring &more) {
+        json::Value v;
+        CHECK(json::Parse(LR"({"do":"drag","ids":["fill-1"],"from":[0.5,0.5],"to":[0.6,0.6],"free":true,"at":2)" + more + L"}", &v));
+        const edit::Result r = edit::Apply(*on, v, {[](const scenedraft::Pixels &) { return Pixels(7); }, nullptr, canvas});
+        CHECK(r);
+        return Read(r ? r.moment : on);
+    };
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FF0000"})");
+    for (const wchar_t *e : {LR"({"do":"set","id":"fill-1","values":{"x":100,"y":100,"width":400,"height":300}})", LR"({"do":"clipAdd","values":{"by":"clock.day"}})",
+                             LR"({"do":"keySet","id":"fill-1","property":"x","at":0,"value":"100","ease":"linear"})", LR"({"do":"trackClip","id":"fill-1","property":"x","clip":"clip-1"})",
+                             LR"({"do":"keySet","id":"fill-1","property":"x","at":1,"value":"500","ease":"linear"})", LR"({"do":"keySet","id":"fill-1","property":"y","at":0,"value":"100","ease":"linear"})"})
+        m = Done(m, e);
+    const auto counts = [](const sg::Document &d) {
+        const sg::Motion *x = TrackOf(d, L"fill-1", L"x"), *y = TrackOf(d, L"fill-1", L"y");
+        return std::pair<size_t, size_t>(x ? x->keys.size() : 0, y ? y->keys.size() : 0);
+    };
+    const sg::Document held = dragged(m, LR"(,"along":{"by":"clock.day","at":0.25})");
+    const sg::Motion *x = TrackOf(held, L"fill-1", L"x"), *y = TrackOf(held, L"fill-1", L"y");
+    CHECK(counts(held) == (std::pair<size_t, size_t>(3, 2)) && std::abs(x->keys[1].at - 0.25) < 1e-6 && std::abs(y->keys[1].at - 2) < 1e-6);
+    CHECK(std::stod(x->keys[1].value) > 201 && std::stod(x->keys[0].value) == 100 && std::stod(x->keys[2].value) == 500);
+    // Nothing held, or another input: all the keys along it move together.
+    CHECK(counts(dragged(m, L"")) == (std::pair<size_t, size_t>(2, 2)) && counts(dragged(m, LR"(,"along":{"by":"wake","at":0.25})")) == (std::pair<size_t, size_t>(2, 2)));
+}
+
+// The runs of clips are where clipruns.h says they are, which the timeline draws them by.
+TEST(SceneClipsRunWhenTheTimelineSaysTheyDo) {
+    json::Value table;
+    CHECK(json::Parse(FromUtf8(kClipRuns), &table) && table.size() > 0);
+    for (size_t i = 0; i < table.size(); ++i) {
+        const json::Value &c = table[i];
+        std::string clip = "<clip";
+        for (const wchar_t *name : {L"id", L"length", L"repeat", L"delay", L"gap", L"seed"})
+            if (!c[name].Str().empty()) clip += " " + ToUtf8(name) + "=\"" + ToUtf8(c[name].Str()) + "\"";
+        const sg::Document d = Read(R"(<?xml version="1.0" encoding="utf-8"?><scene format="3" name="Runs" width="100" height="100" length="12"><clips>)" + clip +
+                                    R"(/></clips><assets><image id="a" file="a.webp"/></assets><layer id="l" source="a"><keys property="x" clip=")" + ToUtf8(c[L"id"].Str()) +
+                                    R"("><key at="0" value="0"/></keys></layer></scene>)");
+        if (d.nodes.empty()) continue;
+        const double length = std::stod(c[L"length"].Str());
+        const bool bounce = c[L"repeat"].Str() == L"bounce", rests = !c[L"gap"].Str().empty();
+        size_t wrong = 0;
+        for (double t = 0.0005; t < 60; t += 0.0071) {
+            double start = -1;
+            for (size_t n = 0; n < c[L"starts"].size(); ++n)
+                if (c[L"starts"][n].Num() <= t) start = c[L"starts"][n].Num();
+            const double u = start < 0 ? 0 : t - start;
+            double want = bounce && u > length ? std::max(0.0, 2 * length - u) : u;
+            if (want > length) want = rests ? 0 : length;
+            double along = -1;
+            // The table's moments are to a millionth.
+            if (!sg::KeysAlong(d, L"l", d.nodes[0].motions, 0, t, &along) || std::abs(along - want) > 2e-6) ++wrong;
+        }
+        if (wrong) std::printf("  %ls: elsewhere at %zu moments\n", c[L"id"].Str().c_str(), wrong);
+        CHECK(!wrong);
+    }
+}
+
+// An input read and set by its name, as the stage holds one for a clip that follows it.
+TEST(SceneInputsAreSetByName) {
+    sg::Inputs in;
+    for (const wchar_t *name : {L"clock.day", L"wake", L"battery.level", L"media.progress", L"audio.level", L"audio.bass", L"audio.mid", L"audio.treble"}) {
+        sg::SetInputNumber(&in, name, 0.375);
+        bool known = false;
+        CHECK(sg::InputNumber(in, name, &known) == 0.375 && known);
+    }
+    sg::SetInputNumber(&in, L"date.month", 4);
+    CHECK(sg::InputNumber(in, L"date.month") == 4);
+    sg::SetInputNumber(&in, L"no.such", 1);
+    bool known = true;
+    sg::InputNumber(in, L"no.such", &known);
+    CHECK(!known);
 }
 
 TEST(SceneTracksFollowClipsAndTheMainTimeline) {

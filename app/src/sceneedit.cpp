@@ -3168,6 +3168,10 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
         drag.free = v[L"free"].Bool();
         if (v[L"at"].IsNumber()) drag.at = std::max(0.0, v[L"at"].Num());
+        if (const json::Value &along = v[L"along"]; along[L"at"].IsNumber()) {
+            drag.by = along[L"by"].Str();
+            drag.byAt = along[L"at"].Num();
+        }
         return Drag(m, with.before ? *with.before : m, with.canvas, drag);
     }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());

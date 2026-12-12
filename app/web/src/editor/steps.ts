@@ -63,6 +63,8 @@ function keysSet(all: Args[]): string {
     return !t || keyNear(t.motion, +(e.at as number)) < 0;
   };
   const added = sets.some(isNew);
+  // A property's first key in the clip that is open is made in several steps (keying.ts firstKey).
+  if (all.some(e => e.do === 'trackClip')) return tr('step.key_add', what(sets[0]));
   if (sets.length === 1) return tr(added ? 'step.key_add' : 'step.key_change', what(sets[0]));
   return tn(added ? 'step.keys_add' : 'step.keys_change', sets.length);
 }

@@ -6,7 +6,8 @@
 // was drawn at, in seconds: X-Scene-Time; and what the renderer costs, for the line under the stage:
 // X-Scene-Cost, the graphics card's milliseconds for its newest frame and the bytes of its memory it takes.
 // The page sets that moment (t, editor/stageclock.ts); one held there
-// is asked for as a single frame (motion=0).
+// is asked for as a single frame (motion=0). While a clip that follows an input is open on the timeline, `in` holds that
+// at a value for the frame ("in=clock.day:0.5"; a setting by "$id"), and the scene has the real one again without it.
 //
 // From the page:
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
@@ -44,6 +45,19 @@ bool OfTheWall(const std::wstring &query) {
         at = end + 1;
     }
     return true;
+}
+
+// The input a frame asked for with `query` is to be drawn at, "name:value"; an empty name for none.
+std::pair<std::wstring, double> Held(const std::wstring &query) {
+    const size_t at = query.find(L"&in=");
+    if (at == std::wstring::npos) return {};
+    std::wstring text = query.substr(at + 4, query.find(L'&', at + 4) - at - 4);
+    // The page escapes the sign a setting's id begins with.
+    if (text.compare(0, 3, L"%24") == 0) text.replace(0, 3, L"$");
+    const size_t colon = text.find(L':');
+    if (colon == std::wstring::npos) return {};
+    const double value = wcstod(text.c_str() + colon + 1, nullptr);
+    return std::isfinite(value) ? std::make_pair(text.substr(0, colon), value) : std::pair<std::wstring, double>{};
 }
 
 }  // namespace
@@ -150,6 +164,10 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     // A stage of the whole wall holds what the scene places by the display on its displays.
     if (OfTheWall(query)) inputs.framing.displays = WallAreas();
     inputs.values = stageValues_;
+    const auto [held, at] = Held(query);
+    const bool setting = !held.empty() && held[0] == L'$';
+    if (setting) inputs.values[held.substr(1)] = Format(L"%.6g", at);
+    stage_.Hold(held.empty() || setting ? std::map<std::wstring, double>{} : std::map<std::wstring, double>{{held, at}});
     if (stageScene_ != projects_.now().animation) {
         stageScene_ = projects_.now().animation;
         scenegraph::Document document;

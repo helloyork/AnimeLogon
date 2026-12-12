@@ -77,6 +77,8 @@ public:
 
     Refusal Run(const Drag &drag) {
         at_ = drag.at;
+        by_ = drag.by;
+        byAt_ = drag.byAt;
         const std::set<std::wstring> ids(drag.ids.begin(), drag.ids.end());
         if (ids.empty() || (drag.kind != Kind::Move && ids.size() != 1)) return Refusal::Gone;
         for (const std::wstring &id : ids) {
@@ -337,6 +339,14 @@ private:
         return true;
     }
 
+    // Whether keys follow the input that is held, and where they are then.
+    bool AlongHeld(const sg::Motion &keys, double *along) const {
+        const sg::Clip *clip = keys.clip.empty() ? nullptr : d_.FindClip(keys.clip);
+        if (by_.empty() || (clip ? clip->by : keys.by) != by_) return false;
+        *along = byAt_;
+        return true;
+    }
+
     // Sets a property that is `now` at rest: as it is written, or through the keys or the drive that set it. Additive
     // keys add to that, so they stay as they are. With a moment to set keys at (Drag::at), only the key there changes,
     // or one is made there; otherwise they all move.
@@ -353,7 +363,7 @@ private:
                 else *value = Text(moved(v));
             };
             double along = 0;
-            if (std::isfinite(at_) && m.kind == sg::MotionKind::Keys && sg::KeysAlong(d_, n->id, n->motions, i, at_, &along)) {
+            if (std::isfinite(at_) && m.kind == sg::MotionKind::Keys && (AlongHeld(m, &along) || sg::KeysAlong(d_, n->id, n->motions, i, at_, &along))) {
                 along = std::round(along * 1e4) / 1e4;
                 const auto there = std::find_if(m.keys.begin(), m.keys.end(), [&](const sg::Key &k) { return std::abs(k.at - along) < 0.001; });
                 if (there != m.keys.end()) {
@@ -421,6 +431,8 @@ private:
     const Canvas &c_;
     bool wrong_ = false;  // a value is not a number
     double at_ = std::numeric_limits<double>::quiet_NaN();  // Drag::at
+    std::wstring by_;                                        // Drag::by
+    double byAt_ = 0;
 };
 
 }  // namespace

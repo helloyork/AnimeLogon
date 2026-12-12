@@ -2017,6 +2017,26 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
+double InputNumber(const Inputs &in, const std::wstring &name, bool *known) {
+    bool is = false;
+    const double v = DataNumber(in, name, &is);
+    if (known) *known = is;
+    return v;
+}
+void SetInputNumber(Inputs *in, const std::wstring &name, double v) {
+    static const std::wstring kSound[] = {L"audio.level", L"audio.bass", L"audio.mid", L"audio.treble"};
+    if (name == L"time") in->time = v;
+    else if (name == L"clock.day") in->day = v;
+    else if (name == L"wake") in->wake = v;
+    else if (name == L"date.month") in->month = (int)std::lround(std::clamp(v, 1.0, 12.0));
+    else if (name == L"battery.level") in->battery = v;
+    else if (name == L"media.progress") in->progress = v;
+    else
+        // However smoothed it is followed.
+        for (size_t i = 0; i < std::size(kSound); ++i)
+            if (name == kSound[i]) in->audio[i] = in->audioSmoothed[0][i] = in->audioSmoothed[1][i] = v;
+}
+
 bool KeysAlong(const Document &d, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along) {
     if (index >= motions.size()) return false;
     const Motion &m = motions[index];

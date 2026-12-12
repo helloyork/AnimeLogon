@@ -43,6 +43,9 @@ struct Drag {
     // the keys come to at that moment, and the other keys stay. Not a number: the keys all move together, as the
     // property would without them.
     double at = std::numeric_limits<double>::quiet_NaN();
+    // And where keys along the input `by` are set, which no moment places: where that is held on the stage. Empty for none.
+    std::wstring by;
+    double byAt = 0;
 };
 
 enum class Refusal {

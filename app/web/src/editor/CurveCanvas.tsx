@@ -35,6 +35,7 @@ export interface Curve extends CurveKeys {
   hold: (t: number) => number;
   faint?: boolean;
   like: string;  // a value as written, which numbers are written as
+  low?: number;  // where its own time begins, where that is an input that does not begin at 0
   // What its values are shown in, and with how many places.
   unit?: string;
   digits?: number;
@@ -463,7 +464,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
     for (const cv of now.current.curves) {
       const p = cv.passes(time, time).find(q => time >= q.start - 1e-6 && time <= q.end + 1e-6);
       if (!p) continue;
-      const at = +Math.min(cv.length, Math.max(0, p.back ? p.end - time : time - p.start)).toFixed(4);
+      const at = +Math.min(cv.length, Math.max(cv.low ?? 0, p.back ? p.end - time : time - p.start)).toFixed(4);
       const width = cv.colours ? 1 : Math.max(1, ...cv.keys.map(k => k.v.length));
       for (let comp = 0; comp < width; comp++) {
         const dd = cv.colours ? 0 : Math.abs(geo.Y(curveAt(cv.keys, at, comp)) - y);
@@ -593,8 +594,8 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
 function movedPicks(p: Picked, by: number, curves: Curve[]): Picked {
   const out: Picked = new Map();
   for (const [id, at] of p) {
-    const length = curves.find(c => c.id === id)?.length ?? Infinity;
-    out.set(id, at.map(a => Math.min(length, Math.max(0, a + by))));
+    const cv = curves.find(c => c.id === id), length = cv?.length ?? Infinity;
+    out.set(id, at.map(a => Math.min(length, Math.max(cv?.low ?? 0, a + by))));
   }
   return out;
 }
@@ -647,8 +648,9 @@ function numberText(v: number, every: number): string {
 
 /* --- the key selected, as numbers --- */
 // The one key selected: its time and value, and each of its handles' influence and speed, typed in. `time` says how a
-// time is shown: in seconds, or as a part of a whole (a particle's life, in per cent).
-export function KeyFields({ curves, picked, host, time, className }: { curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part'; className?: string }) {
+// time is shown: in seconds, as a part of a whole (a particle's life, in per cent), or in words of its own (the time of
+// day), and what those typed stand for.
+export function KeyFields({ curves, picked, host, time, className }: { curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null }; className?: string }) {
   const one = pickedCount(picked) === 1 ? [...picked].find(([, at]) => at.length)! : null;
   const cv = one ? curves.find(c => c.id === one[0]) : undefined, i = cv && one ? cv.keys.findIndex(k => near(k.at, one[1][0])) : -1;
   const k = cv && i >= 0 ? cv.keys[i] : null;
@@ -659,7 +661,13 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
     const answer = await edit(edits);
     host.settled?.(op, answer.ok);
   };
-  const part = time === 'part', scale = part ? 100 : 1;
+  const part = time === 'part', scale = part ? 100 : 1, words = typeof time === 'object' ? time : null;
+  // The key taken to a moment typed.
+  const timed = (to: number) => {
+    if (!cv || !k) return;
+    const room = host.room(new Map([[cv.id, [k.at]]]), curves), by = Math.min(room[1], Math.max(room[0], to - k.at));
+    if (by) void make({ kind: 'move', picked: new Map([[cv.id, [k.at]]]), by, dv: 0 });
+  };
   const side = (s: 'in' | 'out') => {
     if (!cv || !k || cv.colours) return null;
     const influence = influenceOf(cv.keys, i, s), speed = speedOf(cv.keys, i, s);
@@ -678,12 +686,10 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
     <div className={cx('curve-fields', className)} aria-disabled={!k || undefined}>
       <span className="curve-field">
         <span className="curve-label">{tr('curves.time')}</span>
-        <NumberInput id={id + '-time'} label={tr('curves.time')} value={k ? k.at * scale : 0} min={0} max={(cv?.length ?? 1) * scale} step={part ? 1 : 1 / 30} digits={part ? 1 : 2}
-          unit={part ? '%' : tr('unit.seconds')} onCommit={v => {
-            if (!cv || !k) return;
-            const room = host.room(new Map([[cv.id, [k.at]]]), curves), by = Math.min(room[1], Math.max(room[0], v / scale - k.at));
-            if (by) void make({ kind: 'move', picked: new Map([[cv.id, [k.at]]]), by, dv: 0 });
-          }} />
+        {words ? (
+          <TextValue key={`${cv?.id}@${k?.at}`} value={k ? words.text(k.at) : ''} label={tr('curves.time')} onCommit={text => { const to = words.read(text); if (to !== null) timed(to); }} />
+        ) : <NumberInput id={id + '-time'} label={tr('curves.time')} value={k ? k.at * scale : 0} min={0} max={(cv?.length ?? 1) * scale} step={part ? 1 : 1 / 30} digits={part ? 1 : 2}
+          unit={part ? '%' : tr('unit.seconds')} onCommit={v => timed(v / scale)} />}
       </span>
       <span className="curve-field">
         <span className="curve-label">{tr('curves.value')}</span>
@@ -701,7 +707,7 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
           <NumberInput id={`${id}-${s}-influence`} label={tr(s === 'in' ? 'curves.in.influence' : 'curves.out.influence')} value={h ? h.influence * 100 : 0} min={0} max={100} step={1} digits={0} unit="%"
             onCommit={v => { if (h) setSide(s, { influence: v / 100, speed: h.speed }); }} />
           <NumberInput id={`${id}-${s}-speed`} label={tr(s === 'in' ? 'curves.in.speed' : 'curves.out.speed')} value={h ? h.speed / scale : 0} min={-99999} max={99999} step={0.01} digits={2}
-            unit={part ? tr('curves.per_percent') : tr('curves.per_second')} onCommit={v => { if (h && !h.flat) setSide(s, { speed: v * scale }); }} />
+            unit={words ? undefined : part ? tr('curves.per_percent') : tr('curves.per_second')} onCommit={v => { if (h && !h.flat) setSide(s, { speed: v * scale }); }} />
         </span>
       ))}
     </div>
