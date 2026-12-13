@@ -17,6 +17,7 @@ import * as exposed from './editor/exposed';
 import * as clips from './editor/clips';
 import * as clipview from './editor/clipview';
 import * as stageclock from './editor/stageclock';
+import * as physics from './editor/physics';
 import * as areatool from './editor/areatool';
 import { liftFor, pv } from './preview';
 import { send } from './native';
@@ -77,6 +78,7 @@ export function exposeForTests() {
     // The bone tool's state, the vertices of a shape that are picked and the eyes framed (editor/bonetool.ts,
     // editor/shapepointer.ts, editor/eyespointer.ts, editor/eyeslids.ts), and where a layer's box is on a stage of a size (editor/scenepointer.ts).
     bonetool,
+    physics,
     shapepointer,
     eyespointer,
     eyeslids,

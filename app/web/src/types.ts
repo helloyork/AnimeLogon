@@ -281,6 +281,15 @@ export interface ProjectScene {
   clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
   eyes?: Record<string, SceneEye[]>;  // each layer's eyes, by its id, left to right
   lids?: Record<string, SceneEyeLids>;  // and what closes them, once made
+  physics?: Record<string, BonePhysics>;  // the physics of chains, each by "<layer>/<the bone it begins at>"
+}
+// The physics of a chain of bones (app/src/projectfolder.h BonePhysics). `tracks`: the additive tracks made of it, one a
+// bone. `old`: what it was worked out from is another now, and they are not; `changed`: they were changed by hand.
+// `loose`: of what carries the chain, what does not come round with the main timeline; `left`: what is not counted.
+export interface BonePhysics {
+  elasticity: number; damping: number; gravity: number; direction: number; inertia: number;
+  tracks: string[]; old: boolean; changed: boolean;
+  loose: { id: string; property: string }[]; left: { id: string; property: string }[];
 }
 // An eye framed on a layer's picture (app/src/projectfolder.h Eye): the box it was framed by, left, top, right and
 // bottom, and its three lines -- the top edge of the upper lashes, their bottom edge, and the lower lid -- each from

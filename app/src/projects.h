@@ -228,6 +228,7 @@ private:
         std::shared_ptr<const std::string> theme;
         std::unique_ptr<ProjectStore> store;
         std::map<std::pair<std::wstring, std::array<double, 4>>, bool> reaches;  // what Reaches found: a mask of a name never changes
+        std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs;  // those Bare has read, by name, of the scene as it is
     };
     static std::vector<std::wstring> Known();
     bool Stand(bool anew = false) const;
@@ -236,6 +237,8 @@ private:
     bool TooMuch(const project::Animation &next) const;
     // Whether a mask lets anything through in a part of the picture it is over (sceneedit::Reaching).
     bool Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const;
+    // What places the layers of `m` without a stage: the sizes of their pictures and their rigs.
+    scenedrag::Canvas Bare(const sceneedit::MomentRef &m) const;
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;

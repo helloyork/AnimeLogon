@@ -135,6 +135,28 @@ struct EyeParts {
     }
 };
 
+// How a chain of a layer's bones takes being moved (strand.h Nature), as the person set it, and what came of it: additive
+// tracks of the turn of its bones (sceneedit::SetPhysics), which are all the scene has of it. Its numbers are kept in
+// whole hundredths, the direction in whole degrees.
+struct BonePhysics {
+    double elasticity = 0.35, damping = 0.3, gravity = 0.5, direction = 90, inertia = 1;
+    std::vector<std::wstring> tracks;  // the ids of those made, one a bone
+    // What the tracks were worked out from and what was made of it, each in a word: they say whether either is another now.
+    std::wstring from, made;
+    bool old = false;  // what it was worked out from has changed since, and the tracks have not followed
+    // Of what carries the chain, "<holder> <property>" each: what moves by time and does not come round with the main
+    // timeline; and what is not counted, because no time says where it is.
+    std::vector<std::pair<std::wstring, std::wstring>> loose, left;
+    static bool Fits(const BonePhysics &p) {
+        return p.elasticity >= 0 && p.elasticity <= 1 && p.damping >= 0 && p.damping <= 1 && p.gravity >= 0 && p.gravity <= 2 && p.direction >= -360 && p.direction <= 360 &&
+               p.inertia >= 0 && p.inertia <= 2;
+    }
+    bool operator==(const BonePhysics &o) const {
+        return elasticity == o.elasticity && damping == o.damping && gravity == o.gravity && direction == o.direction && inertia == o.inertia && tracks == o.tracks &&
+               from == o.from && made == o.made && old == o.old && loose == o.loose && left == o.left;
+    }
+};
+
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
 // scene format has only ids; they stay in the project.
 struct Animation {
@@ -146,9 +168,10 @@ struct Animation {
     std::map<std::wstring, std::vector<Eye>> eyes;  // a layer's id -> its eyes; none for a layer without
     std::map<std::wstring, EyeParts> lids;          // a layer's id -> what closes them, once made
     std::set<std::wstring> muted;                   // the ids of additive tracks that are there and add nothing (sceneedit::Drawn)
+    std::map<std::wstring, BonePhysics> physics;    // the bone a chain begins at, "<layer>/<bone>" -> its physics
     bool operator==(const Animation &o) const {
         return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks && meshes == o.meshes && eyes == o.eyes && lids == o.lids &&
-               muted == o.muted;
+               muted == o.muted && physics == o.physics;
     }
 };
 using AnimationRef = std::shared_ptr<const Animation>;
