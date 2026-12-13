@@ -3,7 +3,8 @@
 // What is done with an installed theme is here, in its menu, and on its own page (editor/ThemePage.tsx); an
 // author's projects are the Editor's (editor/EditorHome.tsx).
 // The favourites come first, as they were when the page was entered: marking a theme there does not
-// move its card from under the pointer.
+// move its card from under the pointer. Within the favourites and within the rest, the cards are dragged
+// into the order the person wants (arranging.tsx).
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
@@ -22,7 +23,6 @@ import {
   copyFlow,
   deleteFlow,
   displayName,
-  favoritesFirst,
   getState,
   importFlow,
   inRotation,
@@ -50,6 +50,7 @@ import {
 import { list, t as tr } from '../i18n';
 import type { ThemeEntry } from '../types';
 import { Button, cx, IconButton } from '../ui/controls';
+import { useArranging, type Arranging } from './arranging';
 import { RotationBar } from './RotationBar';
 import { openPublish, setLibraryTab, useSteam } from '../steam/state';
 import { WorkshopShelf } from '../steam/WorkshopShelf';
@@ -63,17 +64,22 @@ const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKin
 
 // Every theme, the favourites as they were when the library was entered first. The page is mounted
 // anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
-function useThemeOrder(): ThemeEntry[] {
-  const s = useStore();
+function ThemeGrid() {
+  const { themes } = useStore().lib!;
   const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
-  return favoritesFirst(s.lib!.themes, favorites);
+  const groups = [themes.filter(t => favorites.includes(t.id)), themes.filter(t => !favorites.includes(t.id))];
+  const arranging = useArranging(groups.map(g => g.map(t => t.id)));
+  return (
+    <div ref={arranging.grid} className={cx('grid', arranging.arranging && 'arranging')}>
+      {groups.flat().map(t => <ThemeCard key={t.id} theme={t} arranging={arranging} />)}
+    </div>
+  );
 }
 
 export function LibraryPage() {
   const s = useStore();
   const restoreFocus = useRestoreFocusTarget();
   const others = list(s.env.others.filter(o => o.on).map(o => o.name));
-  const themes = useThemeOrder();
   return (
     <>
       <main className="scroll">
@@ -115,14 +121,12 @@ export function LibraryPage() {
             </div>
           )}
           {perMonitor() ? <Screens /> : <Current />}
-          {s.env.steam ? <WithWorkshop themes={themes} /> : (
+          {s.env.steam ? <WithWorkshop /> : (
             <>
               <div className="sechead">
                 <h2 className="t-h">{tr('library.mine')}</h2>
               </div>
-              <div className="grid">
-                {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
-              </div>
+              <ThemeGrid />
             </>
           )}
         </div>
@@ -134,7 +138,7 @@ export function LibraryPage() {
 
 // In the Steam edition the themes share the section with the Workshop's items subscribed to:
 // two tabs, the themes first.
-function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
+function WithWorkshop() {
   const steam = useSteam();
   const tabs: ['themes' | 'workshop', string][] = [['themes', tr('library.mine')], ['workshop', tr('library.tab.workshop')]];
   return (
@@ -157,11 +161,7 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
         </div>
       </div>
       <div role="tabpanel" id={'lib-panel-' + steam.libraryTab} aria-labelledby={'lib-tab-' + steam.libraryTab}>
-        {steam.libraryTab === 'workshop' ? <WorkshopShelf kind="theme" /> : (
-          <div className="grid">
-            {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
-          </div>
-        )}
+        {steam.libraryTab === 'workshop' ? <WorkshopShelf kind="theme" /> : <ThemeGrid />}
       </div>
     </>
   );
@@ -440,18 +440,22 @@ function RotationItems({ theme }: { theme: ThemeEntry }) {
 
 // A theme: its picture and name are one button that puts it in use; Customize and its menu sit over
 // the picture's corner, beside that button rather than inside it.
-function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
+function ThemeCard({ theme: t, arranging }: { theme: ThemeEntry; arranging: Arranging }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
   const favorite = isFavorite(t.id);
+  const { lifted, transform } = arranging.shift(t.id);
   // What it is, in a few words; that it is in use shows in its outline.
   const facts = [kindName(t.wallpaperKind), t.summary, t.author && !t.builtIn ? t.author : null].filter(Boolean).join(' · ');
   return (
-    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu')} data-theme={t.id} style={shapeVars(t.id)}
+    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu', lifted && 'lifted')} data-theme={t.id}
+      style={transform ? { ...shapeVars(t.id), transform } : shapeVars(t.id)}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
-      <button type="button" className="hit" aria-pressed={used.length > 0}
+      <button type="button" className="hit" aria-pressed={used.length > 0} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
+        onPointerDown={e => arranging.grab(e, t.id)} onKeyDown={e => arranging.key(e, t.id)}
         onClick={() => {
+          if (!arranging.clicked()) return;
           // The theme in use is already applied; with a theme for each display, choosing it
           // again still asks which display to put it on.
           if (used.length && !perMonitor()) return;

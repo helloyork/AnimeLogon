@@ -113,6 +113,9 @@ public:
 
     const animelogon::Settings &settings() const { return set_; }
     const std::vector<animelogon::ThemeEntry> &themes() const { return themes_; }
+    // The same in the order the person arranged them in (settings.h `theme_order`), which is the one the
+    // page is given them in; those they never placed come last, as they are in themes().
+    std::vector<const animelogon::ThemeEntry *> Arranged() const;
     const std::vector<animelogon::WallpaperInfo> &wallpapers() const { return wallpapers_; }
     const std::vector<animelogon::ComponentEntry> &components() const { return components_; }
     const Stores &stores() const { return stores_; }

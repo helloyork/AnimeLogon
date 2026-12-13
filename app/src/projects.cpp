@@ -49,6 +49,9 @@ std::vector<std::wstring> FoldersIn(const std::wstring &dir) {
     return ids;
 }
 
+// Whether two paths are one path, whatever its letters' case.
+bool SamePath(const std::wstring &a, const std::wstring &b) { return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL; }
+
 // Whether two paths lead to one folder, whatever each is written like.
 bool SameFolder(const std::wstring &a, const std::wstring &b) {
     FILE_ID_INFO ids[2]{};
@@ -59,7 +62,7 @@ bool SameFolder(const std::wstring &a, const std::wstring &b) {
         const bool read = h != INVALID_HANDLE_VALUE && GetFileInformationByHandleEx(h, FileIdInfo, &ids[i], sizeof(ids[i]));
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         // A file system without ids: by name.
-        if (!read) return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+        if (!read) return SamePath(a, b);
     }
     return ids[0].VolumeSerialNumber == ids[1].VolumeSerialNumber && !memcmp(&ids[0].FileId, &ids[1].FileId, sizeof(ids[0].FileId));
 }
@@ -373,7 +376,7 @@ bool Projects::WriteSettings(const std::wstring &text) const {
 // --- the project -----------------------------------------------------------------------------------
 
 bool Projects::Open(const std::wstring &dir, std::wstring *why) {
-    if (open_ && CompareStringOrdinal(open_->folder->dir().c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL) return true;
+    if (open_ && SamePath(open_->folder->dir(), dir)) return true;
     std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
     if (!f) return Refuse("project.refused.none", why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
@@ -524,6 +527,17 @@ bool Projects::Rename(const std::wstring &name, std::wstring *why) {
     if (!open_->folder->Change(info)) return Refuse("project.refused.disk", why);
     Stand(true);
     return true;
+}
+
+bool Projects::Rename(const std::wstring &dir, const std::wstring &name, std::wstring *why) {
+    if (open_ && SameFolder(open_->folder->dir(), dir)) return Rename(name, why);
+    const std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
+    if (!f) return Refuse("project.refused.none", why);
+    if (!f->writable()) return Refuse("project.refused.elsewhere", why);
+    project::Info info = f->info();
+    info.name = ProjectName(name);
+    if (info.name.empty()) return Refuse("project.refused.name", why);
+    return f->Change(info) || Refuse("project.refused.disk", why);
 }
 
 // The stores for the project as it is now, made anew when its theme or its picture's layers are others.
@@ -962,32 +976,53 @@ void Projects::Write(json::Writer &w, bool dragging) const {
 static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.txt"; }
 
 std::vector<std::wstring> Projects::Recent() {
-    std::vector<std::wstring> dirs = Known();
-    if (dirs.size() > kMostRecent) dirs.resize(kMostRecent);
+    std::vector<std::wstring> dirs;
+    for (Listed &p : ReadList())
+        if (p.listed && dirs.size() < kMostRecent) dirs.push_back(std::move(p.dir));
     return dirs;
 }
 
 std::vector<std::wstring> Projects::Known() {
     std::vector<std::wstring> dirs;
-    const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
-    for (size_t at = 0; at < text.size();) {
-        const size_t end = std::min(text.find(L'\n', at), text.size());
-        const std::wstring dir(Trim(std::wstring_view(text).substr(at, end - at)));
-        project::Info info;
-        // One that has been moved or deleted is not listed; it comes back if it does.
-        if (paths::IsPlainAbsolute(dir) && project::ReadInfo(dir, &info)) dirs.push_back(dir);
-        at = end + 1;
-    }
+    for (Listed &p : ReadList()) dirs.push_back(std::move(p.dir));
     return dirs;
 }
 
+std::vector<Projects::Listed> Projects::ReadList() {
+    std::vector<Listed> list;
+    const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find(L'\n', at), text.size());
+        std::wstring_view line = Trim(std::wstring_view(text).substr(at, end - at));
+        const bool listed = line.empty() || line.front() != L'-';
+        if (!listed) line.remove_prefix(1);
+        const std::wstring dir(line);
+        project::Info info;
+        // One that has been moved or deleted is not listed; it comes back if it does.
+        if (paths::IsPlainAbsolute(dir) && project::ReadInfo(dir, &info)) list.push_back({dir, listed});
+        at = end + 1;
+    }
+    return list;
+}
+
 void Projects::Remember(const std::wstring &dir) {
-    std::vector<std::wstring> dirs = Known();
-    dirs.erase(std::remove_if(dirs.begin(), dirs.end(), [&](const std::wstring &d) { return CompareStringOrdinal(d.c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL; }), dirs.end());
-    dirs.insert(dirs.begin(), dir);
-    if (dirs.size() > kMostKnown) dirs.resize(kMostKnown);
+    std::vector<Listed> list = ReadList();
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Listed &p) { return SamePath(p.dir, dir); }), list.end());
+    list.insert(list.begin(), {dir, true});
+    if (list.size() > kMostKnown) list.resize(kMostKnown);
+    WriteList(list);
+}
+
+void Projects::Unlist(const std::wstring &dir) {
+    std::vector<Listed> list = ReadList();
+    for (Listed &p : list)
+        if (SamePath(p.dir, dir)) p.listed = false;
+    WriteList(list);
+}
+
+void Projects::WriteList(const std::vector<Listed> &list) {
     std::wstring text;
-    for (const std::wstring &d : dirs) text += d + L"\r\n";
+    for (const Listed &p : list) text += (p.listed ? L"" : L"-") + p.dir + L"\r\n";
     const std::string bytes = ToUtf8(text);
     if (!paths::CreateDirectories(paths::UserDataDir()) || !scratch::WriteFileBytes(RecentPath(), bytes.data(), bytes.size()))
         ALOG(L"project: %s could not be written", RecentPath().c_str());
