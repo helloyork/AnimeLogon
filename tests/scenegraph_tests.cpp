@@ -480,6 +480,59 @@ TEST(SceneGraphKnowsWhenNothingMoves) {
     CHECK(!sg::ReadsSound(d));
 }
 
+TEST(SceneGraphKnowsWhatFollowsTheMoment) {
+    sg::Document d; std::wstring why;
+    const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";
+    const auto follows = [&](const std::string &body) {
+        const bool read = sg::Parse(Scene(sky + body), sg::Mode::Package, &d, &why);
+        if (!read) std::wprintf(L"  %s\n", why.c_str());
+        CHECK(read);
+        return (bool)sg::FollowsMoment(d);
+    };
+    CHECK(follows("<layer source=\"sky\"><drive property=\"opacity\" by=\"clock.day\" from=\"0.5\" to=\"1\"/></layer>"));
+    CHECK(follows("<layer source=\"sky\" when=\"clock.period=night\"/>") && follows("<layer source=\"sky\" when=\"!battery.level\"/>"));
+    CHECK(follows("<camera><drive property=\"scale\" by=\"battery.level\" from=\"1\" to=\"1.1\"/></camera><layer source=\"sky\"/>"));
+    CHECK(follows("<layer source=\"sky\"><effect type=\"tint\" when=\"power.source=battery\"/></layer>"));
+    CHECK(follows("<layer source=\"sky\" when=\"date.season=winter\"/>"));
+    CHECK(follows("<group><layer source=\"sky\"><drive property=\"x\" by=\"clock.day\" from=\"0\" to=\"1\"/></layer></group>"));
+    // What moves with the scene's own time, the sound, the wake or what plays is as its author left it in a still.
+    CHECK(!follows("<layer source=\"sky\"><effect type=\"pan\" speed-x=\"0.1\"/><drive property=\"opacity\" by=\"audio.bass\" from=\"0.5\" to=\"1\"/></layer>"));
+    CHECK(!follows("<camera><drive property=\"scale\" by=\"wake\" from=\"1\" to=\"1.1\"/></camera><layer source=\"sky\" when=\"media.state=playing\"/>"));
+    // A shader that names one of them, outside a comment.
+    CHECK(sg::Parse(Scene("<assets><shader id=\"air\" kind=\"layer\" file=\"shaders/air.hlsl\"/></assets><layer source=\"air\"/>"), sg::Mode::Package, &d, &why));
+    std::wstring asked;
+    const auto with = [&](const std::string &source) {
+        return sg::FollowsMoment(d, [&](const std::wstring &file) { asked = file; return source; });
+    };
+    CHECK(!sg::FollowsMoment(d) && with("return tint * day;").shaders && !with("return tint * day;").scene && asked == d.assets.front().files.front());
+    CHECK(with("float x = lerp(0, 1, battery);").shaders && with("month").shaders && !with("").shaders);
+    CHECK(!with("// by day and by night\nfloat daylight = 1; /* the month */ float today, day2, _day;").shaders && with("/* day */ day").shaders);
+    CHECK(!with("// day").shaders && !with("/* day").shaders);
+}
+
+TEST(SceneGraphSaysHowFarApartTwoMomentsAre) {
+    sg::Document d; std::wstring why;
+    const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";
+    const auto apart = [&](const std::string &body, double from, double to, const sg::Values &values = {}) {
+        CHECK(sg::Parse(Scene(sky + body), sg::Mode::Package, &d, &why));
+        sg::Inputs a = sg::StillInputs(d), b = a;
+        a.day = from, b.day = to;
+        return sg::Apart(d, values, a, b);
+    };
+    const std::string fades = "<layer source=\"sky\"><drive property=\"opacity\" by=\"clock.day\" from=\"0\" to=\"1\"/></layer>";
+    CHECK(apart(fades, .3, .3) == 0 && Near((float)apart(fades, .25, .5), .25));
+    // There and then not: as far apart as can be, and in a layer that is never shown not at all.
+    const std::string night = "<layer source=\"sky\" when=\"clock.period=night\"/>";
+    CHECK(apart(night, 0, .5) == 1 && apart(night, .5, .51) == 0);
+    CHECK(apart("<group when=\"media.state=playing\">" + fades + "</group>", 0, 1) == 0);
+    CHECK(apart("<layer source=\"sky\"/>", 0, 1) == 0);
+    // The still of a library or a project: the author's moment at noon.
+    CHECK(sg::Parse(Scene(sky + "<layer source=\"sky\"/>"), sg::Mode::Package, &d, &why));
+    d.still = 2.5;
+    const sg::Inputs still = sg::StillInputs(d);
+    CHECK(still.time == 2.5 && still.day == .5 && still.wake == 0 && still.battery == sg::Inputs{}.battery && still.month == sg::Inputs{}.month);
+}
+
 TEST(SceneGraphEnvelopesAreBoundedAndExact) {
     const sg::Files files{{L"scene.xml", {'<', '/'}}, {L"textures/sky.tex", {1, 2, 3}}, {L"poster.bmp", {}}};
     const auto packed = sg::Pack(files);

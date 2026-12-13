@@ -300,7 +300,9 @@ before it: adding or removing a layer, or a motion of another property, leaves t
 `by="clock.day"` through the local day, 0 at midnight, 0.5 at noon.
 
 The still picture is the scene at `still` seconds, whatever its timeline: keys on it, and clips, are
-where they are at that moment.
+where they are at that moment. It is drawn at noon (`clock.day` 0.5), with no battery known, nothing
+playing, and silent. Where the lock screen shows a still in place of a scene that follows the time of
+day, the date or the battery, it draws that one for the time it is shown at, and again as they change.
 
 ## Effects
 

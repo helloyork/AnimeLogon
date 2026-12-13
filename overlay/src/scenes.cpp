@@ -86,6 +86,7 @@ void Scenes::Power(bool onBattery, bool saver) {
 }
 void Scenes::Begin() {
     live_ = true;
+    DropSketches();
     looks_.Forget();
     for (auto &[id,e] : entries_) {
         e.active = e.failures < 3 && !e.blocked && !e.staticOnly && !stillThisLock_; e.fade = 0; e.last = GetTickCount64(); e.frames = 0;
@@ -136,7 +137,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
     bool changed = false; const ULONGLONG now = GetTickCount64();
     // Drawing faster than the display shows frames gains nothing.
     const float rate = fps == kFpsStill ? 0.f : fps == kFpsDisplay ? refresh : std::min((float)fps, refresh);
-    const bool moving = draw && rate > 0;
+    const bool moving = moving_ = draw && rate > 0;
     // Seconds since the turn before: the whole machine was stopped, the scenes with it, and the time
     // without a new frame each is allowed starts again from now rather than counting against them.
     ULONGLONG gap = 0;
@@ -178,6 +179,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
 }
 void Scenes::Pause() {
     live_ = false;
+    DropSketches();
     looks_.Forget();
     for (auto &[id,e] : entries_) if (e.host) {
         scene::Inputs own;
@@ -216,6 +218,29 @@ Presenter::Picture Scenes::Picture(const plan::Wallpaper &w, const RECT &canvas)
         }
     }
     return p;
+}
+bool Scenes::Keeps(const plan::Wallpaper &w, const RECT &canvas) const {
+    const auto it = entries_.find(Key(w,canvas));
+    return it != entries_.end() && it->second.host && !it->second.failed;
+}
+bool Scenes::Sketch(const plan::Wallpaper &w, const RECT &canvas, const scenegraph::Inputs &data) {
+    const auto it = entries_.find(Key(w,canvas));
+    if (it == entries_.end() || !it->second.host || it->second.failed || it->second.starting) return false;
+    auto &e = it->second;
+    // The fade over the still, with the pieces' components after it (Picture).
+    if (live_ && (!e.active || !moving_ || !e.fade || GetTickCount64()-e.fade < 800)) return false;
+    scene::Inputs own;
+    own.data = data; own.framing = e.framing; own.pieces = e.pieces;
+    return e.host->Sketch(own);
+}
+scene::Host::Sketched Scenes::TakeSketch(const plan::Wallpaper &w, const RECT &canvas, std::vector<std::vector<uint8_t>> *parts, int *width, int *height) {
+    const auto it = entries_.find(Key(w,canvas));
+    if (it == entries_.end() || !it->second.host) return scene::Host::Sketched::None;
+    *width = it->second.width; *height = it->second.height;
+    return it->second.host->TakeSketch(parts);
+}
+void Scenes::DropSketches() {
+    for (auto &[key,e] : entries_) if (e.host) e.host->DropSketch();
 }
 void Scenes::Video(const std::wstring &id, Presenter &presenter, const VideoPlayer::Frame &frame, int width, int height) {
     for (auto &[key,e] : entries_) if (e.id == id && e.host && e.active) {

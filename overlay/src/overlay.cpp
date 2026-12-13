@@ -75,6 +75,7 @@
 #include "screen.h"
 #include "screenoff.h"
 #include "mediacontrol.h"
+#include "momentstills.h"
 #include "storefeed.h"
 #include "servicecalls.h"
 #include "systemcontrol.h"
@@ -194,6 +195,8 @@ Overlay g_overlay;
 OtherDisplays g_otherDisplays;
 // Scenes' stills with their themes' settings, drawn while parked at the desktop.
 SceneStills g_sceneStills;
+// The stills of scenes that follow the time of day, the date or the battery, kept as the scenes look now.
+MomentStills g_momentStills;
 PluginStills g_pluginStills;
 // Web wallpapers' stills with their themes' values, drawn while parked at the desktop.
 WebStills g_webStills;
@@ -888,6 +891,11 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
     ULONGLONG sessionAt = 0;
     int returnAfter = -1;  // `password_return` once read; -1 not yet
     lockgpu::Watch card;
+    // What was drawn over while the screen was up is ready for the next one.
+    if (!g_momentStills.Empty()) {
+        LoadStill(presenter);
+        g_momentStills.Load(presenter);
+    }
     for (;;) {
         Beat();
         if (events::IsSet(events::kStop) || animelogon::machine::Paused()) return false;
@@ -956,7 +964,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // just back on, no still is begun (stillpace.h Display): the background is baked from the one
         // there is, which is what a lock would come up on, and again once the new one is drawn.
         g_stillsDisplay.Seen(g_overlay.displayOn || InputSinceDark(), GetTickCount64());
-        if (atDesktop && GetTickCount64() - bakedAt > kBakeCheckMs) {
+        // Nor while a still is being written, which bakes the background itself.
+        if (atDesktop && !g_momentStills.Busy() && GetTickCount64() - bakedAt > kBakeCheckMs) {
             // A step here that never returned would leave this process parked for good and no later
             // lock covered: it is timed, and the launcher starts a fresh overlay in its place.
             Watch(kParkedWorkMs, L"baking the sign-in background");
@@ -964,7 +973,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
             const bool stills = g_stillsDisplay.Ready(GetTickCount64());
-            const bool scene = stills && g_sceneStills.Want(shown, presenter.device());
+            g_momentStills.Keep(shown);
+            const bool scene = stills && g_sceneStills.Want(shown, presenter.device(), g_momentStills.Stale());
             const bool plugin = stills && g_pluginStills.Want(shown, presenter.device(), plugins.Watching());
             const bool web = stills && g_webStills.Want(shown, presenter.device());
             if (!scene && !plugin && !web) {
@@ -977,6 +987,10 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
         if (g_pluginStills.Tick(atDesktop)) bakedAt = 0;
         if (g_webStills.Tick(atDesktop)) bakedAt = 0;
+        if (g_momentStills.Tick(scenes, atDesktop && g_stillsDisplay.Ready(GetTickCount64()), false)) {
+            LoadStill(presenter);
+            g_momentStills.Load(presenter);
+        }
 
         // The screen is used: somebody is at their desktop, or the logon desktop is gone. The music a
         // wake left playing goes on until then (or until Windows shuts down), and fades out there.
@@ -1721,9 +1735,20 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     } webInput;
     webs.SetInput(settings.componentInput);
     if (settings.componentInput) g_webs = &webs;
-    if ((withComponents || !webs.Empty()) && feed.Poll(&snapshot)) {
+    // A scene that follows the battery reads it without any components too.
+    const bool scenesFollow = std::any_of(plan.displays.begin(), plan.displays.end(), [](const plan::Display &d) { return (bool)d.wallpaper.follows; });
+    if ((withComponents || !webs.Empty() || scenesFollow) && feed.Poll(&snapshot)) {
         if (withComponents) layer.SetData(snapshot);
     }
+    // What the scenes follow, at time `t` of theirs.
+    const auto sceneInputsAt = [&](double t) {
+        animelogon::scene::Inputs in;
+        FILETIME utc{};
+        GetSystemTimeAsFileTime(&utc);
+        animelogon::scene::SetData(&in.data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
+        in.data.time = t;
+        return in;
+    };
     if (!webs.Empty()) giveMedia();
     if (withComponents) {
         presenter.SetComponentOpacity(0.0f);
@@ -1944,7 +1969,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             break;
         }
         bool ready = true, changed = false;
-        scenes.Tick({},true,(float)(1/refresh),animelogon::kFpsDisplay);
+        scenes.Tick(sceneInputsAt(0),true,(float)(1/refresh),animelogon::kFpsDisplay);
         plugins.Tick(true, true);
         webs.Tick(true, animelogon::kFpsDisplay);
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
@@ -1962,7 +1987,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         ALOG(L"overlay: live on %zu display(s), %llu ms after the logon screen; the watchdog allows the frame loop %llu s",
              targets.size(), GetTickCount64() - g_overlay.seenAt, watchdog::kLiveMs / 1000);
     }
-    if (!done && !opt.windowed) g_otherDisplays.Prepare(plan, settings.otherDisplays, WakeSeconds(plan));
+    if (!done && !opt.windowed) {
+        g_otherDisplays.Prepare(plan, settings.otherDisplays, WakeSeconds(plan));
+        g_momentStills.Keep(plan);
+    }
 
     // --- frame loop --------------------------------------------------------------------
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -2230,7 +2258,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             w.mute = g_overlay.wallpaperMute;
             feed.SetWallpaper(w);
         }
-        if (!emergency && (withComponents || !webs.Empty()) && feed.Poll(&snapshot)) {
+        if (!emergency && (withComponents || !webs.Empty() || scenesFollow) && feed.Poll(&snapshot)) {
             if (withComponents) {
                 layer.SetData(snapshot);
                 fronts.Data(snapshot);
@@ -2434,10 +2462,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // Drawn only when something on it changed: a still wallpaper costs nothing between
             // the minutes, and a high refresh rate need not cost a full-screen draw per tick.
             bool fresh = lit || componentsChanged || g_overlay.woke || componentsFading;
-            animelogon::scene::Inputs sceneInputs;
-            FILETIME utc{}; GetSystemTimeAsFileTime(&utc);
-            animelogon::scene::SetData(&sceneInputs.data, snapshot, ((uint64_t)utc.dwHighDateTime<<32)|utc.dwLowDateTime);
-            sceneInputs.data.time = t;
+            animelogon::scene::Inputs sceneInputs = sceneInputsAt(t);
             // How far the screen has gone after a wake, which a scene can follow (`wake`).
             sceneInputs.data.wake = g_overlay.woke ? std::clamp((double)WakeProgress(plan, shownAt), 0.0, 1.0) : 0.0;
             if (scenesListen) {
@@ -2520,6 +2545,18 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
             plugins.Tick(false, onGlass);
             webs.Tick(false, animelogon::kFpsDisplay);
+        }
+
+        // The stills of scenes that follow the moment are kept as they look now while the screen is up, from the
+        // scenes on it: they are behind the password screen, and what the next screen begins with.
+        if (!opt.windowed && !g_momentStills.Empty()) {
+            if (lit) g_momentStills.Soon();
+            if (g_momentStills.Tick(scenes, draw && !emergency && !done && !g_overlay.woke && !wallpaperHeld, true)) {
+                plan::Plan renewed = plan;
+                for (plan::Display &d : renewed.displays)
+                    if (!d.wallpaper.momentStill.empty() && animelogon::DiskStore().HasPicture(d.wallpaper.momentStill)) d.wallpaper.path = d.wallpaper.momentStill;
+                g_otherDisplays.Renew(renewed);
+            }
         }
 
         if (now - lastKeepTop > 500) {

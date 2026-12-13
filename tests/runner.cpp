@@ -63,6 +63,7 @@ constexpr Cost kCosts[] = {
     {"ManyStrokesAreTakenBack", 5.02},
     {"SceneFrameFollowsWhatItsShadersRead", 4.41},
     {"LiveSceneHasRoomToChangeEverythingAtItsLargest", 4.36},
+    {"AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow", 4.23},
     {"ProjectBuiltWithItsScenesLayers", 4.05},
     {"alcmotion_a_panel_is_drawn_from_its_image_as_afresh_wherever_its_shadows_fall", 4.05},
     {"ALayerIsTheWallpaperAgainThroughItsShape", 3.64},

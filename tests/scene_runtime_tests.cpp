@@ -93,6 +93,64 @@ TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
     acknowledged(publish(1, 0, 0), 255, 0, 0);
 }
 
+// A frame on the side is of the moment it was asked for, and the picture shown never is, at rest and while it runs.
+TEST(SceneDrawsAFrameOnTheSideThatIsNeverShown) {
+    ComPtr<ID3D11Device> device;
+    std::wstring why;
+    if (!scene::Device(&device, &why) || Software(device.Get())) {
+        std::printf("  skipped: no hardware adapter for sandbox scene textures\n");
+        return;
+    }
+    const std::string xml = "<scene format=\"2\" name=\"Day\" width=\"64\" height=\"64\"><fill color=\"#000000\"/>"
+        "<fill color=\"#FFFFFF\"><drive property=\"opacity\" by=\"clock.day\" from=\"0\" to=\"1\"/></fill></scene>";
+    const scene::Files files{{L"scene.xml", {xml.begin(), xml.end()}}};
+    scene::Host host;
+    scene::Options options;
+    options.tier = {true, 60, 1};
+    options.initial.data.day = .25;
+    CHECK(host.Start(device.Get(), files, 64, 64, options, &why));
+    const auto until = [&](const auto &done) {
+        for (const ULONGLONG end = GetTickCount64() + 10000; GetTickCount64() < end && !host.Failed(&why); Sleep(1)) {
+            host.Poll();
+            if (done()) return true;
+        }
+        std::wprintf(L"  %s\n", why.c_str());
+        return false;
+    };
+    const auto shown = [&] {
+        const auto bmp = host.Bitmap(&why);
+        return bmp.size() > bitmap::kHeaderBytes ? (int)bmp[bitmap::kHeaderBytes] : -1;
+    };
+    scene::Inputs quarter, most;
+    quarter.data.day = .25, most.data.day = .75;
+    std::vector<std::vector<uint8_t>> parts;
+    CHECK(!host.Sketch(most) && host.TakeSketch(&parts) == scene::Host::Sketched::None);
+    const bool ready = until([&] { return host.Ready(); });
+    CHECK(ready);
+    if (!ready) return;
+    for (const bool running : {false, true}) {
+        const LONG asked = host.SetRunning(running, quarter, 60, true);
+        CHECK(until([&] { return host.FrameSequence() >= asked; }) && std::abs(shown() - 64) < 3);
+        CHECK(host.Sketch(most) && !host.Sketch(most) && host.TakeSketch(&parts) == scene::Host::Sketched::Waiting);
+        bool never = true;
+        // Whoever shows the scene goes on asking meanwhile, as the lock screen does each turn.
+        CHECK(until([&] {
+            host.SetRunning(running, quarter, 60, !running);
+            never = never && std::abs(shown() - 64) < 3;
+            return host.TakeSketch(&parts) == scene::Host::Sketched::Here;
+        }));
+        CHECK(parts.size() == 1 && parts[0].size() == 64 * 64 * 4 && std::abs(parts[0][0] - 191) < 3 && std::abs(parts[0][64 * 64 * 4 - 4] - 191) < 3);
+        const LONG after = host.SetRunning(running, quarter, 60, true);
+        CHECK(until([&] { never = never && std::abs(shown() - 64) < 3; return host.FrameSequence() >= after; }) && never);
+        // One that is let go of does not come later either.
+        CHECK(host.Sketch(most));
+        host.DropSketch();
+        CHECK(host.TakeSketch(&parts) == scene::Host::Sketched::None);
+        const LONG next = host.SetRunning(running, quarter, 60, true);
+        CHECK(until([&] { never = never && std::abs(shown() - 64) < 3; return host.FrameSequence() >= next; }) && never);
+    }
+}
+
 // Windows takes its time over scene.exe, as it may while it starts: whoever asked goes on meanwhile, also
 // when it no longer wants the scene, and the scene is drawn once scene.exe is there. It holds the build's
 // own scene.exe, which it cannot while another test runs it and which no other test can start while it

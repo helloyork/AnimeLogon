@@ -219,7 +219,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     const double stillScale = std::min({cover,3840.0/std::max(d.width,d.height),2160.0/std::min(d.width,d.height)});
     info.width = std::max(1,(int)std::lround(d.width*stillScale));
     info.height = std::max(1,(int)std::lround(d.height*stillScale));
-    scene::Options options; options.importing = true; options.initial.data.time = d.still;
+    scene::Options options; options.importing = true; options.initial.data = scenegraph::StillInputs(d);
     if (!scene::Device(&device, &why) || !renderer.Start(device.Get(), files, trialWidth, trialHeight, options, &why)) return Error(why);
     sg::Files().swap(files);
     // Making the textures takes as long as there is much to make them of: up to a gigabyte, on any graphics card.
@@ -242,7 +242,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     if (trialWidth == info.width && trialHeight == info.height) still = renderer.Bitmap(&why);
     else {
         renderer.Stop();
-        scene::Options poster; poster.tier = {true,0,1}; poster.quality = RenderQuality::Highest; poster.initial.data.time = d.still;
+        scene::Options poster; poster.tier = {true,0,1}; poster.quality = RenderQuality::Highest; poster.initial.data = scenegraph::StillInputs(d);
         if (!renderer.Start(device.Get(),library,info.width,info.height,poster,&why)) return Error(why);
         const ULONGLONG until = GetTickCount64()+30000;
         while (!renderer.Ready() && GetTickCount64()<until && !cancel) {

@@ -29,6 +29,7 @@
 
 #include "animelogon/files.h"
 #include "animelogon/music.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
@@ -82,6 +83,9 @@ struct ResolvedTheme {
     // A scene that places something by the display (scenegraph::PlacesByScreen): its still is drawn for each shape of
     // display (wallpaper.h SceneStillPath).
     bool wallpaperByScreen = false;
+    // A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment): where its still stands in
+    // for it, it is one drawn for the moment (wallpaper.h SceneStillPath).
+    scenegraph::Moment wallpaperFollows;
     // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
     // `component_input`.
     bool wallpaperInteractive = false;

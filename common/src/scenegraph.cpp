@@ -2145,6 +2145,13 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
+Inputs StillInputs(const Document &d) {
+    Inputs in;
+    in.time = d.still;
+    in.day = kStillDay;
+    return in;
+}
+
 double InputNumber(const Inputs &in, const std::wstring &name, bool *known, double smoothing) {
     bool is = false;
     const double v = DataNumber(in, name, &is, smoothing);
@@ -2638,15 +2645,17 @@ std::map<std::wstring, double> MostScreenPixels(const Document &d, const std::fu
 
 bool EffectMoves(const Effect &effect) { return !effect.source.empty() || TimeDriven(effect.type); }
 
-bool ReadsSound(const Document &d) {
-    const auto audio = [](const std::wstring &name) {
-        const size_t at = name.find(L"audio.");
-        return at == 0 || (at == 1 && name[0] == L'!');
+namespace {
+// Whether anything in the document but a shader follows an input whose name, in a `by` or a condition, begins with one
+// of `names`.
+bool Follows(const Document &d, const std::vector<std::wstring> &names) {
+    const auto one = [&](const std::wstring &said) {
+        const size_t from = !said.empty() && said[0] == L'!' ? 1 : 0;
+        return std::any_of(names.begin(), names.end(), [&](const std::wstring &name) { return said.compare(from, name.size(), name) == 0; });
     };
-    for (const Asset &a : d.assets) if (a.kind == AssetKind::LayerShader || a.kind == AssetKind::EffectShader) return true;
-    for (const Clip &c : d.clips) if (audio(c.by)) return true;
+    for (const Clip &c : d.clips) if (one(c.by)) return true;
     const auto drives = [&](const std::vector<Motion> &motions) {
-        for (const Motion &m : motions) if ((m.kind == MotionKind::Drive || m.kind == MotionKind::Keys) && audio(m.by)) return true;
+        for (const Motion &m : motions) if ((m.kind == MotionKind::Drive || m.kind == MotionKind::Keys) && one(m.by)) return true;
         return false;
     };
     if (drives(d.camera)) return true;
@@ -2654,13 +2663,100 @@ bool ReadsSound(const Document &d) {
         if (drives(n.motions)) return true;
         for (const Bone &b : n.bones) if (drives(b.motions)) return true;
         for (const Shape &s : n.shapes) if (drives(s.motions)) return true;
-        if (const auto *w = n.Find(L"when"); w && audio(*w)) return true;
-        for (const Effect &e : n.effects) if (audio(e.when)) return true;
+        if (const auto *w = n.Find(L"when"); w && one(*w)) return true;
+        for (const Effect &e : n.effects) if (one(e.when)) return true;
         for (const Node &c : n.children) if (reads(c)) return true;
         return false;
     };
     for (const Node &n : d.nodes) if (reads(n)) return true;
     return false;
+}
+bool IsShader(const Asset &a) { return a.kind == AssetKind::LayerShader || a.kind == AssetKind::EffectShader; }
+
+// Whether HLSL names one of `words` outside its comments.
+bool Names(const std::string &source, const std::vector<std::string_view> &words) {
+    const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+    for (size_t i = 0; i < source.size();) {
+        if (source.compare(i, 2, "//") == 0) {
+            i = source.find('\n', i);
+        } else if (source.compare(i, 2, "/*") == 0) {
+            i = source.find("*/", i + 2);
+            if (i != std::string::npos) i += 2;
+        } else if (part(source[i])) {
+            const size_t from = i;
+            while (i < source.size() && part(source[i])) ++i;
+            if (std::find(words.begin(), words.end(), std::string_view(source).substr(from, i - from)) != words.end()) return true;
+        } else {
+            ++i;
+        }
+        if (i == std::string::npos) break;
+    }
+    return false;
+}
+}  // namespace
+
+bool ReadsSound(const Document &d) { return std::any_of(d.assets.begin(), d.assets.end(), IsShader) || Follows(d, {L"audio."}); }
+
+Moment FollowsMoment(const Document &d, const std::function<std::string(const std::wstring &)> &shader) {
+    Moment m;
+    m.scene = Follows(d, {L"clock.", L"date.", L"battery.", L"power."});
+    if (shader)
+        for (const Asset &a : d.assets)
+            if (IsShader(a) && !a.files.empty()) m.shaders = m.shaders || Names(shader(a.files.front()), {"day", "month", "battery"});
+    return m;
+}
+
+namespace {
+// How far apart two numbers are: the difference, as a part of the larger where that is over 1. An opacity or a colour,
+// 0 to 1, comes out as itself, a position as a part of how far out it is.
+double Off(double a, double b) { return std::abs(a - b) / std::max({1.0, std::abs(a), std::abs(b)}); }
+double Off(const std::array<float, 4> &a, const std::array<float, 4> &b) {
+    double most = 0;
+    for (size_t i = 0; i < a.size(); ++i) most = std::max(most, Off(a[i], b[i]));
+    return most;
+}
+double Off(const std::map<std::wstring, std::array<float, 4>> &a, const std::map<std::wstring, std::array<float, 4>> &b) {
+    if (a.size() != b.size()) return 1;
+    double most = 0;
+    for (auto i = a.begin(), j = b.begin(); i != a.end(); ++i, ++j) {
+        if (i->first != j->first) return 1;
+        most = std::max(most, Off(i->second, j->second));
+    }
+    return most;
+}
+double Off(const Placed &a, const Placed &b) {
+    if (a.shown != b.shown) return 1;
+    if (!a.shown) return 0;
+    if (a.source != b.source || a.mask != b.mask || a.sources != b.sources || a.frame != b.frame || a.text != b.text || a.effects.size() != b.effects.size() ||
+        a.children.size() != b.children.size() || a.bones.size() != b.bones.size() || a.shapes.size() != b.shapes.size())
+        return 1;
+    double most = Off(a.values, b.values);
+    const auto number = [&](double x, double y) { most = std::max(most, Off(x, y)); };
+    number(a.x, b.x), number(a.y, b.y), number(a.width, b.width), number(a.height, b.height);
+    number(a.pivotX, b.pivotX), number(a.pivotY, b.pivotY), number(a.rotation, b.rotation);
+    number(a.scaleX, b.scaleX), number(a.scaleY, b.scaleY), number(a.opacity, b.opacity), number(a.depth, b.depth);
+    for (size_t i = 0; i < a.effects.size(); ++i) {
+        const PlacedEffect &x = a.effects[i], &y = b.effects[i];
+        if (x.effect != y.effect || x.mask != y.mask) return 1;
+        number(x.mix, y.mix);
+        most = std::max(most, Off(x.values, y.values));
+    }
+    for (size_t i = 0; i < a.bones.size(); ++i) {
+        const rig::BonePose &x = a.bones[i].pose, &y = b.bones[i].pose;
+        number(x.rotation, y.rotation), number(x.x, y.x), number(x.y, y.y), number(x.scaleX, y.scaleX), number(x.scaleY, y.scaleY);
+    }
+    for (size_t i = 0; i < a.shapes.size(); ++i) number(a.shapes[i].weight, b.shapes[i].weight);
+    for (size_t i = 0; i < a.children.size(); ++i) most = std::max(most, Off(a.children[i], b.children[i]));
+    return most;
+}
+}  // namespace
+
+double Apart(const Document &d, const Values &values, const Inputs &a, const Inputs &b) {
+    const Frame x = EvaluateAll(d, values, a), y = EvaluateAll(d, values, b);
+    if (x.nodes.size() != y.nodes.size()) return 1;
+    double most = std::max({Off(x.cameraX, y.cameraX), Off(x.cameraY, y.cameraY), Off(x.cameraScale, y.cameraScale), Off(x.cameraRotation, y.cameraRotation)});
+    for (size_t i = 0; i < x.nodes.size(); ++i) most = std::max(most, Off(x.nodes[i], y.nodes[i]));
+    return std::min(1.0, most);
 }
 
 bool Moves(const Document &d) {
