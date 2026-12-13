@@ -13,7 +13,7 @@ import { boneLayer } from './rig';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
-import { keyPlace, movePlace, watchKeyboard } from './keyplace';
+import { keyPlace, movePlace, typedInto, watchKeyboard } from './keyplace';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
 import { stageTimed } from './Timeline';
@@ -55,8 +55,7 @@ export function pageKeys() {
     const s = getState();
     if (s.view !== 'theme' || !s.open || s.dialogs.length || s.lock || covered) return;
     const target = e.target as HTMLElement;
-    const tag = (target.tagName || '').toLowerCase(), type = (target as HTMLInputElement).type;
-    const typing = (tag === 'input' && type !== 'range' && type !== 'color' && type !== 'checkbox') || tag === 'textarea' || target.isContentEditable;
+    const type = (target as HTMLInputElement).type, typing = typedInto(target);
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     // What the arrow keys moved is one step before whatever else is done.
     if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); endPose(); }
@@ -117,9 +116,9 @@ export function pageKeys() {
     }
     // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back
     // and on (Timeline.tsx). Wherever the focus is but in a text box, or on what takes the key itself: the list of
-    // layers and the ruler, and a list in the panel, which a comma opens to find an entry (the timeline's own lists
-    // pass them on themselves).
-    if (!typing && type !== 'range' && !mod && !e.altKey && !e.defaultPrevented && !target.closest?.('[role="combobox"]') && s.project && stageTimed()
+    // layers and the ruler, a slider, which Home takes to its start, and a list in the panel, which a comma opens to find
+    // an entry (the timeline's own lists pass them on themselves).
+    if (!typing && (type !== 'range' || e.key !== 'Home') && !mod && !e.altKey && !e.defaultPrevented && !target.closest?.('[role="combobox"]') && s.project && stageTimed()
       && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
       e.preventDefault();
       if (e.key === 'Home') headToStart();
