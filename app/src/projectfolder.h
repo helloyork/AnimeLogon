@@ -156,7 +156,7 @@ struct EyeParts {
 // tracks of the turn of its bones (sceneedit::SetPhysics), which are all the scene has of it. Its numbers are kept in
 // whole hundredths, the direction in whole degrees.
 struct BonePhysics {
-    double elasticity = 0.35, damping = 0.3, gravity = 0.5, direction = 90, inertia = 1;
+    double stiffness = 0.15, air = 0.5, gravity = 1, inertia = 1, wind = 0;
     std::vector<std::wstring> tracks;  // the ids of those made, one a bone
     // What the tracks were worked out from and what was made of it, each in a word: they say whether either is another now.
     std::wstring from, made;
@@ -165,11 +165,11 @@ struct BonePhysics {
     // timeline; and what is not counted, because no time says where it is.
     std::vector<std::pair<std::wstring, std::wstring>> loose, left;
     static bool Fits(const BonePhysics &p) {
-        return p.elasticity >= 0 && p.elasticity <= 1 && p.damping >= 0 && p.damping <= 1 && p.gravity >= 0 && p.gravity <= 2 && p.direction >= -360 && p.direction <= 360 &&
-               p.inertia >= 0 && p.inertia <= 2;
+        return p.stiffness >= 0 && p.stiffness <= 1 && p.air >= 0 && p.air <= 1 && p.gravity >= 0 && p.gravity <= 2 && p.inertia >= 0 && p.inertia <= 2 && p.wind >= 0 &&
+               p.wind <= 1;
     }
     bool operator==(const BonePhysics &o) const {
-        return elasticity == o.elasticity && damping == o.damping && gravity == o.gravity && direction == o.direction && inertia == o.inertia && tracks == o.tracks &&
+        return stiffness == o.stiffness && air == o.air && gravity == o.gravity && inertia == o.inertia && wind == o.wind && tracks == o.tracks &&
                from == o.from && made == o.made && old == o.old && loose == o.loose && left == o.left;
     }
 };

@@ -135,9 +135,8 @@ bool PartsOf(std::wstring_view text, EyeParts *out) {
     return out->count >= 0 && out->count <= (int)kMostEyes && EyeStyle::Fits(out->style) && (out->repair.empty() || IsPixelsName(out->repair));
 }
 
-// "<elasticity> <damping> <gravity> <direction> <inertia> <old> <made from> <made> <tracks> <loose> <left>": the numbers in
-// whole hundredths, the direction in degrees; the tracks' ids apart by commas, the last two as "<holder>:<property>" each,
-// and "-" for an empty one.
+// "<stiffness> <air> <gravity> <inertia> <wind> <old> <made from> <made> <tracks> <loose> <left>": the numbers in whole
+// hundredths; the tracks' ids apart by commas, the last two as "<holder>:<property>" each, and "-" for an empty one.
 std::string PhysicsText(const BonePhysics &p) {
     const auto number = [](double v) { return std::to_string(std::llround(v)) + " "; };
     const auto word = [](const std::wstring &s) { return s.empty() ? std::string("-") : ToUtf8(s); };
@@ -147,10 +146,12 @@ std::string PhysicsText(const BonePhysics &p) {
         return " " + word(all);
     };
     const auto pair = [](const std::pair<std::wstring, std::wstring> &v) { return v.first + L":" + v.second; };
-    return number(p.elasticity * 100) + number(p.damping * 100) + number(p.gravity * 100) + number(p.direction) + number(p.inertia * 100) + (p.old ? "1 " : "0 ") + word(p.from) + " " +
+    return number(p.stiffness * 100) + number(p.air * 100) + number(p.gravity * 100) + number(p.inertia * 100) + number(p.wind * 100) + (p.old ? "1 " : "0 ") + word(p.from) + " " +
            word(p.made) + list(p.tracks, [](const std::wstring &id) { return id; }) + list(p.loose, pair) + list(p.left, pair);
 }
-bool PhysicsOf(std::wstring_view text, BonePhysics *out) {
+// `before`: written when a chain was a spring, whose numbers mean nothing to a strand in air. It hangs as a new one does,
+// and its tracks are made anew with the next edit.
+bool PhysicsOf(std::wstring_view text, bool before, BonePhysics *out) {
     const auto cut = [](std::wstring_view s, wchar_t at) {
         std::vector<std::wstring> parts;
         while (!s.empty()) {
@@ -167,7 +168,12 @@ bool PhysicsOf(std::wstring_view text, BonePhysics *out) {
         if (!ParseInt(words[i], &n[i]) || std::abs(n[i]) > 1000) return false;
     for (size_t i = 6; i < words.size(); ++i)
         if (words[i] == L"-") words[i].clear();
-    *out = {n[0] / 100.0, n[1] / 100.0, n[2] / 100.0, (double)n[3], n[4] / 100.0, cut(words[8], L','), words[6], words[7], n[5] != 0, {}, {}};
+    *out = {n[0] / 100.0, n[1] / 100.0, n[2] / 100.0, n[3] / 100.0, n[4] / 100.0, cut(words[8], L','), words[6], words[7], n[5] != 0, {}, {}};
+    if (before) {
+        const BonePhysics plain;
+        out->stiffness = plain.stiffness, out->air = plain.air, out->gravity = plain.gravity, out->inertia = plain.inertia, out->wind = plain.wind;
+        out->from.clear();
+    }
     for (size_t i = 9; i < 11; ++i)
         for (const std::wstring &pair : cut(words[i], L',')) {
             const size_t colon = pair.find(L':');
@@ -344,7 +350,7 @@ std::string Serialize(const Moment &m) {
             for (const Eye &eye : eyes) rest += "eye " + ToUtf8(layer) + " " + EyeText(eye) + "\n";
         for (const auto &[layer, parts] : m.animation->lids) rest += "lids " + ToUtf8(layer) + " " + PartsText(parts) + "\n";
         for (const std::wstring &track : m.animation->muted) rest += "muted " + ToUtf8(track) + " track\n";
-        for (const auto &[bone, physics] : m.animation->physics) rest += "physics " + ToUtf8(bone) + " " + PhysicsText(physics) + "\n";
+        for (const auto &[bone, physics] : m.animation->physics) rest += "strand " + ToUtf8(bone) + " " + PhysicsText(physics) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -376,7 +382,7 @@ bool Parse(std::string_view text, Moment *out) {
         else if (Eye eye; what == "eye" && a.eyes[id].size() < kMostEyes && EyeOf(value, &eye)) a.eyes[id].push_back(eye);
         else if (what == "lids" && PartsOf(value, &a.lids[id])) continue;
         else if (what == "muted" && value == L"track") a.muted.insert(id);
-        else if (what == "physics" && PhysicsOf(value, &a.physics[id])) continue;
+        else if ((what == "strand" || what == "physics") && PhysicsOf(value, what == "physics", &a.physics[id])) continue;
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }

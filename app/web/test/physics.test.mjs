@@ -34,7 +34,7 @@ const bones = (one = {}, two = {}, more = []) => [
 const layer = { id: 'cut-1', kind: 'layer', name: 'Figure', named: true, attributes: { rig: 'rig-1' }, mask: '', effects: [], motions: [], bones: bones() };
 const rest = { id: 'rest', name: 'Torso', named: false, stiff: true, on: '', bone: 0, joints: [[0.5, 0], [0.5, 1]] };
 const chains = [rest, chain('bone-1', 0.3), chain('bone-2', 0.6)];
-const hangs = { elasticity: 0.15, damping: 0.5, gravity: 0.8, direction: 70, inertia: 1.2 };
+const hangs = { stiffness: 0.15, air: 0.5, gravity: 0.8, inertia: 1.2, wind: 0.3 };
 const physics = { ...hangs, tracks: ['track-1', 'track-2'], old: false, changed: false, loose: [], left: [] };
 const put = (bonesNow, more = {}) => {
   const scene = { name: 's', width: 1920, height: 1080, length: 12, camera: { motions: [] }, assets: [], settings: [], clips: [], rigs: { 'rig-1': chains }, layers: [{ ...layer, bones: bonesNow }], physics: { 'cut-1/bone-1-1': physics }, ...more };

@@ -230,7 +230,7 @@ Result Bake(const Moment &m, const std::wstring &on, const std::wstring &propert
 // as it is, over this. Not the camera, nor what chance, the sound or data move. What goes by time but does not come round
 // with the main timeline is taken as it is in the first run of it, and goes over at the seam into how it began.
 //
-// `values`: "elasticity", "damping", "gravity", "direction" and "inertia" (project::BonePhysics), those not given staying as
+// `values`: "stiffness", "air", "gravity", "inertia" and "wind" (project::BonePhysics), those not given staying as
 // they are; the tracks are made in the same step, in place of those made before and of no others, which keep their names,
 // their weights and whatever moves those. With none they are made anew as they are set, changed by hand or not.
 Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas);

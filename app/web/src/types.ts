@@ -287,7 +287,7 @@ export interface ProjectScene {
 // bone. `old`: what it was worked out from is another now, and they are not; `changed`: they were changed by hand.
 // `loose`: of what carries the chain, what does not come round with the main timeline; `left`: what is not counted.
 export interface BonePhysics {
-  elasticity: number; damping: number; gravity: number; direction: number; inertia: number;
+  stiffness: number; air: number; gravity: number; inertia: number; wind: number;
   tracks: string[]; old: boolean; changed: boolean;
   loose: { id: string; property: string }[]; left: { id: string; property: string }[];
 }
@@ -804,7 +804,8 @@ export interface Glass {
 
 export type FromNative =
   | ({ type: 'environment' } & Environment)
-  | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
+  // `shown`: the last of the page's changes shown before they were told (store.ts) that this has.
+  | { type: 'state'; shown: number; clock: string; library: Library; open: OpenTheme | null }
   | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[]; covers?: Record<string, string> }
   // Answers projectHit: the layers of the project's scene that can be seen at a point of the frame shown,
   // in fractions of it, the topmost first.
