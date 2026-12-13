@@ -746,10 +746,10 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     std::vector<Lid> lids;
     if (!LidsOf(picture, eyes, style, &lids, &lines)) return fail(L"the eye's lines have no length or no height");
 
-    const RECT part = RoundOf(picture, lids, lines);
+    const RECT about = RoundOf(picture, lids, lines);
     double widest = 0;
     for (const Lid &l : lids) widest = std::max(widest, l.width);
-    const int X = part.left, Y = part.top, w = part.right - X, h = part.bottom - Y;
+    const int X = about.left, Y = about.top, w = about.right - X, h = about.bottom - Y;
     if (w < 8 || h < 8) return fail(L"the eye is outside the picture");
     for (Lid &l : lids) l.x -= X, l.y -= Y;
     Colors seen(w, h);
