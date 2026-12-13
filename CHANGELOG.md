@@ -90,6 +90,7 @@ Changes merged into the develop branch for the next release.
 - The themes in the theme library can be put in an order of your own: drag a card to another place, or press Alt and an arrow key while it has the focus. Favorites stay before the other themes, and each of the two groups has its own order. Wherever you choose a theme, the list follows it.
 - In the Editor, a project under **Recent** has a menu, under the **⋯** button on its card or by right-clicking it: **Open**, **Rename…**, **Open in File Explorer**, **Copy path** and **Remove from list**. Removing a project from the list keeps its folder; opening the folder again lists it again.
 - The settings page lists its groups on the left. Click one to go to it; the group you are reading is marked as you scroll.
+- **Display language** in Settings has a globe beside its name, so that it can be found when the app is in a language you do not read.
 
 ### Changed
 
