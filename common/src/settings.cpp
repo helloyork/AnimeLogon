@@ -701,6 +701,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseThemeList(value, kRecentMax, &s.recent);
         } else if (key == L"favorites") {
             ok = ParseThemeList(value, kFavoritesMax, &s.favorites);
+        } else if (key == L"theme_order") {
+            ok = ParseThemeList(value, kThemeOrderMax, &s.themeOrder);
         } else if (key == L"disabled_plugins") {
             ok = ParsePluginList(value, kDisabledPluginsMax, &s.disabledPlugins);
         } else if (key == L"standalone_components") {
@@ -867,6 +869,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";
     out += L"favorites = " + JoinThemeList(s.favorites, kFavoritesMax) + L"\r\n";
+    out += L"theme_order = " + JoinThemeList(s.themeOrder, kThemeOrderMax) + L"\r\n";
     out += L"disabled_plugins = " + JoinThemeList(s.disabledPlugins, kDisabledPluginsMax) + L"\r\n";
     out += L"standalone_components = " + JoinThemeList(s.standaloneComponents, kStandaloneComponentsMax) + L"\r\n";
     out += L"rotation = " + std::wstring(s.rotation ? L"true" : L"false") + L"\r\n";

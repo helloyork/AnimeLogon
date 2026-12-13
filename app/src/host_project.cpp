@@ -6,7 +6,11 @@
 //                                            layers become the scene's (psdproject.h); "theme", the installed
 //                                            theme `theme`; or "empty". In Documents, or with `choose` in a
 //                                            folder they pick.
-//   projectOpen {folder}                     one of the recent projects, or without `folder` one they pick
+//   projectOpen {folder}                     one that was open before, or without `folder` one they pick
+//   projectListRename {folder, name}, projectListRemove {folder}, projectListShow {folder}
+//                                            one of the recent projects, none of them open here: renamed; taken off
+//                                            the list, its folder as it is; its folder opened in File Explorer.
+//                                            `projectRecent` comes first, with the list as it is then
 //   projectClose, projectRename {name}
 //   projectAnimate                           its picture becomes a scene
 //   projectEdit {edits, gesture, live, loops, fresh} edits to the scene, made together (sceneedit::Apply); with
@@ -38,6 +42,7 @@
 
 #include <commdlg.h>
 #include <knownfolders.h>
+#include <shellapi.h>
 
 #include <algorithm>
 
@@ -67,6 +72,12 @@ bool SandboxDeclines() {
 
 // A path the page names itself. Only a sandbox's page may, to be driven without dialogs.
 std::wstring SandboxPath(const json::Value &v) { return !paths::Sandbox().empty() && paths::IsPlainAbsolute(v.Str()) ? v.Str() : std::wstring(); }
+
+// Whether `dir` is a project this program had open, as the page was told of it.
+bool KnownProject(const std::wstring &dir) {
+    const std::vector<std::wstring> known = Projects::Known();
+    return std::find(known.begin(), known.end(), dir) != known.end();
+}
 
 std::wstring PickFile(HWND owner, const std::wstring &label, const std::wstring &patterns, const wchar_t *extension, bool save, const std::wstring &name) {
     std::wstring filter = label;
@@ -143,12 +154,13 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         NewProject(m, seq);
     } else if (op == L"projectOpen") {
         // One the page was told of; anywhere else the person shows the way.
-        const std::vector<std::wstring> recent = Projects::Recent();
         std::wstring dir = m[L"folder"].Str();
         if (dir.empty()) dir = PickFolder(hwnd_, i18n::Tr("project.pick_open"), kProjectFolder, FOLDERID_Documents);
-        else if (std::find(recent.begin(), recent.end(), dir) == recent.end()) dir = SandboxPath(m[L"folder"]);
+        else if (!KnownProject(dir) && (dir = SandboxPath(m[L"folder"])).empty()) why = i18n::Tr("project.refused.moved_folder");
         const bool ok = !dir.empty() && !importing_ && projects_.Open(dir, &why);
         ProjectOpened(op, ok, seq, why);
+        // Moved or deleted since the page was told of it, it is on the list no longer.
+        if (!ok) SendRecentProjects();
     } else if (op == L"projectClose") {
         if (library_.open() == id) library_.Close();
         projects_.Close();
@@ -223,27 +235,40 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         w.EndObject();
         Send(w);
     } else if (op == L"projectRecent") {
-        json::Writer w;
-        w.BeginObject().Member(L"type", L"projectRecent").Key(L"projects").BeginArray();
-        recent_ = Projects::Recent();
-        for (size_t n = 0; n < recent_.size(); ++n) {
-            project::Info info;
-            project::ReadInfo(recent_[n], &info);
-            // Named by when it was drawn, so that a newer one is loaded.
-            WIN32_FILE_ATTRIBUTE_DATA file{};
-            std::wstring picture;
-            if (GetFileAttributesExW((recent_[n] + kProjectPicture).c_str(), GetFileExInfoStandard, &file))
-                picture = L"recent/" + std::to_wstring(n) + L".png?r=" + std::to_wstring(file.ftLastWriteTime.dwHighDateTime) + L"." +
-                          std::to_wstring(file.ftLastWriteTime.dwLowDateTime);
-            w.BeginObject().Member(L"folder", recent_[n]).Member(L"name", info.name).Member(L"built", info.built);
-            w.Member(L"picture", picture).EndObject();
-        }
-        w.EndArray().EndObject();
-        Send(w);
+        SendRecentProjects();
+    } else if (op == L"projectListRename" || op == L"projectListRemove" || op == L"projectListShow") {
+        const std::wstring dir = m[L"folder"].Str();
+        bool ok = true;
+        if (op == L"projectListRemove") Projects::Unlist(dir);
+        else if (!KnownProject(dir)) ok = false, why = i18n::Tr("project.refused.moved_folder");
+        else if (op == L"projectListRename") ok = projects_.Rename(dir, m[L"name"].Str(), &why);
+        else ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        SendRecentProjects();
+        AnswerProject(op, seq, ok, why, made);
     } else {
         return false;
     }
     return true;
+}
+
+void Host::SendRecentProjects() {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectRecent").Key(L"projects").BeginArray();
+    recent_ = Projects::Recent();
+    for (size_t n = 0; n < recent_.size(); ++n) {
+        project::Info info;
+        project::ReadInfo(recent_[n], &info);
+        // Named by when it was drawn, so that a newer one is loaded.
+        WIN32_FILE_ATTRIBUTE_DATA file{};
+        std::wstring picture;
+        if (GetFileAttributesExW((recent_[n] + kProjectPicture).c_str(), GetFileExInfoStandard, &file))
+            picture = L"recent/" + std::to_wstring(n) + L".png?r=" + std::to_wstring(file.ftLastWriteTime.dwHighDateTime) + L"." +
+                      std::to_wstring(file.ftLastWriteTime.dwLowDateTime);
+        w.BeginObject().Member(L"folder", recent_[n]).Member(L"name", info.name).Member(L"built", info.built);
+        w.Member(L"picture", picture).EndObject();
+    }
+    w.EndArray().EndObject();
+    Send(w);
 }
 
 void Host::AnswerProject(const std::wstring &op, int seq, bool ok, const std::wstring &why, const std::vector<std::wstring> &made) {

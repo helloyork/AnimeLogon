@@ -191,10 +191,16 @@ public:
     // before, since finding that out reads the whole scene again at every step.
     void Write(json::Writer &w, bool dragging = false) const;
 
-    // --- projects the person had open lately, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt,
-    // which has more than are listed, for a copy to be told by
-    static std::vector<std::wstring> Recent();
+    // --- projects the person had open, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt, a folder a
+    // line. It has more than are listed, and those taken off the list after a `-`, for a copy to be told by.
+    static std::vector<std::wstring> Recent();  // those listed
+    static std::vector<std::wstring> Known();   // every one that is still where it was
     static void Remember(const std::wstring &dir);
+    // Takes a project off the list, until it is opened again. Nothing in its folder is touched.
+    static void Unlist(const std::wstring &dir);
+    // Rename, for a project that need not be open here. False, with a sentence for the person, when it cannot
+    // be: another window has it open, say.
+    bool Rename(const std::wstring &dir, const std::wstring &name, std::wstring *why);
     // Where a new project called `name` goes when the person does not say: Documents\AnimeLogon\Projects\
     // <name>, or with a number when that is taken.
     static std::wstring NewDir(const std::wstring &name);
@@ -231,7 +237,12 @@ private:
         std::map<std::pair<std::wstring, std::array<double, 4>>, bool> reaches;  // what Reaches found: a mask of a name never changes
         std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs;  // those Bare has read, by name, of the scene as it is
     };
-    static std::vector<std::wstring> Known();
+    struct Listed {
+        std::wstring dir;
+        bool listed = true;
+    };
+    static std::vector<Listed> ReadList();
+    static void WriteList(const std::vector<Listed> &list);
     bool Stand(bool anew = false) const;
     std::vector<std::wstring> Stack() const;
     sceneedit::Result Apart(sceneedit::Result result) const;

@@ -12,6 +12,7 @@ import { thumbMade } from './editor/fxthumbs';
 import { keysAt } from './editor/keying';
 import { presetAnswered, setPresetPictures, setPresets } from './editor/ownpresets';
 import { flushDrafts } from './feed/drafts';
+import { arranged } from './library/arrange';
 import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setEyesReach, setHit, setOffsets, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
@@ -477,6 +478,14 @@ export function restack(id: string, how: Restack) {
 
 /* --- projects, in the Editor --- */
 export const askRecent = () => send('projectRecent');
+// What is done with one of those opened before, none of them open here; the list comes again after each.
+export const renameRecent = (p: RecentProject) =>
+  openDialog({ kind: 'name', title: t('dialog.rename_project.title'), value: p.name, action: t('dialog.rename.action'), free: true, run: name => send('projectListRename', { folder: p.folder, name }) });
+export const showRecent = (p: RecentProject) => send('projectListShow', { folder: p.folder });
+export function removeRecent(p: RecentProject) {
+  send('projectListRemove', { folder: p.folder });
+  toast(t('projects.removed', { name: p.name }));
+}
 // Where a new project goes: a folder of its own in Documents, or with `choose` one the person picks each
 // time. Kept in the page's own storage.
 const CHOOSE = 'projects.choose';
@@ -610,6 +619,16 @@ export function goBack() {
   if (state.project) return closeProject();
   if (inst) return select(null);
   leaveTheme();
+}
+
+/* --- the order of the library --- */
+// The themes of `group`, some of the library's, come to be in that order among the places they have. It shows at once.
+export function arrangeThemes(group: string[]) {
+  const { lib } = state;
+  if (!lib) return;
+  const themes = new Map(lib.themes.map(th => [th.id, th])), ids = arranged([...themes.keys()], group);
+  setState({ lib: { ...lib, themes: ids.map(id => themes.get(id)!) } });
+  global('themeOrder', ids.join(','));
 }
 
 /* --- favourites --- */

@@ -573,10 +573,11 @@ TEST(SettingsKeepTheTrayAndTheRecentThemes) {
     s.tray = false;
     s.trayRecent = 8;
     s.recent = {L"0123456789abcdef", L"default"};
+    s.themeOrder = {L"default", L"0123456789abcdef"};
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
-    CHECK(!t.tray && t.trayRecent == 8 && t.recent == s.recent);
+    CHECK(!t.tray && t.trayRecent == 8 && t.recent == s.recent && t.themeOrder == s.themeOrder);
     // What is not a theme's id is left out, the rest kept in order once; a count out of range
     // keeps the default.
     problems.clear();

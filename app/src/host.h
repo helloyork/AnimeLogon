@@ -578,6 +578,7 @@ private:
     // Whether a project may be made of an installed theme: one that is the person's own, not what came with
     // AnimeLogon, with a plugin or from someone's Workshop item.
     bool ForProject(const std::wstring &theme, const steam_workshop::Records &records) const;
+    void SendRecentProjects();
     // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
     void KeepProjectPicture();
 
