@@ -93,7 +93,7 @@ void InstallWizard::Build(Builder &b) {
         b.Title(Tr(update ? "setup.welcome.update" : "setup.welcome.install"));
         b.Subtitle(update ? Tr("setup.welcome.from", {{L"old", installedVersion}, {L"version", Version()}})
                           : Tr("setup.welcome.version", {{L"version", Version()}}));
-        b.HeaderMenu(kLanguage, i18n::NativeName(lang), Tr("setup.language"));
+        b.HeaderMenu(kLanguage, i18n::NativeName(lang), Tr("setup.language"), kGlyphGlobe);
         b.Para(Tr("setup.welcome.intro"));
         if (askConsent || !othersOn.empty()) {
             b.Gap(4);
