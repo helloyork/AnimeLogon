@@ -547,9 +547,22 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
     };
     const auto tracks = [](std::string text) { return text.substr(std::min(text.size(), text.find("<keys"))); };
 
+    // What the additive track of a shape is called.
+    const auto called = [&](const std::wstring &layer, const std::wstring &id) {
+        const auto e = find(layer);
+        for (const xml::Element &c : e ? e->children : std::vector<xml::Element>{})
+            if (c.name == L"shape" && *c.Find(L"id") == id)
+                for (const xml::Element &keys : c.children)
+                    if (keys.Find(L"add"))
+                        if (const auto name = now().names.find(*keys.Find(L"id")); name != now().names.end()) return name->second;
+        return std::wstring();
+    };
+    const std::wstring twice = i18n::Tr("eyes.clip_twice");
+
     const std::string open = page.Now();
     CHECK(made({}, false, eyes) && page.made == std::vector<std::wstring>{L"eyes-1"});
     const std::string shut = page.Now();
+    for (const wchar_t *id : {L"eyelid-1", L"lashes-1"}) CHECK(!twice.empty() && called(id, L"left") == twice && called(id, L"right") == twice);
     CHECK(attribute(L"eyes-1", L"attach") == L"layer-2" && find(L"clip-1") && find(L"clip-2") && now().lids.at(L"layer-2").group == L"eyes-1" && now().lids.at(L"layer-2").count == 2);
     CHECK(shape(L"eyelid-1", L"left").find("clip-1") != std::string::npos && shape(L"lashes-1", L"right").find("clip-2") != std::string::npos);
     // Their pictures go into a package uncompressed.
@@ -582,9 +595,11 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
     // One eye fewer, and two again: the one that comes back blinks in the same clip.
     CHECK(made(other, false, {eyes[0]}) && shape(L"lashes-1", L"right").empty() && shape(L"lashes-1", L"left") == weight);
     CHECK(made(other, false, eyes) && shape(L"lashes-1", L"right").find("clip-1") != std::string::npos && shape(L"lashes-1", L"left") == weight);
+    CHECK(called(L"lashes-1", L"right") == twice);
 
     // On the layer's own mesh, and back.
     CHECK(made(other, true, eyes) && !find(L"eyes-1") && now().lids.at(L"layer-2").whole() && tracks(shape(L"layer-2", L"blink-left")).find("0.8") != std::string::npos);
+    CHECK(called(L"layer-2", L"blink-left") == twice && called(L"layer-2", L"blink-right") == twice);
     CHECK(made(other, false, eyes) && shape(L"layer-2", L"blink-left").empty() && tracks(shape(L"lashes-1", L"left")).find("0.8") != std::string::npos);
 
     // With the layer: hidden, moved, pushed, gone.

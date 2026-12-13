@@ -3437,6 +3437,7 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
                         long long n = 0;
                         ParseInt(std::wstring_view(s.NewId(L"track")).substr(6), &n);
                         tracks[track] = L"track-" + std::to_wstring(n + (long long)tracks.size());
+                        s.Name(tracks[track], old.NameOf(track));
                     }
                 for (Element &c : e.children) {
                     if (const auto now = tracks.find(Get(c, L"id")); now != tracks.end()) Put(&c, L"id", now->second);
@@ -3448,8 +3449,10 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             e.children.push_back(Blink(blink, false));
             if (!twice.empty()) {
                 Element add = Blink(twice, true);
-                add.attributes.insert(add.attributes.begin() + 1, {{L"add", L"true"}, {L"id", s.NewId(L"track")}});
+                const std::wstring track = s.NewId(L"track");
+                add.attributes.insert(add.attributes.begin() + 1, {{L"add", L"true"}, {L"id", track}});
                 e.children.push_back(std::move(add));
+                s.Name(track, i18n::Tr("eyes.clip_twice"));
             }
         }
         if (mine != list.end()) *mine = std::move(e);
