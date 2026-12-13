@@ -63,7 +63,7 @@ function PhysicsFields({ s, p, layer, chain }: { s: ProjectScene; p: BonePhysics
         </div>
       )}
       {p.left.length > 0 && <p className="inote">{tr('bones.physics.left', { names: names(p.left) })}</p>}
-      {others.length > 0 && <Button size="sm" className="in-section" onClick={() => void physicsBeside(layer, chain, p)}>{tr('bones.sway.beside')}</Button>}
+      {others.length > 0 && <Button size="sm" className="in-section" onClick={() => void physicsBeside(layer, chain, p)}>{tr('bones.physics.beside')}</Button>}
       <Button size="sm" className="in-section" onClick={() => void edit([physicsRemove(layer, chain.id, true)])}>{tr('bones.physics.keep')}</Button>
     </>
   );
