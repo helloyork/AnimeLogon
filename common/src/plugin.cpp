@@ -474,12 +474,16 @@ private:
             for (const auto &[name, value] : e.attributes) {
                 if (name == L"id") l.id = value;
                 else if (name == L"label") l.label = value;
-                else return Fail(e, L"unknown attribute " + name + L" on <layer>");
+                else if (name != L"behind") return Fail(e, L"unknown attribute " + name + L" on <layer>");
+                else if (value != L"yes" && value != L"no") return Fail(e, L"behind is \"yes\" or \"no\"");
+                else l.behind = value == L"yes";
             }
             if (!theme::IsInstanceId(l.id)) return Fail(e, L"a layer id is 1 to 16 of a-z, 0-9 and '-', starting with a letter");
             if (std::any_of(m_.layers.begin(), m_.layers.end(), [&](const Layer &o) { return o.id == l.id; }))
                 return Fail(e, L"layer " + l.id + L" is repeated");
             if (!IsLabel(l.label, kMaxLabel)) return Fail(e, L"layer " + l.id + L" needs a label of up to 48 characters");
+            if (l.behind && !m_.layers.empty() && !m_.layers.back().behind)
+                return Fail(e, L"layer " + l.id + L" starts behind the components, but the layer below it does not");
             std::map<std::wstring, Text> texts;
             for (const xml::Element &c : e.children)
                 if (c.name != L"tr") return Fail(c, L"a layer holds <tr>");

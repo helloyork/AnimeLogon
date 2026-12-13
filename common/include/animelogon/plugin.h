@@ -83,7 +83,8 @@
 // component only where no layer over it covers it: the engine says how far each covers each pixel of the
 // frame (pluginipc.h Command::layerCount). `id` is 1 to 16 of a-z, 0-9 and '-', starting with a letter,
 // and stays the same across versions, as the themes keep it. Until the person has put a component among
-// them, the layers stand over all of a theme's components. `replaces` is the id of a toggle an earlier
+// them, the layers stand over all of a theme's components, but for the lowest ones with behind="yes", which
+// stand under all of them, as a wall does that a clock hangs on. `replaces` is the id of a toggle an earlier
 // version had, and this one has not, for its characters to be drawn over the components (Status::front):
 // in a theme that switched it off the layers stand under all of them instead, so that each theme still
 // looks as it did. An AnimeLogon that does not know <layers> refuses the plugin.
@@ -182,6 +183,7 @@ constexpr size_t kMaxLayers = pluginipc::kLayerSlots;
 struct Layer {
     std::wstring id, label;
     std::map<std::wstring, std::wstring> labels;  // by language, from <tr>
+    bool behind = false;                          // starts under the components; so do all below it
 };
 
 // Where the theme says a part goes, among the plugin's values: `<part id>.anchor` (one of nine points

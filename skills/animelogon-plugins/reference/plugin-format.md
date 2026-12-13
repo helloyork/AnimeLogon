@@ -241,6 +241,9 @@ neither that layer nor one over it covers it; the engine says with each frame ho
 - Among themselves the layers keep the order `plugin.xml` lists them in.
 - Until the person puts a component among them, the layers stand over all the components of a theme, the
   ones it was installed with and the ones added since. A component added later starts over the layers.
+- `behind="yes"`, on the lowest layers only, has a layer start under the components instead. Give it to what
+  a clock is expected to hang in front of: with the sky as the lowest part and the room as a layer over it,
+  the components start before the room, and the person can still drag one out behind it.
 - `replaces` names a toggle an earlier version had for its characters to be drawn over the components
   (`Status::front`), which this version no longer lists. In a theme where that toggle was turned off, the
   layers start under all the components instead, so that the theme looks as it did.

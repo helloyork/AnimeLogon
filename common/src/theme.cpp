@@ -795,8 +795,11 @@ void Arrange(const std::vector<std::wstring> &order, bool unsaid, Theme *e) {
     }
     for (size_t i = 0; i < e->components.size(); ++i)
         if (!taken[i]) places.push_back({false, i});
-    if (unsaid && !named)
-        places.insert(e->layers.front().over ? places.end() : places.begin(), e->layers.size(), {true, 0});
+    if (unsaid && !named) {
+        const size_t under = (size_t)std::count_if(e->layers.begin(), e->layers.end(), [](const Layer &l) { return l.over == 0; });
+        places.insert(places.end(), e->layers.size() - under, {true, 0});
+        places.insert(places.begin(), under, {true, 0});
+    }
     std::vector<Instance> components;
     size_t l = 0;
     for (const Place &p : places) {
@@ -855,20 +858,22 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
     const bool unsaid = !e.layers.empty() && e.layers.front().over == kOverUnsaid;
     if (unsaid) {
         const auto was = overrides.wallpaperValues.find(e.layersReplace);
-        for (Layer &l : e.layers) l.over = was != overrides.wallpaperValues.end() && was->second == L"off" ? 0 : e.components.size();
+        const bool off = was != overrides.wallpaperValues.end() && was->second == L"off";
+        for (Layer &l : e.layers) l.over = off || l.behind ? 0 : e.components.size();
     }
     // The order the person has given them, from the bottom up.
     if (overrides.order) Arrange(*overrides.order, unsaid, &e);
     return e;
 }
 
-void TakePluginLayers(Theme *theme, const std::vector<std::wstring> &layers, const std::wstring &replaces) {
+void TakePluginLayers(Theme *theme, const std::vector<std::wstring> &layers, size_t behind, const std::wstring &replaces) {
     theme->layers.clear();
     theme->layersReplace = replaces;
-    for (const std::wstring &id : layers) {
-        if (theme->Find(id)) continue;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (theme->Find(layers[i])) continue;
         Layer l;
-        l.id = l.name = id;
+        l.id = l.name = layers[i];
+        l.behind = i < behind;
         l.over = kOverUnsaid;
         l.plugins = true;
         theme->layers.push_back(std::move(l));

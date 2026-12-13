@@ -371,7 +371,7 @@ theme::Theme Library::Own(const std::wstring &id) const {
     // The layers of a plugin's picture are the installed plugin's to say, not the theme's file.
     theme::Theme t = it->second.second;
     if (const WallpaperInfo *w = IsWallpaperId(t.wallpaper) ? Wallpaper(t.wallpaper) : nullptr; w && w->kind == WallpaperKind::Plugin)
-        theme::TakePluginLayers(&t, w->pluginLayers, w->pluginLayersReplace);
+        theme::TakePluginLayers(&t, w->pluginLayers, w->pluginLayersBehind, w->pluginLayersReplace);
     return t;
 }
 

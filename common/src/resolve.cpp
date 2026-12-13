@@ -95,7 +95,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     std::wstring wallpaperWhy;
     bool loaded = ref != kNoWallpaper && store.LoadWallpaper(ref, &wallpaper, &wallpaperWhy);
     if (loaded && wallpaper.kind == WallpaperKind::Plugin && ref == own.wallpaper)
-        theme::TakePluginLayers(&own, wallpaper.pluginLayers, wallpaper.pluginLayersReplace);
+        theme::TakePluginLayers(&own, wallpaper.pluginLayers, wallpaper.pluginLayersBehind, wallpaper.pluginLayersReplace);
     std::vector<std::wstring> editProblems;
     const theme::Theme edited = theme::Edited(own, overrides, &editProblems);
     for (const std::wstring &p : editProblems) Report(problems, L"theme." + id + L": " + p);

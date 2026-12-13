@@ -1250,7 +1250,7 @@ TEST(ASceneSLayersAreFoundInItsOrder) {
 TEST(APluginsLayersStandOverTheComponentsUntilOneIsMoved) {
     theme::Theme t = Parsed(Xml(Clock("a") + Clock("b")));
     const std::string written = theme::Normalize(t);
-    theme::TakePluginLayers(&t, {L"people", L"desks"}, L"high-character");
+    theme::TakePluginLayers(&t, {L"people", L"desks"}, 0, L"high-character");
     CHECK(t.layers.size() == 2 && t.layers[0].plugins && t.layers[0].OfScene() && theme::Normalize(t) == written);
     const auto stack = [&](const ThemeOverrides &o) { return theme::Edited(t, o).Stack(); };
     ThemeOverrides o;
@@ -1278,16 +1278,29 @@ TEST(APluginsLayersStandOverTheComponentsUntilOneIsMoved) {
     o.wallpaper = L"default";
     CHECK(theme::Edited(t, o).layers.empty());
     theme::Theme named = Parsed(Xml(Clock("desks")));
-    theme::TakePluginLayers(&named, {L"people", L"desks"}, L"");
+    theme::TakePluginLayers(&named, {L"people", L"desks"}, 0, L"");
     CHECK(named.layers.size() == 1 && theme::Edited(named, {}).Stack() == (Ids{L"desks", L"people"}));
+    // A wall that starts behind the components, with the people and the desks before them; and one that an update
+    // brought goes under everything, as nothing of it was ever before a component.
+    theme::TakePluginLayers(&t, {L"wall", L"people", L"desks"}, 1, L"high-character");
+    ThemeOverrides w;
+    CHECK(stack(w) == (Ids{L"wall", L"a", L"b", L"people", L"desks"}));
+    w.order = Ids{L"b", L"a"};
+    CHECK(stack(w) == (Ids{L"wall", L"b", L"a", L"people", L"desks"}));
+    w.wallpaperValues[L"high-character"] = L"off";
+    CHECK(stack(w) == (Ids{L"wall", L"people", L"desks", L"b", L"a"}));
+    w.order = Ids{L"b", L"people", L"a", L"desks"};
+    CHECK(stack(w) == (Ids{L"wall", L"b", L"people", L"a", L"desks"}));
+    w.order = Ids{L"b", L"wall", L"a", L"people", L"desks"};
+    CHECK(stack(w) == *w.order);
 }
 
 // A plugin's picture and how far each of its layers covers it draw what the same picture does with layers cut
 // out of it: from its still, from its frames, and from one fading in over the other. Blurred, it is the blurred
-// picture wherever no component is.
+// picture wherever no component is. With `below` layers more under them, which cover all of it, it is the same.
 TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    {
+    for (const int below : {0, 2}) {
         Sandbox box;
         const int W = 320, H = 240;
         const image::Picture whole = Smooth(W, H);
@@ -1297,9 +1310,12 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
         image::Picture cover = whole;
         for (size_t i = 0; i < people.pixels.size(); ++i) {
             const double p = people.pixels[i] / 255.0, d = desks.pixels[i] / 255.0;
-            cover.bgra[i * 4 + 2] = (uint8_t)std::lround(255 * (1 - (1 - p) * (1 - d)));
-            cover.bgra[i * 4 + 1] = desks.pixels[i];
-            cover.bgra[i * 4] = cover.bgra[i * 4 + 3] = 0;
+            const uint8_t both = (uint8_t)std::lround(255 * (1 - (1 - p) * (1 - d)));
+            // The channels in the layers' order: R, G, B and A.
+            cover.bgra[i * 4 + 2] = below ? 255 : both;
+            cover.bgra[i * 4 + 1] = below ? 255 : desks.pixels[i];
+            cover.bgra[i * 4] = below ? both : 0;
+            cover.bgra[i * 4 + 3] = below ? desks.pixels[i] : 0;
         }
         const std::vector<uint8_t> bmp = bitmap::Build(W, H, whole.bgra.data(), whole.bgra.size());
         WallpaperInfo w;
@@ -1315,7 +1331,8 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
             "<plugin id=\"" + ToUtf8(w.id) + "\" version=\"1.0\" contract=\"1\"><name lang=\"en\" text=\"P\"/>"
             "<scene width=\"320\" height=\"240\" still=\"still.png\" thumb=\"still.png\"/>"
             "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
-            "<layers><layer id=\"people\" label=\"People\"/><layer id=\"desks\" label=\"Desks\"/></layers>"
+            "<layers>" + (below ? "<layer id=\"wall\" label=\"Wall\" behind=\"yes\"/><layer id=\"floor\" label=\"Floor\" behind=\"yes\"/>" : "") +
+            "<layer id=\"people\" label=\"People\"/><layer id=\"desks\" label=\"Desks\"/></layers>"
             "<files><file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/>"
             "<file path=\"still.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
         w.sha256 = Sha256Of(xml.data(), xml.size());
@@ -1363,8 +1380,8 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
                 else DeleteFileW(PluginStillCover(still).c_str());
                 const plan::Plan plan = plan::Build(s, *c.monitors, DiskStore());
                 const plan::Wallpaper &shown = plan.displays.front().wallpaper;
-                CHECK(shown.Covering() && shown.layers.size() == 2 && shown.layers[0].channel == 0 && shown.layers[1].channel == 1 &&
-                      shown.hasStillCover == covered && shown.pluginLayers == 2);
+                CHECK(shown.Covering() && shown.layers.size() == 2 && shown.layers[0].channel == below && shown.layers[1].channel == below + 1 &&
+                      shown.hasStillCover == covered && shown.pluginLayers == 2 + below);
                 offscreen::Screen screen;
                 std::wstring why;
                 CHECK(screen.Open(plan, s, app::UserFormat(), &why));
@@ -1397,8 +1414,8 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
                 if (memcmp(&uncovered.bgra[i], &alone.bgra[i], 3) == 0)
                     for (int k = 0; k < 3; ++k) beside = std::max(beside, std::abs(got.bgra[i + k] - alone.bgra[i + k]));
             const int off = Apart(got, expected), faded = Apart(drawn(true, 0.5f), got), live = Apart(drawn(true, 1.0f), got), without = Apart(drawn(false, 1.0f), got);
-            std::printf("    %ux%u on %zu, fit %d, brightness %g, blur %g: %d from layers cut out, %d beside the rings; live %d, fading in %d, over a still without a cover %d; covered %d\n",
-                        got.width, got.height, c.monitors->size(), (int)c.fit, c.brightness, c.blur, off, beside, live, faded, without, Apart(got, uncovered));
+            std::printf("    %d below, %ux%u on %zu, fit %d, brightness %g, blur %g: %d from layers cut out, %d beside the rings; live %d, fading in %d, over a still without a cover %d; covered %d\n",
+                        below, got.width, got.height, c.monitors->size(), (int)c.fit, c.brightness, c.blur, off, beside, live, faded, without, Apart(got, uncovered));
             // Each layer laid over is rounded to what the display takes.
             CHECK(beside <= 2 && live <= 1 && faded <= 2 && without <= 1 && Apart(got, uncovered) > 40);
             if (c.blur == 0) CHECK(off <= 2);

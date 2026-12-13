@@ -53,9 +53,11 @@ struct WallpaperInfo {
     int pluginContract = 0;
     // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
     float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
-    // Plugin only: the ids of the layers of its picture, from the bottom, and the setting they replace
-    // (plugin.h <layers>): read from its plugin.xml by LoadWallpaper, no part of wallpaper.ini.
+    // Plugin only: the ids of the layers of its picture, from the bottom, how many of them, the lowest, start
+    // behind a theme's components, and the setting they replace (plugin.h <layers>): read from its plugin.xml
+    // by LoadWallpaper, no part of wallpaper.ini.
     std::vector<std::wstring> pluginLayers;
+    size_t pluginLayersBehind = 0;
     std::wstring pluginLayersReplace;
     // Web only: the page web.exe opens, a path in web.pak ('/' between folders); how many files the
     // pack holds and how long it is; and where it came from (kWebFromWallpaperEngine or kWebFromFolder).

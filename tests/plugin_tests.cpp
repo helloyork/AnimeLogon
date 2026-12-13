@@ -382,6 +382,11 @@ TEST(PluginManifestReadsLayers) {
     CHECK(refuses("id=\"desks\"", "id=\"people\"") && refuses("id=\"desks\"", "id=\"Desks\"") && refuses("id=\"desks\"", "id=\"wallpaper\""));
     CHECK(refuses("label=\"Desks\"", "label=\"\"") && refuses("label=\"Desks\"", "label=\"Desks\" over=\"1\"") && refuses("lang=\"ja\"", "lang=\"fr\""));
     CHECK(refuses("replaces=\"high-character\"", "replaces=\"volume\"") && refuses("replaces", "replace") && refuses("<layer id=\"desks\"", "<part id=\"desks\""));
+    // The lowest may start behind a theme's components, none over one that does not.
+    p.parts = layers;
+    p.parts.replace(p.parts.find("id=\"people\""), 11, "id=\"people\" behind=\"yes\"");
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why) && m.layers[0].behind && !m.layers[1].behind);
+    CHECK(refuses("id=\"desks\"", "id=\"desks\" behind=\"yes\"") && refuses("id=\"people\"", "id=\"people\" behind=\"1\""));
     const std::string more = "<layer id=\"c\" label=\"C\"/><layer id=\"d\" label=\"D\"/>";
     CHECK(refuses("  </layers>", more + "<layer id=\"e\" label=\"E\"/></layers>") && !refuses("  </layers>", more + "</layers>"));
     p.parts = "<layers/>";
