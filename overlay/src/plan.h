@@ -69,8 +69,8 @@ struct Wallpaper {
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
     // The size a scene's own still and its still in parts are drawn at: the scene's own, or for a scene that places
-    // something by the display (scenegraph::PlacesByScreen) the display's shape with as many pixels, drawn fitted
-    // as the theme says (`stillFramed`), as the scene itself is on the display.
+    // something by the display (scenegraph::PlacesByScreen) or follows the moment (`momentStill`) the display's shape
+    // with as many pixels, drawn fitted as the theme says (`stillFramed`), as the scene itself is on the display.
     int stillWidth = 0, stillHeight = 0;
     bool stillFramed = false;
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
@@ -92,6 +92,13 @@ struct Wallpaper {
     // plugin's: the still its engine draws for the room it has queued for the theme's next screen
     // (PluginStillPath), which pluginstills.h has drawn.
     std::wstring ownStill;
+    bool hasOwnStill = false;  // a scene's: it is there
+    // A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment): its still as the scene
+    // looks now, with the theme's values, at the display's shape (`stillFramed`), kept so by momentstills.h. It is what
+    // `path` and `stillParts` name once it is there; `ownStill` is then only for the library, which shows the scene at the
+    // moment its author chose, and stands in until it is. Empty for any other scene.
+    std::wstring momentStill;
+    animelogon::scenegraph::Moment follows;
     animelogon::Scaling fit = animelogon::Scaling::Fill;
     animelogon::Focus focus;  // what fill keeps in view (placement.h)
     // Spanning a wall whose displays leave a corner of it that nobody sees, where they are on it

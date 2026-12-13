@@ -1222,9 +1222,9 @@ TEST(ASceneSLayersAreFoundInItsOrder) {
     const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 64, 48})};
     plan::Plan p = plan::Build(s, one, DiskStore());
     const plan::Wallpaper &w = p.displays[0].wallpaper;
-    bool parts = false;
+    StillKind kind = StillKind::Own;
     CHECK(w.DividedScene() && w.Pieces() == (Ids{L"her", L"top"}) && w.stillParts.size() == 3 && !w.hasStillParts);
-    CHECK(StillToDraw(p, {}, &parts) == &w && parts && !StillToDraw(p, {}) && !StillToDraw(p, {w.stillParts[0]}, &parts) && !parts);
+    CHECK(StillToDraw(p, {}, &kind) == &w && kind == StillKind::Parts && !StillToDraw(p, {}) && !StillToDraw(p, {w.stillParts[0]}, &kind));
     paths::CreateDirectories(StillsDir());
     const image::Picture picture = Smooth(32, 24);
     const std::vector<std::wstring> files = w.stillParts;
@@ -1233,7 +1233,7 @@ TEST(ASceneSLayersAreFoundInItsOrder) {
         Write(f, bitmap::BuildPiece(32, 24, picture.bgra.data(), picture.bgra.size()));
     }
     const plan::Plan there = plan::Build(s, one, DiskStore());
-    CHECK(there.displays[0].wallpaper.hasStillParts && !StillToDraw(there, {}, &parts));
+    CHECK(there.displays[0].wallpaper.hasStillParts && !StillToDraw(there, {}, &kind) && StillToDraw(there, {}, &kind, {files[0]}) && kind == StillKind::Parts);
     // They stay beside the still they were drawn with, and go with it.
     KeepOnlyStill(files[0], files);
     CHECK(plan::Build(s, one, DiskStore()).displays[0].wallpaper.hasStillParts);

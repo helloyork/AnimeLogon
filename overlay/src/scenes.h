@@ -32,6 +32,15 @@ public:
     // `canvas`: the display's, or the whole wall's, as the plan has it.
     Presenter::Picture Picture(const plan::Wallpaper &wallpaper, const RECT &canvas) const;
     void Video(const std::wstring &id, Presenter &presenter, const VideoPlayer::Frame &frame, int width, int height);
+    // A frame on the side (scenehost.h Sketch) of `wallpaper` on `canvas` as it is at `data`, for a still of it
+    // (momentstills.h), from the renderer that is kept for the lock: whether there is one, which may still be getting
+    // ready; asking for the frame, which is refused while the screen shows the scene held still or still coming in, as
+    // its still is what is seen then; and taking it. Any being drawn are let go of as a lock begins and as it ends.
+    bool Keeps(const plan::Wallpaper &wallpaper, const RECT &canvas) const;
+    bool Sketch(const plan::Wallpaper &wallpaper, const RECT &canvas, const animelogon::scenegraph::Inputs &data);
+    animelogon::scene::Host::Sketched TakeSketch(const plan::Wallpaper &wallpaper, const RECT &canvas,
+                                                 std::vector<std::vector<uint8_t>> *parts, int *width, int *height);
+    void DropSketches();
 private:
     // A scene with its theme's values, as it lies on displays of one shape: a scene is drawn for the
     // display it is on, so one on displays of different shapes has a renderer for each shape.
@@ -63,6 +72,7 @@ private:
     // The power state at the start of this lock asked for the still picture.
     bool stillThisLock_ = false;
     bool live_ = false;
+    bool moving_ = false;  // at the last Tick
     // The turns of the loop the scenes are looked at on while they run: one long after the one before
     // is the machine having stopped, not a scene (stallclock.h).
     stallclock::Looks looks_;

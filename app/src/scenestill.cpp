@@ -40,7 +40,7 @@ bool Draw(const scenedraft::State &state, const scenedraft::Source &pixels, int 
     scene::Live live;
     if (!live.Open(state, pixels, width, height, why, RenderQuality::Highest)) return false;
     scene::Inputs inputs;
-    inputs.data.time = d.still;
+    inputs.data = sg::StillInputs(d);
     inputs.framing = framing;
     const size_t room = scene::PiecesFor(width, height, scene::kMaxPieces);
     if (!pieces.empty() && room < std::min<size_t>(2, pieces.size())) {
@@ -81,7 +81,7 @@ bool Draw(const std::wstring &directory, const sg::Values &values, int width, in
     scene::Options options;
     options.tier = {true, 0, 1};
     options.quality = RenderQuality::Highest;
-    options.initial.data.time = d.still;
+    options.initial.data = sg::StillInputs(d);
     options.initial.framing = framing;
     options.initial.pieces = pieces;
     options.room = pieces.size();

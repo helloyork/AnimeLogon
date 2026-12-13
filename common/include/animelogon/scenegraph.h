@@ -421,6 +421,24 @@ bool EffectMoves(const Effect &effect);
 // Whether the scene can follow the sound playing: it drives something by audio.*, shows something
 // on a condition about it, or has a shader, which can read it.
 bool ReadsSound(const Document &document);
+// Whether the scene follows what is so at the moment it is shown, and may be otherwise at another: the time of day, the
+// date and the battery. A still of such a scene is right only for as long as they are what they were. `scene`: something
+// in the document is driven by one of them or shown on a condition about it; `shaders`: a shader reads one, which is found
+// by its name in the source `shader` gives for the file a <shader> names (none are looked at without).
+struct Moment {
+    bool scene = false, shaders = false;
+    explicit operator bool() const { return scene || shaders; }
+};
+Moment FollowsMoment(const Document &document, const std::function<std::string(const std::wstring &file)> &shader = {});
+// How far apart the scene is at two moments, its shaders left out: 0 for no difference at all, 1 where a node or an effect
+// is there at one and not at the other, or wears another picture; between them by the number furthest off, as a part of
+// how large it is. It says when to look, not what is seen: a number may move something nobody sees.
+double Apart(const Document &document, const Values &values, const Inputs &a, const Inputs &b);
+// What a scene's own still is drawn at -- in the library, inside a theme, of a project: the moment its author chose, at
+// noon, since neither the scene nor its author says a time of day and midnight shows little of most. Nothing is known of
+// a battery or what plays, and it is silent.
+constexpr double kStillDay = 0.5;
+Inputs StillInputs(const Document &document);
 
 // Numbers, colors (#RRGGBB[AA]) and two to four space-separated numbers, as floats.
 std::vector<float> Components(const std::wstring &literal);

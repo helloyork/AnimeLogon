@@ -274,6 +274,16 @@ void OtherDisplays::Start(const plan::Plan &plan, animelogon::OtherDisplays mode
     adopted_ = 0;
 }
 
+void OtherDisplays::Renew(const plan::Plan &plan) {
+    if (woken_ || stopped_ || plan.displays.size() < 2) return;
+    const std::vector<stills::Still> chosen = stills::Choose(plan, mode_);
+    if (std::none_of(chosen.begin(), chosen.end(), [](const stills::Still &s) { return !s.wallpaper.momentStill.empty(); })) return;
+    if (job_) job_->cancelled.store(true);
+    job_.reset();
+    Start(plan, mode_);
+    renewing_ = job_ != nullptr;
+}
+
 void OtherDisplays::Clear() {
     if (job_) job_->cancelled.store(true);
     job_.reset();
@@ -283,6 +293,7 @@ void OtherDisplays::Clear() {
     if (!windows_.empty()) ALOG(L"other displays: %zu still(s) taken down", windows_.size());
     windows_.clear();
     woken_ = false;
+    renewing_ = false;
     reported_ = false;
     stopped_ = false;
     layout_.clear();
@@ -330,6 +341,12 @@ bool OtherDisplays::AdoptOne() {
         w.still = s;
         w.hwnd = hwnd;
         w.alpha = 0;
+        // In place of the one it was made again for.
+        for (auto it = windows_.begin(); it != windows_.end();) {
+            const bool before = EqualRect(&it->still.rect, &s.rect) != FALSE;
+            if (before) DestroyWindow(it->hwnd);
+            it = before ? windows_.erase(it) : std::next(it);
+        }
         windows_.push_back(w);
         ALOG(L"other displays: display %s %dx%d gets %s, %s, made in %llu ms", s.monitorKey.c_str(), Width(s.rect),
              Height(s.rect), m.what.c_str(), mode_ == animelogon::OtherDisplays::Blur ? L"blurred" : L"as it is", m.ms);
@@ -377,6 +394,11 @@ void OtherDisplays::Live(bool woken, float progress) {
     if (!woken_) {
         // The wake: what is ready goes in whole, under the windows that are about to uncover it.
         woken_ = true;
+        // What is there is whole and of a few minutes ago at most: nothing takes its place in sight.
+        if (renewing_ && job_ && !windows_.empty()) {
+            job_->cancelled.store(true);
+            job_.reset();
+        }
         for (Window &w : windows_) Show(w, 255);
         if (!windows_.empty() || job_)
             ALOG(L"other displays: %zu still(s) under the screen for the wake, %zu still being made", windows_.size(),

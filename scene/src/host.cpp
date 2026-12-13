@@ -103,6 +103,43 @@ struct Host::State {
     };
     size_t room = 0, pieces = 0;
     Piece piece[kMaxPieces];
+    // A frame on the side (Host::Sketch): the sequence its inputs were written as, whose frames are never shown, 0 for
+    // none yet; whether it is still to come; and its parts on their way to the processor, with those that are there.
+    struct Side {
+        ComPtr<ID3D11Texture2D> texture;
+        RECT reach{};
+    };
+    LONG side = 0;
+    bool sketching = false;
+    std::vector<Side> sides;
+    std::vector<std::vector<uint8_t>> sketched;
+    size_t taking = 0;  // the one being taken
+    LONG row = 0;       // and how many of its rows have been
+    // Copies the frame in the shared texture, and its pieces, to where the processor can read them.
+    bool TakeSide(const PieceLayout &layout) {
+        const PiecesDrawn drawn = room ? status->pieces : PiecesDrawn{};
+        const size_t count = std::min(drawn.count, room);
+        D3D11_TEXTURE2D_DESC d{}; copy->GetDesc(&d);
+        d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        sides.clear();
+        for (size_t i = 0; i <= count; ++i) {
+            Side one;
+            one.reach = {0, 0, width, height};
+            if (i) one.reach = {std::clamp<LONG>(drawn.reach[i - 1].left, 0, width), std::clamp<LONG>(drawn.reach[i - 1].top, 0, height),
+                                std::clamp<LONG>(drawn.reach[i - 1].right, 0, width), std::clamp<LONG>(drawn.reach[i - 1].bottom, 0, height)};
+            const RECT &r = one.reach;
+            if (r.right > r.left && r.bottom > r.top) {
+                d.Width = (UINT)(r.right - r.left); d.Height = (UINT)(r.bottom - r.top);
+                if (FAILED(device->CreateTexture2D(&d, nullptr, &one.texture))) { sides.clear(); return false; }
+                const POINT at = room ? layout.At(i) : POINT{};
+                const D3D11_BOX box{(UINT)(at.x + r.left), (UINT)(at.y + r.top), 0, (UINT)(at.x + r.right), (UINT)(at.y + r.bottom), 1};
+                context->CopySubresourceRegion(one.texture.Get(), 0, 0, 0, 0, shared.Get(), 0, &box);
+            }
+            sides.push_back(std::move(one));
+        }
+        context->Flush();
+        return true;
+    }
     bool MakePiece(Piece *p) {
         D3D11_TEXTURE2D_DESC d{}; copy->GetDesc(&d);
         if (FAILED(device->CreateTexture2D(&d, nullptr, &p->texture)) || FAILED(device->CreateShaderResourceView(p->texture.Get(), nullptr, &p->view)) ||
@@ -258,6 +295,7 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
 LONG Host::SetRunning(bool running, const Inputs &in, float fps, bool redraw) {
     if (!s_) return 0;
     auto &c = *s_->command;
+    if (s_->sketching) return c.sequence;
     InterlockedIncrement(&c.sequence);
     WriteInputs(c, in);
     c.fps = std::isfinite(fps) ? std::clamp(fps, 1.f, (float)kRenderFpsMax) : 60.f;
@@ -267,10 +305,58 @@ LONG Host::SetRunning(bool running, const Inputs &in, float fps, bool redraw) {
     return c.sequence;
 }
 LONG Host::FrameSequence() const { return s_ ? s_->frame : 0; }
+bool Host::Sketch(const Inputs &in) {
+    if (!Ready() || s_->sketching || !s_->sides.empty()) return false;
+    auto &c = *s_->command;
+    InterlockedIncrement(&c.sequence);
+    WriteInputs(c, in);
+    InterlockedIncrement(&c.sequence);
+    // A scene at rest draws one frame for it; one that is running draws it as its next.
+    InterlockedExchange(&c.redraw, 1);
+    s_->side = c.sequence; s_->sketching = true;
+    return true;
+}
+Host::Sketched Host::TakeSketch(std::vector<std::vector<uint8_t>> *parts) {
+    if (!s_) return Sketched::None;
+    auto &s = *s_;
+    if (s.sketching) return Sketched::Waiting;
+    if (s.sides.empty()) return Sketched::None;
+    auto &side = s.sides[s.taking];
+    const RECT &r = side.reach;
+    if (s.sketched.size() == s.taking) s.sketched.emplace_back((size_t)s.width * s.height * 4);
+    if (side.texture) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = s.context->Map(side.texture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return Sketched::Waiting;
+        if (FAILED(hr)) { DropSketch(); return Sketched::None; }
+        const size_t line = (size_t)(r.right - r.left) * 4;
+        // 8 MB are copied in two or three milliseconds.
+        for (size_t taken = 0; s.row < r.bottom - r.top && taken < (8u << 20); ++s.row, taken += line)
+            memcpy(s.sketched.back().data() + ((size_t)(r.top + s.row) * s.width + r.left) * 4, (const uint8_t *)m.pData + (size_t)s.row * m.RowPitch, line);
+        s.context->Unmap(side.texture.Get(), 0);
+        if (s.row < r.bottom - r.top) return Sketched::Waiting;
+        side.texture.Reset();
+    }
+    s.row = 0;
+    if (++s.taking < s.sides.size()) return Sketched::Waiting;
+    *parts = std::move(s.sketched);
+    DropSketch();
+    return Sketched::Here;
+}
+void Host::DropSketch() {
+    if (!s_) return;
+    // Its sequence stays: a frame of it may still come, and is not to be shown.
+    s_->sketching = false; s_->sides.clear(); s_->sketched.clear(); s_->taking = 0; s_->row = 0;
+}
 bool Host::Poll() {
     if (!s_ || s_->mutex->AcquireSync(1, 0) != S_OK) return false;
     auto &s = *s_;
     const PieceLayout layout(s.width, s.height, s.room);
+    if (s.side && s.status->sequence == s.side) {
+        if (s.sketching && !s.TakeSide(layout)) DropSketch();
+        s.sketching = false;
+        s.mutex->ReleaseSync(0); return false;
+    }
     if (!s.room) s.context->CopyResource(s.copy.Get(), s.shared.Get());
     else {
         // Read once, and held to what there is: the child can write anything there.

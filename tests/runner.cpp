@@ -53,6 +53,7 @@ constexpr Cost kCosts[] = {
     {"ScenePreviewGoesOnWhileASettingIsDragged", 7.74},
     {"DevSessionCountsCrashesAsAnimeLogonDoes", 7.67},
     {"WebWallpaperComesInOverItsStillAndTakesClicksAsItsThemeSays", 7.03},
+    {"AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow", 6.55},
     {"SceneFrameFollowsItsParticles", 6.49},
     {"ProjectWithoutMotionBuiltAsAPicture", 5.70},
     {"SceneFrameFollowsWhereItsNodesAre", 5.70},

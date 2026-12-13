@@ -69,6 +69,17 @@ public:
     // display's own rate).
     LONG SetRunning(bool running, const Inputs &inputs, float fps = 60, bool redraw = false);
     LONG FrameSequence() const;
+    // One frame on the side, of the scene at `inputs`, for whoever keeps a still of it: drawn between two of the frames
+    // it is asked for, or while it rests, and never shown by View(), which keeps the frame before it. Until it is drawn
+    // SetRunning changes nothing, so a scene that is running loses a frame or two to it. False when the scene is not
+    // Ready or one is being drawn already.
+    bool Sketch(const Inputs &inputs);
+    // Nonblocking, after Poll: its parts, the frame first and then its pieces, each the size of the scene, B G R A, once
+    // they have all come. A call takes no more of them than a frame of the display has time for. None: nothing was asked
+    // for, or it was let go of.
+    enum class Sketched { None, Waiting, Here };
+    Sketched TakeSketch(std::vector<std::vector<uint8_t>> *parts);
+    void DropSketch();
     // Nonblocking. Copies completed frames to a texture that the child cannot access.
     bool Poll();
     bool Ready() const;

@@ -63,20 +63,32 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.sceneWidth = info.width; w.sceneHeight = info.height;
         w.stillWidth = info.width; w.stillHeight = info.height;
         // What is placed by the display lands where the display's shape puts it, which still.bmp, drawn at the
-        // scene's own shape, cannot show at any other: such a scene's still is drawn for the display's shape.
+        // scene's own shape, cannot show at any other: such a scene's still is drawn for the display's shape. So is
+        // one of the scene as it is now, which is a frame of the scene on the display.
+        w.follows = theme.wallpaperFollows;
         std::wstring shape;
-        if (theme.wallpaperByScreen) {
+        if (theme.wallpaperByScreen || w.follows) {
             StillShape(canvas, info.width, info.height, &w.stillWidth, &w.stillHeight);
             w.stillFramed = true;
             shape = animelogon::Format(L"%dx%d %s", w.stillWidth, w.stillHeight, animelogon::ToString(theme.fit));
             if (theme.fit == animelogon::Scaling::Fill) shape += L" " + animelogon::FocusText(theme.focus);
+        }
+        if (theme.wallpaperByScreen) {
             // On a wall with a corner nobody sees, what is placed by the display moves off that corner.
             w.wall = wall;
             for (const animelogon::scenegraph::Area &a : wall) shape += animelogon::Format(L" %.4f,%.4f,%.4f,%.4f", a.left, a.top, a.right, a.bottom);
         }
-        // still.bmp has the scene's defaults; with the theme's values it is another picture.
-        w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, shape);
-        if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
+        if (w.follows) {
+            shape += L" now";
+            w.momentStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, shape);
+        }
+        // still.bmp has the scene's defaults; with the theme's values it is another picture. Of a scene that is also
+        // placed by the display the library draws its own, for the shape it shows it at.
+        if (!w.follows || !theme.wallpaperByScreen)
+            w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, w.follows ? std::wstring() : shape);
+        w.hasOwnStill = !w.ownStill.empty() && store.HasPicture(w.ownStill);
+        if (w.hasOwnStill) w.path = w.ownStill;
+        if (!w.momentStill.empty() && store.HasPicture(w.momentStill)) w.path = w.momentStill;
         if (w.DividedScene()) {
             // As often as both the display and the still have room for; the topmost stay (layers.h Divided).
             const size_t room = animelogon::scene::PiecesFor(w.stillWidth, w.stillHeight,

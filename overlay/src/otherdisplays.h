@@ -43,6 +43,10 @@ public:
     // appearance's. `wakeSeconds` is how long its wake transition takes (0 for a cut).
     void Prepare(const plan::Plan &plan, animelogon::OtherDisplays mode, float wakeSeconds);
 
+    // The picture of a scene in `plan` was drawn over while the screen is up (momentstills.h): the stills are made again
+    // from it. Those there are stay until the new ones are, and stay for good once somebody has arrived.
+    void Renew(const plan::Plan &plan);
+
     // Once a tick while the screen is up. `woken` once somebody has arrived; `progress` is how
     // far the wake transition has gone, 0 at the wake to 1 when it is over.
     void Live(bool woken, float progress);
@@ -88,6 +92,7 @@ private:
     float wakeSeconds_ = 0.0f;
     std::vector<RECT> layout_;  // every display, primary first, as the stills were made for
     bool woken_ = false;
+    bool renewing_ = false;  // job_ makes again what windows_ has
     bool reported_ = false;
     bool stopped_ = false;  // Windows is shutting down: nothing more until the next appearance
     ULONGLONG checkedAt_ = 0;

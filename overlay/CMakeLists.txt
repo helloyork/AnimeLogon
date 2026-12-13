@@ -22,6 +22,7 @@ animelogon_add_executable(overlay
         src/webstills.cpp
         src/plugins.cpp
         src/scenestills.cpp
+        src/momentstills.cpp
         src/pluginstills.cpp
         src/staticcover.cpp
         src/stills.cpp

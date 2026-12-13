@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "animelogon/data.h"
 #include "animelogon/log.h"
 #include "animelogon/resolve.h"
 #include "animelogon/scenehost.h"
@@ -43,20 +44,34 @@ void Delete(const Drop &drop) {
 
 }  // namespace
 
-const plan::Wallpaper *StillToDraw(const plan::Plan &plan, const std::set<std::wstring> &failed, bool *parts) {
-    if (parts) *parts = false;
-    for (const plan::Display &d : plan.displays) {
-        const plan::Wallpaper &w = d.wallpaper;
-        if (w.source == plan::Source::Scene && !w.ownStill.empty() && w.path != w.ownStill && !failed.count(w.ownStill))
-            return &w;
-    }
-    for (const plan::Display &d : plan.displays) {
-        const plan::Wallpaper &w = d.wallpaper;
-        if (!parts || w.stillParts.empty() || w.hasStillParts || failed.count(w.stillParts.front())) continue;
-        *parts = true;
-        return &w;
-    }
-    return nullptr;
+scenegraph::Inputs StillNow(double still) {
+    data::Snapshot snapshot;
+    snapshot.battery = data::ReadBattery();
+    scenegraph::Inputs in;
+    scene::SetData(&in, snapshot, 0);
+    in.time = still;
+    return in;
+}
+
+const plan::Wallpaper *StillToDraw(const plan::Plan &plan, const std::set<std::wstring> &failed, StillKind *kind, const std::set<std::wstring> &stale) {
+    const auto first = [&](StillKind which, const auto &wanted) -> const plan::Wallpaper * {
+        for (const plan::Display &d : plan.displays)
+            if (d.wallpaper.source == plan::Source::Scene && wanted(d.wallpaper)) {
+                if (kind) *kind = which;
+                return &d.wallpaper;
+            }
+        return nullptr;
+    };
+    if (const auto *w = first(StillKind::Moment, [&](const plan::Wallpaper &w) {
+            return !w.momentStill.empty() && (w.path != w.momentStill || stale.count(w.momentStill)) && !failed.count(w.momentStill);
+        }))
+        return w;
+    if (const auto *w = first(StillKind::Own, [&](const plan::Wallpaper &w) { return !w.ownStill.empty() && !w.hasOwnStill && !failed.count(w.ownStill); }))
+        return w;
+    if (!kind) return nullptr;
+    return first(StillKind::Parts, [&](const plan::Wallpaper &w) {
+        return !w.stillParts.empty() && (!w.hasStillParts || stale.count(w.stillParts.front())) && !failed.count(w.stillParts.front());
+    });
 }
 
 void KeepOnlyStill(const std::wstring &path, const std::vector<std::wstring> &also) {
@@ -72,7 +87,7 @@ void KeepOnlyStill(const std::wstring &path, const std::vector<std::wstring> &al
 SceneStills::SceneStills() = default;
 SceneStills::~SceneStills() = default;
 
-bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
+bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device, const std::set<std::wstring> &stale) {
     if (!pruned_) {
         pruned_ = true;
         // The stills of themes that have been removed since.
@@ -84,14 +99,15 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
             return !IsThemeId(id) || !DiskStore().LoadTheme(id, &t, &why);
         });
     }
-    bool parts = false;
-    const plan::Wallpaper *w = StillToDraw(plan, failed_, &parts);
+    StillKind kind = StillKind::Own;
+    const plan::Wallpaper *w = StillToDraw(plan, failed_, &kind, stale);
     if (!w) {
         // The values changed again while it was drawn, or the theme is no longer shown.
         host_.reset();
         return false;
     }
-    const std::wstring &wanted = parts ? w->stillParts.front() : w->ownStill;
+    const bool parts = kind == StillKind::Parts;
+    const std::wstring &wanted = parts ? w->stillParts.front() : kind == StillKind::Moment ? w->momentStill : w->ownStill;
     if (host_ && path_ == wanted) return true;
     host_.reset();
     // Settings being tried out: the background keeps what it shows until they have been left alone.
@@ -103,6 +119,7 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     for (const plan::Display &d : plan.displays) {
         keep_.insert(keep_.end(), d.wallpaper.stillParts.begin(), d.wallpaper.stillParts.end());
         if (d.wallpaper.source == plan::Source::Scene && !d.wallpaper.ownStill.empty()) keep_.push_back(d.wallpaper.ownStill);
+        if (!d.wallpaper.momentStill.empty()) keep_.push_back(d.wallpaper.momentStill);
     }
     id_ = w->id;
     // Without a device now, the bake goes ahead with still.bmp; the still is drawn next time.
@@ -110,7 +127,10 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     scene::Files files;
     scenegraph::Document document;
     std::wstring why;
-    if (w->stillWidth <= 0 || w->stillHeight <= 0) {
+    // The library's, of a scene that follows the moment, is the whole scene at its own shape, as still.bmp is.
+    const bool whole = kind == StillKind::Own && !w->momentStill.empty();
+    const int width = whole ? w->sceneWidth : w->stillWidth, height = whole ? w->sceneHeight : w->stillHeight;
+    if (width <= 0 || height <= 0) {
         Fail(L"the scene has no size");
         return false;
     }
@@ -122,13 +142,13 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     scene::Options options;
     options.tier = {true, 0, 1};
     options.quality = RenderQuality::Highest;
-    options.initial.data.time = document.still;
+    options.initial.data = w->momentStill.empty() || whole ? scenegraph::StillInputs(document) : StillNow(document.still);
     // At the display's shape, fitted as on the display, so that what is placed by it lands where it does there.
-    if (w->stillFramed) options.initial.framing = w->Framing();
+    if (w->stillFramed && !whole) options.initial.framing = w->Framing();
     if (parts) options.initial.pieces = w->Pieces();
     options.room = options.initial.pieces.size();
     auto host = std::make_unique<scene::Host>();
-    if (!host->Start(device, files, w->stillWidth, w->stillHeight, options, &why)) {
+    if (!host->Start(device, files, width, height, options, &why)) {
         Fail(why);
         return false;
     }

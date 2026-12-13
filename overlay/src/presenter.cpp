@@ -383,6 +383,23 @@ Presenter::ImageState Presenter::ImageStatus(const std::wstring &id, std::wstrin
     return ImageState::Failed;
 }
 
+bool Presenter::GiveImage(const std::wstring &id, const uint8_t *bgra, int width, int height) {
+    if (!device_ || ImageStatus(id) != ImageState::Ready) return false;
+    Texture t;
+    if (FAILED(MakeView(device_.Get(), bgra, width, height, &t.view))) return false;
+    t.width = width;
+    t.height = height;
+    ImageEntry &e = images_[id];
+    e.texture = std::move(t);
+    e.given = true;
+    return true;
+}
+
+bool Presenter::Given(const std::wstring &id) const {
+    const auto it = images_.find(id);
+    return it != images_.end() && it->second.given;
+}
+
 void Presenter::KeepImages(const std::set<std::wstring> &ids) {
     for (auto it = images_.begin(); it != images_.end();) it = ids.count(it->first) ? std::next(it) : images_.erase(it);
 }

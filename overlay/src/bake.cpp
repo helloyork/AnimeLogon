@@ -234,10 +234,27 @@ void Prune(const std::wstring &keep) {
         if (_wcsicmp(found[i].path.c_str(), keep.c_str()) != 0) DeleteFileW(found[i].path.c_str());
 }
 
+// When a file was last written, for a key: the still it is of is drawn over in place. Empty for one that is not there.
+std::wstring Written(const std::wstring &path) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return {};
+    return animelogon::Format(L"%08lx%08lx", a.ftLastWriteTime.dwHighDateTime, a.ftLastWriteTime.dwLowDateTime);
+}
+
+// A key without when its still was written: two that are the same without are one picture at two moments.
+constexpr const wchar_t *kWritten = L" written ";
+std::wstring AtAnyMoment(std::wstring key) {
+    const size_t at = key.find(kWritten);
+    if (at != std::wstring::npos) key.erase(at, wcslen(kWritten) + 16);
+    return key;
+}
+
 // Hands the agent the picture: its own file, named by its key, then signin.ini naming it.
 bool HandOver(const std::wstring &key, const std::wstring &theme, const std::vector<uint8_t> &png) {
     const std::wstring dir = animelogon::signin::Dir(), image = animelogon::signin::ImageFor(key);
     std::wstring why;
+    animelogon::signin::Want before;
+    const bool had = animelogon::signin::Load(&before, &why);
     DWORD e = ERROR_SUCCESS;
     if (!animelogon::secure::IsTrustedDirectory(dir, &why)) e = animelogon::secure::SecureDirectory(dir);
     if (e == ERROR_SUCCESS && !Write(image, png)) e = ERROR_WRITE_FAULT;
@@ -249,6 +266,9 @@ bool HandOver(const std::wstring &key, const std::wstring &theme, const std::vec
         ALOG(L"bake: the sign-in picture could not be handed over (%lu)", e);
         return false;
     }
+    // The same scene as it looked earlier is of no more use, and would take the place of the pictures of the other
+    // themes a list moves through.
+    if (had && before.key != key && AtAnyMoment(before.key) == AtAnyMoment(key)) DeleteFileW(before.image.c_str());
     Prune(image);
     return true;
 }
@@ -270,8 +290,11 @@ bool Refresh(const std::wstring &preview) {
     const std::vector<animelogon::MonitorInfo> monitors = animelogon::EnumerateMonitors();
     // Every file the plan names was found administrators-only by LoadWallpaper.
     const plan::Plan plan = plan::Build(settings, monitors, animelogon::DiskStore());
-    if (plan.displays.empty()) return false;
-    const plan::Display &primary = plan.displays.front();  // EnumerateMonitors puts it first
+    return !plan.displays.empty() && Of(plan.displays.front(), preview);  // EnumerateMonitors puts the primary first
+}
+
+bool Of(const plan::Display &primary, const std::wstring &preview) {
+    std::wstring why;
     const plan::Wallpaper &wallpaper = primary.wallpaper;
     const int windowW = primary.rect.right - primary.rect.left, windowH = primary.rect.bottom - primary.rect.top;
     if (windowW <= 0 || windowH <= 0) return false;
@@ -306,8 +329,11 @@ bool Refresh(const std::wstring &preview) {
     const bool plain = !darker && !blurred;
     // A scene or a web page drawn with its theme's values is another picture than its own still.bmp;
     // one that is not keeps the key it always had.
-    const bool own = !wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill;
-    const std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    const bool now = !wallpaper.momentStill.empty() && wallpaper.path == wallpaper.momentStill;
+    const bool own = now || (!wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill);
+    std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    // One of the scene as it looks now is another picture each time it is drawn over.
+    if (now) file += kWritten + Written(wallpaper.path);
     std::wstring drawn =
         wallpaper.source == plan::Source::Scene || wallpaper.source == plan::Source::Web ? file : std::wstring();
     // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer

@@ -120,6 +120,9 @@ std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 // A scene that places something by the display (scenegraph::PlacesByScreen) is drawn for each shape of display it
 // is shown on, as still.bmp is right only at the scene's own: `shape` says which (overlay/src/plan.cpp), goes into
 // the digits, and names a still even without values. A theme then keeps one for each shape it is shown at.
+// A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment) has one of the display's
+// shape too, drawn as the scene looks now and drawn over as that changes (overlay/src/momentstills.h): when it was
+// written says for when it is right. `shape` then says so as well, so that its name is never that of another still.
 std::wstring StillsDir();
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                             const std::map<std::wstring, std::wstring> &values, const std::wstring &shape = {});

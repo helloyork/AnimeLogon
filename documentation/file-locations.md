@@ -29,7 +29,7 @@ and the system, except as noted.
 |---|---|
 | `<library>\themes\`, `components\`, `wallpapers\` | Imported themes, components and wallpapers in normalized form, and the wallpaper of the default theme. |
 | `<library>\files\` | Sound, font, picture and video files selected for background music, greetings, text and web wallpaper settings. Each file is stored once as `<sha256>.<extension>`, with `<sha256>.ini` describing it. Unused sound, picture and video files are removed automatically. Font files are kept until deleted under **Settings > Fonts**; themes then use the default font. |
-| `<library>\stills\` | Still images shown before a scene or web wallpaper starts, `<theme id>-<hash>.bmp`. Created for themes with changed scene or web wallpaper settings and for scenes positioned by the display, one for each display aspect ratio in the latter case. |
+| `<library>\stills\` | Still images shown before a scene or web wallpaper starts, `<theme id>-<hash>.bmp`. Created for themes with changed scene or web wallpaper settings and for scenes positioned by the display, one for each display aspect ratio in the latter case. Themes whose scene follows the time of day, the date or the battery have one more for each display aspect ratio, which is redrawn as the scene changes. |
 | `<library>\web-runs\` | Files written by `web.exe` on the lock screen, one folder for each run, removed when the run ends. |
 
 ### Component data

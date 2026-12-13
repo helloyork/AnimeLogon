@@ -366,6 +366,10 @@ target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/in
                                         ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
+# The stills of scenes that follow the time of day, drawn over as the scenes come to look otherwise.
+target_sources(animelogon_tests PRIVATE momentstills_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/momentstills.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/scenes.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/bake.cpp)
 # A theme's focal point: the rule every picture of a wallpaper is placed by, the logon screen's
 # mapping, the settings app's pictures and the theme page's edit.
 target_sources(animelogon_tests PRIVATE focus_tests.cpp)
