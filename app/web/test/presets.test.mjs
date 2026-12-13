@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 // The page without a browser.
+const stored = new Map();
 const every = setInterval;
 globalThis.setInterval = (...a) => every(...a).unref();
 const media = { matches: false, addEventListener() {}, addListener() {} };
@@ -14,14 +15,15 @@ Object.assign(globalThis, {
   matchMedia: () => media,
   location: { search: '?window=editor', href: 'https://app/' },
   document: { addEventListener() {}, removeEventListener() {}, documentElement: { dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {} }, querySelector: () => null, hidden: false, createElement: () => ({ style: {} }) },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  localStorage: { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem() {} },
   requestAnimationFrame: f => setTimeout(f, 0),
   chrome: { webview: { postMessage() {}, addEventListener() {} } },
 });
-await import('../src/store.ts');
+const { setState } = await import('../src/store.ts');
 const { thumbDocument, thumbTiming } = await import('../src/editor/effectlist.ts');
 const { NATURE } = await import('../src/editor/physics.ts');
-const { defaultOf, fitted, put, same, take, unset } = await import('../src/editor/presetapply.ts');
+const { defaultOf, fitted, put, saidAs, same, take, unset } = await import('../src/editor/presetapply.ts');
+const { choosePreset, presetChosen } = await import('../src/editor/ownpresets.ts');
 const { strandOf } = await import('../src/editor/strand.ts');
 const { movesIn } = await import('../src/editor/PresetPick.tsx');
 const { t: tr } = await import('../src/i18n.ts');
@@ -205,4 +207,32 @@ test('a strand of a preset comes round to where it began', () => {
   };
   ends('sway');
   ends('physics');
+});
+
+test('with the values of several it is as the one chosen for it, or else as ours', () => {
+  assert.equal(saidAs(['a', 'b'], 0, 'b'), 'b');
+  assert.equal(saidAs(['a', 'b'], 0, ''), '0');
+  assert.equal(saidAs(['a', 'b'], 0, 'c'), '0');
+  assert.equal(saidAs(['a', 'b'], -1, 'c'), 'a');
+  assert.equal(saidAs([], 2, 'a'), '2');
+  assert.equal(saidAs([], -1, 'a'), '');
+});
+
+test('which one was chosen is kept by project and by what it was chosen for', () => {
+  const on = (id, kind = 'sway') => ({ kind, layer: layer('a'), bone: id }), glow = { kind: 'effect', effect: { id: 'glow-1' } };
+  setState({ project: { id: 'p1' } });
+  choosePreset(on('bone-1-1'), 'x');
+  choosePreset(on('bone-1-1', 'physics'), 'y');
+  choosePreset(glow, 'z');
+  assert.deepEqual([on('bone-1-1'), on('bone-1-1', 'physics'), on('bone-2-1'), glow].map(presetChosen), ['x', 'y', '', 'z']);
+  setState({ project: { id: 'p2' } });
+  assert.equal(presetChosen(glow), '');
+  choosePreset(glow, 'x');
+  setState({ project: { id: 'p1' } });
+  // One of ours chosen there instead: nothing is kept of it, nor of a project that has none.
+  choosePreset(glow, '');
+  assert.equal(presetChosen(glow), '');
+  for (const kind of ['sway', 'physics']) choosePreset(on('bone-1-1', kind), '');
+  assert.deepEqual(JSON.parse(stored.get('editor.presets')), { p2: { 'effect glow-1': 'x' } });
+  setState({ project: null });
 });

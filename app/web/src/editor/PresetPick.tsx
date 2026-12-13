@@ -12,8 +12,8 @@ import { t as tr, type Key } from '../i18n';
 import type { OwnPreset, PresetBody, ProjectScene, SceneMotion } from '../types';
 import { followsInput, isSound } from './binding';
 import { Prop } from './fields';
-import { HOW, presetEdits, presetsFor, presetStep, usePresets, wornNow, wornOf } from './ownpresets';
-import { defaultOf, fitted, same, take, unset, type PresetOf } from './presetapply';
+import { choosePreset, HOW, presetChosen, presetEdits, presetsFor, presetStep, usePresets, wornNow, wornOf } from './ownpresets';
+import { defaultOf, fitted, saidAs, same, take, unset, type PresetOf } from './presetapply';
 import { edit, liveEdits, scene, theCatalog, type Edit, type Values } from './scene';
 import { particlesName } from './scenewords';
 import { strengthAt, type Strengths } from './strengths';
@@ -51,13 +51,13 @@ function lightChosen(owner: string, names: string[]) {
 const MOVES: Record<SceneMotion['kind'], Key> = { keys: 'moves.by_keys', wave: 'moves.by_wave', wander: 'moves.by_wander', drive: 'moves.data' };
 // What moves what is in a preset of the author's own, in words. Keys along an input follow it, as a drive does.
 export const movesIn = (p: PresetBody) => [...new Set(p.motions.map(m => (!followsInput(m) ? MOVES[m.kind] : isSound(m.by) ? 'moves.sound' : 'moves.data')))].map(k => tr(k)).join(' · ');
-// Those of the author's own that `of` can be given, and which of them it is as, or ''.
-function useOwn(of: PresetOf): { list: OwnPreset[]; at: string } {
+// Those of the author's own that `of` can be given, and the ids of those whose values it has.
+function useOwn(of: PresetOf): { list: OwnPreset[]; at: string[] } {
   const all = usePresets().list, s = scene(), catalog = theCatalog();
   const list = presetsFor(of, all);
-  if (!s || !catalog || !list.length) return { list: [], at: '' };
+  if (!s || !catalog || !list.length) return { list: [], at: [] };
   const is = take(s, of, catalog), plain = defaultOf(is, catalog);
-  return { list, at: list.find(p => same(is, fitted(p, s), plain))?.id ?? '' };
+  return { list, at: list.filter(p => same(is, fitted(p, s), plain)).map(p => p.id) };
 }
 
 // A row of the values' grid: the place before its label (where a value's key frame mark is), then the list. Nothing where
@@ -76,7 +76,7 @@ export function PresetPick({ id, of, owner, label = tr('scene.preset'), detail, 
   said?: (v: Values) => string;     // what a preset sets, in words
 }) {
   const own = useOwn(of), names = Object.keys(presets[0]?.[1] ?? {}), ours = free || own.list.length ? presets : [];
-  const match = free ? strengthAt(ours, has) : -1, at = own.at || (match >= 0 ? String(match) : '');
+  const at = saidAs(own.at, free ? strengthAt(ours, has) : -1, presetChosen(of));
   // While one is shown, the list still marks the one the values were at before. Each is made of the scene as it was when
   // the first was shown.
   const live = useRef<{ on: ReturnType<typeof liveEdits>; s: ProjectScene; of: PresetOf; edits: typeof edits } | null>(null);
@@ -115,6 +115,7 @@ export function PresetPick({ id, of, owner, label = tr('scene.preset'), detail, 
   };
   const choose = (key: string) => {
     const showing = live.current, light = lights(key);
+    choosePreset(of, own.list.some(p => p.id === key) ? key : '');
     live.current = null;
     shown.current = '';
     setBefore(null);
