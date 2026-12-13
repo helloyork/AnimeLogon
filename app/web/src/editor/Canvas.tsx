@@ -83,6 +83,7 @@ import { chainPart, findLayer, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
 import { stageAsks } from './clipview';
+import { inputAsks } from './heldinput';
 import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
@@ -1302,7 +1303,7 @@ export function Canvas() {
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
                     // A project's picture is drawn at the moment of the stage's time (Timeline.tsx), played or held.
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} clock={layered ? stageClock : undefined} still={!signIn}
-                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') + stageAsks() : undefined}
+                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') + stageAsks() + inputAsks() : undefined}
                     onFrame={asked => { stageFrame(true); setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock'); }}
                     onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>

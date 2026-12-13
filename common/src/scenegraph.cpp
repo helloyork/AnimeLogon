@@ -2145,9 +2145,9 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
-double InputNumber(const Inputs &in, const std::wstring &name, bool *known) {
+double InputNumber(const Inputs &in, const std::wstring &name, bool *known, double smoothing) {
     bool is = false;
-    const double v = DataNumber(in, name, &is);
+    const double v = DataNumber(in, name, &is, smoothing);
     if (known) *known = is;
     return v;
 }

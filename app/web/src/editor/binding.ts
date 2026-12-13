@@ -1,7 +1,8 @@
 // What a value of the project's picture is bound to, if anything: key frames, the sound playing, data such as
 // the time of day, a wave over time, or a setting left to whoever uses the theme. Read from the motions that move
 // it and from what is written for it, as the scene format has them (a `<keys>` or `<drive>` sets it, any number of
-// `<wave>` and `<wander>` add on top, and `$id` makes it a setting). Nothing here edits; scenefields.tsx does.
+// `<wave>` and `<wander>` add on top, and `$id` makes it a setting). Keys along an input (`<keys by>`) are what a drive
+// is, by a curve rather than in a straight line. Nothing here edits; scenefields.tsx does.
 import type { SceneMotion } from '../types';
 
 export type Binding = 'none' | 'keys' | 'sound' | 'data' | 'wave' | 'user';
@@ -15,14 +16,17 @@ export const isSound = (by: string | undefined) => !!by && SOUND_INPUTS.includes
 export const dataInputs = (data: { name: string; words: string[] }[]) =>
   data.filter(d => !d.words.length && d.name !== 'time' && !isSound(d.name)).map(d => d.name);
 
-// What the value is bound to. `motions` are those that move it; `setting` whether it is written as a setting. A drive
-// by a setting ("$id") is that setting's too, over a range of its own. An additive track is laid over the value, whatever
+// Whether a motion takes a value from an input (the sound, data, a setting) and not from the time.
+export const followsInput = (m: SceneMotion) => m.kind === 'drive' || (m.kind === 'keys' && !!m.by);
+
+// What the value is bound to. `motions` are those that move it; `setting` whether it is written as a setting. What
+// follows a setting ("$id") is that setting's too, over a range of its own. An additive track is laid over the value, whatever
 // that is bound to, and binds nothing (AddedTracks.tsx).
 export function bindingOf(motions: SceneMotion[], setting: boolean): Binding {
   if (setting) return 'user';
   motions = motions.filter(m => m.add !== 'true');
   const sets = motions.find(m => m.kind === 'drive' || m.kind === 'keys');
-  if (sets?.kind === 'keys') return 'keys';
+  if (sets && !followsInput(sets)) return 'keys';
   if (sets) return isSound(sets.by) ? 'sound' : sets.by?.startsWith('$') ? 'user' : 'data';
   return motions.length ? 'wave' : 'none';
 }

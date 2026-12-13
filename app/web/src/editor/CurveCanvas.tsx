@@ -71,6 +71,10 @@ export interface CurveHost {
   // time is not seconds.
   low?: number;
   text?: (at: number) => string;
+  // Curves that run along an input: the points of it marked along the bottom, for so many pixels across, and what they say;
+  // and where it is now, drawn as a line down over them with a head to take it by, and dragged along the marks too.
+  marks?: (pixels: number) => { at: number; text: string }[];
+  now?: InputNow;
   // Told once a change is made, or a drag let go of.
   settled?: (op: CurveOp, ok: boolean) => void;
   // Keys of its own; true where it took the key.
@@ -82,6 +86,10 @@ export interface CurveHost {
   menu?: ReactNode;
 }
 
+// Where an input is: null where that is not known. `said` is what the line says, of where it is and the curve's value there;
+// `take` puts it somewhere; `on` tells of each change of it, until what it returns is called.
+export interface InputNow { at: () => number | null; said: (at: number, v: number) => string; take: (at: number) => void; on: (f: () => void) => () => void }
+
 // How near the pointer must be to a key or a handle, in pixels, to take it; how far it goes before a press drags.
 const NEAR = 6;
 const DRAG = 3;
@@ -89,7 +97,9 @@ const DRAG = 3;
 const REACH = 24;
 // The room above and below the curves.
 const EDGE = 8;
-const EASES: [Ease, Words][] = [
+// The room under the curves where points along the bottom are marked, and the head of the line where the input is.
+const FOOT = 18, HEAD = 10;
+export const EASES: [Ease, Words][] = [
   ['auto', 'keys.ease.auto'], ['smooth', 'keys.ease.smooth'], ['in', 'keys.ease.in'], ['out', 'keys.ease.out'], ['linear', 'keys.ease.linear'], ['step', 'keys.ease.step'],
 ];
 // The colours curves are drawn in, one after another.
@@ -105,11 +115,11 @@ interface KeyDrag {
 interface HandleDrag { kind: 'handle'; x0: number; y0: number; hit: HandleHit; before: Curve[]; together: boolean; live: ReturnType<typeof liveEdits> | null; op: CurveOp | null }
 interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean }
 interface PanDrag { kind: 'pan'; x0: number; y0: number; lo: number; hi: number; from: number }
-type Drag = KeyDrag | HandleDrag | BoxDrag | PanDrag;
+type Drag = KeyDrag | HandleDrag | BoxDrag | PanDrag | { kind: 'now' };
 
 // The page's colours a canvas can take: a custom property holds what was written (`color-mix(...)`), so it is set on an
 // element nobody sees and read back worked out.
-interface Ink { chosen: string; grid: string; zero: string; text: string; back: string }
+interface Ink { chosen: string; grid: string; zero: string; text: string; said: string; back: string }
 function inkOf(el: HTMLElement): Ink {
   const probe = document.createElement('span');
   probe.style.display = 'none';
@@ -119,7 +129,7 @@ function inkOf(el: HTMLElement): Ink {
     probe.style.color = `var(${name}, ${or})`;
     return getComputedStyle(probe).color || or;
   };
-  const ink = { chosen: v('--accent', '#4a8af4'), grid: v('--border', 'rgba(127,127,127,.2)'), zero: v('--border-strong', 'rgba(127,127,127,.4)'), text: v('--text-3', '#888'), back: v('--bg-stage', '#111') };
+  const ink = { chosen: v('--accent', '#4a8af4'), grid: v('--border', 'rgba(127,127,127,.2)'), zero: v('--border-strong', 'rgba(127,127,127,.4)'), text: v('--text-3', '#888'), said: v('--text-1', '#eee'), back: v('--bg-stage', '#111') };
   probe.remove();
   return ink;
 }
@@ -196,9 +206,10 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   }, []);
 
   /* --- where things are --- */
+  const foot = host.marks ? FOOT : EDGE;
   const geometry = () => {
     const { view, size } = now.current, v = values.current ?? { lo: 0, hi: 1 };
-    const w = Math.max(1, size.w - 2 * pad), h = Math.max(1, size.h - 2 * EDGE);
+    const w = Math.max(1, size.w - 2 * pad), h = Math.max(1, size.h - EDGE - foot);
     return {
       X: (t: number) => pad + ((t - view.from) / view.span) * w,
       T: (x: number) => view.from + ((x - pad) / w) * view.span,
@@ -246,6 +257,20 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       g.fillRect(0, y - 0.5, w, 1);
       g.fillStyle = i.text;
       g.fillText(numberText(value, every), 3, y - 1);
+    }
+
+    // Points along the bottom, each with a line up from it.
+    const marks = host.marks?.(w - 2 * pad) ?? [];
+    if (marks.length) {
+      g.fillStyle = i.grid;
+      g.fillRect(0, h - FOOT, w, 1);
+      for (const m of marks) {
+        const x = Math.round(X(m.at)), wide = g.measureText(m.text).width;
+        g.fillStyle = i.grid;
+        g.fillRect(x, 0, 1, h - FOOT);
+        g.fillStyle = i.text;
+        g.fillText(m.text, Math.min(w - wide - 2, Math.max(2, x - wide / 2)), h - 3);
+      }
     }
 
     // What values come to, under the curves, each called what it is, one further on than the next.
@@ -352,6 +377,37 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       drawLater(g, w - LATER / 2 - 2, e.y, colour);
       later.current.push(e);
     }
+    // Where the input is, and the first curve's value there.
+    const at = host.now?.at() ?? null;
+    if (at !== null && curves.length) {
+      const x = Math.min(w - 1, Math.max(0, X(at))), value = curveAt(curves[0].drawn, at), y = Y(value), said = host.now!.said(at, value), wide = g.measureText(said).width + 8;
+      g.fillStyle = i.chosen;
+      g.fillRect(Math.round(x) - 0.5, 0, 1, h - (marks.length ? FOOT : 0));
+      g.beginPath();
+      g.moveTo(x - 5, 0);
+      g.lineTo(x + 5, 0);
+      g.lineTo(x + 5, HEAD - 5);
+      g.lineTo(x, HEAD);
+      g.lineTo(x - 5, HEAD - 5);
+      g.closePath();
+      g.fill();
+      g.beginPath();
+      g.arc(x, y, 3, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = i.back;
+      g.lineWidth = 1;
+      g.stroke();
+      // On the side there is room on, away from the curve where that is at the top.
+      const left = x + 10 + wide > w ? x - 10 - wide : x + 10, top = y < 24 ? Math.min(h - foot - 16, y + 12) : 2;
+      g.fillStyle = i.back;
+      g.globalAlpha = 0.8;
+      g.beginPath();
+      g.roundRect(left, top, wide, 15, 3);
+      g.fill();
+      g.globalAlpha = 1;
+      g.fillStyle = i.said;
+      g.fillText(said, left + 4, top + 13);
+    }
     if (guide !== null) {
       g.fillStyle = i.chosen;
       g.globalAlpha = 0.8;
@@ -384,6 +440,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   }, []);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   useEffect(() => host.onMoving?.(() => repaint()), []);
+  useEffect(() => host.now?.on(() => repaint()), []);
 
   /* --- the pointer --- */
   const point = (e: { clientX: number; clientY: number }) => {
@@ -407,6 +464,12 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     return best;
   };
   const curveOf = (list: Curve[], id: string) => list.find(c => c.id === id)!;
+  // Over what the line of the input is taken by: its head, or the marks along the bottom, where it goes to the pointer.
+  const takesNow = (x: number, y: number) => {
+    const at = host.now?.at();
+    return !!host.now && (y >= now.current.size.h - FOOT || (at != null && y <= HEAD + 2 && Math.abs(geometry().X(at) - x) <= NEAR + 1));
+  };
+  const putNow = (x: number) => host.now?.take(Math.min(1, Math.max(0, geometry().T(x))));
 
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const c = e.currentTarget;
@@ -420,6 +483,12 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       return;
     }
     if (e.button !== 0) return;
+    if (takesNow(x, y)) {
+      drag.current = { kind: 'now' };
+      c.setPointerCapture(e.pointerId);
+      putNow(x);
+      return;
+    }
     const further = onView && laterAt(x, y);
     if (further) {
       // Brought into view, from the start, as the dope sheet does.
@@ -450,10 +519,11 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     const d = drag.current, { x, y } = point(e);
     if (!d) {
       const l = laterAt(x, y), h = hitAt(x, y), c = e.currentTarget, said = l ? sayLater(l, length || 12, host.text) : '';
-      c.style.cursor = l ? 'pointer' : h?.kind === 'handle' ? 'grab' : h ? 'pointer' : '';
+      c.style.cursor = takesNow(x, y) ? 'ew-resize' : l ? 'pointer' : h?.kind === 'handle' ? 'grab' : h ? 'pointer' : '';
       if (c.title !== said) c.title = said;
       return;
     }
+    if (d.kind === 'now') return putNow(x);
     const geo = geometry();
     if (d.kind === 'pan') {
       const per = (d.hi - d.lo) / geo.h, dy = (y - d.y0) * per;
@@ -502,7 +572,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     const d = drag.current;
     if (!d) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    if (d.kind === 'pan') {
+    if (d.kind === 'pan' || d.kind === 'now') {
       drag.current = null;
       return;
     }
@@ -562,7 +632,8 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   // of several to the nearest within reach.
   const double = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     const { x, y } = point(e);
-    if (hitAt(x, y)) return;
+    // A handle often lies on the curve itself, and has no other use for one.
+    if (hitAt(x, y)?.kind === 'key' || takesNow(x, y)) return;
     const geo = geometry(), time = e.ctrlKey ? geo.T(x) : host.snap(geo.T(x));
     let best: { cv: Curve; at: number; d: number } | null = null;
     for (const cv of now.current.curves) {
@@ -758,8 +829,11 @@ function numberText(v: number, every: number): string {
 /* --- the key selected, as numbers --- */
 // The one key selected: its time and value, and each of its handles' influence and speed, typed in. `time` says how a
 // time is shown: in seconds, as a part of a whole (a particle's life, in per cent), or in words of its own (the time of
-// day), and what those typed stand for.
-export function KeyFields({ curves, picked, host, time, className }: { curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null }; className?: string }) {
+// day), and what those typed stand for; `label` is what that is called where it is no time. Without `sides`, its handles are
+// left to the curve; `children` come after the numbers.
+export function KeyFields({ curves, picked, host, time, sides: shaped = true, className, children }: {
+  curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null; label?: string }; sides?: boolean; className?: string; children?: ReactNode;
+}) {
   const one = pickedCount(picked) === 1 ? [...picked].find(([, at]) => at.length)! : null;
   const cv = one ? curves.find(c => c.id === one[0]) : undefined, i = cv && one ? cv.keys.findIndex(k => near(k.at, one[1][0])) : -1;
   const k = cv && i >= 0 ? cv.keys[i] : null, drawn = cv ? drawnKeys(cv) : [];
@@ -790,15 +864,15 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
     const { i: from, ...shape } = c;
     void make({ kind: 'ease', changes: [{ id: cv.id, at: cv.keys[from].at, ease: 'bezier', ...shape }] });
   };
-  const sides = (['in', 'out'] as const).map(s => [s, side(s)] as const);
-  const id = 'curve-key';
+  const sides = shaped ? (['in', 'out'] as const).map(s => [s, side(s)] as const) : [];
+  const id = 'curve-key', called = words?.label ?? tr('curves.time');
   const single = !!k && !cv!.colours && k.v.length === 1;
   return (
     <div className={cx('curve-fields', className)} aria-disabled={!k || undefined}>
       <span className="curve-field">
-        <span className="curve-label">{tr('curves.time')}</span>
+        <span className="curve-label">{called}</span>
         {words ? (
-          <TextValue key={`${cv?.id}@${k?.at}`} value={k ? words.text(k.at) : ''} label={tr('curves.time')} onCommit={text => { const to = words.read(text); if (to !== null) timed(to); }} />
+          <TextValue key={`${cv?.id}@${k?.at}`} value={k ? words.text(k.at) : ''} label={called} onCommit={text => { const to = words.read(text); if (to !== null) timed(to); }} />
         ) : <NumberInput id={id + '-time'} label={tr('curves.time')} value={k ? k.at * scale : 0} min={0} max={(cv?.length ?? 1) * scale} step={part ? 1 : 1 / frameRate()} digits={part ? 1 : 2}
           unit={part ? '%' : tr('unit.seconds')} onCommit={v => timed(v / scale)} />}
       </span>
@@ -821,12 +895,13 @@ export function KeyFields({ curves, picked, host, time, className }: { curves: C
             unit={words ? undefined : part ? tr('curves.per_percent') : tr('curves.per_second')} onCommit={v => { if (h && !h.flat) setSide(s, { speed: v * scale }); }} />
         </span>
       ))}
+      {children}
     </div>
   );
 }
 
 // A value of several numbers, or a colour, typed as it is written.
-function TextValue({ value, label, onCommit }: { value: string; label: string; onCommit: (text: string) => void }) {
+export function TextValue({ value, label, onCommit }: { value: string; label: string; onCommit: (text: string) => void }) {
   const [text, setText] = useState<string | null>(null);
   const done = () => {
     if (text !== null && text.trim() && text !== value) onCommit(text.trim());
