@@ -2419,6 +2419,7 @@
   "settings.monitors.duplicate": "すべてのディスプレイで同じ",
   "settings.monitors.per": "ディスプレイごとに設定",
   "settings.monitors.span": "ディスプレイをまたいで表示",
+  "settings.nav": "設定のグループ",
   "settings.other_displays": "ほかのディスプレイのサインイン背景",
   "settings.other_displays.black": "黒",
   "settings.other_displays.blur": "ぼかした壁紙",

@@ -2419,6 +2419,7 @@
   "settings.monitors.duplicate": "Same on every display",
   "settings.monitors.per": "Different on each display",
   "settings.monitors.span": "Span across displays",
+  "settings.nav": "Setting groups",
   "settings.other_displays": "Other displays while signing in",
   "settings.other_displays.black": "Black",
   "settings.other_displays.blur": "Blurred wallpaper",
