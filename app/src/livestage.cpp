@@ -310,6 +310,20 @@ void LiveStage::Hold(std::map<std::wstring, double> held) {
     }
 }
 
+std::optional<double> LiveStage::InputDrawn(const std::wstring &name, double smoothing) const {
+    if (!any_ || name.empty()) return std::nullopt;
+    if (name[0] != L'$') {
+        bool known = false;
+        const double value = sg::InputNumber(lastInputs_.data, name, &known, smoothing);
+        return known ? std::optional(value) : std::nullopt;
+    }
+    if (!lastShown_.document) return std::nullopt;
+    const std::wstring text = sg::ValueOf(*lastShown_.document, lastInputs_.values, name.substr(1));
+    wchar_t *end = nullptr;
+    const double value = wcstod(text.c_str(), &end);
+    return end != text.c_str() && !*end ? std::optional(value) : std::nullopt;
+}
+
 std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, const scene::Inputs &given, bool running, RenderQuality quality, bool *fresh) {
     *fresh = false;
     const std::shared_ptr<const plugin::Layers> last = Last();

@@ -155,7 +155,7 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .bind:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: -1px; }
 .moved-by { flex: 1; min-width: 0; min-height: var(--h-sm); padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--accent), transparent 50%); border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent), transparent 90%); color: var(--text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .moved-by:hover { background: color-mix(in srgb, var(--accent), transparent 82%); }
-.bind-pop { width: 320px; padding: var(--s3) var(--s4) var(--s4); }
+.bind-pop { width: 320px; max-height: calc(100vh - 16px); padding: var(--s3) var(--s4) var(--s4); overflow-y: auto; }
 .bind-pop h3 { margin: 0 0 var(--s2); font-size: 13px; line-height: 20px; font-weight: 600; }
 .scene-props .seg > * { flex: 1 1 auto; padding-inline: 6px; }
 .bind-ways { display: flex; flex-direction: column; gap: 2px; margin: 0 calc(var(--s2) * -1); }

@@ -5,24 +5,26 @@
 // (keying.ts keyedValue).
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
-import { Add16Regular, ArrowSync16Regular, Clock16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
+import { Add16Regular, ArrowSync16Regular, Clock16Regular, DataLine16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion, SceneSetting } from '../types';
-import { cx, NumberInput, TextInput } from '../ui/controls';
-import { bindingOf, changedFrom, dataInputs, takesWhole, type Binding } from './binding';
+import { Button, cx, NumberInput, TextInput } from '../ui/controls';
+import { bindingOf, changedFrom, dataInputs, followsInput, takesWhole, type Binding } from './binding';
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { useLit, type Lit } from './PresetPick';
 import { addAdditive, firstKey, keyedValue, playheadIn, toggleKey, usePlayhead, valueNow } from './keying';
-import { addedAs, chainsOf, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
+import { addedAs, chainsOf, edit, findLayer, liveEdits, motionsOf, scene, theCatalog, unwritten, type Edit, type Values } from './scene';
 import { valueOf, writtenOf } from './trackvalue';
 import { keyNear, trackOf, trackSet, type Track, type TrackRef } from './tracks';
 import { AddedTracks } from './AddedTracks';
 import { wavesOf } from './bakeable';
 import { BakeKeys } from './BakeKeys';
 import { boneKey, boneNamed } from './bonetree';
-import { followsData } from './keyframes';
+import { followsData, inputName } from './keyframes';
+import { followedBy } from './response';
+import { ResponseCurve, type Follower } from './ResponseCurve';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordChoices, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -131,8 +133,11 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
     </Prop>
   );
 }
-// One whose range is here rather than in the catalogue.
-export const range = (low: number, high: number, factor: number, digits: number, unit: string, more: Partial<Scale> = {}): Scale => ({ low, high, min: low, max: high, factor, digits, unit, bend: 1, ...more });
+// One whose range is here rather than in the catalogue. A function that is there before this file has run, as files this one
+// takes from make theirs as they are read.
+export function range(low: number, high: number, factor: number, digits: number, unit: string, more: Partial<Scale> = {}): Scale {
+  return { low, high, min: low, max: high, factor, digits, unit, bend: 1, ...more };
+}
 
 /* --- a range --- */
 // What each particle picks its own value from: two thumbs on one slider, and the numbers they stand at. `value` is
@@ -218,8 +223,9 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], label = o.label ?? valueName(o.of, a.name), detail = (placedOn(o, a) && tr(a.name === 'x' ? 'param.node.x.attached' : 'param.node.y.attached')) || valueDetail(o.of, a.name);
   const owner = o.track?.track ?? o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
-  // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
-  const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;
+  // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves. Keys along an
+  // input are none: they are a curve of what it is bound to.
+  const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), keys = keyable && s ? trackOf(s, ref) : null, track = keys && !followsInput(keys.motion) ? keys : null;
   const time = usePlayhead(!!track);
   const value = track && s ? valueNow(track, s, time) : valueOf(o, a);
   const set = (v: string | number | boolean | null): Edit[] => {
@@ -319,24 +325,19 @@ function PairField({ id, label, detail, value, modified, onReset, write, parts, 
 }
 
 /* --- what a value is bound to --- */
-const SOUNDS: [string, Key][] = [['audio.level', 'moves.sound.level'], ['audio.bass', 'moves.sound.bass'], ['audio.mid', 'moves.sound.mid'], ['audio.treble', 'moves.sound.treble']];
-// The data a value can follow by name; one the catalogue has that is not here is called by its format name.
-const DATA_NAMES: Record<string, Key> = {
-  'clock.day': 'moves.data.clock_day', wake: 'moves.data.wake', 'battery.level': 'moves.data.battery_level', 'media.progress': 'moves.data.media_progress', 'date.month': 'moves.data.date_month',
-};
-const dataName = (name: string) => (DATA_NAMES[name] ? tr(DATA_NAMES[name]) : name);
-
 // What moves the value itself; its additive tracks are apart (AddedTracks.tsx).
 const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.bone?.motions ?? o.layer.motions, property(o, a.name)).filter(m => m.motion.add !== 'true');
+// What has it follow an input, if something does.
+const followerOf = (o: Owner, a: CatalogAttribute): Follower | undefined => movers(o, a).filter(m => followsInput(m.motion)).map(m => ({ ...m, id: mover(o) }))[0];
 const bindingNow = (o: Owner, a: CatalogAttribute): Binding => bindingOf(movers(o, a).map(m => m.motion), !!settingOf(written(o)[a.name] ?? ''));
 // What it is bound to, in words, for the row and its button.
 function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
-  const by = movers(o, a).find(m => m.motion.kind === 'drive' || m.motion.kind === 'keys')?.motion;
+  const by = followerOf(o, a)?.motion.by ?? '';
   switch (b) {
     case 'user': return tr('moves.by_user');
     case 'keys': return tr('moves.by_keys');
-    case 'sound': return tr('moves.by_sound', { what: tr(SOUNDS.find(([name]) => name === by?.by)?.[1] ?? 'moves.sound.level') });
-    case 'data': return followsData(dataName(by?.by ?? ''));
+    case 'sound': return tr('moves.by_sound', { what: inputName(by) });
+    case 'data': return followsData(inputName(by));
     case 'wave': return tr(movers(o, a)[0].motion.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander');
     default: return '';
   }
@@ -349,20 +350,22 @@ const bindStep = (o: Owner, a: CatalogAttribute) => tr('step.bind', { name: valu
 
 // Where a setting's value is put for this value (app/src/sceneedit.h PlaceSetting): what has it, and its name there.
 const placeOf = (o: Owner, a: CatalogAttribute) => ({ on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name });
-// The setting the value is bound to: written as it, or followed by a drive.
+// The setting the value is bound to: written as it, or followed.
 const boundSetting = (o: Owner, a: CatalogAttribute): SceneSetting | undefined =>
-  settingOf(written(o)[a.name] ?? '') ?? settingOf(movers(o, a).find(m => m.motion.kind === 'drive')?.motion.by ?? '');
+  settingOf(written(o)[a.name] ?? '') ?? settingOf(followerOf(o, a)?.motion.by ?? '');
 
 // Takes away what binds a value now, so that it is fixed again at what it is written as. A setting that has no other
 // place goes with it; one that has stays, for those.
 function unbound(o: Owner, a: CatalogAttribute): Edit[] {
-  const s = settingOf(written(o)[a.name] ?? ''), place = placeOf(o, a), drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by?.startsWith('$'));
-  const by = drive && settingOf(drive.motion.by!);
+  const s = settingOf(written(o)[a.name] ?? ''), place = placeOf(o, a);
   const edits: Edit[] = movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: mover(o), at }));
   if (s) edits.push({ do: 'settingUnplace', id: s.id, ...place, drop: true });
-  // A drive by it is gone with the motions: the setting goes too unless something else has it.
-  if (by && !(by.places ?? []).some(p => !(p.how === 'drive' && p.on === mover(o) && p.name === property(o, a.name)))) edits.push({ do: 'settingRemove', id: by.id });
-  return edits;
+  return [...edits, ...unfollowed(o, a)];
+}
+// The setting the value follows, where it is to follow it no more, goes too unless something else has it.
+function unfollowed(o: Owner, a: CatalogAttribute): Edit[] {
+  const by = settingOf(followerOf(o, a)?.motion.by ?? '');
+  return by && !(by.places ?? []).some(p => !(p.how === 'drive' && p.on === mover(o) && p.name === property(o, a.name))) ? [{ do: 'settingRemove', id: by.id }] : [];
 }
 
 const BIND_ICONS: Record<Binding, ReactNode> = {
@@ -372,8 +375,10 @@ const BIND_ICONS: Record<Binding, ReactNode> = {
 // At the end of a value's row: what it is bound to, which opens where that is chosen and set.
 function Bind({ o, a, b, open, setOpen }: { o: Owner; a: CatalogAttribute; b: Binding; open: boolean; setOpen: (open: boolean) => void }) {
   const name = valueName(o.of, a.name);
+  // Beside the panel, from its row down; as high as one with a curve is, beside the row's middle, so that the window's bar
+  // stays free.
   return (
-    <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning={{ position: 'before', align: 'top', offset: 8 }} trapFocus>
+    <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning={{ position: 'before', align: 'top', offset: 8, fallbackPositions: ['before', 'before-bottom'], overflowBoundaryPadding: 8 }} trapFocus>
       <PopoverTrigger disableButtonEnhancement>
         <button type="button" className={cx('bind', b !== 'none' && 'on')} aria-label={tr('moves.open', { name })} title={b === 'none' ? tr('moves.open', { name }) : saidOf(o, a, b)}>
           {BIND_ICONS[b]}
@@ -395,13 +400,17 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
     return fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
   };
   const go = (to: Binding) => {
-    if (to === b) return;
+    const s = scene(), follower = followerOf(o, a);
+    if (to === b || !s) return;
+    // From one input to another the curve stays.
+    if (follower && (to === 'sound' || to === 'data')) {
+      const by = to === 'sound' ? 'audio.bass' : inputs[0] ?? 'clock.day';
+      return void edit([{ do: 'motionSet', id: follower.id, at: follower.at, motion: followedBy(follower.motion, by, s) }, ...unfollowed(o, a)], { step: bindStep(o, a) });
+    }
     const base = +value, edits = unbound(o, a), property_ = property(o, a.name);
     // Key frames: the first, at the playhead, as it is now.
-    if (to === 'keys') {
-      const s = scene();
-      if (s) edits.push(...firstKey(trackRefOf(o, a), s, value));
-    } else if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
+    if (to === 'keys') edits.push(...firstKey(trackRefOf(o, a), s, value));
+    else if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
     else if (to === 'data') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: inputs[0] ?? 'clock.day', from: base, to: farther(base) } });
     else if (to === 'wave') {
       // As much either way as there is room for, within reason.
@@ -420,6 +429,7 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
     ...(moves ? [['sound', 'moves.sound', true], ['data', 'moves.data', inputs.length > 0], ['wave', 'moves.time', true]] as [Binding, Key, boolean][] : []),
     ['user', 'moves.user', true],
   ];
+  const follower = followerOf(o, a);
   return (
     <>
       <h3>{name}</h3>
@@ -445,8 +455,7 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
           </>
         )}
       </div>
-      {b === 'sound' && <BySound o={o} a={a} />}
-      {b === 'data' && <ByData o={o} a={a} inputs={inputs} />}
+      {(b === 'sound' || b === 'data') && follower && <ResponseCurve of={follower} shown={c} />}
       {b === 'wave' && <ByTime o={o} a={a} />}
       {b === 'user' && <ByUser o={o} a={a} />}
     </>
@@ -456,42 +465,6 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
 const without = ({ kind, ...rest }: SceneMotion) => ({ kind, ...rest });
 // The edit that changes some of a motion.
 const changed = (o: Owner, at: number, motion: SceneMotion, values: Partial<Record<keyof SceneMotion, unknown>>): Edit => ({ do: 'motionSet', id: mover(o), at, motion: { ...without(motion), ...values } });
-
-// A drive's `smoothing` where it is not written.
-const SMOOTHING = 0.5;
-function BySound({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  // While this is open and nothing plays, the stage moves as if something did.
-  useEffect(() => {
-    stageSound.sample = true;
-    return () => { stageSound.sample = false; };
-  }, []);
-  const m = movers(o, a).find(x => x.motion.kind === 'drive');
-  if (!m) return null;
-  const common = { scale: scale(o, a) };
-  return (
-    <div className="props">
-      <ChoiceField id="by-sound" label={tr('moves.sound.what')} value={m.motion.by ?? ''} modified={false} onReset={() => {}} options={SOUNDS.map(([value, key]) => ({ value, label: tr(key) }))} write={by => void edit([changed(o, m.at, m.motion, { by })])} />
-      <SceneNumber id="by-from" label={tr('moves.from')} value={+(m.motion.from ?? 0)} {...common} change={from => [changed(o, m.at, m.motion, { from })]} />
-      <SceneNumber id="by-to" label={tr('moves.to')} value={+(m.motion.to ?? 0)} {...common} change={to => [changed(o, m.at, m.motion, { to })]} />
-      <SceneNumber id="by-smoothing" label={tr('moves.smoothing')} value={+(m.motion.smoothing ?? SMOOTHING)} scale={range(0, 1, 100, 0, '%')} modified={m.motion.smoothing !== undefined} onReset={() => void edit([changed(o, m.at, m.motion, { smoothing: undefined })])} change={smoothing => [changed(o, m.at, m.motion, { smoothing })]} />
-    </div>
-  );
-}
-
-// Data: which, and what the value is at the lowest and the highest of it.
-function ByData({ o, a, inputs }: { o: Owner; a: CatalogAttribute; inputs: string[] }) {
-  const m = movers(o, a).find(x => x.motion.kind === 'drive');
-  if (!m) return null;
-  const common = { scale: scale(o, a) }, by = m.motion.by ?? '';
-  const options = [...(inputs.includes(by) ? [] : [by]), ...inputs].map(value => ({ value, label: dataName(value) }));
-  return (
-    <div className="props">
-      <ChoiceField id="by-data" label={tr('moves.data.what')} value={by} modified={false} onReset={() => {}} options={options} write={to => void edit([changed(o, m.at, m.motion, { by: to })])} />
-      <SceneNumber id="by-low" label={tr('moves.data.from')} value={+(m.motion.from ?? 0)} {...common} change={from => [changed(o, m.at, m.motion, { from })]} />
-      <SceneNumber id="by-high" label={tr('moves.data.to')} value={+(m.motion.to ?? 0)} {...common} change={to => [changed(o, m.at, m.motion, { to })]} />
-    </div>
-  );
-}
 
 function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const m = movers(o, a)[0], s = scene();
@@ -509,24 +482,15 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
 }
 
 // A setting of the theme: which (another of the same kind takes this value too), its name, and for a number how far
-// it goes; followed by a drive, the values it comes to at the lowest and the highest of the setting.
+// it goes; followed, the curve by which it is.
 // `alone`: the setting is not one of several the value may take.
 export function ByUser({ o, a, alone = false }: { o: Owner; a: CatalogAttribute; alone?: boolean }) {
   const s = boundSetting(o, a);
   if (!s) return null;
   const put = (values: Partial<SceneSetting>): Edit[] => [{ do: 'setting', id: s.id, ...values }];
   const pick = !alone && <SettingPick o={o} a={a} s={s} />;
-  const drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by === '$' + s.id);
-  if (drive) {
-    const common = { scale: scale(o, a) };
-    return (
-      <div className="props">
-        {pick}
-        <SceneNumber id="by-low" label={tr('moves.user.at_min')} value={+(drive.motion.from ?? 0)} {...common} change={from => [changed(o, drive.at, drive.motion, { from })]} />
-        <SceneNumber id="by-high" label={tr('moves.user.at_max')} value={+(drive.motion.to ?? 0)} {...common} change={to => [changed(o, drive.at, drive.motion, { to })]} />
-      </div>
-    );
-  }
+  const follower = followerOf(o, a);
+  if (follower) return <ResponseCurve of={follower} shown={scale(o, a)} pick={pick} />;
   const name = <Prop label={tr('moves.user.name')}><TextInput size="sm" label={tr('moves.user.name')} value={s.label} maxLength={40} onCommit={label => void edit(put({ label }))} /></Prop>;
   if (s.kind === 'color') {
     return (
@@ -545,18 +509,34 @@ export function ByUser({ o, a, alone = false }: { o: Owner; a: CatalogAttribute;
       <SceneNumber id="by-min" label={tr('moves.user.min')} value={s.min ?? 0} {...common} change={min => put({ min, default: String(Math.max(min, value)) })} />
       <SceneNumber id="by-max" label={tr('moves.user.max')} value={s.max ?? 1} {...common} change={max => put({ max, default: String(Math.min(max, value)) })} />
       <SceneNumber id="by-default" label={tr('moves.user.default')} value={value} scale={{ ...c, low, high, min: low, max: high }} change={v => put({ default: String(v) })} />
+      {a.moves && <Button size="sm" className="in-section bake-keys" icon={<DataLine16Regular />} onClick={() => void edit(byCurve(o, a, s, c), { step: bindStep(o, a) })}>{tr('moves.curve.make')}</Button>}
     </div>
   );
 }
 
+// A value that is a setting as it is follows it instead, along a straight line at first, which leaves it what it was. The
+// setting is then a number by itself: nothing else says what it is counted in, so, where nothing else has it, it is made
+// the number the value was shown as.
+function byCurve(o: Owner, a: CatalogAttribute, s: SceneSetting, c: Scale): Edit[] {
+  const from = s.min ?? c.low, to = s.max ?? c.high, as = (v: number) => +(v * c.factor).toFixed(5);
+  return [
+    { do: 'settingUnplace', id: s.id, ...placeOf(o, a), drop: false },
+    { do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property(o, a.name), by: '$' + s.id, from, to } },
+    ...(c.factor !== 1 && (s.places ?? []).length === 1 ? [{ do: 'setting', id: s.id, min: as(from), max: as(to), default: String(as(+s.default)), step: +(10 ** -c.digits).toFixed(6) } satisfies Edit] : []),
+  ];
+}
+
 // Which of the theme's settings of this kind the value takes. Another is put in its place here: as it is where its range
-// suits the value, else, for a value that can be moved, by a drive from what the value is now to the far end of it.
+// suits the value, else, for a value that can be moved, by a drive from what the value is now to the far end of it. A
+// value that follows one by a curve follows the other by it.
 function SettingPick({ o, a, s }: { o: Owner; a: CatalogAttribute; s: SceneSetting }) {
   const kind = a.type === 'color' ? 'color' : 'number';
   const others = (scene()?.settings ?? []).filter(x => x.kind === kind);
   if (others.length < 2) return null;
   const go = async (id: string) => {
     if (id === s.id) return;
+    const follower = followerOf(o, a), now = scene();
+    if (follower && now) return void await edit([{ do: 'motionSet', id: follower.id, at: follower.at, motion: followedBy(follower.motion, '$' + id, now) }, ...unfollowed(o, a)], { step: bindStep(o, a) });
     const place = placeOf(o, a), base = valueOf(o, a), away = unbound(o, a);
     const direct = await edit([...away, { do: 'settingPlace', id, ...place }], { quiet: a.moves && kind === 'number', step: bindStep(o, a) });
     if (direct.ok || !a.moves || kind !== 'number') return;
