@@ -4,6 +4,8 @@
 // panel shows as the theme page in the library will. Kept apart from the page's state, as the bone tool is.
 import { useSyncExternalStore } from 'react';
 import { send } from '../native';
+import { keyboardTo } from './keyplace';
+import { askStage } from './stageclock';
 import type { Setting } from '../types';
 
 export interface Exposed {
@@ -30,7 +32,10 @@ export function openExposed(open: boolean, sel = state.sel) {
   const was = state.open;
   if (open === was && sel === state.sel) return;
   set({ open, sel, ...(open ? {} : { trial: {}, preview: null }) });
-  if (open !== was) send('projectTry', { values: open ? state.trial : {} });
+  if (open === was) return;
+  // What was pressed went with what stood in its place, and nothing else has the keyboard for it.
+  keyboardTo('panel');
+  send('projectTry', { values: open ? state.trial : {} });
 }
 export const selectExposed = (sel: string) => set({ sel });
 
@@ -51,6 +56,8 @@ export function tryNone() {
 export function askPreview() {
   if (state.open) send('projectTry', { values: state.trial });
 }
+// Answered, the stage has the values too: where it stands still it is asked for, as no frame is on its way that has them.
 export function previewTook(settings: Setting[]) {
   if (state.open) set({ preview: settings });
+  askStage();
 }

@@ -41,6 +41,7 @@ import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
 import { setSnapping, snapFrame, snapping, useSnapping, type Snapping } from './snapping';
 import { frameRate, RATES, readTime, seekStage, setFrameRate, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, timeText, useStageClock } from './stageclock';
+import { timelineKey } from './timelinekeys';
 import { foldRows, useFoldedRows } from './TrackNames';
 import './toolhold';
 
@@ -101,14 +102,24 @@ export function Timeline({ of }: { of: DockHeld }) {
     refocus.current = !!(e.target as HTMLElement).closest?.('.time-keys');
     showCurves(!curves);
   };
-  // Escape goes back from a clip wherever the focus is in the timeline: not where something is typed or a menu or the
-  // clip's properties are open, which it puts away, nor where the keys selected were just let go.
-  const goBack = (e: ReactKeyboardEvent<HTMLElement>) => {
+  // Its keys are the same wherever the focus is in it (timelinekeys.ts): not where something is typed or a menu or the
+  // clip's properties are open, which take them.
+  const keyed = (e: ReactKeyboardEvent<HTMLElement>) => {
     const at = e.target as HTMLElement;
-    if (e.key !== 'Escape' || e.defaultPrevented || !openNow() || at.tagName === 'INPUT' || !section.current?.contains(at)) return;
+    if (e.defaultPrevented || at.tagName === 'INPUT' || !section.current?.contains(at)) return;
+    if (!timelineKey(e, !!at.closest('button, [role="combobox"], [role="slider"], [role="separator"]'))) return;
     e.preventDefault();
     e.stopPropagation();
-    leaveClip();
+  };
+  // A click on what takes no focus, or on a button among the tracks' names, gives it to the keys of the view that shows.
+  // The ruler and the line of controls have keys of their own.
+  const clicked = (e: ReactMouseEvent<HTMLElement>) => {
+    const at = e.target as HTMLElement, button = at.closest('button');
+    if (!e.detail || !section.current?.contains(at) || at.closest('.time-line, .edge, input, [aria-haspopup]') || (at.closest('.time-strip') && !at.closest('.key-range'))) return;
+    window.setTimeout(() => {
+      const has = document.activeElement;
+      if (!has || has === document.body || has === button || has === strip.current) section.current?.querySelector<HTMLElement>('.time-keys canvas')?.focus({ preventScroll: true });
+    }, 0);
   };
   const switching = useRef(switchView);
   switching.current = switchView;
@@ -379,7 +390,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   );
   return (
     <section ref={section} className={cx('timeline', folded && 'folded', !timed && 'still', open && 'in-clip')} aria-label={title} style={open ? { '--clip': clipColour(scene, open.clip) } as CSSProperties : undefined}
-      onKeyDown={e => { switchView(e.nativeEvent); goBack(e); }}>
+      onKeyDown={e => { switchView(e.nativeEvent); keyed(e); }} onClickCapture={clicked}>
       {!folded && <DockEdge of={of} />}
       <div className="time-line" data-own-keys onPointerDownCapture={giveBack.pressed} onClickCapture={giveBack.clicked}
         onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>

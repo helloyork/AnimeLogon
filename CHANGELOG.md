@@ -163,6 +163,8 @@ Changes merged into the develop branch for the next release.
 - A theme whose picture moves is no longer held at 30 frames a second, or shown as a still picture, because the PC was busy for a moment when the theme was built or imported: frames that come out slow are timed again, and the shorter time counts. A theme already held so is timed again when it is built again.
 - For scene authors, layers that play the same Lottie animation no longer get in each other's way. Before, of two of the same size the second stood still on its first frame, and a layer without a `<slot>` could take the colors another one gives.
 - In the Editor, on a theme's page and in the lock screen preview, a spectrum, a turning record or another moving component no longer slows down when it is large, and no longer slows the wallpaper down with it. A ring spectrum as large as a 2560 × 1440 display now moves at 30 frames a second in the lock screen preview, where it moved at 3 to 6.
+- In the Editor, the keyboard follows the last click. After a click anywhere on the timeline, such as a track's name, **Delete** deletes the selected keyframes and never the layer, **Esc** returns from an open clip, and **Space** plays and pauses. After a click on the properties panel, the toolbar or the exposed properties, **Delete** no longer deletes the selected layer; after a click on the stage, the arrow keys move what is selected there instead of going through the list of layers.
+- In the Editor, with the stage paused, changing a switch or a choice in **Theme page preview** (**Exposed properties**) redraws the stage right away.
 
 ## 1.2.1
 

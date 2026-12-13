@@ -19,7 +19,7 @@
 //
 // With a clip open (clipview.ts) the rows are the tracks in it, and its keys lie on its own time.
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover } from '@fluentui/react-components';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { t as tr, tn, type Key } from '../i18n';
 import { getState } from '../store';
 import type { ProjectScene } from '../types';
@@ -30,17 +30,18 @@ import {
 import { TrackItems } from './AddedTracks';
 import { clipColour, ClipItems, rowTracks } from './ClipBar';
 import { headNow, inputText, openClip } from './clipview';
-import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys, shiftSelected } from './keydrag';
+import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys } from './keydrag';
 import { clipName, inputName } from './keyframes';
-import { copySelected, hasCopied, keepSheet, keyTracks, keying, newEase, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
+import { copySelected, hasCopied, keepSheet, keying, newEase, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { closingAt, lengthSet, plainKeys, useSmoothLoops } from './loops';
 import { edit, scene, selectedLayer } from './scene';
 import { snapAt, snapFrame } from './snapping';
 import { frameRate } from './stageclock';
+import { keysOfRows, removeSelectedKeys, sheetKey, viewKeys } from './timelinekeys';
 import { TrackBinding, type Opened } from './TrackBinding';
 import { followRow, ROW, TrackNames } from './TrackNames';
 import { autosText } from './trackvalue';
-import { keyRemove, keysEase, keySet, type Ease, type TrackRef } from './tracks';
+import { keysEase, keySet, type Ease, type TrackRef } from './tracks';
 
 // The room left at either end of the time, as the ruler leaves it.
 export const PAD = 12;
@@ -570,21 +571,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   });
 
   /* --- keys --- */
-  const key = (e: ReactKeyboardEvent<HTMLElement>) => {
-    const mod = e.ctrlKey || e.metaKey, sel = keying().selected, low = e.key.toLowerCase();
-    if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) removeSelected();
-    else if (mod && low === 'c') copySelected();
-    else if (mod && low === 'v') pasteHere(selectedLayer()?.id ?? null);
-    else if (mod && low === 'a') selectSheet(selectKeys(new Map(), keysOfRows(now.current.rows, now.current.s), 'only'));
-    else if (e.key === 'Escape' && sel.size) selectSheet(new Map());
-    else if (!mod && !e.altKey && low === 'k') keyTracks();
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel.size && !mod) {
-      const by = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) * (now.current.open?.step ?? 1 / frameRate());
-      void shiftSelected(sel, now.current.s, by);
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
+  useEffect(() => viewKeys(e => sheetKey(e, { rows: now.current.rows, s: now.current.s, step: now.current.open?.step ?? 1 / frameRate() })), []);
 
   /* --- the names --- */
   const name = (row: SheetRow, e: ReactMouseEvent) => {
@@ -602,27 +589,13 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       <div ref={area} className="time-keys" data-own-keys style={{ height: Math.max(height, size.h) }}>
         <canvas ref={canvas} tabIndex={0} aria-label={tr('timeline.keys')} style={{ height: size.h, top }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current && drag.current.kind !== 'keys') cancel(); }}
-          onDoubleClick={double} onContextMenu={context} onKeyDown={key} />
+          onDoubleClick={double} onContextMenu={context} />
         {children}
       </div>
-      <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelected} onRename={setNaming} />
+      <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelectedKeys} onRename={setNaming} />
       <TrackBinding of={bound} onClose={() => setBound(null)} />
     </>
   );
-}
-
-// The keys of every track these rows are of.
-function keysOfRows(rows: SheetRow[], s: ProjectScene) {
-  const tracks = tracksByKey(s), refs = new Map<string, TrackRef>();
-  for (const row of rows) for (const ref of row.of) refs.set(trackKey(ref), ref);
-  return [...refs].flatMap(([key, ref]) => (tracks.get(key)?.motion.keys ?? []).map(k => ({ ref, at: +k.at })));
-}
-
-function removeSelected() {
-  const sel = keying().selected;
-  if (!sel.size) return;
-  void edit(keysOfSelection(sel).map(k => keyRemove(k, k.at)));
-  selectSheet(new Map());
 }
 
 // Zoomed about x, as sheet.ts zoomed does, kept to what there is to show.

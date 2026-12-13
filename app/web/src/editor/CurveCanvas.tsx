@@ -14,7 +14,7 @@
 // Dragging is drawn straight from the pointer, its edits going to the native side as they can (scene.ts liveEdits),
 // never through React's state while it lasts: the whole drag is one step to undo.
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover } from '@fluentui/react-components';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { t as tr, type Key as Words } from '../i18n';
 import { cx, NumberInput } from '../ui/controls';
 import {
@@ -25,6 +25,7 @@ import { drawLater, LATER, sayLater, type Later } from './DopeSheet';
 import { edit, liveEdits, type Edit } from './scene';
 import { keysAt, movedTo, numbers, timeOf, written, type Key, type Pass } from './sheet';
 import { frameRate } from './stageclock';
+import type { Press } from './timelinekeys';
 import { KEY_APART, type Ease } from './tracks';
 
 // A curve: its keys as written, in its own time, which runs from 0 to `length`; where that time lies on the time shown
@@ -73,7 +74,10 @@ export interface CurveHost {
   // Told once a change is made, or a drag let go of.
   settled?: (op: CurveOp, ok: boolean) => void;
   // Keys of its own; true where it took the key.
-  key?: (e: ReactKeyboardEvent<HTMLElement>) => boolean;
+  key?: (e: Press) => boolean;
+  // Where the keys come from that the curves take, for an editor that takes them where the focus is elsewhere in it too;
+  // left out, they are those pressed on the canvas.
+  takes?: (takes: (e: Press) => boolean) => () => void;
   // Items of its own at the end of the right button's menu.
   menu?: ReactNode;
 }
@@ -613,10 +617,10 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   });
 
   /* --- keys --- */
-  const key = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+  const key = (e: Press): boolean => {
     const mod = e.ctrlKey || e.metaKey, sel = now.current.picked, low = e.key.toLowerCase();
-    if (host.key?.(e)) { /* taken */ }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) {
+    if (host.key?.(e)) return true;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) {
       void make({ kind: 'remove', picked: sel });
       onPick(new Map());
     } else if (!mod && !e.altKey && low === 'f') fit(true);
@@ -627,10 +631,12 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       const want = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) * host.step, room = host.room(sel, now.current.curves);
       const by = Math.min(room[1], Math.max(room[0], want));
       if (by) void make({ kind: 'move', picked: sel, by, dv: 0 });
-    } else return;
-    e.preventDefault();
-    e.stopPropagation();
+    } else return false;
+    return true;
   };
+  const taking = useRef(key);
+  taking.current = key;
+  useEffect(() => host.takes?.(e => taking.current(e)), []);
 
   // What the menu acts on: the keys selected, their ease where they share one.
   const sel = picked, any = sel.size > 0;
@@ -659,7 +665,12 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       <canvas ref={canvas} tabIndex={0} aria-label={label} style={{ width: size.w, height: size.h }}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
         onLostPointerCapture={() => { const d = drag.current; if (d && d.kind !== 'keys' && d.kind !== 'handle') cancel(); }}
-        onDoubleClick={double} onContextMenu={context} onKeyDown={key} />
+        onDoubleClick={double} onContextMenu={context}
+        onKeyDown={host.takes ? undefined : e => {
+          if (!key(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+        }} />
       {children}
       <Menu open={!!menu} onOpenChange={(_, d) => { if (!d.open) setMenu(null); }} positioning={{ target, position: 'below', align: 'start', offset: 2 }}
         checkedValues={{ ease: one ? [one] : [] }} onCheckedValueChange={(_, d) => { if (any && d.checkedItems[0]) void easeAll(d.checkedItems[0] as Ease); }}>
