@@ -37,11 +37,11 @@ struct LockMoment;
 // How long after a frame of a panel in which nothing moves the page asks again, in milliseconds: soon
 // enough for a spectrum to rise as music starts and an animation to start as what it reads changes.
 constexpr int kLiveIdleMs = 250;
-// The most frames a second a moving panel is drawn in a preview, whatever the components' cap: each
-// frame goes to the page as a picture in a resource response, which the page decodes and shows, and at
-// sixty a second one record turning took most of a processor between this program and the browser's
-// (at thirty, about half that). Thirty is also what the previews' spectra have always been drawn at.
-constexpr int kLivePreviewFps = 30;
+// The most frames a second a moving panel is drawn in a preview, whatever the components' cap: what the
+// lock screen's components move at on mains power unless that is changed. A faster display gets no more,
+// as every frame is read back from the graphics card and copied for the page: at sixty a second a spectrum
+// as large as a 2560 x 1440 display takes about 40% of a processor more than at thirty.
+constexpr int kLivePreviewFps = 60;
 
 class LivePanels {
 public:
