@@ -36,6 +36,7 @@ struct Body {
     double drag = 0;                       // 1 / s: what takes the speed out of it against what carries it
     double rush = 0;                       // s a radian: how much more of that for a part that turns fast, as in air
     double gravity = 0, down = 0;          // points / s^2, and the angle it pulls in
+    double most = 0;                       // points / s^2: no harder than this is it thrown (Follow); 0 for any
     double inertia = 1;                    // how much of what carries it being sped up and slowed down throws it: 1 all of it
 };
 
@@ -80,7 +81,9 @@ struct Run {
 };
 // What the strand does over it, coming round: at each of those moments how far each joint is turned from its pose, and how
 // fast that changes. It is gone through round after round until one is as the round before it, so that the end of the run goes
-// on into its start; a swing that takes minutes to die down is closed little by little over the run instead.
+// on into its start. Where what carries it jumps from one place to another, as at keys that hold or at the end of a run that
+// does not come back to its start, it goes along in the shape it has and is not thrown: it then swings to how it hangs there.
+// A swing that takes minutes to die down is closed little by little over the run instead.
 struct Swing {
     std::vector<std::vector<double>> turn, speed;  // by part
     int rounds = 0;

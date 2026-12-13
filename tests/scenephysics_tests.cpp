@@ -201,17 +201,52 @@ TEST(StrandNothingMovesStaysAsDrawn) {
     }
 }
 
-// However it is thrown about, with nothing to hold or to slow it, it bends and does not wind itself up.
+// However it is thrown about, with nothing to hold or to slow it, it bends and does not wind itself up: by a drive that turns
+// nearly half round and back, by one that does not come back, so that it jumps where the run begins again, and by one that
+// jumps to and fro.
 TEST(StrandDoesNotFoldOver) {
-    for (const double gravity : {0.0, 2.0})
-        for (const double elasticity : {0.0, 1.0}) {
-            const st::Swing s = st::Follow(st::Made(Hanging(300, 5), {elasticity, 0, gravity, 90, 2}, 1080), Nods(6, 170), 2);
-            double most = 0;
-            for (const auto &part : s.turn)
-                for (const double v : part) most = std::max(most, std::abs(v));
-            std::printf("  elasticity %g, gravity %g: a joint bends by up to %.0f degrees\n", elasticity, gravity, most * 180 / kPi);
-            CHECK(std::isfinite(most) && most < 2);
-        }
+    const st::Run there = Nods(6, 170), back = Nods(9, 170);
+    st::Run jumps = Nods(6, 0);
+    for (size_t i = 0; i < jumps.moments(); ++i) jumps.turn[i] = i / 30 % 2 ? 170 * kPi / 180 : 0;
+    CHECK(there.turn.back() > 1 && std::abs(back.turn.back()) < 1e-9);
+    const std::pair<const char *, const st::Run *> drives[] = {{"turned and back", &back}, {"turned and left there", &there}, {"jumping", &jumps}};
+    for (const auto &[name, run] : drives) {
+        double most = 0;
+        bool finite = true;
+        for (const double gravity : {0.0, 0.5, 2.0})
+            for (const double elasticity : {0.0, 0.35, 1.0})
+                for (const double damping : {0.0, 1.0})
+                    for (const auto &part : st::Follow(st::Made(Hanging(300, 5), {elasticity, damping, gravity, 90, 2}, 1080 * 0.35), *run, 2).turn)
+                        for (const double v : part) finite = finite && std::isfinite(v), most = std::max(most, std::abs(v));
+        std::printf("  %s: a joint bends by up to %.0f degrees\n", name, most * 180 / kPi);
+        CHECK(finite && most < 0.8);
+    }
+}
+
+// What carries it being put elsewhere in no time does not throw it: it goes along, and swings to how it hangs there. A
+// movement, however quick a figure makes it, counts as all it is.
+TEST(StrandGoesAlongWithAJump) {
+    const st::Strand hair = Hanging(300, 5);
+    const st::Body body = st::Made(hair, {}, 1080 * 0.35);
+    st::Run put = Nods(6, 0);
+    for (size_t i = 180; i < put.moments(); ++i) put.x[i] = 900;
+    for (const auto &part : st::Follow(body, put, 2).turn)
+        for (const double v : part) CHECK(v == 0);
+    // Turned by 20 degrees at once, and back at once where the run begins again: no farther than it then hangs and its swing.
+    st::Run turned = Nods(8, 0);
+    for (size_t i = 240; i < turned.moments(); ++i) turned.turn[i] = 20 * kPi / 180;
+    const st::Swing s = st::Follow(body, turned, 2);
+    double most = 0, step = 0;
+    for (size_t i = 0; i < turned.moments(); ++i) {
+        double tip = 0, next = 0;
+        for (const auto &part : s.turn) tip += part[i], next += part[(i + 1) % turned.moments()];
+        most = std::max(most, std::abs(tip)), step = std::max(step, std::abs(next - tip));
+    }
+    std::printf("  a turn of 20 degrees at once: the tip swings by up to %.1f, by at most %.2f from one moment to the next\n", most * 180 / kPi, step * 180 / kPi);
+    CHECK(s.open == 0 && most < 40 * kPi / 180 && step < 3 * kPi / 180);
+    st::Body any = body;
+    any.most = 0;
+    CHECK(st::Follow(body, Nods(12, 60), 2).turn == st::Follow(any, Nods(12, 60), 2).turn);
 }
 
 // What is made of it is that physics, worked out here from the layer's movement alone, within half a point at the tip; with
@@ -271,6 +306,27 @@ TEST(ScenePhysicsComesRoundWithWhatDoesNot) {
     const std::string camera = m->scene.document.substr(m->scene.document.find("<camera"));
     const MomentRef without = Hung(Of(kLayer + "><wander property=\"x\" amplitude=\"80\" period=\"3\"/><wave property=\"rotation\" amplitude=\"9\" period=\"5\"/></layer>"));
     for (const double t : {1.0, 5.5, 11.0}) CHECK(std::abs(Turned(Read(without), L"hair-3", t) - Turned(d, L"hair-3", t)) < 0.05);
+}
+
+// Keys that do not come back to where they began make the layer jump where the timeline begins again, and keys that hold
+// make it jump anywhere: the tracks made have neither jump, in their value or in their speed.
+TEST(ScenePhysicsTakesADriveThatJumps) {
+    const std::string body = "><keys property=\"rotation\"><key at=\"2\" value=\"0\"/><key at=\"3\" value=\"25\"/><key at=\"6\" value=\"25\" ease=\"step\"/><key at=\"8\" value=\"-10\"/><key at=\"12\" value=\"40\"/></keys></layer>";
+    const MomentRef hung = Hung(Of(kLayer + body));
+    const sg::Document d = Read(hung);
+    for (const wchar_t *bone : {L"hair-1", L"hair-3", L"hair-5"}) {
+        double most = 0, step = 0, turn = 0;
+        const double h = 1.0 / 120;
+        const auto speed = [&](double t) { return (Turned(d, bone, t + h) - Turned(d, bone, t)) / h; };
+        for (double t = 0; t < 14; t += h) {
+            most = std::max(most, std::abs(Turned(d, bone, t)));
+            step = std::max(step, std::abs(Turned(d, bone, t + h) - Turned(d, bone, t)));
+            turn = std::max(turn, std::abs(speed(t + h) - speed(t)));
+        }
+        const double seam = std::abs(speed(12) - speed(12 - h));
+        std::printf("  %ls: up to %.1f degrees, at most %.2f in a step; its speed changes by up to %.1f a second in one, by %.1f at the seam\n", bone, most, step, turn, seam);
+        CHECK(most > 1 && most < 40 && step < 0.5 && std::abs(Turned(d, bone, 12 - 1e-6) - Turned(d, bone, 12)) < 1e-3 && seam <= turn && turn < 15);
+    }
 }
 
 // Nothing else is touched: not the author's keys, nor the sway, which goes on over it; a still scene's tracks move nothing.

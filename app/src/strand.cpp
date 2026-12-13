@@ -14,6 +14,10 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 // How far a strand bends, from its root to its tip, before it is clearly harder to bend it on: radians.
 constexpr double kFold = 1.2;
+// The quickest that what carries a strand turns it, in radians a second and that a second: far above what a figure does.
+constexpr double kTurns = 15, kTurnsUp = 150;
+// And moves it, as parts of a second of the hardest it is thrown (Body::most): some eight metres a second.
+constexpr double kMoves = 0.054;
 using Parts = std::array<double, kMostParts>;
 
 // x within half a turn of nothing.
@@ -138,8 +142,8 @@ Body Made(const Strand &rest, const Nature &nature, double metre) {
     // How fast a strand as long as this swings, the square of it in radians a second: by its springs alone, and hanging
     // freely (the first root of the Bessel function J0, 2.405, squared over 4).
     const double tempo = 9.81 * metre / length;
-    const double bySpring = tempo * (0.1 + 6 * nature.elasticity * nature.elasticity), byGravity = tempo * nature.gravity * 1.446;
-    const double natural = std::sqrt(bySpring + byGravity), part = 0.08 + 1.2 * nature.damping * nature.damping;
+    const double bySpring = tempo * (0.2 + 6 * nature.elasticity * nature.elasticity), byGravity = tempo * nature.gravity * 1.446;
+    const double natural = std::sqrt(bySpring + byGravity), part = 0.12 + 1.15 * nature.damping * nature.damping;
     // A strand gets thinner towards its tip, and so easier to bend: with a stiffness going down as the square of what is
     // left, a steady push bends it evenly into an arc, and its slowest swing is the root of 6.67 times that at the root.
     double from = 0, before = 0;
@@ -149,7 +153,7 @@ Body Made(const Strand &rest, const Nature &nature, double metre) {
         // Part of what dies down does so by the strand's bending, so that quick ripples are gone long before the swing is.
         b.friction[i] = natural * natural * shape * 2 * part * 0.3 / natural;
         // As much again as the pull of the earth where the whole of it is bent by kFold, evenly.
-        b.limit[i] = tempo * shape * n * n / (kFold * kFold);
+        b.limit[i] = 3 * tempo * shape * n * n / (kFold * kFold);
         from += rest.length[i], before = rest.length[i];
     }
     b.drag = 2 * part * 0.7 * natural;
@@ -157,6 +161,7 @@ Body Made(const Strand &rest, const Nature &nature, double metre) {
     b.gravity = 9.81 * metre * nature.gravity;
     b.down = nature.direction * kPi / 180;
     b.inertia = nature.inertia;
+    b.most = 15 * 9.81 * metre;
     return b;
 }
 
@@ -178,12 +183,27 @@ Swing Follow(const Body &body, const Run &run, int steps) {
             return {at[i] + (3 * u2 - 2 * u3) * step + ((u3 - 2 * u2 + u) * speed[i] + (u3 - u2) * speed[j]) * apart, speed[i] + (speed[j] - speed[i]) * u, gain[i] + (gain[j] - gain[i]) * u};
         }
     };
+    const double gains = body.most > 0 ? kTurnsUp : 1e300, throws = body.most > 0 ? body.most : 1e300;
+    // Of each step from one moment to the next, how much counts as movement: all of it up to a speed nothing moves at, and
+    // from there on less and less, down to none at twice that, which is a jump. A jump of its place, its turn or a joint is
+    // one of them all: a layer turned at once about its middle puts what hangs from its top elsewhere at once too.
+    std::vector<double> counts(moments, 1);
+    if (body.most > 0)
+        for (size_t i = 0; i < moments; ++i) {
+            const size_t j = i + 1 == moments ? 0 : i + 1;
+            const double dx = run.x[j] - run.x[i], dy = run.y[j] - run.y[i];
+            double fast = std::max(std::sqrt(dx * dx + dy * dy) / (body.most * kMoves), std::abs(Wrapped(run.turn[j] - run.turn[i])) / kTurns) / apart;
+            for (const std::vector<double> &v : run.own) fast = std::max(fast, std::abs(Wrapped(v[j] - v[i])) / kTurns / apart);
+            counts[i] = std::clamp(2 - fast, 0.0, 1.0);
+        }
     const auto track = [&](const std::vector<double> &v, bool turns) {
         Track t{v, std::vector<double>(moments, 0), std::vector<double>(moments, 0), true};
         for (size_t i = 0; i < moments; ++i) {
             const double last = v[i ? i - 1 : moments - 1], next = v[i + 1 == moments ? 0 : i + 1];
             const double up = turns ? Wrapped(next - v[i]) : next - v[i], down = turns ? Wrapped(v[i] - last) : v[i] - last;
-            t.speed[i] = (up + down) / (2 * apart), t.gain[i] = (up - down) / (apart * apart);
+            const double on = up * counts[i], before = down * counts[i ? i - 1 : moments - 1];
+            t.speed[i] = (on + before) / (2 * apart), t.gain[i] = (on - before) / (apart * apart);
+            t.gain[i] = std::clamp(t.gain[i], turns ? -gains : -throws, turns ? gains : throws);
             t.still = t.still && up == 0;
         }
         return t;
