@@ -1352,26 +1352,38 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
         const Colors untaken = eye;
         for (size_t i = 0; i < lids.size(); ++i)
             if (discs[i]) TakeIris(*discs[i], lids[i], (int)i, spots, solid, shows, &eye, &iris, &irises);
-        // What the skin and the lashes cover of them stays covered: what would come out on the far side of the skin is not
-        // theirs, and where it can be seen through the lashes it stays the eye's.
+        // What goes beyond a corner stays under the skin: what would come out on its far side is not theirs, and where it
+        // can be seen through the lashes it stays the eye's.
         Plane bare(w, h);
-        for (size_t i = 0; i < bare.at.size(); ++i) bare.at[i] = open.at[i] <= 0 && cover.at[i] < 0.99f;
+        for (size_t i = 0; i < bare.at.size(); ++i) {
+            const Spot &s = spots[i];
+            bare.at[i] = cover.at[i] < 0.99f && !(s.beyond <= 0 && s.v > s.upper && s.v < s.lower + 1);
+        }
         bare = Grown(bare, 1.5);
+        Plane gone(w, h);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 if (irises(x, y) <= 0 || open(x, y) > 0) continue;
                 const Spot &s = spot(x, y);
                 const Lid &l = lids[s.lid];
                 const auto a = looks[s.lid].Across(l, s.u, s.v), b = looks[s.lid].Up(l, s.u, s.v);
-                for (int n = 0; n < 15 && irises(x, y) > 0; ++n) {
+                for (int n = 0; n < 15 && gone(x, y) <= 0; ++n) {
                     const double side = n % 5 / 2.0 - 1, rise = n / 5 - 1;
                     const Place p = l.Out(s.u + side * a[0] + rise * b[0], s.v + side * a[1] + rise * b[1]);
                     const int X1 = (int)std::floor(p[0]), Y1 = (int)std::floor(p[1]);
-                    if (X1 >= 0 && Y1 >= 0 && X1 < w && Y1 < h && bare(X1, Y1) <= 0) continue;
-                    irises(x, y) = 0;
-                    if (shows(x, y) > 0) eye(x, y) = untaken(x, y);
+                    gone(x, y) = X1 < 0 || Y1 < 0 || X1 >= w || Y1 >= h || bare(X1, Y1) > 0;
                 }
             }
+        // It ends little by little there, or a line would show on a screen larger than the picture, where the pixels beside
+        // one another are mixed. The two over one another stay what they were.
+        const Plane one = Grown(gone, 1), two = Grown(gone, 2), three = Grown(gone, 3);
+        for (size_t i = 0; i < gone.at.size(); ++i) {
+            const float less = irises.at[i] * (1 - (gone.at[i] + one.at[i] + two.at[i] + three.at[i]) / 4);
+            if (less >= irises.at[i]) continue;
+            if (shows.at[i] > 0)
+                for (int n = 0; n < 3; ++n) eye.at[i][n] = std::clamp((untaken.at[i][n] - less * iris.at[i][n]) / (1 - less), 0.0f, 1.0f);
+            irises.at[i] = less;
+        }
     }
 
     // The area the three lie over.

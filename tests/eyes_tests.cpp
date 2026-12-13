@@ -266,11 +266,12 @@ namespace {
 
 // A layer over a picture as the renderer draws it, with one shape of its rig at a weight: its triangles in their order,
 // each over those before it, each pixel what the picture has where the mesh at rest is. Without a rig, the picture as it is.
-void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const rig::Rig *rig, const std::vector<float> &weights) {
+// `off` pixels further on: half of one is what a larger screen shows between two.
+void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const rig::Rig *rig, const std::vector<float> &weights, double off = 0) {
     const int w = area.right - area.left, h = area.bottom - area.top;
     std::vector<std::array<float, 4>> layer((size_t)w * h);
     const auto sample = [&](double u, double v) {
-        const double x = u * picture.width - 0.5, y = v * picture.height - 0.5;
+        const double x = (u + off / w) * picture.width - 0.5, y = (v + off / h) * picture.height - 0.5;
         const int x0 = (int)std::floor(x), y0 = (int)std::floor(y);
         std::array<float, 4> c{};
         for (int j = 0; j < 2; ++j)
@@ -316,11 +317,11 @@ void Lay(sd::Pixels *onto, const RECT &area, const sd::Pixels &picture, const ri
             for (int k = 0; k < 3; ++k) to[k] = (uint8_t)std::lround(std::clamp(c[k] + to[k] * (1 - c[3]), 0.f, 255.f));
         }
 }
-sd::Pixels Drawn(const app::eyemaker::Made &made, float left, float right) {
+sd::Pixels Drawn(const app::eyemaker::Made &made, float left, float right, double off = 0) {
     sd::Pixels all = *Face();
-    Lay(&all, made.area, made.eye, nullptr, {});
-    Lay(&all, made.area, made.skin, &made.skinRig, {left, right});
-    Lay(&all, made.area, made.lashes, &made.lashesRig, {left, right});
+    Lay(&all, made.area, made.eye, nullptr, {}, off);
+    Lay(&all, made.area, made.skin, &made.skinRig, {left, right}, off);
+    Lay(&all, made.area, made.lashes, &made.lashesRig, {left, right}, off);
     return all;
 }
 // How many pixels of an eye's box have the white's or the iris's colour.
@@ -334,12 +335,12 @@ int Open(const sd::Pixels &p, const DrawnEye &e) {
     return n;
 }
 // The same with the iris between the eye and the skin, looking across and up by these weights.
-sd::Pixels Looking(const app::eyemaker::Made &made, float across, float up, float shut) {
+sd::Pixels Looking(const app::eyemaker::Made &made, float across, float up, float shut, double off = 0) {
     sd::Pixels all = *Face();
-    Lay(&all, made.area, made.eye, nullptr, {});
-    Lay(&all, made.area, made.iris, &made.irisRig, {across, up, 1});
-    Lay(&all, made.area, made.skin, &made.skinRig, {shut, shut});
-    Lay(&all, made.area, made.lashes, &made.lashesRig, {shut, shut});
+    Lay(&all, made.area, made.eye, nullptr, {}, off);
+    Lay(&all, made.area, made.iris, &made.irisRig, {across, up, 1}, off);
+    Lay(&all, made.area, made.skin, &made.skinRig, {shut, shut}, off);
+    Lay(&all, made.area, made.lashes, &made.lashesRig, {shut, shut}, off);
     return all;
 }
 // The middle of what is the iris's colour in an eye's box, and how many pixels of it there are.
@@ -468,6 +469,15 @@ TEST(EyesLookAbout) {
         return off;
     };
     CHECK(outside(made) == 0);
+    // On a screen larger than the picture no line shows where the iris's pixels end: no more than its soft outline gives.
+    const auto line = [&](const Made &of) {
+        const sd::Pixels with = Looking(of, .5f, .5f, 0, .5), without = Drawn(plain, 0, 0, .5);
+        int far_ = 0;
+        for (size_t i = 0; i < with.bytes.size(); ++i) far_ = std::max(far_, std::abs(with.bytes[i] - without.bytes[i]));
+        std::printf("  between the pixels %d of 255 from without\n", far_);
+        return far_;
+    };
+    CHECK(line(made) <= 25);
     // Nor with an iris that goes on far under the lids and looks as far as it can.
     {
         std::vector<Eye> large = eyes;
@@ -475,7 +485,7 @@ TEST(EyesLookAbout) {
         app::project::EyeStyle most_ = style;
         most_.reach = app::project::EyeStyle::kMostReach;
         Made wide;
-        CHECK(Make(*Face(), large, most_, &wide, &why) && outside(wide) == 0);
+        CHECK(Make(*Face(), large, most_, &wide, &why) && outside(wide) == 0 && line(wide) <= 25);
     }
     CHECK(Open(Looking(made, 1, 0, 1), kLeft) == 0 && Open(Looking(made, 0, 1, 1), kRight) == 0);
     // Further where it is asked for; an eye without an iris stays as it is, and with none there is no such layer.
