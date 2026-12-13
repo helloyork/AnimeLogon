@@ -3979,6 +3979,59 @@ Result PutSetting(const Moment &m, const Setting &setting) {
     return s.Done();
 }
 
+namespace {
+
+// What a motion that follows a number setting, a <drive> or <keys>, comes to where the setting is at its default: what the
+// value it moves is once the setting is gone.
+std::wstring ComesTo(const sg::Document &d, const Element &motion, const sg::Setting &setting) {
+    double v = setting.base.min;
+    Number(setting.base.fallback, &v);
+    if (motion.name == L"drive") {
+        double from = 0, to = 0, low = setting.base.min, high = setting.base.max;
+        const std::wstring first = Get(motion, L"from");
+        if (const std::wstring *range = motion.Find(L"range")) {
+            std::wistringstream words(*range);
+            std::wstring a, b;
+            if (!(words >> a >> b) || !Number(a, &low) || !Number(b, &high)) return first;
+        }
+        if (!Number(first, &from) || !Number(Get(motion, L"to"), &to) || low == high) return first;
+        return Text(from + (to - from) * std::clamp((v - low) / (high - low), 0.0, 1.0));
+    }
+    // As scenegraph.h has them, in the order of its Ease.
+    static const std::wstring kEases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"bezier", L"auto"};
+    sg::Motion keys;
+    for (const Element &k : motion.children) {
+        sg::Key key;
+        key.at = AtOf(k);
+        key.value = Get(k, L"value");
+        const auto ease = std::find(std::begin(kEases), std::end(kEases), Get(k, L"ease"));
+        key.ease = ease == std::end(kEases) ? sg::Ease::Linear : (sg::Ease)(ease - std::begin(kEases));
+        key.handles = HandlesOf(k);
+        std::wistringstream words(Get(k, L"bezier"));
+        for (float &n : key.bezier) {
+            std::wstring word;
+            double part = 0;
+            if (words >> word && Number(word, &part)) n = (float)part;
+        }
+        keys.keys.push_back(std::move(key));
+    }
+    if (keys.keys.empty()) return {};
+    const std::wstring &first = keys.keys.front().value;
+    const std::array<float, 4> comes = sg::KeysValue(d, {}, keys, v, first.rfind(L"#", 0) == 0 ? 4 : 1);
+    if (first.rfind(L"#", 0) != 0) return Text(comes[0]);
+    const auto byte = [](float c) { return (int)std::lround(std::clamp(c, 0.f, 1.f) * 255); };
+    return byte(comes[3]) == 255 ? Format(L"#%02X%02X%02X", byte(comes[0]), byte(comes[1]), byte(comes[2]))
+                                 : Format(L"#%02X%02X%02X%02X", byte(comes[0]), byte(comes[1]), byte(comes[2]), byte(comes[3]));
+}
+bool Follows(const Element &motion, const std::wstring &by) { return (motion.name == L"drive" || motion.name == L"keys") && Get(motion, L"by") == by; }
+// An additive track that followed a setting goes on adding what it did at the default: a key of that, on the main timeline.
+void Settle(Element *track, const std::wstring &comes) {
+    Put(track, L"by", std::nullopt);
+    track->children = {{L"key", {{L"at", L"0"}, {L"value", comes}}, {}, 0}};
+}
+
+}  // namespace
+
 Result RemoveSetting(const Moment &m, const std::wstring &id) {
     Scene s(m);
     sg::Document d;
@@ -3996,16 +4049,17 @@ Result RemoveSetting(const Moment &m, const std::wstring &id) {
         // What it drives takes the value it comes to at the default.
         Each(c, [&](Element &e) {
             for (size_t i = 0; i < e.children.size();) {
-                const Element &motion = e.children[i];
-                if (motion.name != L"drive" || Get(motion, L"by") != by) {
+                Element &motion = e.children[i];
+                if (!Follows(motion, by)) {
                     ++i;
                     continue;
                 }
-                double v = 0, from = 0, to = 0;
-                const std::wstring property = Get(motion, L"property");
-                std::wstring comes = Get(motion, L"from");
-                if (Number(value, &v) && Number(comes, &from) && Number(Get(motion, L"to"), &to) && setting->base.max > setting->base.min)
-                    comes = Text(from + (to - from) * (v - setting->base.min) / (setting->base.max - setting->base.min));
+                const std::wstring property = Get(motion, L"property"), comes = ComesTo(d, motion, *setting);
+                if (Additive(motion)) {
+                    Settle(&motion, comes);
+                    ++i;
+                    continue;
+                }
                 const size_t dot = property.find(L'.');
                 e.children.erase(e.children.begin() + i);
                 const auto adds = std::find_if(e.children.begin(), e.children.end(), [&](const Element &k) {
@@ -4161,7 +4215,7 @@ Result UnplaceSetting(const Moment &m, const std::wstring &id, const std::wstrin
     if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
     const sg::Setting *setting = d.FindSetting(id);
     if (!setting) return Refuse("project.refused.gone");
-    const std::wstring by = L"$" + id, &value = setting->base.fallback;
+    const std::wstring by = L"$" + id;
     bool found = false;
     if (name.empty()) {
         const Scene::At layer = s.Layer(on), at = layer ? layer : s.Effect(on);
@@ -4169,17 +4223,19 @@ Result UnplaceSetting(const Moment &m, const std::wstring &id, const std::wstrin
     } else {
         std::wstring attribute;
         if (Element *at = PlaceIn(s, on, name, false, &attribute); at && Get(*at, attribute.c_str()) == by) Put(at, attribute, LiteralAtDefault(*setting)), found = true;
-        // A drive by it on that property takes the value it comes to at the default.
+        // What follows it on that property takes the value it comes to at the default.
         const std::wstring property = on.find(L'/') == std::wstring::npos && s.Effect(on) ? on + L"." + name : name;
         const Scene::At effect = s.Effect(on);
         Element *mover = effect ? effect.parent : s.Mover(on, false);
         for (size_t i = 0; mover && i < mover->children.size(); ++i) {
-            const Element &motion = mover->children[i];
-            if (motion.name != L"drive" || Get(motion, L"by") != by || Get(motion, L"property") != property) continue;
-            double v = 0, from = 0, to = 0;
-            std::wstring comes = Get(motion, L"from");
-            if (Number(value, &v) && Number(comes, &from) && Number(Get(motion, L"to"), &to) && setting->base.max > setting->base.min)
-                comes = Text(from + (to - from) * (v - setting->base.min) / (setting->base.max - setting->base.min));
+            Element &motion = mover->children[i];
+            if (!Follows(motion, by) || Get(motion, L"property") != property) continue;
+            const std::wstring comes = ComesTo(d, motion, *setting);
+            if (Additive(motion)) {
+                Settle(&motion, comes);
+                found = true;
+                break;
+            }
             mover->children.erase(mover->children.begin() + i);
             // An effect's parameter is the effect's ("<effect>.<name>" on its layer); anything else is where it is put.
             std::wstring attr;

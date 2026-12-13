@@ -4,6 +4,7 @@ import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type 
 import { blendOf, type Blend } from './blend';
 import { CENTRE, objectPosition } from './focus';
 import { Covered } from './covers';
+import { inputSaid } from './editor/heldinput';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
 import { fetchBody, listen, ORIGIN, send, videoUrl } from './native';
@@ -724,6 +725,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           if (drawnAt) for (const el of [canvas.current, img.current]) if (el) el.dataset.time = drawnAt;
           const cost = response.headers.get('X-Scene-Cost')?.split(' ');
           if (cost) Object.assign(sceneCost, { milliseconds: Number(cost[0]) || 0, bytes: Number(cost[1]) || 0, at: performance.now() });
+          const input = response.headers.get('X-Scene-Input');
+          if (input) inputSaid(input);
           missed = 0;
           step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');

@@ -339,12 +339,14 @@ export function silent(ref: TrackRef, s: ProjectScene, solo: ReadonlySet<string>
 export const weightOf = (property: string): string | null => (property.endsWith('.weight') ? property.slice(0, -7) : null);
 
 /* --- what moves without keys --- */
-// A motion worked out rather than keyed: a wave, a wander, a value that follows the sound or data, a chain's sway
-// (`motion` then has the sway's period). It is read here and changed where the value's binding is.
-export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'sway'; motion: SceneMotion }
+// A motion that has no keys in time: a wave, a wander, a value that follows the sound or data, in a straight line or along a
+// curve (keys by an input), a chain's sway (`motion` then has the sway's period). It is read here and changed where the
+// value's binding is.
+export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'keys' | 'sway'; motion: SceneMotion }
 // What moves one value, on a row of its own: its track of keys, if it has one, and what is worked out. An additive track
 // is apart from the one that sets the value, which the others are with. The sway of a bone is the property `sway`. `under`:
 // 1 for an additive track, whose value has a lane before it whatever sets that, 2 for what moves such a track's weight.
+// An additive track along an input is what is worked out in its lane.
 export interface Lane { ref: TrackRef; track: Track | null; autos: Auto[]; under: number }
 export const SWAY = 'sway';
 export function lanesOf(s: ProjectScene): Lane[] {
@@ -361,12 +363,13 @@ export function lanesOf(s: ProjectScene): Lane[] {
     };
     if (sway) lane({ id, property: SWAY }).autos.push({ kind: 'sway', motion: sway });
     motions.forEach((motion, at) => {
-      if (motion.kind === 'keys') {
-        const l = lane({ id, property: motion.property, ...(motion.add === 'true' && motion.id ? { track: motion.id } : {}) });
+      const added = motion.add === 'true' && !!motion.id;
+      if (motion.kind === 'keys' && !motion.by) {
+        const l = lane({ id, property: motion.property, ...(added ? { track: motion.id } : {}) });
         l.track = { ref: l.ref, motion, at };
-      } else if (motion.kind !== 'drive' || !motion.by?.startsWith('$')) {
+      } else if (added || !motion.by?.startsWith('$')) {
         // One that follows a setting moves only as whoever uses the theme changes it.
-        lane({ id, property: motion.property }).autos.push({ kind: motion.kind, motion });
+        lane({ id, property: motion.property, ...(added ? { track: motion.id } : {}) }).autos.push({ kind: motion.kind, motion });
       }
     });
     if (!motions.some(m => m.add === 'true')) return;
@@ -501,7 +504,12 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
       label: t.ref.track ? names.track(t.ref.id, t.ref.track) : names.property(t.ref.id, t.ref.property),
     });
     const effects = layer?.effects ?? [];
-    const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
+    // What a lane is of: the value it moves, or for an additive track's weight the one that the track adds to.
+    const valueOf = ({ ref }: Lane) => {
+      const of = weightOf(ref.property);
+      return (of && motionsOf(s, ref.id).find(m => m.id === of && m.add === 'true')?.property) || ref.property;
+    };
+    const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => valueOf(t).startsWith(e.id + '.')) : undefined);
     // Its own properties, then each effect's, then the bones', then each shape's.
     for (const t of mine) if (t.ref.id === holder && !effectOf(t)) rows.push(track(t, 1));
     for (const e of effects) {
@@ -516,7 +524,7 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     // chains that hang from them. One that has no track nor leads to any is left out.
     const chains = layer ? s.rigs?.[layer.attributes.rig] ?? [] : [], placed = new Set<string>();
     const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && ofSway(t)));
-    const ofSway = (t: Lane) => t.ref.property === SWAY || t.ref.property.startsWith('sway.');
+    const ofSway = (t: Lane) => t.ref.property === SWAY || valueOf(t).startsWith('sway.');
     const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && ofSway(t));
     const part = (label: string, k: string, depth: number, its: Lane[], bone: BoneAt): boolean => {
       const o = !closed.has(k);
