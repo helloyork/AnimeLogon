@@ -3,7 +3,7 @@
 // them, that is said with a button that makes them anew.
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
 import { Dismiss16Regular, Link16Regular, People16Regular } from '@fluentui/react-icons';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { list, t as tr, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { BoneChain, BonePhysics, ProjectScene, SceneLayer } from '../types';
@@ -63,10 +63,8 @@ function PhysicsFields({ s, p, layer, chain }: { s: ProjectScene; p: BonePhysics
         </div>
       )}
       {p.left.length > 0 && <p className="inote">{tr('bones.physics.left', { names: names(p.left) })}</p>}
-      <div className="in-section physics-foot">
-        {others.length > 0 && <Button size="sm" onClick={() => void physicsBeside(layer, chain, p)}>{tr('bones.sway.beside')}</Button>}
-        <Button size="sm" onClick={() => void edit([physicsRemove(layer, chain.id, true)])}>{tr('bones.physics.keep')}</Button>
-      </div>
+      {others.length > 0 && <Button size="sm" className="in-section" onClick={() => void physicsBeside(layer, chain, p)}>{tr('bones.sway.beside')}</Button>}
+      <Button size="sm" className="in-section" onClick={() => void edit([physicsRemove(layer, chain.id, true)])}>{tr('bones.physics.keep')}</Button>
     </>
   );
 }
@@ -88,16 +86,11 @@ function WeightField({ s, p, id, name }: { s: ProjectScene; p: BonePhysics; id: 
   if (weight === null) return null;
   const setting = weight.startsWith('$') ? s.settings.find(x => x.id === weight.slice(1)) : undefined, value = +(setting?.default ?? weight);
   const track = first ? ownerOf({ id, property: `${first}.weight` }, s) : null;
-  const way = (on: boolean, key: Key, icon: ReactNode, go: () => void) => (
-    <button type="button" role="radio" aria-checked={on} className={cx('bind-way', on && 'on')} onClick={() => { if (!on) go(); }}>
-      <span className="ic">{icon}</span><span className="tx">{tr(key)}</span>
-    </button>
-  );
   const open_ = tr('moves.open', { name: tr('track.weight') });
   return (
     <>
       <span />
-      <SceneNumber id="physics-weight" label={tr('track.weight')} value={value} scale={range(0, 1.5, 100, 0, '%', { max: 10 })} modified={!setting && value !== 1} onReset={() => void edit(weighAll(s, p, 1))}
+      <SceneNumber id="physics-weight" label={tr('track.weight')} value={value} scale={percent(1)} modified={!setting && value !== 1} onReset={() => void edit(weighAll(s, p, 1))}
         change={v => (setting ? [{ do: 'setting', id: setting.id, default: String(Math.min(v, setting.max ?? v)) }] : weighAll(s, p, v))}
         bind={
           <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning={{ position: 'before', align: 'top', offset: 8 }} trapFocus>
@@ -107,8 +100,13 @@ function WeightField({ s, p, id, name }: { s: ProjectScene; p: BonePhysics; id: 
             <PopoverSurface className="pop bind-pop" aria-label={open_}>
               <h3>{tr('track.weight')}</h3>
               <div className="bind-ways" role="radiogroup" aria-label={open_}>
-                {way(!!setting, 'moves.user', <People16Regular />, () => void exposeWeight(s, p, label, weight))}
-                {way(!setting, 'moves.fixed', <Dismiss16Regular />, () => void concealWeight(s, p, setting!.id, label))}
+                <button type="button" role="radio" aria-checked={!!setting} className={cx('bind-way', setting && 'on')} onClick={() => { if (!setting) void exposeWeight(s, p, label, weight); }}>
+                  <span className="ic"><People16Regular /></span><span className="tx">{tr('moves.user')}</span>
+                </button>
+                <span className="bind-line" aria-hidden="true" />
+                <button type="button" className="bind-way" disabled={!setting} onClick={() => { if (setting) void concealWeight(s, p, setting.id, label); }}>
+                  <span className="ic"><Dismiss16Regular /></span><span className="tx">{tr('moves.fixed')}</span>
+                </button>
               </div>
               {setting && track && <ByUser o={track.o} a={track.a} alone />}
             </PopoverSurface>

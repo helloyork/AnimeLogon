@@ -60,7 +60,7 @@ export const weighAll = (s: ProjectScene, p: BonePhysics, weight: number): Edit[
 export async function exposeWeight(s: ProjectScene, p: BonePhysics, label: string, weight: string) {
   const made = tracksMade(s, p), gesture = newGesture(), step = tr('step.bind', { name: label });
   if (!made.length) return;
-  const a = await edit([{ do: 'setting', kind: 'number', label: label.slice(0, 40), default: weight, min: 0, max: Math.max(1.5, +weight), step: 0.01, on: made[0].ref.id, name: `${made[0].ref.track}.weight` }], { gesture, step });
+  const a = await edit([{ do: 'setting', kind: 'number', label: label.slice(0, 40), default: weight, min: 0, max: 1, step: 0.01, on: made[0].ref.id, name: `${made[0].ref.track}.weight` }], { gesture, step });
   const id = a.made?.[0];
   if (a.ok && id && made.length > 1) await edit(made.slice(1).map(m => ({ do: 'settingPlace', id, on: m.ref.id, name: `${m.ref.track}.weight` })), { gesture, step });
 }

@@ -13,6 +13,7 @@
 #include "animelogon/text.h"
 #include "json.h"
 #include "project_box.h"
+#include "rigedit.h"
 #include "sceneedit.h"
 #include "strand.h"
 
@@ -22,6 +23,9 @@ using app::sceneedit::MomentRef;
 namespace edit = app::sceneedit;
 namespace sg = animelogon::scenegraph;
 namespace st = app::strand;
+
+// The drives of the fixed values below are to be the same to the last bit too.
+#pragma fp_contract(off)
 
 namespace {
 
@@ -171,6 +175,18 @@ TEST(StrandIsTheSameEveryTime) {
     const st::Body body = st::Made(Hanging(400, 6), {}, 1080);
     const st::Swing once = st::Follow(body, run, 2), again = st::Follow(body, run, 2), finer = st::Follow(body, run, 4);
     CHECK(once.turn == again.turn && once.speed == again.speed && once.rounds == again.rounds);
+    const struct {
+        int part, at;
+        double turn, speed;
+    } fixed[] = {{0, 150, -0x1.03de7b956b93bp-6, -0x1.dced9606073b3p-9},
+                 {2, 157, -0x1.44a79fa0ecf10p-6, 0x1.0149889faf738p-4},
+                 {5, 163, -0x1.35067d80b5240p-9, 0x1.2bb11f4aa008cp-4},
+                 {5, 380, -0x1.08cc9864a9880p-9, 0x1.0c05d7b1fbd54p-4},
+                 {3, 719, 0x1.2244b936ed170p-17, -0x1.26727bcdf991ep-16}};
+    for (const auto &f : fixed) {
+        if (once.turn[f.part][f.at] != f.turn || once.speed[f.part][f.at] != f.speed) std::printf("  part %d at %d: %a, %a\n", f.part, f.at, once.turn[f.part][f.at], once.speed[f.part][f.at]);
+        CHECK(once.turn[f.part][f.at] == f.turn && once.speed[f.part][f.at] == f.speed);
+    }
     double off = 0, most = 0;
     for (size_t p = 0; p < 6; ++p)
         for (size_t i = 0; i < run.moments(); ++i) {
@@ -437,4 +453,79 @@ TEST(ScenePhysicsStaysWithItsChain) {
         const edit::Result r = Do(*m, e);
         CHECK(!r && !r.why.empty() && r.why.find(L"project.") == std::wstring::npos);
     }
+}
+
+// In a project, through its folder: the keys follow in the same step as what they follow, its bones changed too; every step
+// is undone and done again to the byte, and a project read again is the one written.
+TEST(ProjectPhysicsIsUndoneToTheByte) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const auto now = [&]() -> const Moment & { return *page.projects.now().animation; };
+    const auto pixels = [&](const wchar_t *attribute) -> scenedraft::PixelsRef {
+        const sg::Document d = Read(now().scene.document);
+        const std::wstring *id = d.nodes[0].Find(attribute);
+        return id ? page.projects.folder()->Get(now().scene.pixels.at(*id)) : nullptr;
+    };
+    const auto rigOf = [&]() -> std::shared_ptr<const rig::Rig> {
+        const scenedraft::PixelsRef file = pixels(L"rig");
+        auto r = std::make_shared<rig::Rig>();
+        return file && rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr) ? r : nullptr;
+    };
+    app::scenedrag::Canvas canvas;
+    canvas.width = 1920, canvas.height = 1080;
+    canvas.own = [](const sg::Placed &) { return sg::Size{640, 360}; };
+    canvas.rig = [&](const std::wstring &) { return rigOf(); };
+    int gesture = 0;
+    const auto edit = [&](const std::wstring &text) {
+        json::Value v;
+        page.projects.Gesture(++gesture);
+        return json::Parse(L"[" + text + L"]", &v) && page.projects.Edit(page.library, v.Items(), &page.made, &page.why, canvas) && page.projects.Save();
+    };
+    const auto bend = [&](const std::wstring &text) {
+        json::Value v;
+        CHECK(json::Parse(L"[" + text + L"]", &v));
+        const app::rigedit::Made made = app::rigedit::Make({rigOf(), pixels(L"source"), nullptr, 0}, v.Items());
+        page.why = made.why;
+        std::wstring file;
+        page.projects.Gesture(++gesture);
+        return made.why.empty() && page.projects.Bend(page.library, L"layer-1", made, false, &file, &page.made, &page.why, L"", canvas) && page.projects.Save();
+    };
+    std::vector<std::string> states{page.Now()};
+    const auto step = [&](const char *what, bool ok, size_t tracks) {
+        if (!ok) std::printf("  %s: refused: %s\n", what, ToUtf8(page.why).c_str());
+        CHECK(ok && page.Now() != states.back());
+        states.push_back(page.Now());
+        size_t added = 0;
+        const sg::Document d = Read(now().scene.document);
+        for (const sg::Node &n : d.nodes)
+            if (n.id == L"layer-1")
+                for (const sg::Bone &b : n.bones)
+                    for (const sg::Motion &m : b.motions) added += m.add;
+        size_t said = 0;
+        for (const auto &[bone, p] : now().physics) {
+            if (bone.compare(0, 8, L"layer-1/") == 0) said += p.tracks.size();
+            CHECK(!p.old);
+        }
+        if (added != tracks || said != tracks) std::printf("  %s: %zu tracks, %zu said\n", what, added, said);
+        CHECK(added == tracks && said == tracks);
+        app::project::Moment read;
+        CHECK(app::project::Parse(states.back(), &read) && app::project::Serialize(read) == states.back());
+    };
+    step("drawn", bend(LR"({"do":"draw","points":[[0.5,0.1],[0.5,0.3],[0.5,0.5],[0.5,0.7],[0.5,0.9]],"parts":4})"), 0);
+    step("turned", edit(LR"({"do":"keySet","id":"layer-1","property":"rotation","at":0,"value":"0"},{"do":"keySet","id":"layer-1","property":"rotation","at":2,"value":"15"},{"do":"keySet","id":"layer-1","property":"rotation","at":4,"value":"0"})"), 0);
+    step("physics", edit(LR"({"do":"physicsSet","id":"layer-1/bone-1-1","name":"Physics","values":{}})"), 4);
+    const std::wstring made = now().physics.at(L"layer-1/bone-1-1").made;
+    step("farther", edit(LR"({"do":"keySet","id":"layer-1","property":"rotation","at":2,"value":"25"})"), 4);
+    CHECK(now().physics.at(L"layer-1/bone-1-1").made != made);
+    step("weighed", edit(LR"({"do":"trackSet","id":"layer-1/bone-1-1","property":"rotation","track":"track-1","values":{"weight":0.5}})"), 4);
+    step("split", bend(LR"({"do":"split","chain":"bone-1","at":1})"), 5);
+    step("joined", bend(LR"({"do":"join","chain":"bone-1","at":2})"), 4);
+    step("without its first bone", bend(LR"({"do":"join","chain":"bone-1","at":0})"), 3);
+    step("longer", edit(LR"({"do":"sceneLength","length":20})"), 3);
+    step("copied", edit(LR"({"do":"duplicate","id":"layer-1"})"), 3);
+    step("set", edit(LR"({"do":"physicsSet","id":"layer-1/bone-1-1","values":{"elasticity":0.8}})"), 3);
+    step("bones gone", bend(LR"({"do":"remove","chains":["bone-1"]})"), 0);
+    for (size_t i = states.size() - 1; i-- > 0;) CHECK(page.Undo() && page.Now() == states[i]);
+    for (size_t i = 1; i < states.size(); ++i) CHECK(page.Redo() && page.Now() == states[i]);
 }

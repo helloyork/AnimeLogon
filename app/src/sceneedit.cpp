@@ -3079,6 +3079,10 @@ Result Bend(const Moment &before, const std::wstring &layer, const std::wstring 
     size_t users = 0;
     Each(s.root, [&](const Element &e) { users += !was.empty() && Get(e, L"rig") == was; });
 
+    // The physics whose tracks are as they were made.
+    std::set<std::wstring> untouched;
+    for (const auto &[of, strand] : s.physics)
+        if (MadeNow(s, strand.tracks) == strand.made) untouched.insert(of);
     // What moves a bone stays with it, under the id it has now, and goes with it.
     std::vector<Element> bones;
     for (const Element &c : at->children) {
@@ -3102,13 +3106,15 @@ Result Bend(const Moment &before, const std::wstring &layer, const std::wstring 
     }
     // The physics of its chains goes with their first bones too.
     std::map<std::wstring, project::BonePhysics> strands;
+    std::set<std::wstring> kept;
     for (auto &[of, strand] : s.physics) {
         const std::wstring bone = of.compare(0, layer.size() + 1, layer + L"/") == 0 ? of.substr(layer.size() + 1) : L"";
         const auto now = std::find_if(made.bones.begin(), made.bones.end(), [&](const auto &b) { return b.first == bone; });
         const auto next = std::find_if(made.swayed.begin(), made.swayed.end(), [&](const auto &b) { return b.first == bone; });
-        if (bone.empty()) strands[of] = std::move(strand);
-        else if (now != made.bones.end()) strands[layer + L"/" + now->second] = std::move(strand);
-        else if (next != made.swayed.end()) strands.emplace(layer + L"/" + next->second, std::move(strand));
+        const std::wstring to = bone.empty() ? of : now != made.bones.end() ? layer + L"/" + now->second : next != made.swayed.end() ? layer + L"/" + next->second : L"";
+        if (to.empty()) continue;
+        if (!bone.empty() && untouched.count(of)) kept.insert(to);
+        strands[to] = std::move(strand);
     }
     s.physics = std::move(strands);
     // What weighs a shape stays while the rig still has it: a shape moves points of the mesh it was made over.
@@ -3146,6 +3152,12 @@ Result Bend(const Moment &before, const std::wstring &layer, const std::wstring 
     auto &list = at->children;
     list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" || c.name == L"shape"; }), list.end());
     list.insert(list.end(), bones.begin(), bones.end());
+    // A track that went with its bone is not one the person changed: the rest are still as they were made.
+    for (const std::wstring &bone : kept) {
+        project::BonePhysics &strand = s.physics[bone];
+        strand.tracks.erase(std::remove_if(strand.tracks.begin(), strand.tracks.end(), [&](const std::wstring &id) { return !s.Adding(id); }), strand.tracks.end());
+        strand.made = MadeNow(s, strand.tracks);
+    }
     s.made = made.drawn;
     return s.Done();
 }
