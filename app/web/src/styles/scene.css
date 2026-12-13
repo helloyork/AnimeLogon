@@ -128,6 +128,8 @@
 :root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
 .props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
 .props.scene-props:empty { display: none; }
+/* Above the cards, in line with what is in them. */
+.camera-preset:not(:empty) { margin: 0 calc(11px + var(--s3)) var(--s3); }
 /* The key frame mark (scenefields.tsx KeyMark): hollow, half filled where the value has key frames but none at the
    playhead, filled where one is there. */
 .key-mark { --key: #e8a33a; display: grid; place-items: center; width: 14px; height: 24px; padding: 0; border: 0; background: none; color: inherit; }
