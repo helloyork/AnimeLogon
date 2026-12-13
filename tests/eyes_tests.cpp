@@ -798,6 +798,9 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
         CHECK(find(L"clip-3") && find(L"clip-4") && attribute(attribute(L"iris-1", L"source"), L"exact") == L"true");
         const std::string across = shape(L"iris-1", L"look-across");
         CHECK(across.find("weight=\"0.5\"") != std::string::npos && across.find("clip-3") != std::string::npos && across.find("add=\"true\"") != std::string::npos && shape(L"iris-1", L"look-middle").find("weight=\"1\"") != std::string::npos);
+        // Each of the two has a second movement laid over it, called what its clip is.
+        const std::wstring more = i18n::Tr("eyes.clip_gaze_more");
+        CHECK(!more.empty() && called(L"iris-1", L"look-across") == more && called(L"iris-1", L"look-up") == more && now().names.at(L"clip-4") == more);
         const std::string state = page.Now();
         app::project::Moment read;
         CHECK(app::project::Parse(state, &read) && read.animation && read.animation->lids == now().lids && read.animation->eyes == now().eyes && app::project::Serialize(read) == state);
