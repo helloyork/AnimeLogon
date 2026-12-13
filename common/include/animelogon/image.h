@@ -104,5 +104,12 @@ bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t b
 // 8-bit RGBA, whose alpha is what it covers and whose colours are its light as it is, not divided by that. The
 // same shape gives the same bytes, and DecodeShape reads it back to exactly this shape.
 bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::wstring *why);
+// A PNG of pixels whose colours are not weighted by their alpha, 8-bit RGBA without interlacing: the colours of
+// wholly transparent pixels are in it too. DecodeStraightPng reads it back to exactly these pixels, which a picture
+// decoded as DecodeImage decodes it is not.
+bool EncodeStraightPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png, std::wstring *why);
+// A small PNG from anywhere, its four channels taken just as they are. Refuses any other kind of file, and one wider
+// or taller than `maxSide`, before a pixel is decoded; never scales.
+Status DecodeStraightPng(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why);
 
 }  // namespace animelogon::image
