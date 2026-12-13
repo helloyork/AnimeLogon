@@ -10,8 +10,9 @@ import { toast } from '../store';
 import type { Project, ProjectScene } from '../types';
 import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview';
 import { aligned, cornered, cutAt, shapeText } from './curves';
+import { inputHeldHere } from './heldinput';
 import { isClosed, loopOf, opened, plainKeys, seamed } from './loops';
-import { trackName } from './keyframes';
+import { trackLabel, trackName } from './keyframes';
 import { addedTo, alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lanesOf, lieOf, localAt, mainRun, mutedTrack, pasted, resultAt, trackKey, tracksByKey, valueAlong, valueAt, weightAt, type Copied, type Heard, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
 import { askStage, stageTime, useStageClock } from './stageclock';
@@ -120,7 +121,7 @@ export function setSolo(track: string, on: boolean) {
   play(solo);
 }
 // What a value comes to now: with whom it is heard, and what its inputs are.
-export const heardNow = (s: ProjectScene): Heard => ({ solo: state.solo, inputs: by => inputHeld(by, s) ?? inputReal(by, s) });
+export const heardNow = (s: ProjectScene): Heard => ({ solo: state.solo, inputs: by => inputHeldHere(by) ?? inputHeld(by, s) ?? inputReal(by, s) });
 export const totalNow = (ref: TrackRef, s: ProjectScene, writtenAs: string, time = stageTime(), plain = false): number | null =>
   resultAt(s, ref.id, ref.property, time, writtenAs, { ...heardNow(s), plain })?.[0] ?? null;
 // The weight an additive track has now, or why what is done on the stage cannot go into it.
@@ -153,10 +154,12 @@ export function keepTracks(s: ProjectScene | null, all = false) {
 
 /* --- the playhead in a track's own time --- */
 // Where the playhead is in the time of the track, or, where it has none yet, of what the timeline shows, where a new one
-// goes; null for keys along an input, unless a clip that follows it is open, whose playhead that is. The end of the main
-// timeline is its own end, not its start again.
+// goes; null for keys in a clip that follows an input, unless one that follows it is open, whose playhead that is, and for
+// those that follow one by themselves, which are a curve of what the value is bound to (ResponseCurve.tsx) and no key
+// frames. The end of the main timeline is its own end, not its start again.
 export function playheadIn(t: Track | null, s: ProjectScene, time = stageTime()): number | null {
   if (!t && openNow(s)) return headNow(s);
+  if (t?.motion.by) return null;
   const along = t ? alongOf(t, s) : mainRun(s.length);
   if (isInput(along)) return inputHeld(along.input, s);
   const at = along.main && time <= along.length + 1e-9 ? time : localAt(along, time);
@@ -182,17 +185,19 @@ export function tracksActedOn(s: ProjectScene): TrackRef[] {
   return picked.length ? picked.map(k => trackOfKey(s, k)?.ref).filter((r): r is TrackRef => !!r) : [...selected.values()].map(v => v.ref);
 }
 // K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
-// the dope sheet shows.
+// the dope sheet shows. Of those picked, one whose value follows an input takes none, which is said where none does.
 export function keyTracks() {
   const { picked, selected } = state, s = scene();
   const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;
   // A value that only has additive tracks gets its first key where it is picked itself.
-  const first = s && picked.length ? lanesOf(s).filter(l => !l.track && !l.under && picked.includes(trackKey(l.ref)) && addedTo(s, l.ref.id, l.ref.property).length && !l.autos.some(a => a.kind === 'drive' || a.kind === 'sway')) : [];
+  const first = s && picked.length ? lanesOf(s).filter(l => !l.track && !l.under && picked.includes(trackKey(l.ref)) && addedTo(s, l.ref.id, l.ref.property).length && !l.autos.some(a => a.kind === 'drive' || a.kind === 'keys' || a.kind === 'sway')) : [];
   const edits = [...keysHere(refs, s), ...first.flatMap(l => {
     const value = writtenValue(l.ref, s!);
     return value === null ? [] : firstKey(l.ref, s!, value);
   })];
   if (edits.length) void edit(edits);
+  const bound = s && !edits.length && picked.length ? lanesOf(s).find(l => picked.includes(trackKey(l.ref)) && l.autos.some(a => a.kind === 'drive' || a.kind === 'keys')) : null;
+  if (bound) toast(tr('keys.bound', { name: trackLabel(bound.ref, s) }));
   return edits.length > 0;
 }
 

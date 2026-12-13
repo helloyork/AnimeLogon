@@ -419,6 +419,8 @@ target_sources(animelogon_tests PRIVATE scenekey_tests.cpp)
 target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)
 # Additive tracks: called, muted, weighed and dragged; and a sway and waves made into keys.
 target_sources(animelogon_tests PRIVATE sceneadditive_tests.cpp)
+# Values that follow an input along a curve: what they come to, and what is left of one whose setting goes.
+target_sources(animelogon_tests PRIVATE sceneresponse_tests.cpp)
 # Bone physics: strands against what is known of pendulums, and the tracks made of them, which follow what they are of.
 target_sources(animelogon_tests PRIVATE scenephysics_tests.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")

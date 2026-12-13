@@ -738,6 +738,10 @@ TEST(LiveStageShowsWhatIsEdited) {
     stage.Hold({{L"clock.day", 0.5}});
     const auto half = said();
     CHECK(half != red && half != day);
+    // Said of the frame that was drawn with it, beside what is not known and what there is none of.
+    CHECK(stage.InputDrawn(L"clock.day", 0) == 0.5 && !stage.InputDrawn(L"battery.level", 0) && !stage.InputDrawn(L"$none", 0));
+    stage.Hold({{L"clock.day", 0.5}, {L"audio.bass", 0.25}});
+    CHECK(said() == half && stage.InputDrawn(L"audio.bass", 0) == 0.25 && stage.InputDrawn(L"audio.bass", 0.5) == 0.25 && stage.InputDrawn(L"audio.level", 1) == 0.0);
     stage.Hold({});
     CHECK(said() == day);
 }

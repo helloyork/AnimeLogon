@@ -28,6 +28,9 @@ const { setSnapping, snapAt, snapFrame } = await import('../src/editor/snapping.
 const { applied, drawnKeys, stillOf } = await import('../src/editor/curves.ts');
 const { frameRate, onFrame, seekStage, setFrameRate } = await import('../src/editor/stageclock.ts');
 const { tracksOf } = await import('../src/editor/tracks.ts');
+const { keysHere, playheadIn } = await import('../src/editor/keying.ts');
+const { leaveClip, openClip, seekHead } = await import('../src/editor/clipview.ts');
+const { autosText } = await import('../src/editor/trackvalue.ts');
 
 const keys = (property, list, more = {}) => ({ kind: 'keys', property, keys: list.map(([at, value, ease = 'auto', handles]) => ({ at: String(at), value: String(value), ease, ...(handles ? { handles } : {}) })), ...more });
 const layer = (id, motions, more = {}) => ({ id, kind: 'layer', name: id, named: true, attributes: {}, mask: '', effects: [], motions, ...more });
@@ -58,6 +61,24 @@ test('what moves without keys has a track, beside its keys where it has both', (
   assert.deepEqual([y.of.length, y.autos.map(a => a.kind)], [1, ['wave']]);
   // A layer says that something under it moves by itself.
   assert.ok(rows.find(r => r.kind === 'holder' && r.holder === 'hero').auto);
+});
+
+test('keys along an input are no keys in time: a bar says what they follow, and the playhead is nowhere on them', () => {
+  const day = more => keys('scale', [[0, 1], [0.3, 1.4], [1, 1.2]], { by: 'clock.day', ...more });
+  const s = show(sceneOf([
+    layer('hero', [day({}), { ...day({ add: 'true', id: 'track-1' }), property: 'x' }, keys('y', [[0, 5]], { clip: 'clip-1' }), { ...day({ by: '$show' }), property: 'opacity' }]),
+  ], { clips: [{ id: 'clip-1', name: 'day', by: 'clock.day' }], settings: [{ id: 'show', kind: 'number', label: 'Show', default: '1', min: 0, max: 1 }] }));
+  const rows = sheetRows(s, ['hero'], new Set(), names).filter(r => r.kind === 'track').map(r => [r.ref.property, r.ref.track ?? '', r.of.length, (r.autos ?? []).map(a => a.kind).join()]);
+  // One that follows a setting is not on the timeline, as a drive by one is not; an additive track is under its value.
+  assert.deepEqual(rows, [['scale', '', 0, 'keys'], ['x', '', 0, ''], ['x', 'track-1', 0, 'keys'], ['y', '', 1, '']]);
+  assert.equal(autosText([{ kind: 'keys', motion: s.layers[0].motions[0] }], { id: 'hero', property: 'scale' }, s).split(' · ').at(-1), '1 – 1.4');
+  // With a clip along the same input open, only that clip's are at its playhead, and only they take keys there.
+  openClip('clip-1');
+  seekHead(0.4);
+  assert.equal(playheadIn(track(s, 'hero', 'y'), s), 0.4);
+  assert.equal(playheadIn(track(s, 'hero', 'scale'), s), null);
+  assert.deepEqual(keysHere([{ id: 'hero', property: 'scale' }, { id: 'hero', property: 'y' }], s).map(e => e.property), ['y']);
+  leaveClip();
 });
 
 test('rows are found by their names, with what they are under', () => {

@@ -84,6 +84,10 @@ test('additive tracks are listed under the value they add to, each with its weig
   assert.deepEqual(rows(s), [['x', 1, 1], ['track-1', 2, 1], ['track-2', 2, 1], ['track-2.weight', 3, 1], ['y', 1, 1], ['rotation', 1, 0], ['track-3', 2, 1]]);
   // In a clip, what the track is of stays as a heading without its keys.
   assert.deepEqual(rows(s, 'clip-1'), [['x', 1, 0], ['track-2', 2, 1]]);
+  // An effect's is under the effect with it.
+  const glow = scene([keys('track-1.weight', [0, 1]), extra('track-1', 'glow-1.strength', [1, 1])]);
+  glow.layers = glow.layers.map(l => ({ ...l, effects: [{ id: 'glow-1', type: 'glow', values: {} }] }));
+  assert.deepEqual(rows(glow), [['glow-1', 1, 2], ['glow-1.strength', 2, 0], ['track-1', 3, 1], ['track-1.weight', 4, 1]]);
   const all = sheetRows(scene([extra('track-1', 'x', [1])], { 'track-1': { name: '', muted: true } }), ['hair'], new Set(), names);
   assert.equal(all[2].muted, true);
   assert.equal(new Set(all.map(r => r.ref && trackKey(r.ref))).size, 3);
