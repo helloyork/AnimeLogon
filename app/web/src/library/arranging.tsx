@@ -1,7 +1,8 @@
 // Arranging the themes of the library: a card dragged with the mouse follows the pointer, the others make room
 // for it, and where it is let go is its place; Esc puts it back. Alt and an arrow key move the card that has the
 // focus. A finger scrolls the page, as anywhere. Favourites stay before the others: a card goes no further
-// than its own group.
+// than its own group. One marked or unmarked while the page was open, which left its card where it was, comes to
+// its group as soon as a card is moved.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { ARRIVE, calm } from '../motion';
@@ -15,8 +16,12 @@ const EDGE = 48;
 
 export type Arranging = ReturnType<typeof useArranging>;
 
-export function useArranging(groups: string[][]) {
+// `regroup` brings the groups up to date with the favourites as they are.
+export function useArranging(groups: string[][], regroup: () => void) {
   const ids = groups.flat();
+  // As last drawn, for what goes on over several drawings.
+  const now = useRef(groups);
+  now.current = groups;
   const grid = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ id: string; from: number; to: number } | null>(null);
   const boxes = useRef<Box[]>([]);  // the cards' places when the drag began, on the page as it scrolls
@@ -24,30 +29,40 @@ export function useArranging(groups: string[][]) {
 
   // Themes that came or went, or changed places, while one was held: it is let go of.
   const abandon = useRef<(() => void) | null>(null);
+  const heldIn = useRef('');  // the themes as they were listed when the one held was taken up
   const listed = ids.join(',');
-  useEffect(() => () => abandon.current?.(), [listed]);
+  useEffect(() => { if (heldIn.current && heldIn.current !== listed) abandon.current?.(); }, [listed]);
+  useEffect(() => () => abandon.current?.(), []);
 
   const cards = () => [...grid.current!.querySelectorAll<HTMLElement>(':scope > [data-theme]')];
-  const rangeOf = (id: string) => {
-    const group = groups.find(g => g.includes(id)) ?? [id], first = ids.indexOf(group[0]);
-    return { group, first, last: first + group.length - 1 };
+  // The place of a theme, -1 for one that is gone, and those of its group.
+  const placeOf = (id: string) => {
+    const all = now.current.flat(), group = now.current.find(g => g.includes(id)) ?? [id], first = all.indexOf(group[0]);
+    return { group, from: all.indexOf(id), first, last: first + group.length - 1 };
   };
-  const place = (id: string, from: number, to: number) => {
-    const { group, first } = rangeOf(id);
+  const place = (id: string, to: number) => {
+    const { group, from, first } = placeOf(id);
     if (to !== from) arrangeThemes(moved(group, from - first, to - first));
+  };
+  // Every card where it is, then the groups as they should be.
+  const gather = () => {
+    const was = new Map(cards().map(el => [el, el.getBoundingClientRect()]));
+    flushSync(regroup);
+    return was;
   };
 
   function grab(e: ReactPointerEvent<HTMLElement>, id: string) {
     const card = e.currentTarget.closest<HTMLElement>('[data-theme]'), scroller = e.currentTarget.closest<HTMLElement>('.scroll');
-    const from = ids.indexOf(id), { group, first, last } = rangeOf(id);
-    if (e.button !== 0 || e.pointerType === 'touch' || !card || !scroller || from < 0 || group.length < 2) return;
+    if (e.button !== 0 || e.pointerType === 'touch' || !card || !scroller) return;
     const x0 = e.clientX, y0 = e.clientY, scroll0 = scroller.scrollTop;
-    let moving = false, x = x0, y = y0, to = from, frame = 0;
+    const on = (r: DOMRect): Box => ({ left: r.left, top: r.top + scroller.scrollTop, width: r.width, height: r.height });
+    let moving = false, x = x0, y = y0, from = 0, first = 0, last = 0, to = 0, frame = 0;
+    let taken: Box = { left: 0, top: 0, width: 0, height: 0 };  // where the card was when it was taken up
     const update = () => {
-      const dx = x - x0, dy = y - y0 + scroller.scrollTop - scroll0, b = boxes.current[from];
-      card.style.transform = `translate(${dx}px, ${dy}px)`;
-      const now = placeAt(boxes.current, first, last, b.left + b.width / 2 + dx, b.top + b.height / 2 + dy);
-      if (now !== to) setDrag({ id, from, to: to = now });
+      const left = taken.left + x - x0, top = taken.top + y - y0 + scroller.scrollTop - scroll0, own = boxes.current[from];
+      card.style.transform = `translate(${left - own.left}px, ${top - own.top}px)`;
+      const next = placeAt(boxes.current, first, last, left + taken.width / 2, top + taken.height / 2);
+      if (next !== to) setDrag({ id, from, to: to = next });
     };
     const scroll = () => {
       const r = scroller.getBoundingClientRect();
@@ -63,12 +78,16 @@ export function useArranging(groups: string[][]) {
       y = ev.clientY;
       if (!moving) {
         if (Math.hypot(x - x0, y - y0) < SLACK) return;
+        if (placeOf(id).from < 0) return leave();  // gone since it was pressed
         moving = true;
-        boxes.current = cards().map(el => {
-          const r = el.getBoundingClientRect();
-          return { left: r.left, top: r.top + scroller.scrollTop, width: r.width, height: r.height };
-        });
+        taken = on(card.getBoundingClientRect());
+        const was = gather();
+        ({ from, first, last } = placeOf(id));
+        to = from;
+        boxes.current = cards().map(el => on(el.getBoundingClientRect()));
+        heldIn.current = now.current.flat().join(',');
         setDrag({ id, from, to });
+        was.forEach((r, el) => { if (el !== card) glide(el, r); });
         frame = requestAnimationFrame(scroll);
       }
       update();
@@ -81,6 +100,7 @@ export function useArranging(groups: string[][]) {
       window.removeEventListener('keydown', escape, true);
       cancelAnimationFrame(frame);
       abandon.current = null;
+      heldIn.current = '';
     };
     // To `at`, from where it is held.
     const settle = (at: number) => {
@@ -92,10 +112,10 @@ export function useArranging(groups: string[][]) {
       const was = card.getBoundingClientRect();
       flushSync(() => {
         setDrag(null);
-        place(id, from, at);
+        place(id, at);
       });
       card.style.transform = '';
-      glide(card, was);
+      glide(card, was, true);
     };
     const drop = () => settle(to);
     const cancel = () => settle(from);
@@ -124,12 +144,10 @@ export function useArranging(groups: string[][]) {
     e.preventDefault();
     e.stopPropagation();
     if (drag) return;
-    const all = cards(), was = all.map(el => el.getBoundingClientRect());
-    const from = ids.indexOf(id), { first, last } = rangeOf(id), to = placeBy(e.key, was, first, last, from);
-    if (to === from) return;
-    flushSync(() => place(id, from, to));
-    all.forEach((el, i) => glide(el, was[i]));
-    all[from].scrollIntoView({ block: 'nearest' });
+    const card = e.currentTarget.closest<HTMLElement>('[data-theme]'), was = gather(), { from, first, last } = placeOf(id);
+    flushSync(() => place(id, placeBy(e.key, cards().map(el => el.getBoundingClientRect()), first, last, from)));
+    was.forEach((r, el) => glide(el, r, el === card));
+    card?.scrollIntoView({ block: 'nearest' });
   }
 
   // How the card of theme `id` is drawn while one is held: that one as the pointer has it, the others in the
@@ -144,10 +162,11 @@ export function useArranging(groups: string[][]) {
   return { grid, grab, key, shift, arranging: !!drag, clicked: () => !clickless.current };
 }
 
-// A card comes to its place from where it was.
-function glide(el: HTMLElement, was: DOMRect) {
+// A card comes to its place from where it was, `over` the others or among them.
+function glide(el: HTMLElement, was: DOMRect, over = false) {
   if (calm() || !el.isConnected) return;
   const now = el.getBoundingClientRect(), dx = was.left - now.left, dy = was.top - now.top;
   if (Math.hypot(dx, dy) < 1) return;
-  el.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 1 }, { transform: 'none', zIndex: 1 }], { duration: 167, easing: ARRIVE });
+  // To wherever it is drawn by then: the others are already making room for the one held.
+  el.animate({ transform: [`translate(${dx}px, ${dy}px)`], ...(over ? { zIndex: [1, 1] } : {}) }, { duration: 167, easing: ARRIVE });
 }

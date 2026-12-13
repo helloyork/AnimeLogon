@@ -113,6 +113,8 @@
 
 /* The themes being arranged (arranging.tsx): the one held is over the others, which make room for it. */
 :root:has(.grid.arranging) body { cursor: grabbing; }
+/* A card that changes places does not take the page along with it. */
+.grid { overflow-anchor: none; }
 .grid.arranging > .tcard { pointer-events: none; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
 .grid.arranging > .tcard.lifted { z-index: 1; transition: none; }
 /* The one held has the focus, which would show its buttons. */
