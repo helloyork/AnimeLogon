@@ -4,10 +4,11 @@
 // From the page:
 //   effectThumbs {width, height, side, sprite, list}
 //       `width` x `height`: a frame. `side`: the longest side a picture is made smaller to. `sprite` {width,
-//       height, bytes}: what particles wear, B G R A in base64. `list` [{key, picture, document, from, step,
+//       height, bytes}: what particles wear, B G R A in base64. `list` [{key, picture, preset, document, from, step,
 //       frames}]: in the order they are to be drawn, in place of any asked for before and not drawn yet; `picture`
 //       the name of the pixels of the project's picture the scene's "picture" is, empty for the picture the
-//       project was made from while it is not yet a scene.
+//       project was made from while it is not yet a scene; `preset` one of the author's own presets (host_presets.cpp),
+//       whose pictures the scene's "worn-1" and on are.
 // To the page:
 //   effectThumb {key, ok, frames}   drawn, and to be fetched as fx/<key>.jpg; or not (ok false)
 #include "host.h"
@@ -56,6 +57,13 @@ void Host::EffectThumbs(const json::Value &m) {
         ask.from = a[L"from"].Num();
         ask.step = a[L"step"].Num();
         ask.frames = (int)a[L"frames"].Num(1);
+        // One of the author's own presets, with the pictures its particles wear.
+        if (const auto preset = presets_.Find(a[L"preset"].Str()); preset && !preset->pictures.empty())
+            ask.worn = [preset] {
+                std::vector<scenedraft::PixelsRef> worn;
+                for (const presets::Picture &p : preset->pictures) worn.push_back(presets::Decode(p));
+                return worn;
+            };
         if (effectthumbs::ValidKey(ask.key)) batch->asks.push_back(std::move(ask));
     }
     if (!effectThumbs_) effectThumbs_ = std::make_unique<effectthumbs::Maker>(hwnd_, kEffectThumbs);

@@ -26,6 +26,7 @@ import { dropBone, removeChain } from './bonehand';
 import { boneTool } from './bonetool';
 import { posedBone } from './posing';
 import { effectIcon } from './sceneicons';
+import { saveAsPreset } from './ownpresets';
 import { PresetPick } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { effectLabel, effectTitle, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
@@ -144,11 +145,12 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
   const [naming, setNaming] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const pick = () => select(layer.id, effectPart(effect.id));
-  // Selected elsewhere, on the stage or by adding it, it is brought into sight.
-  const seen = useRef(on);
+  // Selected elsewhere, on the stage or by adding it, it is brought into sight. Not by a press on what is in it: that has to
+  // stay under the pointer until it is let go of, or it is no click.
+  const seen = useRef(on), pressed = useRef(false);
   if (on !== seen.current) {
     seen.current = on;
-    if (on) requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
+    if (on && !pressed.current) requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
   }
   const press = () => {
     if (!on) {
@@ -197,6 +199,8 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
                 <MenuItem disabled={at === 0} onClick={() => move(at - 1)}>{tr('scene.effect.up')}</MenuItem>
                 <MenuItem disabled={at === count - 1} onClick={() => move(at + 1)}>{tr('scene.effect.down')}</MenuItem>
                 <MenuDivider />
+                <MenuItem onClick={() => saveAsPreset({ kind: 'effect', layer, effect }, name)}>{tr('preset.save')}</MenuItem>
+                <MenuDivider />
                 <MenuItem secondaryContent="Delete" onClick={() => removeEffect(effect.id)}>{tr('layers.delete')}</MenuItem>
               </MenuList>
             </MenuPopover>
@@ -206,7 +210,12 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
         </span>
       </div>
       {/* A press anywhere in it selects its effect first: the mask it paints is the selected effect's. */}
-      {open && <div className="fx-b" onPointerDownCapture={() => { if (!on) pick(); }}><EffectFields layer={layer} effect={effect} /></div>}
+      {open && <div className="fx-b" onPointerDownCapture={() => {
+        if (on) return;
+        pressed.current = true;
+        pick();
+        requestAnimationFrame(() => { pressed.current = false; });
+      }}><EffectFields layer={layer} effect={effect} /></div>}
     </div>
   );
 }
@@ -237,15 +246,16 @@ function EffectName({ effect, name, done }: { effect: string; name: string; done
 function EffectFields({ layer, effect }: { layer: SceneLayer; effect: SceneEffect }) {
   const o: Owner = { layer, effect, of: effect.type }, info = effectInfo(effect.type);
   const byName = new Map(info?.params.map(a => [a.name, a])), presets = presetsOf(addedAs(effect), effect.type);
-  // What a preset sets is free to be set: no sound, data, key frames or setting has it.
-  const free = presets?.every(([, v]) => Object.keys(v).every(k => byName.has(k) && !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  // What a preset of ours sets is there to be set, and no setting has it; and whether sound, data or key frames do.
+  const sets = [...new Set(presets?.flatMap(([, v]) => Object.keys(v)))], offered = sets.every(k => byName.has(k) && !effect.params[k]?.startsWith('$'));
+  const free = !layer.motions.some(m => sets.some(k => m.property === `${effect.id}.${k}`) && (m.kind === 'drive' || m.kind === 'keys'));
   const said = (v: Values) => Object.entries(v).map(([k, x]) => `${valueName(effect.type, k)} ${saidValue(o, byName.get(k)!, Number(x))}`).join(' · ');
   return (
     <>
       {info && (
         <div className="props scene-props">
-          {presets && free && <PresetPick id={`preset-${effect.id}`} owner={effect.id} presets={presets} has={name => valueOf(o, byName.get(name)!)} said={said}
-            edits={v => [{ do: 'effectSet', effect: effect.id, values: v }]} />}
+          <PresetPick id={`preset-${effect.id}`} of={{ kind: 'effect', layer, effect }} owner={effect.id} presets={offered ? presets : []} free={free} has={name => valueOf(o, byName.get(name)!)} said={said}
+            edits={v => [{ do: 'effectSet', effect: effect.id, values: v }]} />
           {inOrder(effect.type, info.params).map(a => <SceneField key={a.name} o={o} a={a} />)}
         </div>
       )}
@@ -396,6 +406,7 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
       {PARTICLE_GROUPS.map(([value, title, names]) => (
         <Section key={value} value={value} title={tr(title)} sections={sections}>
           <div className="props scene-props">
+            {value === 'common' && <PresetPick id={`preset-${layer.id}`} of={{ kind: 'particles', layer }} owner={layer.id} />}
             {value === 'common' && preset && (
               <><span /><ChoiceField id="particles-kind" label={tr('scene.kind')} value={preset} modified={false} onReset={() => {}} options={Object.keys(theCatalog()?.presets ?? {}).map(p => ({ value: p, label: particlesName(p) }))} write={change} /></>
             )}
@@ -482,7 +493,8 @@ export function CameraView() {
   const set = cameraSet, seconds = cameraSeconds(), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 });
   return (
     <>
-      <Head title={tr('layers.camera')} menu={<MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>} />
+      <Head title={tr('layers.camera')} menu={<CameraItems />} />
+      <div className="props scene-props camera-preset"><PresetPick id="preset-camera" of={{ kind: 'camera' }} owner="camera" /></div>
       {now.camera.motions.map((m, at) => {
         // Additive tracks are in the last section of what they add to (CameraAdded), or have one of their own below.
         if (m.add === 'true' || !CAMERA_NAMES[m.property]) return null;
@@ -520,6 +532,15 @@ function CameraAdded({ property }: { property: string }) {
     <>
       <AddedTracks id="#camera" property={property} written={property === 'scale' ? '1' : '0'} scale={scale} />
       <Button size="sm" className="in-section" icon={<Add16Regular />} onClick={() => void addAdditive('#camera', property)}>{tr('track.add')}</Button>
+    </>
+  );
+}
+export function CameraItems() {
+  return (
+    <>
+      <MenuItem disabled={!scene()?.camera.motions.length} onClick={() => saveAsPreset({ kind: 'camera' }, tr('layers.camera'))}>{tr('preset.save')}</MenuItem>
+      <MenuDivider />
+      <MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>
     </>
   );
 }

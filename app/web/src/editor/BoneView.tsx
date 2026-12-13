@@ -17,7 +17,7 @@ import { WeightSections } from './BoneWeights';
 import { bodyOf, swayOf } from './bakeable';
 import { BakeKeys } from './BakeKeys';
 import { ChoiceField } from './fields';
-import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, HEAD, holds, isBody, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
+import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, HEAD, holds, isBody, rootOf, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
 import { askCatalog, canAnimate, chainOf, chainsOf, edit, scene, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
 import { holderOf, POSE, posedBone, PROPERTIES, resetPose } from './posing';
@@ -25,6 +25,8 @@ import { addedTo } from './sheet';
 import { setTarget, targetOf, useKeying } from './keying';
 import { trackName } from './keyframes';
 import { PhysicsSection } from './PhysicsView';
+import { saveAsPreset } from './ownpresets';
+import { physicsOf } from './physics';
 import { PresetPick, useLit } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { Head } from './SceneView';
@@ -269,16 +271,16 @@ export function SwayFields({ layer, chain }: { layer: SceneLayer; chain: BoneCha
   const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), s = scene(), periodLit = useLit(id, 'period');
   // A wind is written for three swings; this chain may repeat after another number of them.
   const said = (v: Values) => `${valueName('sway', 'strength')} ${saidValue(o, find('strength')!, Number(v.strength))} · ${valueName('sway', 'period')} ${(Number(v.period) / 3).toFixed(1)} ${tr('unit.seconds')}`;
-  // What a wind sets is free to be set: no sound or setting has it.
-  const free = !values.strength?.startsWith('$') && !bone.motions.some(m => m.property === 'sway.strength' && (m.kind === 'drive' || m.kind === 'keys'));
+  // What a wind sets is free to be set: no sound has it; and where a setting has it, no wind is offered.
+  const free = !bone.motions.some(m => m.property === 'sway.strength' && (m.kind === 'drive' || m.kind === 'keys'));
   if (!period) return null;
   return (
     <>
       <div className="props scene-props">
         {/* The period is said for one swing, whatever the number of them after which it repeats. */}
-        {free && <PresetPick id={`wind-${id}`} owner={id} label={tr('bones.wind')} presets={WINDS} said={said}
+        <PresetPick id={`wind-${id}`} of={{ kind: 'sway', layer, bone: rootOf(chain.id) }} owner={id} label={tr('bones.wind')} presets={values.strength?.startsWith('$') ? [] : WINDS} free={free} said={said}
           has={name => (name === 'period' ? String((+valueOf(o, period) / swings) * 3) : valueOf(o, find(name)!))}
-          edits={v => [{ do: 'boneSet', id, values: { 'sway.strength': v.strength, 'sway.period': +((Number(v.period) / 3) * swings).toFixed(4) } }]} />}
+          edits={v => [{ do: 'boneSet', id, values: { 'sway.strength': v.strength, 'sway.period': +((Number(v.period) / 3) * swings).toFixed(4) } }]} />
         <SceneField o={o} a={find('strength')!} />
         <span />
         <SceneNumber id="bone-period" label={valueName('sway', 'period')} detail={valueDetail('sway', 'period')} value={+valueOf(o, period) / swings} lit={periodLit} scale={range(0.5, 12, 1, 1, tr('unit.seconds'), { min: 0.2, max: 60, bend: 1.6 })}
@@ -335,6 +337,8 @@ export function ChainItems({ layer, chain, bone, onRename }: { layer: SceneLayer
     <>
       {onRename && <MenuItem secondaryContent="F2" onClick={onRename}>{tr('layers.rename')}</MenuItem>}
       {!holds(chain) && beside(layer, chain).length > 0 && boneOf(layer, chain.id).sways && <MenuItem onClick={() => void swayBeside(layer, chain)}>{tr('bones.sway.beside')}</MenuItem>}
+      {boneOf(layer, chain.id).sways && <MenuItem onClick={() => saveAsPreset({ kind: 'sway', layer, bone: rootOf(chain.id) }, `${chain.name} · ${tr('bones.sway')}`)}>{tr('preset.save_sway')}</MenuItem>}
+      {physicsOf(scene(), layer, chain) && <MenuItem onClick={() => saveAsPreset({ kind: 'physics', layer, bone: rootOf(chain.id) }, `${chain.name} · ${tr('bones.physics')}`)}>{tr('preset.save_physics')}</MenuItem>}
       {bone && <MenuItem secondaryContent="Delete" onClick={() => void dropBone(layer, bone)}>{tr('bones.delete')}</MenuItem>}
       <MenuItem secondaryContent={bone ? undefined : 'Delete'} onClick={() => void removeChain(layer, chain.id)}>{tr(bone ? 'bones.delete_chain' : 'layers.delete')}</MenuItem>
     </>

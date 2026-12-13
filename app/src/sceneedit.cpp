@@ -2766,11 +2766,8 @@ void DropTracks(Scene &s, const std::vector<std::wstring> &tracks) {
 
 }  // namespace
 
-Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas) {
-    Scene s(m);
-    if (!s.ok()) return s.Broken();
-    project::BonePhysics physics;
-    if (const auto was = s.physics.find(bone); was != s.physics.end()) physics = was->second;
+Result PhysicsValues(const Values &values, project::BonePhysics *of) {
+    project::BonePhysics &physics = *of;
     const project::BonePhysics plain;
     for (const auto &[what, value] : values) {
         double v = 0;
@@ -2784,6 +2781,15 @@ Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &value
         else return Refuse("project.refused.value");
     }
     if (!project::BonePhysics::Fits(physics)) return Refuse("project.refused.value");
+    return {};
+}
+
+Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    project::BonePhysics physics;
+    if (const auto was = s.physics.find(bone); was != s.physics.end()) physics = was->second;
+    if (Result set = PhysicsValues(values, &physics); !set.why.empty()) return set;
     if (const char *why = Simulate(s, bone, &physics, name, canvas)) return Refuse(why);
     s.made = physics.tracks;
     s.physics[bone] = std::move(physics);
@@ -3490,6 +3496,7 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
                         long long n = 0;
                         ParseInt(std::wstring_view(s.NewId(L"track")).substr(6), &n);
                         tracks[track] = L"track-" + std::to_wstring(n + (long long)tracks.size());
+                        s.Name(tracks[track], old.NameOf(track));
                     }
                 for (Element &c : e.children) {
                     if (const auto now = tracks.find(Get(c, L"id")); now != tracks.end()) Put(&c, L"id", now->second);
@@ -3501,8 +3508,10 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             e.children.push_back(Blink(blink, false));
             if (!twice.empty()) {
                 Element add = Blink(twice, true);
-                add.attributes.insert(add.attributes.begin() + 1, {{L"add", L"true"}, {L"id", s.NewId(L"track")}});
+                const std::wstring track = s.NewId(L"track");
+                add.attributes.insert(add.attributes.begin() + 1, {{L"add", L"true"}, {L"id", track}});
                 e.children.push_back(std::move(add));
+                s.Name(track, i18n::Tr("eyes.clip_twice"));
             }
         }
         if (mine != list.end()) *mine = std::move(e);

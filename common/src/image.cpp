@@ -501,6 +501,39 @@ bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t b
     return WritePng(width, height, straight, (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
 }
 
+bool EncodeStraightPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    return WritePng(width, height, std::vector<uint8_t>(bgra, bgra + bgraBytes), (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
+}
+
+Status DecodeStraightPng(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    *out = Picture();
+    // The signature, the header chunk's length and name, and the width and the height, most significant byte first.
+    static constexpr uint8_t kStart[16] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    if (!bytes || size < 33 || !std::equal(std::begin(kStart), std::end(kStart), bytes)) {
+        *why = L"is not a PNG";
+        return Status::NotAnImage;
+    }
+    const auto number = [&](size_t at) { return (uint32_t)bytes[at] << 24 | (uint32_t)bytes[at + 1] << 16 | (uint32_t)bytes[at + 2] << 8 | bytes[at + 3]; };
+    const uint32_t w = number(16), h = number(20);
+    if (!w || !h || w > (uint32_t)maxSide || h > (uint32_t)maxSide) {
+        *why = Format(L"is %ux%u, more pixels than allowed", w, h);
+        return Status::TooManyPixels;
+    }
+    const Status status = FromBytes(bytes, size, out, why, Keep{true, 0, (uint64_t)maxSide * maxSide, true});
+    if (status == Status::Ok && (out->width > maxSide || out->height > maxSide)) {
+        *out = Picture();
+        *why = L"is larger than it says";
+        return Status::TooManyPixels;
+    }
+    return status;
+}
+
 bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::wstring *why) {
     std::wstring local;
     if (!why) why = &local;

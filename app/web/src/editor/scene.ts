@@ -244,10 +244,11 @@ export function ask(op: string, args: Record<string, unknown>): Promise<ProjectA
 
 // Edits made together, which is one step to undo; with a `gesture`, one step with every other edit of it, and
 // with `live` not written until one without it. A refusal is said and changes nothing.
-// What they make of loops that come round smoothly is kept so, unless that is off (loops.ts).
-export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '', loops = smoothLoops() } = {}): Promise<ProjectAnswer> {
+// What they make of loops that come round smoothly is kept so, unless that is off (loops.ts). With `fresh`, they are made to
+// the scene as it was when the gesture began, whatever the gesture has made of it since.
+export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false, step = '', loops = smoothLoops(), fresh = false } = {}): Promise<ProjectAnswer> {
   const was = scene();
-  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}), ...(loops ? { loops } : {}) });
+  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}), ...(step ? { step } : {}), ...(loops ? { loops } : {}), ...(fresh ? { fresh } : {}) });
   if (a.ok && !edits.some(e => 'attach' in ((e.values as Values | undefined) ?? {}))) sayLoosened(was);
   // Once for all the steps of a gesture.
   if (!a.ok && a.why && !quiet && (!gesture || told !== gesture)) {
@@ -270,11 +271,12 @@ export const attachLayers = (ids: string[], to: string | null) => edit(outermost
 
 // The edits of a gesture: while it lasts the latest is made, the next once that is answered, so that none waits
 // in line behind others that are out of date; and the last one is written, or with `cancel` all of them put back. With `refused` it is told why one is,
-// or that the latest was not, instead of the person. `step` is what undo calls it, where that is not told from the edits.
-export function liveEdits(refused?: (why: string) => void, step = '') {
+// or that the latest was not, instead of the person. `step` is what undo calls it, where that is not told from the edits;
+// `how` is said of each of them (edit).
+export function liveEdits(refused?: (why: string) => void, step = '', how: { loops?: boolean; fresh?: boolean } = {}) {
   const gesture = newGesture();
   let next: Edit[] | null = null, last: Edit[] | null = null, waiting = false, on = false;
-  const make = (edits: Edit[], live: boolean) => edit(edits, { gesture, live, quiet: !!refused, step }).then(a => { refused?.(a.ok ? '' : a.why); return a; });
+  const make = (edits: Edit[], live: boolean) => edit(edits, { ...how, gesture, live, quiet: !!refused, step }).then(a => { refused?.(a.ok ? '' : a.why); return a; });
   const pump = () => {
     if (waiting || !next) return;
     const edits = next;
@@ -283,8 +285,9 @@ export function liveEdits(refused?: (why: string) => void, step = '') {
     make(edits, true).then(() => { waiting = false; pump(); });
   };
   return {
-    step(edits: Edit[]) {
+    step(edits: Edit[], called = step) {
       if (!on) duringSteps(on = true);
+      step = called;
       next = last = edits;
       pump();
     },
@@ -305,7 +308,7 @@ export function liveEdits(refused?: (why: string) => void, step = '') {
 
 // Edits that need the picture to be animated: it is, in the same step, where it was not yet. `make` is given
 // the scene there is then, and may take a while.
-export async function change(make: (s: ProjectScene) => Edit[] | Promise<Edit[]>): Promise<ProjectAnswer | null> {
+export async function change(make: (s: ProjectScene) => Edit[] | Promise<Edit[]>, how: { step?: string; loops?: boolean } = {}): Promise<ProjectAnswer | null> {
   const gesture = newGesture();
   if (!scene()) {
     const a = await ask('projectAnimate', { gesture });
@@ -315,7 +318,7 @@ export async function change(make: (s: ProjectScene) => Edit[] | Promise<Edit[]>
     }
   }
   const s = scene();
-  const a = s && await edit(await make(s), { gesture });
+  const a = s && await edit(await make(s), { ...how, gesture });
   return a?.ok ? a : null;
 }
 

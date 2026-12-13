@@ -65,7 +65,10 @@ test('playing goes on from the moment held, at its speed; a step holds it', asyn
   assert.ok(t > 2.1 && t < 2.6, `${t}`);
   stepStage(1);
   assert.ok(stageHeld());
-  assert.equal(stageTime(), (Math.round(t * FRAMES) + 1) / FRAMES);
+  // It plays on between the two readings, so the step may be from a frame or so later than `t` is.
+  const at = stageTime(), least = (Math.round(t * FRAMES) + 1) / FRAMES;
+  assert.equal(at, onFrame(at));
+  assert.ok(at >= least && at < least + 0.5, `${at} after ${t}`);
 });
 
 test('the start keeps it playing or held, and forgets how far it went', async () => {

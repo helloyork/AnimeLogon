@@ -305,16 +305,20 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
   const selected = options.find(o => o.value === value);
   const shown = selected?.label ?? value;
   // The chosen entry in a span of its own, so that one too long for the field (a file's name) is
-  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at.
+  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at. Fluent's button that
+  // clears it, which these never show and which has an English name, is left out.
   return (
     <Dropdown id={id} aria-label={label} disabled={disabled} className={cx('select', size === 'sm' && 'sm', className)} size={size === 'sm' ? 'small' : 'medium'}
-      expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
+      expandIcon={<ChevronDown12Regular />} clearButton={null} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       button={{ children: <span className="value">{shown}</span>, title: shown }}
       value={shown} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
       {options.map(o => <Option key={o.value} value={o.value} text={o.label} className={o.apart ? 'apart' : undefined}>{o.label}</Option>)}
     </Dropdown>
   );
 }
+
+// The button that opens a list one can type into, as a screen reader names it: Fluent's own name for it is English.
+export const openList = (label: string, icon: ReactElement) => ({ children: icon, 'aria-label': t('common.open_list', { name: label }) });
 
 // A list one can also type into to find an entry (the fonts). What is typed only searches: emptying
 // the field, or typing what no entry starts with, leaves the choice as it was, and closing the list
@@ -323,7 +327,7 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
 const ACTION = ' action';  // no entry's value starts with a space: font names are trimmed
 export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder, action }: {
   id?: string;
-  label?: string;
+  label: string;
   options: Choice[];
   value: string;
   onChange: (v: string) => void;
@@ -349,7 +353,7 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   // (fluent.css) and shows whole when pointed at, as Select's does.
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
-      expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
+      expandIcon={openList(label, <ChevronDown12Regular />)} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       value={query ?? current} title={query === null ? current : undefined} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
       onOptionSelect={(_, d) => pick(d.optionValue)}>

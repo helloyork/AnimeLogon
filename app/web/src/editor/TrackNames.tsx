@@ -9,26 +9,31 @@ import type { ProjectScene } from '../types';
 import { cx } from '../ui/controls';
 import { MuteSolo, TrackNameInput } from './AddedTracks';
 import { ClipTag, rowTracks } from './ClipBar';
+import { trackName } from './keyframes';
 import { isTarget, useKeying } from './keying';
 import { pickBone } from './posing';
 import { CAMERA, effectPart, findLayer, isGround } from './scene';
-import { trackKey, type Open, type SheetRow } from './sheet';
+import { beginsFolded, trackKey, type Folded, type Open, type SheetRow } from './sheet';
 
 export const ROW = 24;
 // So many rows more than show are drawn on either side, and they are changed that many at a time.
 const MORE = 8;
 
-// What a row's name hides under it while it is folded, kept while the window lasts.
-const folded = new Set<string>();
+// What a row's name hides under it while it is folded, kept while the window lasts: the rows that are not as they begin
+// (sheet.ts beginsFolded), and what that comes to, which is another each time one is folded or opened.
+const turned = new Set<string>();
+const foldedNow = (): Folded => ({ has: key => turned.has(key) !== beginsFolded(key) });
+let folded = foldedNow();
 const foldListeners = new Set<() => void>();
 export function foldRows(keys: Iterable<string>, close: boolean) {
   for (const key of keys) {
-    if (close) folded.add(key);
-    else folded.delete(key);
+    if (close !== beginsFolded(key)) turned.add(key);
+    else turned.delete(key);
   }
+  folded = foldedNow();
   foldListeners.forEach(f => f());
 }
-export function useFoldedRows(): ReadonlySet<string> {
+export function useFoldedRows(): Folded {
   const [, redraw] = useState(0);
   useEffect(() => {
     const f = () => redraw(n => n + 1);
@@ -54,6 +59,8 @@ function fold(rows: SheetRow[], at: number, beside: boolean) {
 export function followRow(row: SheetRow) {
   // The background is selected as its row in the list selects it: as nothing else.
   if (row.kind === 'holder') select(row.holder === CAMERA ? CAMERA : isGround(row.holder) ? null : row.holder, null, getState().also.includes(row.holder) ? getState().also : []);
+  // A chain's physics: the chain, whose panel has it.
+  else if (row.made && row.bone) pickBone(row.holder, row.bone);
   // A bone's, or its chain's, is picked to be posed.
   else if (row.bone) pickBone(row.holder, row.bone, true);
   else if (row.kind === 'part' && !row.key.includes('/') && findLayer(row.holder)) select(row.holder, effectPart(row.key.slice(row.key.indexOf('|') + 1)));
@@ -94,8 +101,8 @@ export function TrackNames({ rows, s, open, top, picked, colours, drawn, naming 
         return (
           <div key={row.key} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.kind === 'track' ? undefined : row.open} aria-selected={chosen || undefined}
             className={cx('time-name', row.kind, row.muted && 'muted', chosen && 'picked', drawn && key && !drawn.has(key) && 'undrawn')} style={{ paddingLeft: 6 + row.depth * 14, ...(colour ? { borderLeftColor: colour } : {}) }}
-            title={row.added ? `${tr('timeline.added')} · ${row.label}` : row.label} onClick={e => onName(row, e)} onContextMenu={e => { e.preventDefault(); rowTracks(row); onMenu({ x: e.clientX, y: e.clientY }, row); }}
-            onDoubleClick={row.added ? () => onNaming(row.key) : undefined}>
+            title={row.added ? `${row.made ? tr('bones.physics') : tr('timeline.added')} · ${row.label}` : row.label} onClick={e => onName(row, e)} onContextMenu={e => { e.preventDefault(); rowTracks(row); onMenu({ x: e.clientX, y: e.clientY }, row); }}
+            onDoubleClick={row.added && !row.made ? () => onNaming(row.key) : undefined}>
             {row.kind === 'track' ? <span className="twist">{row.ref && isTarget(row.ref, s) && <Edit12Regular className="target" aria-label={tr('track.target')} title={tr('track.target')} />}</span> : (
               <button type="button" className="twist" tabIndex={-1} aria-label={tr(row.open ? 'timeline.fold' : 'timeline.unfold', { name: row.label })} title={tr(row.open ? 'timeline.fold.tip' : 'timeline.unfold.tip')}
                 onClick={e => { e.stopPropagation(); fold(rows, first + n, e.altKey); }}>
@@ -104,7 +111,8 @@ export function TrackNames({ rows, s, open, top, picked, colours, drawn, naming 
             )}
             {row.added && naming === row.key ? <TrackNameInput track={row.ref!} s={s} onDone={() => onNaming('')} /> : <span className="ellipsis">{row.label}</span>}
             {row.clip && !open && <ClipTag clip={row.clip} s={s} small={row.added} />}
-            {row.added && <MuteSolo track={row.ref!} s={s} />}
+            {row.added ? <MuteSolo tracks={[row.ref!]} name={row.made ? row.label : trackName(row.ref!.id, row.ref!.track!, s)} s={s} />
+              : row.made && row.kind === 'part' && <MuteSolo tracks={row.of.filter(r => r.track)} name={row.label} s={s} />}
           </div>
         );
       })}

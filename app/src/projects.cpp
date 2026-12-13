@@ -810,13 +810,13 @@ void Projects::Put(Library &library, project::Moment next, const std::vector<std
 }
 
 bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
-                    const scenedrag::Canvas &canvas, bool loops) {
+                    const scenedrag::Canvas &canvas, bool loops, bool fresh) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
     // The scene when the gesture began: the last step's, once the gesture has made it.
     const bool begun = open_->asked && open_->asked == open_->gesture && !open_->undo.empty() && open_->undo.back().animation;
-    const sceneedit::MomentRef was = open_->now.animation, before = begun ? open_->undo.back().animation : was;
+    const sceneedit::MomentRef was = fresh && begun ? open_->undo.back().animation : open_->now.animation, before = begun ? open_->undo.back().animation : was;
     const auto plain = [loops](const sceneedit::MomentRef &m) { return loops ? sceneedit::LoopsOpened(m) : m; };
     sceneedit::Result all{plain(was), L"", {}};
     sceneedit::With with{[this](const scenedraft::Pixels &p) { return open_->folder->Put(p); }, before == was ? all.moment : plain(before), canvas};
@@ -863,6 +863,8 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
         const bool moved = std::any_of(edits.begin(), edits.end(), [](const json::Value &e) { return e[L"do"].Str() == L"keysMove"; });
         all.moment = sceneedit::LoopsKept(all.moment, was, moved ? before : was);
     }
+    // One thing shown in place of another: the step is called what the last one is.
+    if (fresh && begun) open_->undo.back().step = StepName();
     return Set(library, all, made, why, &stack);
 }
 

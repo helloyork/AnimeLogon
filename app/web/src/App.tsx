@@ -1,4 +1,4 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { FluentProvider, Toast, Toaster, ToastFooter, ToastTitle, useId, useToastController } from '@fluentui/react-components';
 import { Dialogs } from './dialogs/Dialogs';
 import { EditorHome } from './editor/EditorHome';
@@ -15,6 +15,7 @@ import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { EDITOR, send } from './native';
+import { askPresets, takeDroppedPresets } from './editor/ownpresets';
 import { t, type Key } from './i18n';
 import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
@@ -45,6 +46,11 @@ export function App() {
   const dark = useDark();
   const s = useStore();
   useBack();
+  useEffect(() => {
+    if (!EDITOR) return;
+    askPresets();
+    return takeDroppedPresets();
+  }, []);
   return (
     <FluentProvider theme={dark ? darkTheme : lightTheme}>
       <div className="app">
@@ -181,11 +187,13 @@ function BusyBar() {
   );
 }
 
-// Over the library, above the rotation's bar at the window's foot (56 px).
+// Over the library, above the rotation's bar at the window's foot (56 px); in the Editor above the timeline, whose keys
+// and curves what they say is often about. How high that is is measured as one is shown.
 let toastSeq = 0;
 function Toasts() {
   const s = useStore();
   const docked = !EDITOR && !s.setup && !!s.lib && pageOf(s) === 'library';
+  const [timeline, setTimeline] = useState(0);
   const toasterId = useId('toaster');
   const { dispatchToast, dismissToast } = useToastController(toasterId);
   useEffect(
@@ -194,6 +202,7 @@ function Toasts() {
       // button closes it.
       onToast((text, action) => {
         const toastId = action ? `toast-${++toastSeq}` : undefined;
+        setTimeline(document.querySelector('.timeline')?.getBoundingClientRect().height ?? 0);
         dispatchToast(
           <Toast className="toast">
             <ToastTitle>{text}</ToastTitle>
@@ -208,5 +217,5 @@ function Toasts() {
       }),
     [dispatchToast, dismissToast],
   );
-  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 80 : 24 }} />;
+  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 80 : timeline + 24 }} />;
 }

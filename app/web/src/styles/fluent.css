@@ -119,6 +119,9 @@
 .dialog .fui-DialogActions { gap: var(--s2); }
 
 /* --- toasts --- */
+/* What lies under one takes the pointer as if it were not there: only its own button does not. */
+.fui-FluentProvider .fui-ToastContainer { pointer-events: none; }
+.toast .link { pointer-events: auto; }
 .toast.fui-Toast {
   padding: 10px 16px;
   border-radius: var(--r-md);

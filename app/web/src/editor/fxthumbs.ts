@@ -3,8 +3,9 @@
 // keeps them while the project is open; so does this, by key, which changes with the picture or the scene of one.
 import { send } from '../native';
 
-// `picture`: the name of the pixels the scene's "picture" is, empty for the picture the project was made from.
-export interface ThumbAsk { key: string; picture: string; document: string; from: number; step: number; frames: number }
+// `picture`: the name of the pixels the scene's "picture" is, empty for the picture the project was made from. `preset`: one
+// of the author's own, whose pictures the scene's "worn-1" and on are.
+export interface ThumbAsk { key: string; picture: string; preset?: string; document: string; from: number; step: number; frames: number }
 export interface ThumbBatch {
   project: string;
   width: number;

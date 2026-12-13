@@ -59,6 +59,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_area.cpp
         src/host_effects.cpp
         src/host_feed.cpp
+        src/host_presets.cpp
         src/host_preview.cpp
         src/host_project.cpp
         src/host_publish.cpp
@@ -77,6 +78,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
         src/parts.cpp
         src/pictures.cpp
+        src/presetstore.cpp
         src/placesearch.cpp
         src/callcli.cpp
         src/eyefinder.cpp

@@ -19,6 +19,8 @@ import * as clipview from './editor/clipview';
 import * as stageclock from './editor/stageclock';
 import * as physics from './editor/physics';
 import * as areatool from './editor/areatool';
+import * as ownpresets from './editor/ownpresets';
+import * as presetapply from './editor/presetapply';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -99,5 +101,9 @@ export function exposeForTests() {
     // The stage's clock, and the tools that make an area (editor/stageclock.ts, editor/areatool.ts).
     stageclock,
     areatool,
+    // The author's own presets: those there are, files of them read and written without a dialog, and what one holds of a
+    // scene (editor/ownpresets.ts, editor/presetapply.ts).
+    ownpresets,
+    presetapply,
   });
 }

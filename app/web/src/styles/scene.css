@@ -116,6 +116,8 @@
 .fxthumb > .fxstrip { opacity: 0; animation: fx-strip 3s steps(1) infinite; transition: opacity .2s; }
 .fxthumb.drawn > .fxstrip { opacity: 1; }
 .fxthumb.drawn > .fxstill { visibility: hidden; }
+.fxstrand { display: block; width: 100%; height: 100%; }
+.fxstrand > path { fill: none; stroke: #e6e6ee; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 @keyframes fx-strip { to { transform: translateY(-100%); } }
 @media (prefers-reduced-motion: reduce) { .fxthumb > .fxstrip { animation: none !important; transition: none; } }
 .fxname { padding: 0 2px; }
@@ -126,6 +128,8 @@
 :root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
 .props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
 .props.scene-props:empty { display: none; }
+/* Above the cards, in line with what is in them. */
+.camera-preset:not(:empty) { margin: 0 calc(11px + var(--s3)) var(--s3); }
 /* The key frame mark (scenefields.tsx KeyMark): hollow, half filled where the value has key frames but none at the
    playhead, filled where one is there. */
 .key-mark { --key: #e8a33a; display: grid; place-items: center; width: 14px; height: 24px; padding: 0; border: 0; background: none; color: inherit; }
@@ -197,6 +201,9 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .range2 > .slider.over { z-index: 1; }
 .in-section { margin-top: var(--s3); }
 .props > .in-section { grid-column: 1 / -1; margin-top: var(--s1); }
+/* In a popover as in a card: as wide as it is, one under the other. */
+.bind-pop > .in-section { display: flex; width: 100%; }
+.bind-pop > .in-section + .in-section { margin-top: var(--s2); }
 /* What is said of the keys made of it, with the button that goes with it under the words where the panel is narrow. */
 .bake-note { flex-wrap: wrap; gap: var(--s2); min-height: 0; padding: var(--s2) var(--s3); margin: var(--s2) 0; font-size: 12px; }
 .bake-note > span { flex: 1 1 160px; }
