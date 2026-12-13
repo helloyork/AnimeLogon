@@ -309,7 +309,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         later.current.push(further);
       }
       // What is muted, and what one played alone leaves out, shows faintly; its weight with it.
-      if (row.ref && silent(row.ref, s, now.current.solo)) {
+      if (row.ref ? silent(row.ref, s, now.current.solo) : row.made && row.of.every(r => silent(r, s, now.current.solo))) {
         g.fillStyle = i.under;
         g.globalAlpha = 0.6;
         g.fillRect(0, y, w, ROW - 1);

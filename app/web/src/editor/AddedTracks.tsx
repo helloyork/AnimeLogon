@@ -7,12 +7,14 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/re
 import { Delete16Regular, Edit16Regular, MoreHorizontal16Regular, Rename16Regular } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t as tr } from '../i18n';
+import { calm } from '../motion';
 import type { ProjectScene } from '../types';
 import { cx, IconButton } from '../ui/controls';
 import { isSound } from './binding';
 import { Prop } from './fields';
 import { addAdditive, isTarget, keyedValue, setSolo, setTarget, totalNow, usePlayhead, useKeying, valueNow } from './keying';
 import { followsData, inputName, trackLabel, trackName } from './keyframes';
+import { keyPlace } from './keyplace';
 import { edit, scene } from './scene';
 import { Mark, SceneField, SceneNumber } from './scenefields';
 import type { Scale } from './scenewords';
@@ -21,20 +23,20 @@ import { TrackBinding, type Opened } from './TrackBinding';
 import { ownerOf } from './trackvalue';
 import { trackMute, trackOf, trackRemove, type TrackRef } from './tracks';
 
-export const muteTrack = (track: string, on: boolean) => void edit([trackMute([track], on)]);
+export const muteTracks = (tracks: string[], on: boolean) => void edit([trackMute(tracks, on)]);
 export const renameTrack = (track: string, name: string) => void edit([{ do: 'rename', id: track, name: name.trim() }]);
 
-// Its two switches, here and beside its name on the timeline.
-export function MuteSolo({ track, s }: { track: TrackRef; s: ProjectScene }) {
-  const solo = useKeying().solo.has(track.track!), muted = mutedTrack(s, track.track), name = trackName(track.id, track.track!, s);
+// Its two switches, here and beside its name on the timeline; or those of several tracks that go by one name there.
+export function MuteSolo({ tracks, name, s }: { tracks: TrackRef[]; name: string; s: ProjectScene }) {
+  const ids = tracks.map(t => t.track!), alone = useKeying().solo, solo = ids.every(id => alone.has(id)), muted = ids.every(id => mutedTrack(s, id));
   const one = (letter: string, on: boolean, label: string, press: () => void, kind: string) => (
     <button type="button" tabIndex={-1} className={cx('track-switch', kind, on && 'on')} aria-pressed={on} aria-label={`${label} ${name}`} title={label}
       onClick={e => { e.stopPropagation(); press(); }} onDoubleClick={e => e.stopPropagation()}>{letter}</button>
   );
   return (
     <span className="track-switches">
-      {one('M', muted, tr('track.mute'), () => muteTrack(track.track!, !muted), 'mute')}
-      {one('S', solo, tr('track.solo'), () => setSolo(track.track!, !solo), 'solo')}
+      {one('M', muted, tr('track.mute'), () => muteTracks(ids, !muted), 'mute')}
+      {one('S', solo, tr('track.solo'), () => setSolo(ids, !solo), 'solo')}
     </span>
   );
 }
@@ -59,13 +61,14 @@ export function TrackNameInput({ track, s, onDone }: { track: TrackRef; s: Proje
 // `id` and `property` are of the value, `written` what is written for it; `scale` is its own. `sways`: something turns it
 // that no track has, which what it comes to does not count.
 export function AddedTracks({ id, property, written, scale, sways = '' }: { id: string; property: string; written: string; scale: Scale; sways?: string }) {
-  useKeying();
-  const s = scene(), all = s ? addedTo(s, id, property) : [], time = usePlayhead(all.length > 0), [naming, setNaming] = useState(''), [bound, setBound] = useState<Opened | null>(null);
+  const { added } = useKeying(), s = scene(), all = s ? addedTo(s, id, property) : [], time = usePlayhead(all.length > 0), [naming, setNaming] = useState(''), [bound, setBound] = useState<Opened | null>(null);
+  const rows = useRef<HTMLDivElement>(null), last = all.at(-1), mine = !!last && added?.track === trackKey({ id, property, track: last.id! });
+  useEffect(() => { if (mine && added && rows.current) showAdded(added, rows.current); }, [added, mine]);
   if (!s || !all.length) return null;
   const total = totalNow({ id, property }, s, written, time), span = scale.high - scale.low;
   const room: Scale = { ...scale, low: -span / 2, high: span / 2, min: -Math.max(Math.abs(scale.min), Math.abs(scale.max)), max: Math.max(Math.abs(scale.min), Math.abs(scale.max)), bend: 1 };
   return (
-    <div className="added-tracks">
+    <div ref={rows} className="added-tracks">
       {all.map(m => {
         const ref: TrackRef = { id, property, track: m.id! }, t = trackOf(s, ref), name = trackName(id, m.id!, s), weight = ownerOf({ id, property: `${m.id}.weight` }, s), target = isTarget(ref, s);
         if (!t) return null;
@@ -75,7 +78,7 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
             <div className="added-head">
               <button type="button" className={cx('track-target', target && 'on')} aria-pressed={target} aria-label={`${tr('track.target')} ${name}`} title={tr('track.target')} onClick={() => setTarget(target ? { id, property } : ref)}><Edit16Regular /></button>
               {naming === m.id ? <TrackNameInput track={ref} s={s} onDone={() => setNaming('')} /> : <span className="ellipsis" title={name} onDoubleClick={() => setNaming(m.id!)}>{name}</span>}
-              <MuteSolo track={ref} s={s} />
+              <MuteSolo tracks={[ref]} name={name} s={s} />
               <Menu positioning={{ position: 'below', align: 'end' }}>
                 <MenuTrigger disableButtonEnhancement><IconButton size="xs" label={tr('common.more')} icon={<MoreHorizontal16Regular />} /></MenuTrigger>
                 <MenuPopover className="menu">
@@ -106,6 +109,19 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
     </div>
   );
 }
+// The track made last, the last of these, with what the value comes to under it: brought into view once, and lit for a moment.
+// Made here rather than on the timeline, what it adds has the focus, so that K and the arrow keys are for it.
+let shown: object | null = null;
+function showAdded(added: object, rows: HTMLElement) {
+  if (shown === added) return;
+  shown = added;
+  const track = [...rows.querySelectorAll<HTMLElement>(':scope > .added-track')].at(-1);
+  if (!track) return;
+  rows.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  track.scrollIntoView({ block: 'nearest' });
+  if (!calm()) track.animate([{ background: 'color-mix(in srgb, var(--accent), transparent 72%)' }, { background: 'transparent' }], { duration: 1600, easing: 'ease-out' });
+  if (keyPlace() === 'panel') track.querySelector<HTMLElement>('.slider')?.focus({ preventScroll: true });
+}
 const saidTotal = (v: number, c: Scale) => `${(v * c.factor).toFixed(c.digits)}${c.unit ? (/^[%°]$/.test(c.unit) ? c.unit : ' ' + c.unit) : ''}`;
 
 /* --- in the menus of the timeline --- */
@@ -118,9 +134,9 @@ export function TrackItems({ row, onRename, before }: { row: SheetRow | null; on
   return (
     <>
       {before}
-      <MenuItem onClick={() => onRename(row.key)}>{tr('layers.rename')}</MenuItem>
-      <MenuItem onClick={() => muteTrack(ref.track!, !muted)}>{tr(muted ? 'track.unmute' : 'track.mute')}</MenuItem>
-      <MenuItem onClick={() => setSolo(ref.track!, !alone)}>{tr(alone ? 'track.unsolo' : 'track.solo')}</MenuItem>
+      {!row.made && <MenuItem onClick={() => onRename(row.key)}>{tr('layers.rename')}</MenuItem>}
+      <MenuItem onClick={() => muteTracks([ref.track!], !muted)}>{tr(muted ? 'track.unmute' : 'track.mute')}</MenuItem>
+      <MenuItem onClick={() => setSolo([ref.track!], !alone)}>{tr(alone ? 'track.unsolo' : 'track.solo')}</MenuItem>
       <MenuItem onClick={() => void edit([trackRemove(ref)])}>{tr('track.remove')}</MenuItem>
       <MenuItem onClick={() => void addAdditive(ref.id, ref.property)}>{tr('track.add')}</MenuItem>
     </>

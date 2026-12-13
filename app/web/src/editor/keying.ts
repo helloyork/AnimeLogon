@@ -26,8 +26,9 @@ interface Keying {
   picked: string[];      // tracks picked by their names (sheet.ts trackKey)
   solo: ReadonlySet<string>;            // additive tracks the stage plays alone, by their ids
   targets: ReadonlyMap<string, string>; // by value, the additive track that takes what is done on the stage
+  added: { track: string } | null;      // the additive track made last, which the panel and the timeline bring into view
 }
-let state: Keying = { auto: false, selected: new Map(), picked: [], solo: new Set(), targets: new Map() };
+let state: Keying = { auto: false, selected: new Map(), picked: [], solo: new Set(), targets: new Map(), added: null };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -114,10 +115,12 @@ function play(solo: ReadonlySet<string>) {
 }
 // Played alone on the stage, the value is what is written for it and this track: the others, what sets it and its waves
 // are left out. Only here, while the project is open: it is no part of it.
-export function setSolo(track: string, on: boolean) {
+export function setSolo(tracks: string[], on: boolean) {
   const solo = new Set(state.solo);
-  if (on) solo.add(track);
-  else solo.delete(track);
+  for (const track of tracks) {
+    if (on) solo.add(track);
+    else solo.delete(track);
+  }
   play(solo);
 }
 // What a value comes to now: with whom it is heard, and what its inputs are.
@@ -132,12 +135,17 @@ export function weightNow(t: Track, s: ProjectScene, time = stageTime()): number
 }
 export const sayRefused = (t: TrackRef, why: 'muted' | 'weight') => toast(tr(`track.refused.${why}`, { name: trackName(t.id, t.track!) }));
 // A new additive track of a value, with a key at the playhead that adds nothing yet, in the clip open if there is one: what
-// is done on the stage goes into it.
-export async function addAdditive(id: string, property: string) {
+// is done on the stage goes into it, and its rows come into view (AddedTracks.tsx, Timeline.tsx). `close` puts away what it
+// was chosen in, which would cover them.
+export async function addAdditive(id: string, property: string, close?: () => void) {
   const s = scene(), open = s && openNow(s);
   if (!s) return;
   const a = await edit([trackAdd(id, property, { ...(open ? { clip: open.clip } : {}), keys: [{ at: playheadIn(null, s) ?? 0, value: 0, ease: 'auto' }] })]);
-  if (a.ok && a.made[0]) selectSheet(new Map(), [trackKey({ id, property, track: a.made[0] })]);
+  if (!a.ok || !a.made[0]) return;
+  close?.();
+  const track = trackKey({ id, property, track: a.made[0] });
+  selectSheet(new Map(), [track]);
+  set({ added: { track } });
 }
 // Of a track that is gone nothing is played alone any more; of another project (`all`) nothing is kept. Which track takes
 // what is done on the stage is kept, for one that undo and redo take away and bring back.

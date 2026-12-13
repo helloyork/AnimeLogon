@@ -26,7 +26,7 @@ import type { ProjectScene } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
-import { animated, foundRows, rulerView, sheetRows, shownFor, tOf, type Names, type Open, type View } from './sheet';
+import { animated, foundRows, rowsOver, rulerView, sheetRows, shownFor, tOf, type Names, type Open, type View } from './sheet';
 import { ClipBar, clipColour } from './ClipBar';
 import { followScene, headHeld, headNow, headText, headToStart, inputText, leaveClip, looping, openNow, playHead, readHead, seekHead, setLooping, snapHead, stepHead, useClipView } from './clipview';
 import { KeyRange } from './KeyRange';
@@ -42,7 +42,7 @@ import { effectLabel } from './scenewords';
 import { setSnapping, snapFrame, snapping, useSnapping, type Snapping } from './snapping';
 import { frameRate, RATES, readTime, seekStage, setFrameRate, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, timeText, useStageClock } from './stageclock';
 import { timelineKey } from './timelinekeys';
-import { foldRows, useFoldedRows } from './TrackNames';
+import { foldRows, ROW, useFoldedRows } from './TrackNames';
 import './toolhold';
 
 // The least room between two numbers on the ruler, in pixels.
@@ -204,10 +204,27 @@ export function Timeline({ of }: { of: DockHeld }) {
   const closed = useFoldedRows(), [query, setQuery] = useState<string | null>(null);
   const holders = useMemo(() => (!scene ? [] : open ? animated(scene, open.clip) : all ? animated(scene) : shownFor(scene, holdersOf(s.sel.inst, chosen(), scene))), [scene, all, s.sel, s.also, open?.clip]);
   // Found by what is typed over their names, folded or not.
-  const searched = query?.trim() ?? '', folds = [...closed].join('\n');
-  const rows = useMemo(() => (!scene ? [] : searched ? foundRows(sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), searched) : sheetRows(scene, holders, closed, namesOf(scene), open?.clip)), [scene, holders, searched, folds, open?.clip]);
+  const searched = query?.trim() ?? '';
+  const rows = useMemo(() => (!scene ? [] : searched ? foundRows(sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), searched) : sheetRows(scene, holders, closed, namesOf(scene), open?.clip)), [scene, holders, searched, closed, open?.clip]);
   const smooth = useSmoothLoops(), broken = useMemo(() => smooth && !!scene && loopsBroken(tracksActedOn(scene), scene), [smooth, scene, keys.picked, keys.selected]);
   useEffect(() => setQuery(null), [project?.id]);
+  // The additive track made last comes into view, under its value: what they are in is unfolded and the rows go there.
+  const toShow = useRef('');
+  useEffect(() => {
+    const key = 't:' + keys.added?.track;
+    if (!keys.added || !scene || folded) return;
+    const all = sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), over = rowsOver(all, all.findIndex(r => r.key === key));
+    if (!over.length) return;
+    toShow.current = key;
+    foldRows(over.filter(r => r.kind !== 'track').map(r => r.key), false);
+  }, [keys.added]);
+  useLayoutEffect(() => {
+    const key = toShow.current, at = key ? rows.findIndex(r => r.key === key) : -1, list = section.current?.querySelector('.time-names')?.parentElement;
+    toShow.current = '';
+    if (at < 0 || !list) return;
+    const value = rows.indexOf(rowsOver(rows, at).at(-1)!), room = list.clientHeight - RULER;
+    list.scrollTop = Math.min(value * ROW, Math.max(list.scrollTop, (at + 1) * ROW - room));
+  });
   // Tracks played alone, picked and taking what is done on the stage are this project's, while it has them.
   useEffect(() => keepTracks(null, true), [project?.id]);
   useEffect(() => keepTracks(scene), [scene]);
@@ -528,6 +545,7 @@ function namesOf(s: ProjectScene): Names {
   return {
     holder: id => holderName(id === CAMERA ? '' : id, s),
     track: (id, track) => trackName(id, track, s),
+    physics: () => tr('bones.physics'),
     property: (id, property) => propertyName(id === CAMERA ? '' : id, property, s),
     effect: (layer, effect) => {
       const l = findLayer(layer, s)?.layer, e = l?.effects.find(x => x.id === effect);

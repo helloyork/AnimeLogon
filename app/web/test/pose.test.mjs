@@ -258,14 +258,14 @@ test('a track that is muted or weighs nothing takes no pose; one played alone ta
   keying.setTarget(onto('track-1'));
   assert.equal(set(muted), 'muted');
   posted.length = 0;
-  keying.setSolo('track-1', true);
+  keying.setSolo(['track-1'], true);
   assert.deepEqual(posted.filter(m => m.op === 'projectSolo').map(m => m.tracks), [['track-1']]);
   assert.equal(set(muted).now, 4);
   // Alone, it is added to what is written: the bone stands at half of 4.
   assert.equal(set(muted).total, 2);
   keying.setTarget(turned);
   assert.equal(keying.targetOf(turned, muted.s).ref.track, 'track-1');
-  keying.setSolo('track-1', false);
+  keying.setSolo(['track-1'], false);
   assert.equal(keying.targetOf(turned, muted.s), null);
   const { s, bone } = overlaid();
   const none = { ...bone, motions: bone.motions.map(m => (m.id === 'track-1' ? { ...m, weight: '0' } : m)) }, still = { ...s, layers: [{ ...s.layers[0], bones: [none] }] };
@@ -273,7 +273,7 @@ test('a track that is muted or weighs nothing takes no pose; one played alone ta
   assert.equal(set({ s: still, bone: none }), 'weight');
   // Gone, it takes nothing, and takes it again when it is brought back.
   const without = { ...s, layers: [{ ...s.layers[0], bones: [{ ...bone, motions: bone.motions.filter(m => m.id !== 'track-1') }] }] };
-  keying.setSolo('track-1', true);
+  keying.setSolo(['track-1'], true);
   keying.keepTracks(without);
   assert.equal(keying.keying().solo.size, 0);
   assert.equal(keying.targetOf(turned, without), null);

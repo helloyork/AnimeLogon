@@ -23,7 +23,7 @@ export interface Opened { ref: TrackRef; x: number; y: number }
 export function TrackBinding({ of, onClose }: { of: Opened | null; onClose: () => void }) {
   const s = useStore().project?.scene ?? null;
   const target = useMemo(() => (of ? { getBoundingClientRect: () => new DOMRect(of.x, of.y, 0, 0) } : null), [of]);
-  const body = of && s ? bodyOf(of.ref, s) : null, label = of && s ? tr('moves.open', { name: propertyName(of.ref.id, of.ref.property, s) }) : '';
+  const body = of && s ? bodyOf(of.ref, s, onClose) : null, label = of && s ? tr('moves.open', { name: propertyName(of.ref.id, of.ref.property, s) }) : '';
   return (
     <Popover open={!!body} onOpenChange={(_, d) => { if (!d.open) onClose(); }} positioning={{ target, position: 'above', align: 'start', offset: 8 }} trapFocus>
       <PopoverSurface className="pop bind-pop" aria-label={label}>{body}</PopoverSurface>
@@ -36,7 +36,7 @@ function limitsOf(ref: TrackRef, s: ProjectScene): { min: number; max: number } 
   const a = ownerOf({ id: ref.id, property: ref.property }, s)?.a, most = (a?.max ?? 1e5) - (a?.min ?? -1e5);
   return { min: Math.max(-1e5, -most), max: Math.min(1e5, most) };
 }
-function bodyOf(ref: TrackRef, s: ProjectScene) {
+function bodyOf(ref: TrackRef, s: ProjectScene, onClose: () => void) {
   const name = propertyName(ref.id, ref.property, s), camera = !ref.id || ref.id === CAMERA;
   if (camera || ref.track) {
     const its = motionsOf(allOf(s, ref.id), ref.property), follows = its.find(m => followsInput(m.motion) && (ref.track ? m.motion.id === ref.track : m.motion.add !== 'true'));
@@ -49,5 +49,5 @@ function bodyOf(ref: TrackRef, s: ProjectScene) {
     return layer && chain && layer.bones?.find(b => ref.id.endsWith('/' + b.id))?.sways ? <><h3>{name}</h3><SwayFields layer={layer} chain={chain} /></> : null;
   }
   const at = ownerOf(ref, s);
-  return at && <BindPanel o={at.o} a={at.a} />;
+  return at && <BindPanel o={at.o} a={at.a} onClose={onClose} />;
 }

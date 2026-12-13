@@ -384,12 +384,13 @@ function Bind({ o, a, b, open, setOpen }: { o: Owner; a: CatalogAttribute; b: Bi
           {BIND_ICONS[b]}
         </button>
       </PopoverTrigger>
-      <PopoverSurface className="pop bind-pop" aria-label={tr('moves.open', { name })}><BindPanel o={o} a={a} /></PopoverSurface>
+      <PopoverSurface className="pop bind-pop" aria-label={tr('moves.open', { name })}><BindPanel o={o} a={a} onClose={() => setOpen(false)} /></PopoverSurface>
     </Popover>
   );
 }
 
-export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
+// `onClose` puts away what it is in: an additive track added has rows of its own, which that would cover.
+export function BindPanel({ o, a, onClose }: { o: Owner; a: CatalogAttribute; onClose: () => void }) {
   useStore();
   const b = bindingNow(o, a), number = a.type !== 'color', value = valueOf(o, a), name = valueName(o.of, a.name);
   const c = scale(o, a), { low, high } = c, span = high - low, fine = (v: number) => +(+(v * c.factor).toFixed(c.digits) / c.factor).toFixed(5);
@@ -448,7 +449,7 @@ export function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
         {number && a.moves && !o.track && (
           <>
             <span className="bind-line" aria-hidden="true" />
-            <button type="button" className="bind-way" onClick={() => void addAdditive(mover(o), property(o, a.name))}>
+            <button type="button" className="bind-way" onClick={() => void addAdditive(mover(o), property(o, a.name), onClose)}>
               <span className="ic"><Add16Regular /></span>
               <span className="tx">{tr('track.add')}</span>
             </button>

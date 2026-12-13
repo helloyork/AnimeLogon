@@ -425,13 +425,18 @@ export interface SheetRow {
   muted?: boolean;    // such a track the project has muted
   bone?: BoneAt;      // a bone's part, or a chain's with its first
   clip?: string;      // the clip a track is in
+  made?: boolean;     // a chain's physics, the row of all the tracks it has made or one of those, which are its own
 }
+// The row of what a chain's physics has made is folded until it is opened: a track of every bone, worked out from the rest.
+// Other rows are open until they are folded (TrackNames.tsx).
+export const beginsFolded = (key: string) => key.startsWith('m:');
 export interface Names {
   holder: (id: string) => string;
   property: (id: string, property: string) => string;
   effect: (layer: string, effect: string) => string;
   bone: (layer: string, bone: string) => string;  // a bone, a chain or a shape of its rig
   track: (id: string, track: string) => string;   // an additive track
+  physics: () => string;                          // what a chain's physics has made
 }
 export const trackKey = (t: TrackRef) => `${t.id === '' ? '#camera' : t.id}|${t.property}|${t.track ?? ''}`;
 
@@ -467,9 +472,11 @@ export function shownFor(s: ProjectScene, selected: string[]): string[] {
   return out;
 }
 
+// Which rows are folded, by their keys: a set of them will do.
+export type Folded = Pick<ReadonlySet<string>, 'has'>;
 // The rows for these holders, in that order; what is in `closed` (by row key) shows its own row only. With `clip`, of
 // the tracks in it alone.
-export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySet<string>, names: Names, clip = ''): SheetRow[] {
+export function sheetRows(s: ProjectScene, holders: string[], closed: Folded, names: Names, clip = ''): SheetRow[] {
   const byLayer = new Map<string, Lane[]>(), rows: SheetRow[] = [];
   // Of what is in the clip, the lanes it is under stay as headings.
   const lanes = lanesOf(s), within = (l: Lane) => l.track?.motion.clip === clip, kept = new Map<Lane, Lane>();
@@ -520,17 +527,26 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
       // Under the effect's own row, its values go by their names alone.
       if (o) its.forEach(t => { const r = track(t, 2); if (r.label.startsWith(label + ' · ')) r.label = r.label.slice(label.length + 3); rows.push(r); });
     }
-    // Its bones as they hang from one another: a chain, then what sways the whole of it, each of its bones, and the
-    // chains that hang from them. One that has no track nor leads to any is left out.
+    // Its bones as they hang from one another: a chain, then what sways the whole of it, what its physics has made, each of
+    // its bones, and the chains that hang from them. One that has no track nor leads to any is left out.
     const chains = layer ? s.rigs?.[layer.attributes.rig] ?? [] : [], placed = new Set<string>();
     const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && ofSway(t)));
     const ofSway = (t: Lane) => t.ref.property === SWAY || valueOf(t).startsWith('sway.');
     const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && ofSway(t));
-    const part = (label: string, k: string, depth: number, its: Lane[], bone: BoneAt): boolean => {
+    const part = (label: string, k: string, depth: number, its: Lane[], bone: BoneAt, more: Partial<SheetRow> = {}): boolean => {
       const o = !closed.has(k);
-      rows.push({ key: k, kind: 'part', depth, label, holder, of: keyed(its), auto: moved(its), open: o, bone });
+      rows.push({ key: k, kind: 'part', depth, label, holder, of: keyed(its), auto: moved(its), open: o, bone, ...more });
       return o;
     };
+    // The tracks a chain's physics has made, one of each bone, with what moves their weights: on a row together rather than
+    // under every bone's rotation, where a head of hair would be dozens of rows that nobody edits one by one.
+    const madeOf = (c: BoneChain) => {
+      const ids = new Set(s.physics?.[`${holder}/${boneKey(c.id, 0)}`]?.tracks ?? []);
+      return (t: Lane) => ids.has(t.ref.track ?? weightOf(t.ref.property) ?? '');
+    };
+    // Without them, a value that had no other tracks is no row.
+    const without = (its: Lane[], made: (t: Lane) => boolean) =>
+      its.filter(t => !made(t)).filter((t, n, left) => t.under || t.track || t.autos.length || (left[n + 1]?.under ?? 0) > 0);
     const under = (c: BoneChain): Lane[] => [...swayOf(c), ...bonesIn(c).flatMap(at => ofBone(c, at)), ...hanging(c.id).flatMap(under)];
     const bonesIn = (c: BoneChain) => Array.from({ length: countOf(c) }, (_, at) => at), hanging = (on: string) => chains.filter(c => c.on === on);
     const chainRows = (c: BoneChain, depth: number) => {
@@ -539,8 +555,11 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
       its.forEach(t => placed.add(t.ref.id));
       if (!part(names.bone(holder, c.id), `c:${holder}/${c.id}`, depth, its, { chain: c.id, at: 0 })) return;
       swayOf(c).forEach(t => rows.push(track(t, depth + 1)));
+      const isMade = madeOf(c), made = bonesIn(c).flatMap(at => ofBone(c, at)).filter(isMade);
+      if (made.length && part(names.physics(), `m:${holder}/${c.id}`, depth + 1, made, { chain: c.id, at: 0 }, { made: true, ...(made.every(t => !t.ref.track || mutedTrack(s, t.ref.track)) ? { muted: true } : {}) }))
+        for (const t of made) rows.push({ ...track(t, depth + 1), made: true, ...(t.ref.track ? { label: names.bone(holder, t.ref.id.slice(holder.length + 1)) } : {}) });
       for (const at of bonesIn(c)) {
-        const own = ofBone(c, at);
+        const own = without(ofBone(c, at), isMade);
         if (!own.length) continue;
         // The only bone of a chain is the chain.
         if (countOf(c) === 1) own.forEach(t => rows.push(track(t, depth + 1)));
@@ -558,6 +577,17 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     }
   }
   return rows;
+}
+
+// The rows a row is under, the nearest last.
+export function rowsOver(rows: SheetRow[], at: number): SheetRow[] {
+  const over: SheetRow[] = [];
+  for (let i = at - 1, depth = rows[at]?.depth ?? 0; i >= 0 && depth > 0; i--) {
+    if (rows[i].depth >= depth) continue;
+    depth = rows[i].depth;
+    over.unshift(rows[i]);
+  }
+  return over;
 }
 
 // Of rows with nothing folded, those that are called by every word of `query`, each with the rows it is under and those

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   alongOf, animated, clipSeed, copyKeys, hash, keepSelection, keysAt, localAt, mainRun, motionSeed, movedTo, passesIn, pasted, saltOf, selectKeys,
-  rulerView, scaleRoom, sheetRows, shiftRoom, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
+  beginsFolded, rowsOver, rulerView, scaleRoom, sheetRows, shiftRoom, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
 } from '../src/editor/sheet.ts';
 import { tracksOf } from '../src/editor/tracks.ts';
 
@@ -129,6 +129,45 @@ test('rows: bones as they hang from one another, with what sways a chain under t
   ]);
   // Folded, a chain still shows the keys of all that hangs from it.
   assert.deepEqual(rows(['c:hero/bone-1']).slice(2, 5), ['1 part torso 4 torso/0', '2 part bone-1 4 bone-1/0', '1 part bone-9-1 1']);
+});
+
+test('rows: what the physics of a chain has made is one row under it, folded until it is opened', () => {
+  const chain = (id, n, on = '') => ({ id, name: id, named: false, stiff: true, on, bone: 0, joints: Array.from({ length: n + 1 }, (_, i) => [0, i]) });
+  const made = (id, at = [0, 1]) => ({ ...keys('rotation', at, at), add: 'true', id });
+  const bone = (id, ...motions) => ({ id, values: {}, sways: false, motions });
+  const figure = layer('hero', [], {
+    attributes: { rig: 'rig-1' },
+    bones: [
+      // Physics alone; with keys of the author's own and a track laid over them; and with its weight moved.
+      bone('hair-1', made('track-1')), bone('hair-2', keys('rotation', [0, 3], [0, 1]), made('track-2'), made('track-9')), bone('hair-3', made('track-3'), keys('track-3.weight', [0], [1])),
+      bone('scarf-1', made('track-4')),
+    ],
+  });
+  const nature = tracks => ({ tracks, old: false, changed: false, loose: [], left: [] });
+  const s = { ...scene, layers: [figure], rigs: { 'rig-1': [chain('hair', 3), chain('scarf', 1, 'hair')] }, physics: { 'hero/hair-1': nature(['track-1', 'track-2', 'track-3']), 'hero/scarf-1': nature(['track-4']) } };
+  const names = { holder: id => id, property: (id, p) => p, effect: (l, e) => e, bone: (l, b) => b, track: (id, t) => t, physics: () => 'physics' };
+  const shown = closed => sheetRows(s, ['hero'], closed, names).slice(1).map(r => `${r.depth} ${r.kind} ${r.label} ${r.of.length}${r.made ? ' made' : ''}`);
+  const own = ['2 part hair-2 2', '3 track rotation 1', '4 track track-9 1'];
+  assert.deepEqual(shown({ has: beginsFolded }), ['1 part hair 7', '2 part physics 4 made', ...own, '2 part scarf 1', '3 part physics 1 made']);
+  // Opened, or where rows are searched, each track goes by its bone, what moves its weight after it.
+  const opened = shown(new Set());
+  assert.deepEqual(opened.slice(0, 7), ['1 part hair 7', '2 part physics 4 made', '3 track hair-1 1 made', '3 track hair-2 1 made', '3 track hair-3 1 made', '4 track track-3.weight 1 made', own[0]]);
+  // Folded, its one row stands for every key of them, as a folded chain's does.
+  const row = sheetRows(s, ['hero'], { has: beginsFolded }, names).find(r => r.made);
+  assert.deepEqual(row.of.map(r => r.track ?? r.property), ['track-1', 'track-2', 'track-3', 'track-3.weight']);
+  // No physics any more, its tracks are the author's, under what they add to.
+  const { physics, ...kept } = s;
+  assert.equal(sheetRows(kept, ['hero'], { has: beginsFolded }, names).filter(r => r.made).length, 0);
+  assert.equal(sheetRows(kept, ['hero'], { has: beginsFolded }, names).length, 16);
+});
+
+test('the rows a row is under', () => {
+  const names = { holder: id => id, property: (id, p) => p, effect: (l, e) => e, bone: (l, b) => b, track: (id, t) => t };
+  const rows = sheetRows(scene, ['hero', '#camera'], new Set(), names), over = label => rowsOver(rows, rows.findIndex(r => r.label === label)).map(r => r.label);
+  assert.deepEqual(over('track-1'), ['hero', 'x']);
+  assert.deepEqual(over('glow-1.strength'), ['hero', 'glow-1']);
+  assert.deepEqual(over('hero'), []);
+  assert.deepEqual(rowsOver(rows, -1), []);
 });
 
 test('keys are selected, added to, toggled, kept where they went, and moved as the native side moves them', () => {
