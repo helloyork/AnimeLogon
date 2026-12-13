@@ -88,6 +88,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, while you paint a mask, cut out, paint the mesh or weights, or shape with the deform brush or vertices, a picture that was playing pauses at the moment you took the tool, so it no longer moves under the brush; the timeline shows which tool paused it. Press play to watch it move while you work. When you put the tool away, it plays on from where it is.
 - A plug-in's picture can be made of layers, such as characters and the desks in front of them. The theme's page lists them with its components, and a component can be dragged behind, between or in front of them. Until you move one, a plug-in's theme looks as it did before. The plug-in has to support it. For plug-in authors, `<layers>` in `plugin.xml` names the layers, and the engine says with each frame how far they cover the picture.
 - The settings page lists its groups on the left. Click one to go to it; the group you are reading is marked as you scroll.
+- **Display language** in Settings has a globe beside its name, so that it can be found when the app is in a language you do not read.
 
 ### Changed
 
