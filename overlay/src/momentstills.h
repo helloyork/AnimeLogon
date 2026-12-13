@@ -11,8 +11,10 @@
 //   one (scenegraph::Apart). Most of the time nothing has moved, and nothing is done.
 // - Only when something has is a frame drawn: by the renderer that is kept ready for the lock, or is drawing the lock
 //   screen, so no program is started for it (scenes.h Sketch). How soon depends on how much has moved (Rhythm).
-// - Only when that frame looks different from the still (Look) is anything written: the still, the sign-in background and
-//   the picture given to Windows, on a thread of its own.
+// - Only when that frame looks different from the still (Look) is it kept. At the desktop the presenter is given it, to
+//   cover the screen with, and nothing is written unless the still is far off (Look::kFar). On the lock screen, where the
+//   password screen may come up any moment, the still, the sign-in background and with it the picture given to Windows
+//   are written whenever they are off at all; on a thread of its own.
 // A scene that has no renderer, because this PC draws it too slowly, has its still drawn by one started for it
 // (scenestills.h), seldom, and only at the desktop.
 //
@@ -60,10 +62,10 @@ private:
 };
 
 // What a picture looks like, coarsely: the mean colour of each cell of a grid over it. Two pictures whose cells are all
-// within kAlike of each other, of 255, pass for one another while one fades into the other.
+// within kAlike of each other, of 255, pass for one another while one fades into the other; from kFar on anybody sees it.
 struct Look {
     static constexpr int kColumns = 32, kRows = 18;
-    static constexpr float kAlike = 4.0f;
+    static constexpr float kAlike = 4.0f, kFar = 12.0f;
     std::array<float, kColumns * kRows * 3> cells{};
 };
 Look LookOf(const uint8_t *bgra, int width, int height);
@@ -94,11 +96,12 @@ public:
     // up: it would go without its picture until the new one is read.
     void Load(Presenter &presenter) const;
 
-    // Once a turn of the parked wait, or of the lock screen. With `allowed`, sees whether a scene has come to look
-    // otherwise and has the still drawn; a frame on its way when it is no longer allowed is let go of, but one being
-    // written is written. `live`: the screen is up, when nothing is drawn but by the renderers on it. True when stills
-    // have just been written, with the background baked from the primary display's.
-    bool Tick(Scenes &scenes, bool allowed, bool live);
+    // Once a turn of the parked wait, with the presenter (`parked`), or of the lock screen, without: what is on the screen
+    // is not to be changed under it, and nothing is drawn but by the renderers on it. With `allowed`, sees whether a scene
+    // has come to look otherwise and has the still drawn; a frame on its way when it is no longer allowed is let go of,
+    // but one being written is written. True when stills have just been written, with the background baked from the
+    // primary display's.
+    bool Tick(Scenes &scenes, Presenter *parked, bool allowed);
 
     // The machine slept, the display was dark: the next Tick looks at once.
     void Soon() { lookAt_ = 0; }
@@ -120,14 +123,15 @@ private:
         animelogon::scenegraph::Inputs drawn, looked;  // what it is of, and what the last frame looked at was
         bool sure = false;  // `looked` was: not so of a still from before, whose battery nobody knows
         bool seen = false;  // `look` is the still's
-        momentstills::Look look;
+        momentstills::Look look, given;  // the still's; what the presenter was last given in its place
+        bool behind = false;  // the still is off, but not far: it is drawn again once the screen is up
         momentstills::Rhythm rhythm;
         ULONGLONG wrote = 0, alone = 0;  // since when it has had no renderer, 0 while it has one
     };
 
-    bool Finish();
+    bool Finish(Presenter *parked);
     void Consider(Scenes &scenes, bool live, ULONGLONG now);
-    void Write(const std::wstring &path, Kept &kept, std::vector<std::vector<uint8_t>> parts, int width, int height);
+    void Write(const std::wstring &path, Kept &kept, std::vector<std::vector<uint8_t>> parts, int width, int height, const Presenter *parked);
 
     std::map<std::wstring, Kept> kept_;                // by path
     std::map<std::wstring, parkedplan::Stamp> stale_;  // the files as they were when they were found out of date

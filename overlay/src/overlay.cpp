@@ -987,7 +987,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
         if (g_pluginStills.Tick(atDesktop)) bakedAt = 0;
         if (g_webStills.Tick(atDesktop)) bakedAt = 0;
-        if (g_momentStills.Tick(scenes, atDesktop && g_stillsDisplay.Ready(GetTickCount64()), false)) {
+        if (g_momentStills.Tick(scenes, &presenter, atDesktop && g_stillsDisplay.Ready(GetTickCount64()))) {
             LoadStill(presenter);
             g_momentStills.Load(presenter);
         }
@@ -2551,7 +2551,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         // scenes on it: they are behind the password screen, and what the next screen begins with.
         if (!opt.windowed && !g_momentStills.Empty()) {
             if (lit) g_momentStills.Soon();
-            if (g_momentStills.Tick(scenes, draw && !emergency && !done && !g_overlay.woke && !wallpaperHeld, true)) {
+            if (g_momentStills.Tick(scenes, nullptr, draw && !emergency && !done && !g_overlay.woke && !wallpaperHeld)) {
                 plan::Plan renewed = plan;
                 for (plan::Display &d : renewed.displays)
                     if (!d.wallpaper.momentStill.empty() && animelogon::DiskStore().HasPicture(d.wallpaper.momentStill)) d.wallpaper.path = d.wallpaper.momentStill;

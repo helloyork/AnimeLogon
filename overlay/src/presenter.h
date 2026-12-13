@@ -141,6 +141,10 @@ public:
     void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     bool LoadImageNow(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
+    // Another picture, B G R A, in the place of an image the device holds, until its file changes: one newer than the
+    // file (momentstills.h). False when it holds none, or cannot take this one; Given: whether it has one.
+    bool GiveImage(const std::wstring &id, const uint8_t *bgra, int width, int height);
+    bool Given(const std::wstring &id) const;
     // Lets go of the images no target asked for this time.
     void KeepImages(const std::set<std::wstring> &ids);
     // The same of every layer of a picture that has them by themselves.
@@ -224,6 +228,7 @@ private:
         Texture texture;
         std::shared_ptr<ImageJob> job;  // while it is being read
         float gain = 1.0f, offset = 0.0f;  // the light it was read in
+        bool given = false;                // not what is in its file (GiveImage)
         std::wstring why;               // why it failed
     };
     // The steps a target's stack is drawn in: some instances, then the layer whose shape `shape` is, which

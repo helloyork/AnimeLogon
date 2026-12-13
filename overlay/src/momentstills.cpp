@@ -158,31 +158,35 @@ struct MomentStills::Job {
     scenegraph::Inputs moment;
     std::vector<std::vector<uint8_t>> parts;
     int width = 0, height = 0;
+    bool live = false;    // for the screen that is up
     bool always = false;  // write it, however alike the two look
     bool seen = false;    // `look` is the still's that is there
-    Look look;
+    bool holds = false;   // the presenter was given another since, `given`
+    Look look, given;
 
     bool wrote = false;
     float differ = 0;
+    Look now;
+    int toW = 0, toH = 0;  // what `parts` are once it is done: for the presenter, if any
     std::wstring why;  // it could not be written
     ULONGLONG ms = 0;
     std::atomic<bool> done{false};
 
     void Run() {
         const ULONGLONG start = GetTickCount64();
-        Look now;
         const plan::Wallpaper &w = display.wallpaper;
+        std::vector<std::vector<uint8_t>> frame = std::move(parts);
+        parts.clear();
         // As large as the stills of scenes are: the scene's own size, at the display's shape.
-        int toW = width, toH = height;
-        for (std::vector<uint8_t> &part : parts) {
+        for (std::vector<uint8_t> &part : frame) {
             toW = width, toH = height;
             part = Smaller(std::move(part), &toW, &toH, w.stillWidth, w.stillHeight);
         }
-        if (!w.stillParts.empty() && parts.size() != w.stillParts.size()) {
-            why = Format(L"it came in %zu of its %zu parts", parts.size(), w.stillParts.size());
+        if (!w.stillParts.empty() && frame.size() != w.stillParts.size()) {
+            why = Format(L"it came in %zu of its %zu parts", frame.size(), w.stillParts.size());
             return;
         }
-        const std::vector<uint8_t> whole = Whole(parts);
+        std::vector<uint8_t> whole = Whole(frame);
         if (whole.empty()) {
             why = L"its pieces are not of one size";
             return;
@@ -194,7 +198,13 @@ struct MomentStills::Job {
             if (picture::ReadImage(path, &before, &unread)) look = LookOf(before.bgra.data(), before.width, before.height), seen = true;
         }
         differ = seen ? Differ(look, now) : 255.0f;
-        if (!always && differ < Look::kAlike) return;
+        if (!always && differ < (live ? Look::kAlike : Look::kFar)) {
+            if (live || Differ(holds ? given : look, now) < Look::kAlike) return;
+            if (w.stillParts.empty()) frame.assign(1, std::move(whole));
+            for (size_t i = 3; i < frame.front().size(); i += 4) frame.front()[i] = 255;
+            parts = std::move(frame);
+            return;
+        }
         const auto write = [&](const std::wstring &to, const std::vector<uint8_t> &bitmap) {
             const DWORD e = bitmap.empty() ? ERROR_INVALID_DATA : secure::WriteBytes(to, bitmap.data(), bitmap.size());
             if (e != ERROR_SUCCESS) why = Format(L"it could not be written (%lu)", e);
@@ -208,8 +218,8 @@ struct MomentStills::Job {
         }
         if (!write(path, bitmap::Build(toW, toH, whole.data(), whole.size()))) return;
         for (size_t i = 0; i < w.stillParts.size(); ++i)
-            if (!write(w.stillParts[i], i ? bitmap::BuildPiece(toW, toH, parts[i].data(), parts[i].size())
-                                          : bitmap::Build(toW, toH, parts[i].data(), parts[i].size())))
+            if (!write(w.stillParts[i], i ? bitmap::BuildPiece(toW, toH, frame[i].data(), frame[i].size())
+                                          : bitmap::Build(toW, toH, frame[i].data(), frame[i].size())))
                 return;
         wrote = true;
         look = now;
@@ -271,7 +281,7 @@ std::set<std::wstring> MomentStills::Stale() const {
     return out;
 }
 
-bool MomentStills::Finish() {
+bool MomentStills::Finish(Presenter *parked) {
     const std::shared_ptr<Job> job = std::move(job_);
     job_.reset();
     if (!job->why.empty()) ALOG(L"scene: the still of %s as it looks at %s: %s", job->display.wallpaper.id.c_str(), Clock(job->moment.day).c_str(), job->why.c_str());
@@ -286,6 +296,14 @@ bool MomentStills::Finish() {
     k.seen = job->seen;
     k.looked = job->moment;
     k.sure = true;
+    k.behind = !job->live && !job->wrote && job->differ >= Look::kAlike;
+    if (parked && !job->parts.empty()) {
+        const std::vector<std::wstring> ids = job->display.wallpaper.stillParts.empty() ? std::vector<std::wstring>{job->path} : job->display.wallpaper.stillParts;
+        bool all = true;
+        for (size_t i = 0; i < ids.size() && all; ++i) all = parked->GiveImage(ids[i], job->parts[i].data(), job->toW, job->toH);
+        k.given = all ? job->now : k.look;
+        if (all) ALOG(L"scene: the still of %s as it looks at %s is ready for the next lock (%.0f of 255 from the one kept)", job->display.wallpaper.id.c_str(), Clock(job->moment.day).c_str(), job->differ);
+    }
     if (job->wrote) {
         k.drawn = job->moment;
         k.file = parkedplan::StampOf(job->path);
@@ -295,11 +313,11 @@ bool MomentStills::Finish() {
     return job->wrote;
 }
 
-bool MomentStills::Tick(Scenes &scenes, bool allowed, bool live) {
+bool MomentStills::Tick(Scenes &scenes, Presenter *parked, bool allowed) {
     bool wrote = false;
     if (job_) {
         if (!job_->done.load()) return false;
-        wrote = Finish();
+        wrote = Finish(parked);
     }
     if (kept_.empty()) return wrote;
     const ULONGLONG now = GetTickCount64();
@@ -319,14 +337,14 @@ bool MomentStills::Tick(Scenes &scenes, bool allowed, bool live) {
             ALOG(L"scene: the renderer of %s drew no still within %llu seconds", k.display.wallpaper.id.c_str(), kSketchMs / 1000);
             scenes.DropSketches();
             break;
-        case scene::Host::Sketched::Here: Write(it->first, k, std::move(parts), width, height); break;
+        case scene::Host::Sketched::Here: Write(it->first, k, std::move(parts), width, height, parked); break;
         case scene::Host::Sketched::None: break;
         }
         k.rhythm.Looked(now);
         sketching_.clear();
     } else if (allowed && !job_ && (!lookAt_ || now - lookAt_ >= kLookMs)) {
         lookAt_ = now;
-        Consider(scenes, live, now);
+        Consider(scenes, !parked, now);
     }
     return wrote;
 }
@@ -346,7 +364,7 @@ void MomentStills::Consider(Scenes &scenes, bool live, ULONGLONG now) {
         const plan::Wallpaper &w = k.display.wallpaper;
         const scenegraph::Inputs moment = StillNow(k.document.still);
         const double apart = file.exists ? std::max(ApartOf(k.document, w, k.looked, moment), k.sure ? 0 : 1e-6) : 1;
-        if (!k.rhythm.Due(apart, now)) continue;
+        if (!k.rhythm.Due(apart, now) && !(live && k.behind)) continue;
         if (scenes.Keeps(w, k.display.canvas)) {
             k.alone = 0;
             // Not while it is still getting ready, or the screen shows the still itself.
@@ -364,7 +382,7 @@ void MomentStills::Consider(Scenes &scenes, bool live, ULONGLONG now) {
     }
 }
 
-void MomentStills::Write(const std::wstring &path, Kept &k, std::vector<std::vector<uint8_t>> parts, int width, int height) {
+void MomentStills::Write(const std::wstring &path, Kept &k, std::vector<std::vector<uint8_t>> parts, int width, int height, const Presenter *parked) {
     auto job = std::make_shared<Job>();
     job->path = path;
     job->display = k.display;
@@ -376,15 +394,18 @@ void MomentStills::Write(const std::wstring &path, Kept &k, std::vector<std::vec
     // Something is there now that was not, or the other way round, however small: it is in the still.
     job->always = !k.file.exists || (k.display.wallpaper.follows.scene &&
                                      scenegraph::Apart(k.document, k.display.wallpaper.values, k.drawn, sketchOf_) >= 1);
+    job->live = !parked;
     job->seen = k.seen;
     job->look = k.look;
+    job->given = k.given;
+    const std::vector<std::wstring> &pieces = k.display.wallpaper.stillParts;
+    job->holds = parked && parked->Given(pieces.empty() ? path : pieces.front());
     try {
         std::thread([job] {
             // Below the frame thread: this can wait, it cannot.
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             job->Run();
-            job->parts.clear();
             if (SUCCEEDED(com)) CoUninitialize();
             job->done.store(true);
         }).detach();

@@ -199,16 +199,16 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         MomentStills stills;
         stills.Keep(p);
         CHECK(!stills.Empty() && stills.Stale().empty());
-        const auto turn = [&](ULONGLONG most) {
+        const auto turn = [&](MomentStills &of, ULONGLONG most, bool live = false, const std::wstring &given = {}) {
             for (const ULONGLONG until = GetTickCount64() + most; GetTickCount64() < until; Sleep(5)) {
                 scenes.Tick({}, false, 60, kFpsDisplay);
-                if (stills.Tick(scenes, true, false)) return true;
-                if (scenes.Static(p.displays[0].wallpaper.id)) break;
-                if (!stills.Busy()) stills.Soon();
+                if (of.Tick(scenes, live ? nullptr : &presenter, true)) return true;
+                if (scenes.Static(p.displays[0].wallpaper.id) || (!given.empty() && presenter.Given(given))) break;
+                if (!of.Busy()) of.Soon();
             }
             return false;
         };
-        const bool drawn = turn(20000);
+        const bool drawn = turn(stills, 20000);
         if (!drawn && scenes.Static(p.displays[0].wallpaper.id)) {
             std::printf("  skipped: the renderer could not start here\n");
             break;
@@ -229,7 +229,7 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         if (!handed) std::wprintf(L"  %s\n", why.c_str());
         CHECK(handed && want.key.find(L" written ") != std::wstring::npos && GetFileAttributesW(want.image.c_str()) != INVALID_FILE_ATTRIBUTES);
         // It looks as it should now.
-        CHECK(!turn(1500));
+        CHECK(!turn(stills, 1500));
         signin::Want after;
         CHECK(signin::Load(&after, &why) && after.key == want.key);
         // Drawn over once more, the picture handed over before is gone: there is one of a scene.
@@ -237,14 +237,25 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         HalfADayOld(still);
         MomentStills again;
         again.Keep(p);
-        bool wrote = false;
-        for (const ULONGLONG until = GetTickCount64() + 10000; !wrote && GetTickCount64() < until; Sleep(5)) {
-            scenes.Tick({}, false, 60, kFpsDisplay);
-            wrote = again.Tick(scenes, true, false);
-            if (!again.Busy()) again.Soon();
-        }
-        CHECK(wrote && signin::Load(&after, &why) && after.key != want.key && GetFileAttributesW(after.image.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        CHECK(turn(again, 10000) && signin::Load(&after, &why) && after.key != want.key && GetFileAttributesW(after.image.c_str()) != INVALID_FILE_ATTRIBUTES &&
               GetFileAttributesW(want.image.c_str()) == INVALID_FILE_ATTRIBUTES);
+        // One that is a little off: at the desktop the presenter is given the new one and nothing is written; once the
+        // screen is up the file follows, at once.
+        const uint8_t off = (uint8_t)(now < 128 ? now + 8 : now - 8);
+        const std::vector<uint8_t> close = Plain(320, 180, off, off, off);
+        Write(still, bitmap::Build(320, 180, close.data(), close.size()));
+        HalfADayOld(still);
+        const std::wstring held = divided ? p.displays[0].wallpaper.stillParts[0] : still;
+        again.Load(presenter);
+        MomentStills third;
+        third.Keep(p);
+        const parkedplan::Stamp file = parkedplan::StampOf(still);
+        CHECK(!presenter.Given(held) && !turn(third, 10000, false, held) && presenter.Given(held) && parkedplan::StampOf(still) == file);
+        third.Load(presenter);
+        CHECK(presenter.Given(held));
+        CHECK(turn(third, 10000, true) && parkedplan::StampOf(still) != file && picture::ReadImage(still, &image, &why) && std::abs(Middle(image) - Now()) < 3);
+        third.Load(presenter);
+        CHECK(!presenter.Given(held) && !turn(third, 1000, true));
     }
     CoUninitialize();
 }
