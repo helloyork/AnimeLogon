@@ -10,6 +10,14 @@ import { deletePreset, exportPresets, importPresets, kindLabel, renamePreset, re
 import type { OwnPreset } from '../types';
 import { Button, IconButton } from '../ui/controls';
 
+// Before the row of what was pressed goes: its neighbour's last button has the focus, or the dialog's, which hears Esc only
+// while the focus is in it.
+function passFocus(from: HTMLElement) {
+  const row = from.closest('li'), next = row?.nextElementSibling ?? row?.previousElementSibling;
+  const to = next ? [...next.querySelectorAll('button')].at(-1) : from.closest('[role="dialog"]')?.querySelector<HTMLElement>('.fui-DialogActions button:last-of-type');
+  to?.focus();
+}
+
 export function PresetsDialog({ d }: { d: Extract<DialogState, { kind: 'presets' }> }) {
   const { list, deleted, unread } = usePresets(), [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const picked = list.filter(p => ticked.has(p.id)).map(p => p.id);
@@ -53,7 +61,7 @@ export function PresetsDialog({ d }: { d: Extract<DialogState, { kind: 'presets'
                     <li key={p.id}>
                       <span className="nm ellipsis" title={p.name}>{p.name}</span>
                       <span className="t-cap kind-of">{kindLabel(p.kind, p.as)}</span>
-                      <Button size="sm" aria-label={tr('preset.restore_named', { name: p.name })} onClick={() => void restorePreset(p.id)}>{tr('preset.restore')}</Button>
+                      <Button size="sm" aria-label={tr('preset.restore_named', { name: p.name })} onClick={e => { passFocus(e.currentTarget); void restorePreset(p.id); }}>{tr('preset.restore')}</Button>
                     </li>
                   ))}
                 </ul>
@@ -93,7 +101,7 @@ function Row({ p, on, tick }: { p: OwnPreset; on: boolean; tick: (on: boolean) =
       )}
       <span className="t-cap kind-of">{kindLabel(p.kind, p.type)}</span>
       <IconButton size="sm" label={tr('preset.rename_named', { name: p.name })} icon={<Rename16Regular />} onClick={() => setText(p.name)} />
-      <IconButton size="sm" label={tr('preset.delete_named', { name: p.name })} icon={<Delete16Regular />} onClick={() => void deletePreset(p)} />
+      <IconButton size="sm" label={tr('preset.delete_named', { name: p.name })} icon={<Delete16Regular />} onClick={e => { passFocus(e.currentTarget); void deletePreset(p); }} />
     </li>
   );
 }

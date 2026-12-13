@@ -2,7 +2,7 @@
 // what is done with them: one saved of an effect, a layer of particles, a chain's sway or physics or the camera, put on
 // another, renamed, deleted and had back, taken out to a file and in from one.
 import { useSyncExternalStore } from 'react';
-import { t as tr, tn, type Key } from '../i18n';
+import { currentLang, t as tr, tn, type Key } from '../i18n';
 import { send } from '../native';
 import { pv } from '../preview';
 import { openDialog, toast } from '../store';
@@ -20,16 +20,17 @@ const listen = (f: () => void) => {
   told.add(f);
   return () => { told.delete(f); };
 };
+// In the order of their names; those deleted, the last first.
 export const presets = () => now;
 export const usePresets = () => useSyncExternalStore(listen, presets);
 export function setPresets({ list, deleted, unread }: Presets) {
-  now = { list, deleted, unread };
+  now = { list: [...list].sort((a, b) => a.name.localeCompare(b.name, currentLang(), { numeric: true })), deleted, unread };
   told.forEach(f => f());
 }
 // Asked for as a project is opened, and where they are listed: another Editor may have saved some since.
 export const askPresets = () => send('presetList');
 
-// Those that can be put on it, in the order of their names.
+// Those that can be put on it.
 export const presetsFor = (of: PresetOf, list: OwnPreset[]) => list.filter(p => p.kind === of.kind && (of.kind !== 'effect' || p.type === of.effect.type));
 
 const KINDS: Record<Exclude<PresetKind, 'effect'>, Key> = { particles: 'fx.group.particles', sway: 'bones.sway', physics: 'bones.physics', camera: 'layers.camera' };

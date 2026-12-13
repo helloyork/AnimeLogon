@@ -205,8 +205,13 @@ void Host::SendPresets() {
         w.EndObject();
     }
     w.EndArray().Key(L"deleted").BeginArray();
+    // The last deleted first.
+    std::vector<const presets::Entry *> deleted;
     for (const presets::Entry &e : presets_.now().deleted)
-        if (e.preset) w.BeginObject().Member(L"id", e.id).Member(L"kind", presets::Word(e.preset->kind)).Member(L"name", e.preset->name).Member(L"as", e.preset->type).EndObject();
+        if (e.preset) deleted.push_back(&e);
+    std::stable_sort(deleted.begin(), deleted.end(), [](const presets::Entry *a, const presets::Entry *b) { return a->time > b->time; });
+    for (const presets::Entry *e : deleted)
+        w.BeginObject().Member(L"id", e->id).Member(L"kind", presets::Word(e->preset->kind)).Member(L"name", e->preset->name).Member(L"as", e->preset->type).EndObject();
     w.EndArray().Key(L"unread").BeginArray();
     for (const presets::Entry &e : presets_.now().kept)
         if (!e.preset) w.BeginObject().Member(L"id", e.id).Member(L"why", Sentence(e.why)).EndObject();
