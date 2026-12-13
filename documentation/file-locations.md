@@ -14,7 +14,7 @@ and the system, except as noted.
 
 | Location | Contents |
 |---|---|
-| `C:\Program Files\AnimeLogon\` | Programs, `uninstall.exe` and third-party licenses (`licenses\`). Up to version 1.2.1, `<drive>:\AnimeLogon\` if another drive was selected; updates move the programs. |
+| `C:\Program Files\AnimeLogon\` | Programs, `uninstall.exe`, third-party licenses (`licenses\`) and the examples of the Editor (`examples\`). Up to version 1.2.1, `<drive>:\AnimeLogon\` if another drive was selected; updates move the programs. |
 | `C:\Program Files\AnimeLogon\web\`, or `<drive>:\AnimeLogon\web\` | Web wallpaper runtime: `web.exe` and the Chromium Embedded Framework, about 355 MB. Readable by all app containers, as `web.exe` runs in one. |
 
 ## Settings

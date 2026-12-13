@@ -110,7 +110,7 @@ export interface State {
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, examples: [], importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
   lib: null,
   open: null,
   project: null,
@@ -504,6 +504,8 @@ export function setChoosesFolder(on: boolean) {
 // A new project of a picture or a video the person picks, of nothing, or of an installed theme of theirs.
 // It opens in place of the one open, which is saved.
 export const newProject = (from: 'picture' | 'video' | 'empty' | 'theme', theme = '') => send('projectNew', { from, theme, choose: choosesFolder() });
+// One of an example, called as the example is.
+export const newFromExample = (example: string) => send('projectNew', { from: 'example', example, choose: choosesFolder() });
 // One opened before, or without `folder` one the person picks.
 export const openProject = (folder?: string) => send('projectOpen', folder ? { folder } : {});
 export const closeProject = () => send('projectClose');

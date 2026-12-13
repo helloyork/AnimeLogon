@@ -79,6 +79,12 @@ struct Brought {
 // A scene of that shape, as FromPicture makes one, with `background` filling it and the layers over it.
 Result FromLayers(const std::wstring &name, const std::wstring &background, int width, int height, const std::vector<Brought> &layers);
 
+// A whole scene that came as a document (examples.h): `document` as a package has it, its pictures and masks in
+// `pixels` by their ids. It gets the name `name` and no author, being the person's from now on; what `called` says for
+// the id of a layer or an effect is what it is called, unless that is empty.
+Result FromDocument(const std::string &document, const std::wstring &name, std::map<std::wstring, std::wstring> pixels,
+                    const std::function<std::wstring(const std::wstring &id)> &called);
+
 // The layers that are in no group, from the bottom up; the first is the background. Each has the name the
 // page shows.
 struct Top {

@@ -855,7 +855,8 @@ private:
     std::wstring projectOp_, projectLabel_, newProjectName_, projectDir_;
     int projectSeq_ = 0;
     std::unique_ptr<project::Folder> newProject_;
-    // A new project of a Photoshop file: the scene of its layers and what was said of them, from the worker.
+    // A new project of a Photoshop file or of an example: its scene, and what was said of a file's layers, from the
+    // worker.
     project::AnimationRef newProjectScene_;
     std::vector<std::wstring> newProjectNotes_;
     std::unique_ptr<projectbuild::Snapshot> projectTaken_;

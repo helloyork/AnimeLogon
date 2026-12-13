@@ -34,6 +34,7 @@ export interface Environment {
   library: { dir: string; away: boolean };
   wallpaperEngine: boolean; // Wallpaper Engine keeps wallpapers on this computer (app/src/workshop.h)
   steam: boolean;           // the Steam edition, with the Steam Workshop (app/src/host_steam.cpp)
+  examples: Example[];      // the examples installed, which the Editor's home page offers; none where there are none
   // The file types each kind of import takes, as extensions without the dot: the ones the file
   // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
   importable: Record<ImportKind, string[]> & { component?: string[] };
@@ -468,6 +469,13 @@ export interface RecentProject {
   name: string;
   built: string;
   picture: string;
+}
+
+// An example installed with the program (app/src/examples.h). Its name is the string `example.<id>`, its picture
+// example/<id>.jpg of ORIGIN.
+export interface Example {
+  id: 'lake' | 'aurora' | 'snow';
+  photographer: string;
 }
 
 export type Fit = 'fill' | 'fit' | 'stretch';

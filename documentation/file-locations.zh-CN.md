@@ -13,7 +13,7 @@
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\AnimeLogon\` | 程序、`uninstall.exe` 和第三方许可证（`licenses\`）。在 1.2.1 及更早版本中选择其他磁盘时为 `<盘符>:\AnimeLogon\`，更新时移至此处。 |
+| `C:\Program Files\AnimeLogon\` | 程序、`uninstall.exe`、第三方许可证（`licenses\`）和 Editor 的示例（`examples\`）。在 1.2.1 及更早版本中选择其他磁盘时为 `<盘符>:\AnimeLogon\`，更新时移至此处。 |
 | `C:\Program Files\AnimeLogon\web\` 或 `<盘符>:\AnimeLogon\web\` | 网页壁纸运行库：`web.exe` 和 Chromium Embedded Framework，约 355 MB。`web.exe` 在应用容器中运行，因此所有应用容器均可读取。 |
 
 ## 设置

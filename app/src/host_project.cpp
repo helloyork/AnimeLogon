@@ -1,11 +1,12 @@
 // The project open in this window (projects.h): Host's members for the page's messages about it.
 //
 // From the page, each answered by `projectAnswer` unless said otherwise:
-//   projectNew {from, name, theme, choose}   a new project, opened: `from` "picture" or "video", a file the
+//   projectNew {from, name, theme, example, choose}
+//                                            a new project, opened: `from` "picture" or "video", a file the
 //                                            person picks, a picture being also a layered Photoshop file whose
-//                                            layers become the scene's (psdproject.h); "theme", the installed
-//                                            theme `theme`; or "empty". In Documents, or with `choose` in a
-//                                            folder they pick.
+//                                            layers become the scene's (psdproject.h); "example", the installed
+//                                            example `example` (examples.h); "theme", the installed theme `theme`;
+//                                            or "empty". In Documents, or with `choose` in a folder they pick.
 //   projectOpen {folder}                     one that was open before, or without `folder` one they pick
 //   projectListRename {folder, name}, projectListRemove {folder}, projectListShow {folder}
 //                                            one of the recent projects, none of them open here: renamed; taken off
@@ -53,6 +54,7 @@
 #include "animelogon/secure.h"
 
 #include "commit.h"
+#include "examples.h"
 #include "importable.h"
 #include "psdproject.h"
 #include "scratch.h"
@@ -364,7 +366,7 @@ void Host::KeepProjectPicture() {
 void Host::NewProject(const json::Value &m, int seq) {
     const std::wstring from = m[L"from"].Str(), op = L"projectNew";
     if (RefuseWhileBusy()) return AnswerProject(op, seq, false, L"", {});
-    const bool video = from == L"video", file = video || from == L"picture";
+    const bool video = from == L"video", example = from == L"example", file = video || from == L"picture";
     std::wstring why, source, name = m[L"name"].Str(), id = m[L"theme"].Str();
     project::Moment moment;
     if (file) {
@@ -375,6 +377,10 @@ void Host::NewProject(const json::Value &m, int seq) {
                                       importable::Patterns(importable::kPictures) + L";" + importable::Patterns(importable::kLayered), nullptr, false, L"");
         if (source.empty()) return AnswerProject(op, seq, false, L"", {});
         if (name.empty()) name = Stem(source);
+    } else if (example) {
+        id = m[L"example"].Str();
+        if (name.empty()) name = examples::Name(id);
+        if (name.empty()) name = i18n::Tr("project.unnamed");
     } else if (from == L"theme") {
         if (!ForProject(id, steam_workshop::LoadRecords(steam_workshop::RecordsPath())))
             return AnswerProject(op, seq, false, i18n::Tr("project.refused.theme"), {});
@@ -389,7 +395,7 @@ void Host::NewProject(const json::Value &m, int seq) {
     if (dir.empty()) return AnswerProject(op, seq, false, L"", {});
     std::unique_ptr<project::Folder> folder = project::Folder::New(dir);
     if (!folder) return AnswerProject(op, seq, false, i18n::Tr("project.refused.folder"), {});
-    if (!file) {
+    if (!file && !example) {
         const bool ok = projects_.Begin(std::move(folder), moment, name, &why);
         return ProjectOpened(op, ok, seq, why);
     }
@@ -398,6 +404,20 @@ void Host::NewProject(const json::Value &m, int seq) {
     newProjectName_ = name;
     newProjectScene_ = nullptr;
     newProjectNotes_.clear();
+    if (example) {
+        // Its pictures and masks go into the folder's pixels, and the lowest picture is staged as a picture is.
+        project::Folder *into = newProject_.get();
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, id, dir, name, into](const staging::Progress &progress) {
+            staging::Result r;
+            examples::Made made;
+            const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
+            if (!examples::Make(examples::Dir(), id, name, keep, &made, &r.error)) return r;
+            progress(0.8);
+            r = staging::MediaOf(made.picture, L"", dir + L"\\new", name);
+            if (r.ok) newProjectScene_ = made.scene.moment;
+            return r;
+        });
+    }
     if (!video && psdproject::IsPsd(source)) {
         // Its layers are drawn into the folder's pixels here, as the person; the picture of them all is staged as
         // a picture is.

@@ -1,6 +1,6 @@
-// The Editor before a project is open: what a new one can be made of, and those opened before, the last
-// first. In the Steam edition, beside them, what the account published to the Workshop. Themes are the first
-// window's (library/LibraryPage.tsx), from where a project is made of one.
+// The Editor before a project is open: what a new one can be made of, those opened before, the last first, and
+// the examples installed with the program. In the Steam edition, beside them, what the account published to the
+// Workshop. Themes are the first window's (library/LibraryPage.tsx), from where a project is made of one.
 import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, MoreHorizontal16Regular, Video20Regular } from '@fluentui/react-icons';
@@ -8,8 +8,8 @@ import { t } from '../i18n';
 import { ORIGIN } from '../native';
 import { PublishedList } from '../steam/PublishedList';
 import { setEditorTab, useSteam } from '../steam/state';
-import { askRecent, choosesFolder, copyText, mainMonitor, newProject, openProject, removeRecent, renameRecent, setChoosesFolder, showRecent, useStore } from '../store';
-import type { RecentProject } from '../types';
+import { askRecent, choosesFolder, copyText, mainMonitor, newFromExample, newProject, openProject, removeRecent, renameRecent, setChoosesFolder, showRecent, useStore } from '../store';
+import type { Example, RecentProject } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 
 const TABS = ['projects', 'published'] as const;
@@ -56,7 +56,7 @@ export function EditorHome() {
 }
 
 function Projects() {
-  const { recent, busy } = useStore();
+  const { recent, busy, env } = useStore();
   const [choose, setChoose] = useState(choosesFolder);
   // Again when the person comes back to the window: a folder may have been moved or deleted meanwhile.
   useEffect(() => {
@@ -87,6 +87,12 @@ function Projects() {
           <div className="grid">{recent.map(p => <ProjectCard key={p.folder} project={p} off={off} />)}</div>
         </>
       )}
+      {env.examples.length > 0 && (
+        <>
+          <div className="sechead"><h2 className="t-h">{t('projects.examples')}</h2></div>
+          <div className="grid">{env.examples.map(e => <ExampleCard key={e.id} example={e} off={off} />)}</div>
+        </>
+      )}
     </>
   );
 }
@@ -101,6 +107,22 @@ function New({ icon, name, detail, off, onChoose }: { icon: ReactNode; name: str
         <span className="t-cap" id={id + 'd'}>{detail}</span>
       </span>
     </button>
+  );
+}
+
+// An example, and whose photograph it is made of. Pressed, it becomes a new project.
+function ExampleCard({ example: e, off }: { example: Example; off: boolean }) {
+  const m = mainMonitor(), name = t(`example.${e.id}`);
+  return (
+    <article className="tcard" style={{ '--arw': String(m.width), '--arh': String(m.height) } as CSSProperties}>
+      <button type="button" className="hit" disabled={off} aria-label={t('projects.new_from_example', { name })} onClick={() => newFromExample(e.id)}>
+        <div className="thumb"><img src={`${ORIGIN}example/${e.id}.jpg`} alt="" draggable={false} /></div>
+        <div className="meta">
+          <div className="nm ellipsis">{name}</div>
+          <div className="t-cap3 ellipsis">{e.photographer}</div>
+        </div>
+      </button>
+    </article>
   );
 }
 

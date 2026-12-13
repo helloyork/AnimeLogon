@@ -475,11 +475,13 @@ DWORD WriteOver(const std::wstring &to, const std::function<DWORD()> &write) {
 
 // Writes one program (the one for `arch`) or document into the install directory: from inside install.exe,
 // or from beside it when this build carries none. A copy loses the mark of a download
-// (Zone.Identifier) that CopyFileW carries over from files unpacked from a downloaded zip.
+// (Zone.Identifier) that CopyFileW carries over from files unpacked from a downloaded zip. The folder it
+// goes into is made when it is not there.
 DWORD Place(const wchar_t *name, USHORT arch, const std::wstring &to, bool required) {
     const bool carried = payload::Has(name, arch);
     const std::wstring from = SourceDir() + L"\\" + name;
     if (!carried && GetFileAttributesW(from.c_str()) == INVALID_FILE_ATTRIBUTES) return required ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS;
+    paths::CreateDirectories(to.substr(0, to.find_last_of(L'\\')));
     return WriteOver(to, [&]() -> DWORD {
         if (carried) return payload::Write(name, arch, to);
         if (!CopyFileW(from.c_str(), to.c_str(), FALSE)) return GetLastError();
@@ -529,9 +531,9 @@ DWORD RemoveInstalled(const std::wstring &dir, const std::vector<std::wstring> &
     return first;
 }
 
-// Deletes the programs and the documents in `dir`, of this version and of earlier ones, and the
-// licences' folder whole; nothing else there. `queued` is set when anything waits for the restart;
-// returns the first failure.
+// Deletes the programs and the documents in `dir`, of this version and of earlier ones, and the folders
+// of the licences and of the examples whole; nothing else there. `queued` is set when anything waits for
+// the restart; returns the first failure.
 DWORD RemovePrograms(const std::wstring &dir, bool *queued) {
     DWORD first = ERROR_SUCCESS;
     std::vector<const wchar_t *> files = payload::Names(payload::Kind::Program);
@@ -547,8 +549,11 @@ DWORD RemovePrograms(const std::wstring &dir, bool *queued) {
         if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) *queued = true;
     }
     // Whatever version put what in it.
-    const DWORD e = RemoveInstalled(dir + L"\\licenses", {}, queued);
-    return first != ERROR_SUCCESS ? first : e;
+    for (const wchar_t *folder : {L"\\licenses", L"\\examples"}) {
+        const DWORD e = RemoveInstalled(dir + folder, {}, queued);
+        if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+    }
+    return first;
 }
 
 // Deletes `dir` if it is empty; otherwise after the restart that removes what is still in use in it,
@@ -935,12 +940,10 @@ Report Install(const Target &target, const InstallOptions &options) {
     std::wstring failed;
     e = PlaceRuntime(target.Runtime(), arch, [&](double done) { if (options.progress) options.progress(0.40 + 0.16 * done, r.steps.back()); }, &failed);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.copy", {{L"name", failed.empty() ? std::wstring(payload::kRuntimeDir) : failed}}), e));
-    paths::CreateDirectories(targetDir + L"\\licenses");
     for (const wchar_t *document : payload::Names(payload::Kind::Document)) {
         e = Place(document, arch, targetDir + L"\\" + document, false);
         if (e != ERROR_SUCCESS) ALOG(L"install: %s not written (%lu)", document, e);
     }
-    RemoveDirectoryW((targetDir + L"\\licenses").c_str());  // only if nothing went into it
     for (const wchar_t *retired : kRetired) RemoveFileOrQueue(targetDir + L"\\" + retired);
     e = SceneReadAccess(targetDir,true);
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\scene.exe",false);

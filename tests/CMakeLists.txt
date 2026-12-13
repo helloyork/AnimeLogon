@@ -254,6 +254,9 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
 target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/psdfile.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/psdproject.cpp)
+# The examples the Editor offers, as install.exe carries them.
+target_sources(animelogon_tests PRIVATE examples_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/examples.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_EXAMPLES_DIR=L\"${PROJECT_SOURCE_DIR}/res/examples\"")
 # An author's own presets: their file, from anyone, and the folder they are kept in.
 target_sources(animelogon_tests PRIVATE presetstore_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/presetstore.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.

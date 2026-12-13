@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<scene format="3" name="Aurora" author="CangemiY" width="1920" height="1080" still="6" length="120">
+  <assets>
+    <image id="image-1" file="sky.jpg"/>
+    <image id="image-2" file="stars.png"/>
+    <mask id="mask-1" file="light.png"/>
+  </assets>
+  <layer id="layer-1" source="image-1" full="true">
+    <effect id="flow-1" type="flow" mask="mask-1" direction="90" speed="0.03" amount="0.025"/>
+  </layer>
+  <layer id="layer-2" source="image-2" full="true"/>
+  <particles id="particles-1" preset="stars" mask="mask-1" rate="8" lifetime="9" size="4" size-random="0.5 1.5" opacity-random="0.4 1" color="#EAF4FF"/>
+</scene>

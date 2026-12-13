@@ -689,6 +689,34 @@ Result FromLayers(const std::wstring &name, const std::wstring &background, int 
     return s.Done();
 }
 
+Result FromDocument(const std::string &document, const std::wstring &name, std::map<std::wstring, std::wstring> pixels,
+                    const std::function<std::wstring(const std::wstring &id)> &called) {
+    Moment m;
+    m.scene.document = document;
+    m.scene.pixels = std::move(pixels);
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    std::wstring title(Trim(name.substr(0, 64)));
+    if (title.empty()) title = i18n::Tr("project.unnamed");
+    Put(&s.root, L"name", title);
+    Put(&s.root, L"author", std::nullopt);
+    for (Element &assets : s.root.children) {
+        if (assets.name != L"assets") continue;
+        for (Element &a : assets.children) {
+            const std::wstring id = Get(a, L"id");
+            if (!s.HasAsset(id)) return s.Broken();
+            // Kept as pixels, they are no longer the files they came in: called as the Editor calls its own.
+            Put(&a, L"file", (a.name == L"mask" ? L"masks/" : L"pictures/") + id + L".png");
+        }
+    }
+    Each(s.root, [&](const Element &e) {
+        if (!IsLayer(e) && !IsEffect(e)) return;
+        const std::wstring id = Get(e, L"id");
+        if (const std::wstring words = id.empty() ? std::wstring() : called(id); !words.empty()) s.Name(id, words);
+    });
+    return s.Done();
+}
+
 std::vector<Top> Tops(const Moment &m) {
     std::vector<Top> tops;
     const Scene s(m);

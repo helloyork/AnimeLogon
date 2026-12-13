@@ -56,6 +56,7 @@
 #include "componentlogs.h"
 #include "devices.h"
 #include "diagnostics.h"
+#include "examples.h"
 #include "exporter.h"
 #include "fonts.h"
 #include "framepixels.h"
@@ -1412,6 +1413,11 @@ void Host::SendEnvironment() {
     w.Member(L"wallpaperEngine", !workshopFolders_.empty());
     // The Steam edition, with the Steam Workshop: the discover page and the Workshop's themes.
     w.Member(L"steam", steam_ != nullptr);
+    // What the Editor offers to begin with, each with its picture at example/<id>.jpg.
+    static const std::vector<examples::Example> kExamples = examples::Installed(examples::Dir());
+    w.Key(L"examples").BeginArray();
+    for (const examples::Example &e : kExamples) w.BeginObject().Member(L"id", e.id).Member(L"photographer", e.photographer).EndObject();
+    w.EndArray();
     // The file types each kind of import takes, which the page lists where it asks for the kind.
     w.Key(L"importable").BeginObject();
     Extensions(w, L"video", importable::kVideos);
@@ -2696,6 +2702,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         const size_t n = (size_t)wcstoul(path.c_str() + 7, nullptr, 10);
         if (n < recent_.size() && !secure::ReadFileBytes(recent_[n] + kProjectPicture, &body, 8 * 1024 * 1024)) body.clear();
         type = L"image/png";
+    } else if (path.rfind(L"example/", 0) == 0 && EndsWith(path, L".jpg")) {
+        // example/<id>.jpg: the small picture of an installed example (examples.h), and nothing else of its folder.
+        body = examples::Card(examples::Dir(), path.substr(8, path.size() - 12));
+        type = L"image/jpeg";
     } else if (path.rfind(L"cover/", 0) == 0 && EndsWith(path, L".png")) {
         // What the layers over a component leave to be seen of it, for the page to cover a component it
         // draws itself: cover/<theme>/<the lowest layer>.png?w=&h=, as Covers names it (`wall`: the

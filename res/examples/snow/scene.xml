@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<scene format="3" name="Snowy Forest" author="Gabriel Santiago" width="1920" height="1080" still="6" length="200">
+  <assets>
+    <image id="image-1" file="forest.jpg"/>
+    <image id="image-2" file="mist.jpg"/>
+    <mask id="mask-1" file="behind.png"/>
+  </assets>
+  <layer id="layer-1" source="image-1" full="true"/>
+  <layer id="layer-2" source="image-2" full="true" blend="screen" opacity="0.5" mask="mask-1">
+    <effect id="pan-1" type="pan" speed-x="0.0088889"/>
+  </layer>
+  <particles id="particles-1" preset="snow" rate="36" lifetime="30" speed="52" wind="10" sway="22" size="16" size-random="0.5 1.5" opacity-random="0.5 1" distance="0 0.9" focus="0.8" defocus="0.8" max="1600"/>
+</scene>
