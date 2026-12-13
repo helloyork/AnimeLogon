@@ -621,19 +621,42 @@ export function goBack() {
   leaveTheme();
 }
 
+/* --- what shows at once --- */
+// The order of the themes and the favourites are shown before the native side has them, so each such change is
+// numbered, and what it says comes with the number of the last it had. What it said before it had them all keeps
+// those two as they are shown here.
+let shown = 0;
+const globalShown = (key: string, value: string | boolean) => send('global', { key, value: String(value), shown: ++shown });
+function asShown(lib: Library, had: number): Library {
+  if (had >= shown || !state.lib) return lib;
+  const themes = new Map(lib.themes.map(th => [th.id, th]));
+  return {
+    ...lib,
+    themes: arranged([...themes.keys()], state.lib.themes.map(th => th.id)).map(id => themes.get(id)!),
+    settings: { ...lib.settings, favorites: state.lib.settings.favorites.filter(id => themes.has(id)) },
+  };
+}
+
 /* --- the order of the library --- */
-// The themes of `group`, some of the library's, come to be in that order among the places they have. It shows at once.
+// The themes of `group`, some of the library's, come to be in that order among the places they have.
 export function arrangeThemes(group: string[]) {
   const { lib } = state;
   if (!lib) return;
   const themes = new Map(lib.themes.map(th => [th.id, th])), ids = arranged([...themes.keys()], group);
   setState({ lib: { ...lib, themes: ids.map(id => themes.get(id)!) } });
-  global('themeOrder', ids.join(','));
+  globalShown('themeOrder', ids.join(','));
 }
 
 /* --- favourites --- */
 export const isFavorite = (id: string) => !!state.lib?.settings.favorites.includes(id);
-export const setFavorite = (id: string, on: boolean) => global('favorite.' + id, on);
+export function setFavorite(id: string, on: boolean) {
+  const { lib } = state;
+  if (lib) {
+    const others = lib.settings.favorites.filter(f => f !== id);
+    setState({ lib: { ...lib, settings: { ...lib.settings, favorites: on ? [...others, id] : others } } });
+  }
+  globalShown('favorite.' + id, on);
+}
 // Themes as they are offered to choose from: the favourites first, each group in the order given.
 // `favorites` defaults to the favourites as they are now.
 export function favoritesFirst<T extends { id: string }>(themes: T[], favorites = state.lib?.settings.favorites ?? []): T[] {
@@ -912,7 +935,7 @@ function receive(m: FromNative) {
       // The Editor: another project's theme, whose page starts afresh (App.tsx).
       const other = EDITOR && m.open?.id !== state.open?.id;
       if (other) resetPreview();
-      const patch: Partial<State> = { lib: installed(m.library), open: m.open, clock: m.clock };
+      const patch: Partial<State> = { lib: asShown(installed(m.library), m.shown), open: m.open, clock: m.clock };
       if (state.view === 'theme' && !m.open) patch.view = 'library';
       const inst = state.sel.inst;
       const there = (o: OpenTheme) => inst === THEME_SETTINGS || (inst === 'wallpaper' ? !!o.wallpaper.scene : o.stack.some(i => i.id === inst) || !!findLayer(inst) || (inst === CAMERA && !!state.project?.scene?.camera.motions.length));

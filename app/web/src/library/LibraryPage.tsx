@@ -2,9 +2,8 @@
 // The rotation's bar stays at the foot of the window, under the page that scrolls.
 // What is done with an installed theme is here, in its menu, and on its own page (editor/ThemePage.tsx); an
 // author's projects are the Editor's (editor/EditorHome.tsx).
-// The favourites come first, as they were when the page was entered: marking a theme there does not
-// move its card from under the pointer, until a card is dragged. Within the favourites and within the rest, the
-// cards are dragged into the order the person wants (arranging.tsx).
+// The favourites come first. Within them and within the rest, the cards are dragged into the order the person
+// wants (arranging.tsx).
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
@@ -23,7 +22,6 @@ import {
   copyFlow,
   deleteFlow,
   displayName,
-  getState,
   importFlow,
   inRotation,
   isFavorite,
@@ -62,14 +60,11 @@ const shapeVars = (id: string) => {
 
 const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
-// Every theme, the favourites as they were when the library was entered first. The page is mounted
-// anew each time it is entered (App.tsx), so the favourites are read as it mounts, and again as cards are moved.
+// Every theme, the favourites first.
 function ThemeGrid() {
   const { themes } = useStore().lib!;
-  const now = () => getState().lib?.settings.favorites ?? [];
-  const [favorites, setFavorites] = useState(now);
-  const groups = [themes.filter(t => favorites.includes(t.id)), themes.filter(t => !favorites.includes(t.id))];
-  const arranging = useArranging(groups.map(g => g.map(t => t.id)), () => setFavorites(now()));
+  const groups = [themes.filter(t => isFavorite(t.id)), themes.filter(t => !isFavorite(t.id))];
+  const arranging = useArranging(groups.map(g => g.map(t => t.id)));
   return (
     <div ref={arranging.grid} className={cx('grid', arranging.arranging && 'arranging')}>
       {groups.flat().map(t => <ThemeCard key={t.id} theme={t} arranging={arranging} />)}
@@ -446,12 +441,12 @@ function ThemeCard({ theme: t, arranging }: { theme: ThemeEntry; arranging: Arra
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
   const favorite = isFavorite(t.id);
-  const { lifted, transform } = arranging.shift(t.id);
+  const { lifted, order } = arranging.shift(t.id);
   // What it is, in a few words; that it is in use shows in its outline.
   const facts = [kindName(t.wallpaperKind), t.summary, t.author && !t.builtIn ? t.author : null].filter(Boolean).join(' · ');
   return (
     <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu', lifted && 'lifted')} data-theme={t.id}
-      style={transform ? { ...shapeVars(t.id), transform } : shapeVars(t.id)}
+      style={{ ...shapeVars(t.id), order }}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <button type="button" className="hit" aria-pressed={used.length > 0} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
         onPointerDown={e => arranging.grab(e, t.id)} onKeyDown={e => arranging.key(e, t.id)}
