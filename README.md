@@ -114,8 +114,8 @@ See [Building from source](documentation/building.md) for ARM64, build options a
 Mozilla Public License 2.0 © 2026 Nomen (helloyork). See [LICENSE](LICENSE).
 
 The following notice applies to every file in this repository outside `vendor/`,
-`skills/animelogon-components/`, `skills/animelogon-scenes/` and `res/examples/`, except the place
-list `res/places/places.bin`:
+`skills/animelogon-components/` and `skills/animelogon-scenes/`, except the place list
+`res/places/places.bin` and the photographs in `res/examples/`:
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at

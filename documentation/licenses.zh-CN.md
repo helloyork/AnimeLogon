@@ -12,7 +12,7 @@
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
 | 内置组件的源码 `common/components/*.alc` | MPL 2.0，或组件 Agent Skill 的 MIT 许可证 |
 | `res/places/places.bin`，地点设置使用的地点列表 | [CC BY 4.0](../res/places/NOTICE.txt)，基于 [GeoNames](https://www.geonames.org/) 的数据 |
-| `res/examples/`，Editor 的示例 | [CC0 1.0](../res/examples/NOTICE.txt)，照片作者为 Brigitta Schneiter、CangemiY 和 Gabriel Santiago |
+| `res/examples/` 中的照片，用于 Editor 的示例 | [CC0 1.0](../res/examples/NOTICE.txt)，作者为 Brigitta Schneiter、CangemiY 和 Gabriel Santiago |
 
 基于该 Agent Skill 或内置组件制作的组件不要求采用 MPL。
 
