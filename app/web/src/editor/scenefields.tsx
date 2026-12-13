@@ -507,11 +507,12 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
 
 // A setting of the theme: which (another of the same kind takes this value too), its name, and for a number how far
 // it goes; followed by a drive, the values it comes to at the lowest and the highest of the setting.
-function ByUser({ o, a }: { o: Owner; a: CatalogAttribute }) {
+// `alone`: the setting is not one of several the value may take.
+export function ByUser({ o, a, alone = false }: { o: Owner; a: CatalogAttribute; alone?: boolean }) {
   const s = boundSetting(o, a);
   if (!s) return null;
   const put = (values: Partial<SceneSetting>): Edit[] => [{ do: 'setting', id: s.id, ...values }];
-  const pick = <SettingPick o={o} a={a} s={s} />;
+  const pick = !alone && <SettingPick o={o} a={a} s={s} />;
   const drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by === '$' + s.id);
   if (drive) {
     const common = { scale: scale(o, a) };

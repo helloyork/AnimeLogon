@@ -24,6 +24,7 @@ import { holderOf, POSE, posedBone, PROPERTIES, resetPose } from './posing';
 import { addedTo } from './sheet';
 import { setTarget, targetOf, useKeying } from './keying';
 import { trackName } from './keyframes';
+import { PhysicsSection } from './PhysicsView';
 import { PresetPick, useLit } from './PresetPick';
 import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { Head } from './SceneView';
@@ -224,7 +225,7 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
   useStore();
   askCatalog();
   const tool = useBoneTool();
-  const sections = useSections('bone', ['pose', 'sway', 'breath', 'head', 'bone']), bone = boneOf(layer, chain.id);
+  const sections = useSections('bone', ['pose', 'sway', 'physics', 'breath', 'head', 'bone']), bone = boneOf(layer, chain.id);
   // Where bones are posed the panel is the picked one's, else the chain's.
   const chains = chainsOf(layer), posing = tool.on && tool.mode === 'pose', one: BoneAt = { chain: chain.id, at: Math.min(tool.bone ?? 0, countOf(chain) - 1) }, alone = countOf(chain) === 1;
   const of: BoneAt = posing ? one : { chain: chain.id, at: 0 }, on = parentOf(chains, of), parents = parentsOf(chains, of), name = alone ? boneLabel(chain, 0) : chain.name;
@@ -242,6 +243,7 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
       <Section value="sway" title={tr('bones.sway')} sections={sections} turn={{ on: bone.sways, set: on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id)) }}>
         {bone.sways && <SwayFields layer={layer} chain={chain} />}
       </Section>
+      <PhysicsSection layer={layer} chain={chain} sections={sections} />
       <Section value="bone" title={tr('bones.bone')} sections={sections}>
         <div className="props">
           <ChoiceField id="bone-kind" label={tr('bones.kind')} value={chain.stiff ? 'stiff' : 'soft'} modified={false} onReset={() => {}} options={kinds()} write={v => void bend(layer.id, [{ do: 'stiff', chain: chain.id, on: v === 'stiff' }])} />

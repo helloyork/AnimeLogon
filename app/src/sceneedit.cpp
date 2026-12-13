@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <future>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -2284,7 +2286,7 @@ namespace {
 
 // How many points of the stage stand for a metre, as parts of its shorter side: what says how slowly a strand of some
 // length swings.
-constexpr double kMetre = 1;
+constexpr double kMetre = 0.35;
 // How far the tracks made may be from what was worked out, in points of the scene where the farthest of what goes with
 // the bone is. Twice as far, and so on to the last, where they would be too many keys otherwise.
 constexpr double kPhysicsWithin[] = {0.5, 1, 2, 4, 8};
@@ -2419,6 +2421,8 @@ std::optional<Carry> CarriedBy(Scene &s, const std::wstring &on, const project::
                 for (const Element &b : e.children) {
                     const std::wstring bone = Get(b, L"id");
                     const bool its = b.name == L"bone" && id == c.layer && own.count(bone) > 0;
+                    // One with nothing to say is as good as not there.
+                    if (b.attributes.size() < 2 && b.children.empty()) continue;
                     if (!(b.name == L"bone" && (its || part->second.mesh || part->second.bones.count(bone))) && !(b.name == L"shape" && part->second.mesh)) continue;
                     if (!its) {
                         to.children.push_back(b);
@@ -2430,7 +2434,7 @@ std::optional<Carry> CarriedBy(Scene &s, const std::wstring &on, const project::
                     kept.children.erase(std::remove_if(kept.children.begin(), kept.children.end(), [](const Element &m) {
                         return (m.name == L"wave" || m.name == L"wander") && Get(m, L"property") == L"rotation";
                     }), kept.children.end());
-                    to.children.push_back(std::move(kept));
+                    if (kept.attributes.size() > 1 || !kept.children.empty()) to.children.push_back(std::move(kept));
                 }
             }
             if (e.name == L"group") build(e, &to, !has || !e.Find(L"width") || !e.Find(L"height"));
@@ -2545,8 +2549,12 @@ std::optional<Swung> SwingOf(const Carry &c, const project::BonePhysics &physics
     for (const sg::Asset &a : d.assets)
         if (a.kind == sg::AssetKind::Rig)
             if (auto rig = canvas.rig(a.id)) rigs[a.id] = std::move(rig);
-    const sg::Attachments attachments(rigs);
-    const sg::OwnSize own = canvas.own ? sg::OwnSize(canvas.own) : sg::OwnSize([](const sg::Placed &) { return sg::Size{}; });
+    // Asked for by several threads, below.
+    std::mutex asking;
+    const sg::OwnSize own = [&](const sg::Placed &p) {
+        const std::lock_guard lock(asking);
+        return canvas.own ? canvas.own(p) : sg::Size{};
+    };
     const sg::Stage stage = sg::StageOn(d, d.width, d.height, {});
     const rig::Rig &rig = *c.rig;
     const auto &chain = c.chain;
@@ -2555,17 +2563,16 @@ std::optional<Swung> SwingOf(const Carry &c, const project::BonePhysics &physics
     struct At {
         double x = 0, y = 0, turn = 0;
         sg::Affine box;  // the rig's places onto the stage
-        std::vector<rig::BoneMotion> motions;
         std::vector<double> joints;
     };
-    const auto look = [&](const sg::Frame &frame, double t, At *out) {
+    const auto look = [&](const sg::Frame &frame, double t, At *out, std::vector<rig::BoneMotion> *moved = nullptr) {
         for (const sg::Place &p : sg::Places(frame, own, stage)) {
             if (p.placed->node->id != c.layer) continue;
             const std::vector<rig::BonePose> pose = sg::PoseOf(*p.placed, rig, t);
-            out->motions = rig::Solve(rig, pose);
+            std::vector<rig::BoneMotion> motions = rig::Solve(rig, pose);
             out->box = p.map * sg::Affine::Scale(p.box.w, p.box.h);
             const rig::BoundBone &root = rig.bones[chain.front()];
-            const rig::Place at = rig::Moved(rig.mesh, out->motions[chain.front()], root.headX, root.headY);
+            const rig::Place at = rig::Moved(rig.mesh, motions[chain.front()], root.headX, root.headY);
             const sg::Point on = out->box({at.x, at.y});
             out->x = on.x;
             out->y = on.y;
@@ -2575,19 +2582,21 @@ std::optional<Swung> SwingOf(const Carry &c, const project::BonePhysics &physics
             out->turn = std::atan2(p.map.b, p.map.a) + mirrored * turned * kDegree;
             out->joints.clear();
             for (const int b : chain) out->joints.push_back(mirrored * pose[b].rotation * kDegree);
+            if (moved) *moved = std::move(motions);
             return true;
         }
         return false;
     };
     At rest;
-    if (!look(sg::RestOn(d, {}, attachments, own, stage), 0, &rest) || rest.box.Flat()) return std::nullopt;
+    std::vector<rig::BoneMotion> motions;
+    if (!look(sg::RestOn(d, {}, sg::Attachments(rigs), own, stage), 0, &rest, &motions) || rest.box.Flat()) return std::nullopt;
     strand::Strand strand;
     sg::Point before{rest.x, rest.y};
     for (size_t i = 0; i < chain.size(); ++i) {
         const rig::BoundBone &b = rig.bones[chain[i]];
         const bool last = i + 1 == chain.size();
         const rig::BoundBone &next = rig.bones[chain[last ? i : i + 1]];
-        const rig::Place at = last ? rig::Moved(rig.mesh, rest.motions[chain[i]], b.tailX, b.tailY) : rig::Moved(rig.mesh, rest.motions[chain[i + 1]], next.headX, next.headY);
+        const rig::Place at = last ? rig::Moved(rig.mesh, motions[chain[i]], b.tailX, b.tailY) : rig::Moved(rig.mesh, motions[chain[i + 1]], next.headX, next.headY);
         const sg::Point end = rest.box({at.x, at.y});
         strand.length.push_back(std::max(0.01, std::sqrt((end.x - before.x) * (end.x - before.x) + (end.y - before.y) * (end.y - before.y))));
         strand.angle.push_back(std::atan2(end.y - before.y, end.x - before.x));
@@ -2602,12 +2611,26 @@ std::optional<Swung> SwingOf(const Carry &c, const project::BonePhysics &physics
     // Where something does not come round, the run begins as what goes on after its end would, and goes over into how it
     // really begins: that is as smooth at the seam as everything else.
     const size_t fading = c.loose.empty() ? 0 : std::min(moments / 3, (size_t)std::ceil(moments * 3 / d.length));
+    // Each moment is worked out by itself, so a few threads share them.
+    std::vector<At> seen(moments + fading);
+    const auto band = [&](size_t first, size_t last) {
+        const sg::Attachments attachments(rigs);
+        for (size_t i = first; i < last; ++i) {
+            sg::Inputs in;
+            in.time = d.length * i / moments;
+            if (!look(sg::FrameOn(d, {}, in, attachments, own, stage, true), in.time, &seen[i])) return false;
+        }
+        return true;
+    };
+    const size_t bands = std::clamp<size_t>(seen.size() / 200, 1, 6);
+    std::vector<std::future<bool>> others;
+    for (size_t b = 1; b < bands; ++b) others.push_back(std::async(std::launch::async, band, seen.size() * b / bands, seen.size() * (b + 1) / bands));
+    bool all = band(0, seen.size() / bands);
+    for (std::future<bool> &other : others) all = other.get() && all;
+    if (!all) return std::nullopt;
     double turned = rest.turn;
     for (size_t i = 0; i < moments + fading; ++i) {
-        sg::Inputs in;
-        in.time = d.length * i / moments;
-        At now;
-        if (!look(sg::FrameOn(d, {}, in, attachments, own, stage, true), in.time, &now)) return std::nullopt;
+        const At &now = seen[i];
         // Never more than half a turn from one moment to the next.
         turned += std::remainder(now.turn - turned, 360 * kDegree);
         const size_t j = i < moments ? i : i - moments;
@@ -2672,10 +2695,16 @@ const char *Simulate(Scene &s, const std::wstring &on, project::BonePhysics *phy
     }
     if (curves.empty()) return "project.refused.physics_keys";
 
+    // A track for a bone the chain has got since is called and weighed as the others are.
     std::vector<std::wstring> tracks;
     std::wstring called = name;
-    for (const std::wstring &id : physics->tracks)
-        if (s.Adding(id) && !s.NameOf(id).empty()) called = s.NameOf(id);
+    std::optional<std::wstring> weighs;
+    for (const std::wstring &id : physics->tracks) {
+        const Element *track = s.Adding(id);
+        if (!track) continue;
+        if (!s.NameOf(id).empty()) called = s.NameOf(id);
+        if (const std::wstring *weight = track->Find(L"weight")) weighs = *weight;
+    }
     for (size_t i = 0; i < c.chain.size(); ++i) {
         const std::wstring bone = c.layer + L"/" + c.rig->bones[c.chain[i]].id;
         Element *holder = s.Bone(bone, true);
@@ -2688,6 +2717,7 @@ const char *Simulate(Scene &s, const std::wstring &on, project::BonePhysics *phy
             if (const std::wstring *weight = track->Find(L"weight")) Put(&made, L"weight", *weight);
         } else {
             Put(&made, L"id", s.NewId(L"track"));
+            Put(&made, L"weight", weighs);
             s.Name(Get(made, L"id"), called);
             track = holder->children.insert(holder->children.end(), Element{});
         }

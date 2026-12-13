@@ -229,7 +229,7 @@ TEST(ScenePhysicsBecomesKeys) {
         run.length = d.length;
         const size_t n = (size_t)(d.length * 60);
         for (size_t i = 0; i < n; ++i) run.x.push_back(60 * std::sin(2 * kPi * i / 240)), run.y.push_back(0), run.turn.push_back(0);
-        const st::Swing known = st::Follow(st::Made(Hanging(720, 5), {}, 1080), run, 2);
+        const st::Swing known = st::Follow(st::Made(Hanging(720, 5), {}, 1080 * 0.35), run, 2);
         double off = 0, most = 0;
         size_t keys = 0;
         for (int b = 0; b < 5; ++b) {

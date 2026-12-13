@@ -197,6 +197,10 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .range2 > .slider.over { z-index: 1; }
 .in-section { margin-top: var(--s3); }
 .props > .in-section { grid-column: 1 / -1; margin-top: var(--s1); }
+.physics-foot { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* What is said of the keys made of it, with the button that goes with it under the words where the panel is narrow. */
+.bake-note { flex-wrap: wrap; gap: var(--s2); min-height: 0; padding: var(--s2) var(--s3); margin: var(--s2) 0; font-size: 12px; }
+.bake-note > span { flex: 1 1 160px; }
 .ihead .top > .more { margin-left: auto; }
 .fx-list { margin-bottom: var(--s1); }
 .sec .add-row { width: 100%; }
