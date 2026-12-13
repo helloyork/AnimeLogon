@@ -9,7 +9,7 @@ import { isBodyMotion } from './rig';
 import { addedAs, CAMERA, chainsOf, effectInfo, findLayer, scene, SHAPE, shapeHolder, theCatalog, unwritten } from './scene';
 import type { Owner } from './scenefields';
 import { scaleOf } from './scenewords';
-import { addsTo, motionsOf, weightOf, type Auto } from './sheet';
+import { addsTo, motionsOf, numbers, weightOf, type Auto } from './sheet';
 import type { TrackRef } from './tracks';
 
 // An additive track's weight, as a value of its own: how much of it there is, from nothing to all of it.
@@ -97,9 +97,11 @@ export function autoText(m: Auto, ref: TrackRef, s: ProjectScene): string {
     };
     return [tr('bones.sway'), seconds(value('period') / value('swings'))].join(' · ');
   }
-  if (m.kind === 'drive') {
-    const by = m.motion.by ?? '';
-    return [isSound(by) ? tr('moves.by_sound', { what: inputName(by, s) }) : followsData(inputName(by, s)), `${said(m.motion.from)} → ${said(m.motion.to)}${unit}`].join(' · ');
+  if (m.kind === 'drive' || m.kind === 'keys') {
+    // Along a curve, the least and the most of its keys.
+    const by = m.motion.by ?? '', keys = (m.motion.keys ?? []).map(k => numbers(k.value, s)[0]);
+    return [isSound(by) ? tr('moves.by_sound', { what: inputName(by, s) }) : followsData(inputName(by, s)),
+      `${m.kind === 'drive' ? `${said(m.motion.from)} → ${said(m.motion.to)}` : [...new Set([Math.min(...keys), Math.max(...keys)].map(v => said(String(v))))].join(' – ')}${unit}`].join(' · ');
   }
   return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude).replace('-', '')}${unit}`].join(' · ');
 }

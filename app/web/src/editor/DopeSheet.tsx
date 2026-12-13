@@ -31,7 +31,7 @@ import { TrackItems } from './AddedTracks';
 import { clipColour, ClipItems, rowTracks } from './ClipBar';
 import { headNow, inputText, openClip } from './clipview';
 import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys } from './keydrag';
-import { clipName, followsData, inputName } from './keyframes';
+import { clipName, inputName } from './keyframes';
 import { copySelected, hasCopied, keepSheet, keying, newEase, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { closingAt, lengthSet, plainKeys, useSmoothLoops } from './loops';
 import { edit, scene, selectedLayer } from './scene';
@@ -227,8 +227,8 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
         const along = lieOf(t, s, open), clip = t.motion.clip ?? '';
         if (isInput(along)) {
           if (row.kind !== 'track') continue;
-          drawInput(g, i, clip ? `${clipName(clip, s)} · ${inputName(along.input, s)}` : undefined, along.input, clip ? clipColour(s, clip) : '', y, w, s);
-          if (clip) blocks.current.push({ x0: PAD, x1: w - PAD, y: mid + top, clip, ref });
+          drawInput(g, i, `${clipName(clip, s)} · ${inputName(along.input, s)}`, clipColour(s, clip), y, w);
+          blocks.current.push({ x0: PAD, x1: w - PAD, y: mid + top, clip, ref });
           continue;
         }
         const key = trackKey(ref), mine = moving?.parts.has(key), keys = plainKeys(t, s), passes = passesIn(along, tFrom, tTo);
@@ -604,18 +604,18 @@ function zoomedAbout(v: View, by: number, x: number, most: number): View {
   return { ...v, from: Math.min(Math.max(0, at - (x / Math.max(1, v.width)) * span), Math.max(0, most - span)), span };
 }
 
-// A track whose keys run along an input rather than time: a band across the row that says which; one in a clip, the
-// clip's name with it, in its colour.
-function drawInput(g: CanvasRenderingContext2D, i: Ink, said: string | undefined, input: string, colour: string, y: number, w: number, s: ProjectScene) {
+// A track in a clip that follows an input rather than time: a band across the row in the clip's colour, which says its name
+// and which input.
+function drawInput(g: CanvasRenderingContext2D, i: Ink, said: string, colour: string, y: number, w: number) {
   g.beginPath();
   g.roundRect(PAD, y + 3, Math.max(0, w - 2 * PAD), ROW - 7, 3);
-  g.fillStyle = colour || '#4a8af4';
-  g.globalAlpha = colour ? 0.3 : 0.16;
+  g.fillStyle = colour;
+  g.globalAlpha = 0.3;
   g.fill();
   g.globalAlpha = 1;
   g.fillStyle = i.text;
   g.font = '11px Segoe UI, sans-serif';
-  g.fillText(said ?? (input.startsWith('audio.') ? tr('moves.by_sound', { what: inputName(input, s) }) : followsData(inputName(input, s))), PAD + 6, y + 16, w - 2 * PAD - 12);
+  g.fillText(said, PAD + 6, y + 16, w - 2 * PAD - 12);
 }
 
 // The bar of what moves a value without keys: light, with keys over it where the value has them too.

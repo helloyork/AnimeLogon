@@ -339,12 +339,14 @@ export function silent(ref: TrackRef, s: ProjectScene, solo: ReadonlySet<string>
 export const weightOf = (property: string): string | null => (property.endsWith('.weight') ? property.slice(0, -7) : null);
 
 /* --- what moves without keys --- */
-// A motion worked out rather than keyed: a wave, a wander, a value that follows the sound or data, a chain's sway
-// (`motion` then has the sway's period). It is read here and changed where the value's binding is.
-export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'sway'; motion: SceneMotion }
+// A motion that has no keys in time: a wave, a wander, a value that follows the sound or data, in a straight line or along a
+// curve (keys by an input), a chain's sway (`motion` then has the sway's period). It is read here and changed where the
+// value's binding is.
+export interface Auto { kind: 'wave' | 'wander' | 'drive' | 'keys' | 'sway'; motion: SceneMotion }
 // What moves one value, on a row of its own: its track of keys, if it has one, and what is worked out. An additive track
 // is apart from the one that sets the value, which the others are with. The sway of a bone is the property `sway`. `under`:
 // 1 for an additive track, whose value has a lane before it whatever sets that, 2 for what moves such a track's weight.
+// An additive track along an input is what is worked out in its lane.
 export interface Lane { ref: TrackRef; track: Track | null; autos: Auto[]; under: number }
 export const SWAY = 'sway';
 export function lanesOf(s: ProjectScene): Lane[] {
@@ -361,12 +363,13 @@ export function lanesOf(s: ProjectScene): Lane[] {
     };
     if (sway) lane({ id, property: SWAY }).autos.push({ kind: 'sway', motion: sway });
     motions.forEach((motion, at) => {
-      if (motion.kind === 'keys') {
-        const l = lane({ id, property: motion.property, ...(motion.add === 'true' && motion.id ? { track: motion.id } : {}) });
+      const added = motion.add === 'true' && !!motion.id;
+      if (motion.kind === 'keys' && !motion.by) {
+        const l = lane({ id, property: motion.property, ...(added ? { track: motion.id } : {}) });
         l.track = { ref: l.ref, motion, at };
-      } else if (motion.kind !== 'drive' || !motion.by?.startsWith('$')) {
+      } else if (added || !motion.by?.startsWith('$')) {
         // One that follows a setting moves only as whoever uses the theme changes it.
-        lane({ id, property: motion.property }).autos.push({ kind: motion.kind, motion });
+        lane({ id, property: motion.property, ...(added ? { track: motion.id } : {}) }).autos.push({ kind: motion.kind, motion });
       }
     });
     if (!motions.some(m => m.add === 'true')) return;

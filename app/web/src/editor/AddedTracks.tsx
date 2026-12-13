@@ -9,12 +9,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t as tr } from '../i18n';
 import type { ProjectScene } from '../types';
 import { cx, IconButton } from '../ui/controls';
+import { isSound } from './binding';
+import { Prop } from './fields';
 import { addAdditive, isTarget, keyedValue, setSolo, setTarget, totalNow, usePlayhead, useKeying, valueNow } from './keying';
-import { trackLabel, trackName } from './keyframes';
+import { followsData, inputName, trackLabel, trackName } from './keyframes';
 import { edit, scene } from './scene';
 import { Mark, SceneField, SceneNumber } from './scenefields';
 import type { Scale } from './scenewords';
 import { addedTo, mutedTrack, trackKey, type SheetRow } from './sheet';
+import { TrackBinding, type Opened } from './TrackBinding';
 import { ownerOf } from './trackvalue';
 import { trackMute, trackOf, trackRemove, type TrackRef } from './tracks';
 
@@ -57,7 +60,7 @@ export function TrackNameInput({ track, s, onDone }: { track: TrackRef; s: Proje
 // that no track has, which what it comes to does not count.
 export function AddedTracks({ id, property, written, scale, sways = '' }: { id: string; property: string; written: string; scale: Scale; sways?: string }) {
   useKeying();
-  const s = scene(), all = s ? addedTo(s, id, property) : [], time = usePlayhead(all.length > 0), [naming, setNaming] = useState('');
+  const s = scene(), all = s ? addedTo(s, id, property) : [], time = usePlayhead(all.length > 0), [naming, setNaming] = useState(''), [bound, setBound] = useState<Opened | null>(null);
   if (!s || !all.length) return null;
   const total = totalNow({ id, property }, s, written, time), span = scale.high - scale.low;
   const room: Scale = { ...scale, low: -span / 2, high: span / 2, min: -Math.max(Math.abs(scale.min), Math.abs(scale.max)), max: Math.max(Math.abs(scale.min), Math.abs(scale.max)), bend: 1 };
@@ -66,7 +69,7 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
       {all.map(m => {
         const ref: TrackRef = { id, property, track: m.id! }, t = trackOf(s, ref), name = trackName(id, m.id!, s), weight = ownerOf({ id, property: `${m.id}.weight` }, s), target = isTarget(ref, s);
         if (!t) return null;
-        const value = valueNow(t, s, time);
+        const value = valueNow(t, s, time), by = t.motion.by ?? '';
         return (
           <div key={m.id} className={cx('added-track', mutedTrack(s, m.id) && 'muted')}>
             <div className="added-head">
@@ -85,7 +88,9 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
             </div>
             <div className="props scene-props">
               <Mark track={t} of={ref} name={trackLabel(ref, s)} time={time} value={value} />
-              <SceneNumber id={`added-${trackKey(ref)}`} label={tr('track.value')} value={+value} scale={room} bind={<span className="bind-gap" />} change={v => keyedValue(ref, v) ?? []} />
+              {/* Along an input it is a curve, which the row opens. */}
+              {by ? <Prop label={tr('track.value')} bind={<span className="bind-gap" />}><button type="button" className="moved-by" onClick={e => setBound({ ref, x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().top })}>{isSound(by) ? tr('moves.by_sound', { what: inputName(by, s) }) : followsData(inputName(by, s))}</button></Prop>
+                : <SceneNumber id={`added-${trackKey(ref)}`} label={tr('track.value')} value={+value} scale={room} bind={<span className="bind-gap" />} change={v => keyedValue(ref, v) ?? []} />}
               {weight && <SceneField o={weight.o} a={weight.a} />}
             </div>
           </div>
@@ -97,6 +102,7 @@ export function AddedTracks({ id, property, written, scale, sways = '' }: { id: 
           <output className="num">{sways ? tr('track.plus', { value: saidTotal(total, scale), what: sways }) : saidTotal(total, scale)}</output>
         </div>
       )}
+      <TrackBinding of={bound} onClose={() => setBound(null)} />
     </div>
   );
 }

@@ -24,6 +24,15 @@
 .life-curve > .curves.band { height: 56px; }
 .life-curve > .curve-fields { gap: 4px 10px; }
 .life-curve-tools { display: flex; align-items: center; gap: var(--s2); }
+/* A value's curve along the input it follows, in the popover of what it is bound to, which is wider for it. */
+.bind-pop:has(.response) { width: 400px; }
+.response > .life-curve { grid-column: 1 / -1; min-width: 0; }
+.response > .life-curve > .curves { height: 176px; background: var(--bg-stage); }
+.response .curve-fields { flex-wrap: nowrap; }
+.response .key-ease { flex: 1; min-width: 0; }
+.response .key-ease > .select { width: 100%; }
+.response .curve-fields input { max-width: 6ch; }
+.response .pmain > .field:not(.num) { flex: none; width: 68px; }
 
 /* Clips (editor/ClipBar.tsx): over the tracks' names, what the timeline shows; with a clip open, the ruler and the names'
    head have its colour (`--clip`). */
