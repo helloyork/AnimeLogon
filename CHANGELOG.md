@@ -105,6 +105,8 @@ Changes merged into the develop branch for the next release.
 - On a component's page, **Content** is open at first, as **Appearance** is.
 - For scene authors, a `<wave>` or `<wander>` written before the `<keys>` or `<drive>` that sets the same property now adds to it, as the scene format always said, instead of being lost.
 - For component authors, `Theme.next()` and `Theme.previous()` are gone: a component can no longer show another theme while the lock screen is up. Which theme is shown is the person's choice, in the theme library and the theme rotation. A component whose markup calls them no longer loads, and in a script they are an error on that line.
+- In the Editor, with **Smooth loop** on, dragging a handle of a track's first or last keyframe turns the one at the other end with it, also in a loop of two keyframes, so that the loop has no corner. **Alt** breaks them apart; the **Smooth loop** button then turns yellow while that track is selected, and **Smooth loop** in the track's right-click menu lines them up again.
+- In the Editor, a double click in **Curves** adds a keyframe wherever it is when one curve is shown, and on the nearest curve close by when several are.
 
 ### Fixed
 
@@ -165,6 +167,11 @@ Changes merged into the develop branch for the next release.
 - In the Editor, on a theme's page and in the lock screen preview, a spectrum, a turning record or another moving component no longer slows down when it is large, and no longer slows the wallpaper down with it. A ring spectrum as large as a 2560 × 1440 display now moves at 30 frames a second in the lock screen preview, where it moved at 3 to 6.
 - In the Editor, the keyboard follows the last click. After a click anywhere on the timeline, such as a track's name, **Delete** deletes the selected keyframes and never the layer, **Esc** returns from an open clip, and **Space** plays and pauses. After a click on the properties panel, the toolbar or the exposed properties, **Delete** no longer deletes the selected layer; after a click on the stage, the arrow keys move what is selected there instead of going through the list of layers.
 - In the Editor, with the stage paused, changing a switch or a choice in **Theme page preview** (**Exposed properties**) redraws the stage right away.
+- In the Editor, undo and redo select the keyframes again that were selected before and after the step.
+- In the Editor, **Length** in a clip's properties takes **Alt+Enter** as the timeline's does: the keyframes stay where they are.
+- In the Editor's timeline, the bars of values that move without keyframes round their numbers as the properties panel does, the last number of the ruler is no longer covered by the marker of the end, and in Chinese and Japanese there are no spaces around the name of the data a value follows.
+- In the Editor's properties panel, Chinese labels that take two lines break between words.
+- In the Editor, the tooltips of **Horizontal position** and **Vertical position** of an attached layer say what they are measured from: the layer it is attached to.
 
 ## 1.2.1
 

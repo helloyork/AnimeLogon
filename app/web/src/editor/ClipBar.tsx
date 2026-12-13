@@ -13,6 +13,7 @@ import { leaveClip, openClip, openedClip } from './clipview';
 import { ChoiceField, Prop, ToggleField } from './fields';
 import { clipName, holderName, inputName, setClip, trackLabel } from './keyframes';
 import { closeLoops, loopsClosed, selectSheet, tracksActedOn } from './keying';
+import { lengthSet } from './loops';
 import { edit, nextId, scene } from './scene';
 import { trackKey, type Open, type SheetRow } from './sheet';
 import { trackOf, type Track, type TrackRef } from './tracks';
@@ -87,8 +88,8 @@ function ClipPanel({ c, s }: { c: SceneClip; s: ProjectScene }) {
           write={by => { if (by !== (c.by ?? SECONDS)) set(by === SECONDS ? { length: s.length || 12 } : { by }); }} />
         {!c.by && (
           <>
-            <Prop id="clip-length" label={tr('clip.length')}>
-              <NumberInput id="clip-length" label={tr('clip.length')} value={+(c.length ?? 1)} min={0.01} max={3600} step={0.1} digits={2} unit={unit} onCommit={length => set({ length })} />
+            <Prop id="clip-length" label={tr('clip.length')} detail={tr('clip.length.tip')}>
+              <NumberInput id="clip-length" label={tr('clip.length')} value={+(c.length ?? 1)} min={0.01} max={3600} step={0.1} digits={2} unit={unit} onCommit={(length, alt) => void edit(lengthSet(s, c.id, length, !alt))} />
             </Prop>
             <ChoiceField id="clip-repeat" label={tr('clip.repeat')} value={repeat} modified={false} onReset={() => {}}
               options={(['loop', 'bounce', 'once'] as const).map(value => ({ value, label: tr(`clip.repeat.${value}`) }))}

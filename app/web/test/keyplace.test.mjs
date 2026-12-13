@@ -84,7 +84,11 @@ test('Delete after a track\'s name deletes the keys selected, and the layer neve
   chosen();
   hit('Delete');
   assert.deepEqual(did(), ['keyRemove']);
-  assert.equal(keying().selected.size, 0);
+  // Held down it does no more, and the keys are let go of once they are gone.
+  assert.ok(hit('Delete', body, { repeat: true }));
+  assert.deepEqual(did(), []);
+  assert.equal(keying().selected.size, 1);
+  selectSheet(new Map());
   for (const k of ['Delete', 'Backspace']) {
     assert.ok(hit(k));
     assert.deepEqual(did(), []);

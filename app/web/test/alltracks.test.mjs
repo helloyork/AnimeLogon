@@ -171,3 +171,69 @@ test('keys scaled together never come nearer than two keys of a track may lie', 
   const least = scaleLeast([{ at: [1, 2, 2.5] }, { at: [4] }]);
   assert.ok(least > 0 && least * 0.5 >= 0.001 - 1e-9 && least < 0.1);
 });
+
+const { closeLoops, keying, keysAt: momentOf, loopsBroken, loopsClosed, selectSheet } = await import('../src/editor/keying.ts');
+test('a loop whose handles were broken apart is not called smooth, and closing it lines them up', () => {
+  const ref = { id: 'a', property: 'x' };
+  const of = list => show(sceneOf([layer('a', [keys('x', list)])]));
+  assert.equal(loopsBroken([ref], of([[0, 5], [12, 5]])), false);
+  assert.equal(loopsBroken([ref], of([[0, 5]])), false);
+  assert.equal(loopsBroken([ref], of([[0, 5], [12, 9]])), true);
+  const bent = of([[0, 5, 'bezier', '0.3 20 0.7 20'], [12, 5]]);
+  assert.deepEqual([loopsBroken([ref], bent), loopsClosed([ref], bent)], [true, false]);
+  sent.length = 0;
+  closeLoops([ref], true);
+  const { edits } = sent.at(-1), [e] = edits;
+  assert.deepEqual([edits.length, e.do, e.at, e.ease], [1, 'keySet', 0, 'bezier']);
+  const [, up, , down] = e.handles.split(' ').map(Number);
+  assert.ok(up === 20 && down < 0);
+  assert.equal(loopsBroken([ref], of([[0, 5, 'bezier', e.handles], [12, 5]])), false);
+  // Straight stretches run on by themselves instead.
+  of([[0, 5, 'linear'], [4, 9, 'linear'], [12, 5]]);
+  closeLoops([ref], true);
+  assert.deepEqual(sent.at(-1).edits.map(x => [x.at, x.ease]), [[0, 'auto'], [4, 'auto']]);
+});
+
+test('undo and redo select the keys that were selected then, where the step changed them', () => {
+  const at = (moment, list, more = {}) => ({ id: 'p', moment, scene: sceneOf([layer('a', [keys('x', list)], more)]) });
+  const sel = () => [...keying().selected.values()].flatMap(v => v.at);
+  const one = at(1, [[0, 1], [2, 2], [4, 3]]), two = at(2, [[0, 1], [3, 2], [6, 3]]), gone = at(3, [[0, 1]]);
+  selectSheet(picked(['a', 'x', [2, 4]]), [trackKey({ id: 'a', property: 'x' })]);
+  momentOf(one, two);
+  selectSheet(picked(['a', 'x', [3, 6]]));
+  momentOf(two, gone);
+  selectSheet(new Map());
+  momentOf(gone, two);
+  assert.deepEqual(sel(), [3, 6]);
+  momentOf(two, one);
+  assert.deepEqual([sel(), keying().picked.length], [[2, 4], 1]);
+  momentOf(one, two);
+  assert.deepEqual(sel(), [3, 6]);
+  // A step about something else leaves what is selected now.
+  const other = at(4, [[0, 1], [3, 2], [6, 3]], { attributes: { y: '4' } });
+  momentOf(two, other);
+  selectSheet(picked(['a', 'x', [0]]));
+  momentOf(other, two);
+  assert.deepEqual(sel(), [0]);
+  // Of another project nothing is known.
+  selectSheet(new Map());
+  momentOf(two, { ...one, id: 'q' });
+  assert.deepEqual(sel(), []);
+});
+
+const { autoText } = await import('../src/editor/trackvalue.ts');
+const { followsData } = await import('../src/editor/keyframes.ts');
+const { setLang } = await import('../src/i18n.ts');
+test('a bar says its numbers as the fields that set them round them, and data names without spaces', () => {
+  const s = show(sceneOf([])), wave = m => ({ kind: 'wave', motion: m });
+  assert.match(autoText(wave({ kind: 'wave', property: 'x', amplitude: String(1920 * 0.01506), period: '12.04' }), { id: '#camera', property: 'x' }, s), / 12 .*±1\.5 /);
+  assert.match(autoText(wave({ kind: 'wave', property: 'rotation', amplitude: '0.26', period: '9.96' }), { id: '', property: 'rotation' }, s), / 10 .*±0\.3°/);
+  assert.equal(followsData('一天中的时间'), '随一天中的时间变化');
+  assert.equal(followsData('CPU 占用率'), '随 CPU 占用率变化');
+  setLang('ja');
+  assert.equal(followsData('時刻'), '時刻に連動');
+  assert.equal(followsData('CPU'), 'CPU に連動');
+  setLang('en');
+  assert.equal(followsData('time'), 'Follows time');
+  setLang('zh-Hans');
+});

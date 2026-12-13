@@ -4,7 +4,8 @@ import type { CatalogAttribute, ProjectScene, SceneLayer } from '../types';
 import { t as tr } from '../i18n';
 import { isSound } from './binding';
 import { boneLabelIn, boneNamed, countOf } from './bonetree';
-import { inputName, trackLabel } from './keyframes';
+import { followsData, inputName, trackLabel } from './keyframes';
+import { isBodyMotion } from './rig';
 import { addedAs, CAMERA, chainsOf, effectInfo, findLayer, scene, SHAPE, shapeHolder, theCatalog, unwritten } from './scene';
 import type { Owner } from './scenefields';
 import { scaleOf } from './scenewords';
@@ -84,8 +85,11 @@ export function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digit
 // What a motion without keys is, in words, for its bar on the timeline: what it follows and the values it comes to, or
 // how long it takes and how far it goes.
 export function autoText(m: Auto, ref: TrackRef, s: ProjectScene): string {
-  const c = shownOf(ref, s), seconds = (n: number) => `${tr('moves.period')} ${+n.toFixed(2)} ${tr('unit.seconds')}`;
-  const said = (v: string | undefined) => String(+((+(v ?? 0) || 0) * c.factor).toFixed(c.digits)), unit = c.unit ? (/^[%°]/.test(c.unit) && c.unit.length === 1 ? c.unit : ' ' + c.unit) : '';
+  // As the fields these are set in round them: a period to tenths, and to tenths too how far the camera and a body go
+  // (SceneView.tsx CameraWave, BoneView.tsx BodySection).
+  const c = shownOf(ref, s), seconds = (n: number) => `${tr('moves.period')} ${+n.toFixed(1)} ${tr('unit.seconds')}`;
+  const tenths = m.kind === 'wave' || m.kind === 'wander' ? !ref.id || ref.id === CAMERA || isBodyMotion(m.motion, ref, s) : false;
+  const said = (v: string | undefined) => String(+((+(v ?? 0) || 0) * c.factor).toFixed(tenths ? 1 : c.digits)), unit = c.unit ? (/^[%°]/.test(c.unit) && c.unit.length === 1 ? c.unit : ' ' + c.unit) : '';
   if (m.kind === 'sway') {
     const sway = theCatalog()?.layers.sway, value = (name: string) => {
       const a = sway?.find(x => x.name === name), bone = findLayer(ref.id.slice(0, ref.id.indexOf('/')), s)?.layer.bones?.find(b => b.id === ref.id.slice(ref.id.indexOf('/') + 1));
@@ -94,8 +98,8 @@ export function autoText(m: Auto, ref: TrackRef, s: ProjectScene): string {
     return [tr('bones.sway'), seconds(value('period') / value('swings'))].join(' · ');
   }
   if (m.kind === 'drive') {
-    const by = m.motion.by ?? '', what = inputName(by, s);
-    return [tr(isSound(by) ? 'moves.by_sound' : 'moves.by_data', { what }), `${said(m.motion.from)} → ${said(m.motion.to)}${unit}`].join(' · ');
+    const by = m.motion.by ?? '';
+    return [isSound(by) ? tr('moves.by_sound', { what: inputName(by, s) }) : followsData(inputName(by, s)), `${said(m.motion.from)} → ${said(m.motion.to)}${unit}`].join(' · ');
   }
   return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude).replace('-', '')}${unit}`].join(' · ');
 }

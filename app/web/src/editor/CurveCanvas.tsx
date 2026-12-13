@@ -18,7 +18,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { t as tr, type Key as Words } from '../i18n';
 import { cx, NumberInput } from '../ui/controls';
 import {
-  aligned, applied, curveAt, drawnKeys, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, isAligned, sideSet, spanOf, speedOf, stillOf, stretchOf,
+  aligned, applied, curveAt, drawnKeys, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, sideSet, spanOf, speedOf, stillOf, stretchOf, turnsTogether,
   type Applied, type CurveKeys, type CurveOp, type Picked, type Point,
 } from './curves';
 import { drawLater, LATER, sayLater, type Later } from './DopeSheet';
@@ -85,6 +85,8 @@ export interface CurveHost {
 // How near the pointer must be to a key or a handle, in pixels, to take it; how far it goes before a press drags.
 const NEAR = 6;
 const DRAG = 3;
+// How far from a curve a double click still means it, where several are shown.
+const REACH = 24;
 // The room above and below the curves.
 const EDGE = 8;
 const EASES: [Ease, Words][] = [
@@ -428,7 +430,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     const h = hitAt(x, y), sel = now.current.picked;
     if (h?.kind === 'handle') {
       const before = now.current.curves, cv = curveOf(before, h.id);
-      drag.current = { kind: 'handle', x0: x, y0: y, hit: h, before, together: isAligned(drawnKeys(cv), h.i, h.c, cv.loop), live: null, op: null };
+      drag.current = { kind: 'handle', x0: x, y0: y, hit: h, before, together: turnsTogether(drawnKeys(cv), h.i, h.c, cv.loop), live: null, op: null };
     } else if (h) {
       const chosen = isPicked(sel, h.id, h.at);
       if (e.ctrlKey || e.metaKey) {
@@ -550,7 +552,14 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     host.settled?.(op, answer.ok);
   };
 
-  // A double click on a curve adds a key there, as the curve is at that moment.
+  // The timeline lets go of keys once they are gone, so that undo knows what was selected (keying.ts keysAt).
+  const remove = () => {
+    void make({ kind: 'remove', picked: now.current.picked });
+    if (!host.takes) onPick(new Map());
+  };
+
+  // A double click adds a key at that moment, as the curve is then: to the one curve shown, wherever it is clicked, and
+  // of several to the nearest within reach.
   const double = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     const { x, y } = point(e);
     if (hitAt(x, y)) return;
@@ -563,7 +572,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
       const width = cv.colours ? 1 : Math.max(1, ...cv.keys.map(k => k.v.length));
       for (let comp = 0; comp < width; comp++) {
         const dd = cv.colours ? 0 : Math.abs(geo.Y(curveAt(drawnKeys(cv), at, comp)) - y);
-        if (dd <= 10 && (!best || dd < best.d)) best = { cv, at, d: dd };
+        if ((dd <= REACH || now.current.curves.length === 1) && (!best || dd < best.d)) best = { cv, at, d: dd };
       }
     }
     if (!best) return;
@@ -620,10 +629,8 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   const key = (e: Press): boolean => {
     const mod = e.ctrlKey || e.metaKey, sel = now.current.picked, low = e.key.toLowerCase();
     if (host.key?.(e)) return true;
-    if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) {
-      void make({ kind: 'remove', picked: sel });
-      onPick(new Map());
-    } else if (!mod && !e.altKey && low === 'f') fit(true);
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel.size) remove();
+    else if (!mod && !e.altKey && low === 'f') fit(true);
     else if (!mod && !e.altKey && low === 'a') fit(false);
     else if (mod && low === 'a') onPick(new Map(now.current.curves.map(c => [c.id, c.keys.map(k => k.at)])));
     else if (e.key === 'Escape' && sel.size) onPick(new Map());
@@ -653,7 +660,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
         const i = cv.keys.findIndex(k => near(k.at, a));
         // Each in turn, from what the ones before made.
         const keys = drawnKeys({ ...cv, keys: applied([cv], { kind: 'ease', changes: changes.filter(c => c.id === id) }).after.get(id) ?? cv.keys });
-        for (const { i: from, ...shape } of aligned(keys, i)) changes.push({ id, at: keys[from].at, ease: 'bezier', ...shape });
+        for (const { i: from, ...shape } of aligned(keys, i, 0, cv.loop)) changes.push({ id, at: keys[from].at, ease: 'bezier', ...shape });
       }
     }
     if (changes.length) void make({ kind: 'ease', changes });
@@ -684,7 +691,7 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
             <MenuItem secondaryContent="A" onClick={() => fit(false)}>{tr('curves.fit.all')}</MenuItem>
             <MenuDivider />
             {host.menu}
-            <MenuItem secondaryContent="Delete" disabled={!any} onClick={() => { void make({ kind: 'remove', picked: sel }); onPick(new Map()); }}>{tr('keys.delete')}</MenuItem>
+            <MenuItem secondaryContent="Delete" disabled={!any} onClick={remove}>{tr('keys.delete')}</MenuItem>
           </MenuList>
         </MenuPopover>
       </Menu>

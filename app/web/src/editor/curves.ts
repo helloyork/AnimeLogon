@@ -12,7 +12,7 @@
 //   bezier="x1 y1 x2 y2": from (0,0) to (1,1) of the stretch, the heights as parts of the change of value, within -10 to
 //     10; between two keys of the same value it is flat whatever they say. It is read and drawn as ever, and written for
 //     keys of several numbers and for colours, which go through one shape together.
-import { goesThrough, isClosed, kept, seamed, type Loop } from './loops';
+import { isClosed, kept, meets, seamed, type Loop } from './loops';
 import { keysAt, movedTo, parameterAt, slope, type Key } from './sheet';
 import { KEY_APART, type Ease } from './tracks';
 
@@ -100,13 +100,24 @@ export function flatOn(keys: Key[], i: number, side: 'in' | 'out', c = 0): boole
 // Whether key i's two handles lie on one line through it, so that the curve has no corner there: a key with handles
 // on both sides whose slopes are the same, to within what writing the numbers rounds away.
 export function isAligned(keys: Key[], i: number, c = 0, loop: Loop | null = null): boolean {
-  const n = keys.length - 1, round = goesThrough(keys, loop) && (i === 0 || i === n);
+  const n = keys.length - 1, round = (i === 0 || i === n) && meets(keys, loop);
   const a = speedOf(keys, round ? n : i, 'in', c), b = speedOf(keys, round ? 0 : i, 'out', c);
   if (a === null || b === null) return false;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return a === b;
   const steep = (s: number) => Math.abs((comp(keys[s + 1], c) - comp(keys[s], c)) / Math.max(1e-12, keys[s + 1].at - keys[s].at));
   return Math.abs(a - b) <= 0.01 * Math.max(Math.abs(a), Math.abs(b)) + 1e-4 * Math.max(steep(round ? n - 1 : i - 1), steep(round ? 0 : i)) + 1e-12;
 }
+// Whether a handle of key i dragged takes the one on its other side along: where the two lie on one line; and at the end
+// of a loop, where the curve is to come round without a corner, also where either stretch there is not shaped by hand
+// yet. Two that were, and were broken apart, stay so.
+export function turnsTogether(keys: Key[], i: number, c = 0, loop: Loop | null = null): boolean {
+  const n = keys.length - 1;
+  return isAligned(keys, i, c, loop) || ((i === 0 || i === n) && meets(keys, loop) && !(keys[0].ease === 'bezier' && keys[n - 1].ease === 'bezier'));
+}
+// Whether a track of one number comes round with a corner: its curve goes through the end of the loop at another speed
+// than it starts from. One that holds its value there jumps as it is meant to.
+export const cornered = (keys: Key[], loop: Loop | null) =>
+  meets(keys, loop) && single(keys) && keys[0].ease !== 'step' && keys[keys.length - 2].ease !== 'step' && !isAligned(keys, 0, 0, loop);
 
 /* --- handles changed --- */
 // The control points a stretch is to have, by the index of the key it starts from.
@@ -139,15 +150,17 @@ export function handleMoved(keys: Key[], i: number, side: 'in' | 'out', to: Poin
   const dt = keys[s + 1].at - keys[s].at, x = clamp((to.t - keys[s].at) / dt, 0, 1), rise = to.v - comp(keys[i], c);
   const changes = [shaped(keys, s, c, out ? [x, rise, shape[2], shape[3]] : [shape[0], shape[1], x, rise])];
   // The other stretch, which the partner is on.
-  const round = goesThrough(keys, loop), across = out && round && i === 0, back = !out && round && i === keys.length - 1;
+  const round = meets(keys, loop), across = out && round && i === 0, back = !out && round && i === keys.length - 1;
   const o = across ? keys.length - 2 : back ? 0 : out ? i - 1 : i, other = o >= 0 ? shapeOf(keys, o, c) : null;
   // Broken apart at the end of a loop, the other one stays as it is drawn, which by itself it would not.
-  if (!together && other && (across || back) && (keys[o].handles || keys[o].ease === 'auto')) changes.push({ i: o, handles: other });
+  if (!together && other && o !== s && (across || back) && (keys[o].handles || keys[o].ease === 'auto')) changes.push({ i: o, handles: other });
   if (!together || !other) return changes;
   const length = keys[o + 1].at - keys[o].at, dv = comp(keys[o + 1], c) - comp(keys[o], c);
   const steep = out ? steepness(rise, x * dt) : steepness(-rise, (1 - x) * dt);
   const was = out ? other[3] : other[1], part = turned(steep, (out ? 1 - other[2] : other[0]) * length, dv, was, rise);
   const reach = part.run / length;
+  // A loop of two keys has both on its one stretch.
+  if (o === s) return [shaped(keys, s, c, out ? [x, rise, 1 - reach, -part.rise] : [reach, part.rise, x, rise])];
   changes.push(shaped(keys, o, c, out ? [other[0], other[1], 1 - reach, -part.rise] : [reach, part.rise, other[2], other[3]]));
   return changes;
 }
@@ -160,11 +173,13 @@ export function sideSet(keys: Key[], i: number, side: 'in' | 'out', c: number, s
   const rise = speed * influence * (keys[s + 1].at - keys[s].at);
   return shaped(keys, s, c, side === 'out' ? [influence, rise, shape[2], shape[3]] : [shape[0], shape[1], 1 - influence, -rise]);
 }
-// Key i's in-handle turned onto the line of its out-handle (or, at the last key, nothing to line up with).
-export function aligned(keys: Key[], i: number, c = 0): EaseChange[] {
-  const h = handlesOf(keys, i, c);
-  if (!h.in || !h.out) return [];
-  return handleMoved(keys, i, 'out', h.out, c, true).filter(e => e.i === i - 1);
+// Key i's in-handle turned onto the line of its out-handle; at the end of a loop, the last key's onto the first one's.
+// Nothing where it has no other to line up with.
+export function aligned(keys: Key[], i: number, c = 0, loop: Loop | null = null): EaseChange[] {
+  const n = keys.length - 1, round = (i === 0 || i === n) && meets(keys, loop);
+  const out = handlesOf(keys, round ? 0 : i, c).out, into = handlesOf(keys, round ? n : i, c).in;
+  if (!into || !out) return [];
+  return handleMoved(keys, round ? 0 : i, 'out', out, c, true, loop).filter(e => e.i === (round ? n : i) - 1);
 }
 // Control points as the format writes them. `times` is what a handle's height is multiplied by on the way: one over what
 // the values are shown times.

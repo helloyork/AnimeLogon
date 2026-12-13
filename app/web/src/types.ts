@@ -253,6 +253,7 @@ export interface Project {
   // What the step undo or redo would take back or make again is called (editor/steps.ts); empty when it was not said.
   undoStep: string;
   redoStep: string;
+  moment: number;  // which of its moments this is: undo and redo come back to the same number
   scene: ProjectScene | null;  // what its picture has become once it is animated
 }
 

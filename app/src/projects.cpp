@@ -582,7 +582,8 @@ std::wstring Projects::StepName() const {
 void Projects::Step(project::Moment next) const {
     if (next == open_->now) return;
     if (!open_->asked || open_->asked != open_->gesture) {
-        open_->undo.push_back({open_->now, StepName()});
+        open_->undo.push_back({open_->now, StepName(), open_->moment});
+        open_->moment = ++open_->moments;
         if (open_->undo.size() > kMostSteps) open_->undo.erase(open_->undo.begin());
         open_->dropped = std::exchange(open_->redo, {});
         open_->gesture = open_->asked;
@@ -615,7 +616,8 @@ bool Projects::Go(Library &library, std::vector<Kept> *from, std::vector<Kept> *
     Take(library);
     if (from->empty()) return false;
     // What was done between the two goes with the other: it is what is made again, or taken back again.
-    to->push_back({open_->now, from->back().step});
+    to->push_back({open_->now, from->back().step, open_->moment});
+    open_->moment = from->back().moment;
     open_->now = std::move(static_cast<project::Moment &>(from->back()));
     from->pop_back();
     open_->gesture = 0;
@@ -889,7 +891,7 @@ void Projects::Write(json::Writer &w, bool dragging) const {
     const project::Info &info = open_->folder->info();
     w.BeginObject().Member(L"id", info.id).Member(L"name", info.name).Member(L"folder", open_->folder->dir());
     w.Member(L"built", info.built).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
-    w.Member(L"undoStep", UndoStep()).Member(L"redoStep", RedoStep());
+    w.Member(L"undoStep", UndoStep()).Member(L"redoStep", RedoStep()).Member(L"moment", open_->moment);
     // Whether its theme has a scene, which decides whether it can be published.
     if (!dragging || !open_->asScene) open_->asScene = projectbuild::BuiltAsScene(*open_->folder, open_->now);
     const projectbuild::AsScene as = *open_->asScene;

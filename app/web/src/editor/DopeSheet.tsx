@@ -31,7 +31,7 @@ import { TrackItems } from './AddedTracks';
 import { clipColour, ClipItems, rowTracks } from './ClipBar';
 import { headNow, inputText, openClip } from './clipview';
 import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys } from './keydrag';
-import { clipName, inputName } from './keyframes';
+import { clipName, followsData, inputName } from './keyframes';
 import { copySelected, hasCopied, keepSheet, keying, newEase, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { closingAt, lengthSet, plainKeys, useSmoothLoops } from './loops';
 import { edit, scene, selectedLayer } from './scene';
@@ -615,7 +615,7 @@ function drawInput(g: CanvasRenderingContext2D, i: Ink, said: string | undefined
   g.globalAlpha = 1;
   g.fillStyle = i.text;
   g.font = '11px Segoe UI, sans-serif';
-  g.fillText(said ?? tr(input.startsWith('audio.') ? 'moves.by_sound' : 'moves.by_data', { what: inputName(input, s) }), PAD + 6, y + 16, w - 2 * PAD - 12);
+  g.fillText(said ?? (input.startsWith('audio.') ? tr('moves.by_sound', { what: inputName(input, s) }) : followsData(inputName(input, s))), PAD + 6, y + 16, w - 2 * PAD - 12);
 }
 
 // The bar of what moves a value without keys: light, with keys over it where the value has them too.

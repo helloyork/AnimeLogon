@@ -29,6 +29,8 @@ const ofControl = (e: Press) => !isDelete(e) && e.key !== 'Escape' && !e.ctrlKey
 // True where the timeline took the key. `control`: a button, a list or the ruler in it has the focus.
 export function timelineKey(e: Press, control = false): boolean {
   if (control && ofControl(e)) return false;
+  // Held down, it deletes once: what is selected goes only when the keys have gone.
+  if (isDelete(e) && e.repeat) return true;
   // Back from a clip whatever is selected in it: what was is let go of with it.
   if (e.key === 'Escape' && openNow() && !keysMoving()) {
     if (keying().selected.size || keying().picked.length) selectSheet(new Map());
@@ -52,9 +54,8 @@ export function keysOfRows(rows: SheetRow[], s: ProjectScene) {
 }
 export function removeSelectedKeys() {
   const sel = keying().selected;
-  if (!sel.size) return;
-  void edit(keysOfSelection(sel).map(k => keyRemove(k, k.at)));
-  selectSheet(new Map());
+  // They are let go of once they are gone (keepSheet), so that undo knows what was selected.
+  if (sel.size) void edit(keysOfSelection(sel).map(k => keyRemove(k, k.at)));
 }
 // `rows` as they show; `step`, how far an arrow key moves what is selected.
 export function sheetKey(e: Press, { rows, s, step }: { rows: SheetRow[]; s: ProjectScene; step: number }): boolean {

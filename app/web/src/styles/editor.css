@@ -213,10 +213,11 @@
    Japanese characters (コンポーネントの) to a line. Wider, it would squeeze the sliders. */
 :root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 96px minmax(0, 1fr); }
 /* A label too long for its column wraps into lines of even length, its control centred beside them;
-   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), any word too long for
-   a line inside it. */
+   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), Chinese between its words
+   (fields.tsx Words), any word too long for a line inside it. */
 .plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; text-wrap: balance; cursor: default; }
 :root:lang(ja) .plabel { word-break: auto-phrase; }
+:root:lang(zh) .plabel { word-break: keep-all; }
 .plabel.top { align-self: start; padding-top: 5px; }
 /* A number dragged by its label (fields.tsx Prop `scrub`). */
 .plabel.scrub { cursor: ew-resize; touch-action: none; user-select: none; }

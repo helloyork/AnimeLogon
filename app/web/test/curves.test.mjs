@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  aligned, applied, bezierOf, bezierText, cutAt, fitted, flatOn, gridStep, handleMoved, handlesOf, handlesText, influenceOf, isAligned, movedKeys, shapeOf, shapeText,
-  sideSet, spanOf, speedOf, stretchOf,
+  aligned, applied, bezierOf, bezierText, cornered, cutAt, fitted, flatOn, gridStep, handleMoved, handlesOf, handlesText, influenceOf, isAligned, movedKeys, shapeOf, shapeText,
+  sideSet, spanOf, speedOf, stretchOf, turnsTogether,
 } from '../src/editor/curves.ts';
 import { keyOf, keysAt } from '../src/editor/sheet.ts';
 
@@ -217,4 +217,35 @@ test('the room the values take, and lines across them', () => {
   assert.equal(gridStep(100, 280), 10);
   assert.equal(gridStep(1, 100), 0.5);
   assert.equal(gridStep(3000, 300), 500);
+});
+
+const round = { length: 10, rests: false };
+const put = (keys, changes) => keys.map((k, i) => { const c = changes.find(x => x.i === i); return c ? { at: k.at, v: k.v, ease: 'bezier', bezier: c.bezier ?? [], ...(c.handles ? { handles: c.handles } : {}) } : k; });
+test('in a loop of two keys a handle takes the one at the other end along, on the one stretch they share', () => {
+  const keys = [key(0, 5, 'auto'), key(10, 5, 'auto')];
+  assert.ok(turnsTogether(keys, 0, 0, round) && turnsTogether(keys, 1, 0, round) && !turnsTogether(keys, 0));
+  const up = handleMoved(keys, 0, 'out', { t: 2, v: 25 }, 0, true, round);
+  assert.equal(up.length, 1);
+  const made = put(keys, up);
+  close(speedOf(made, 0, 'out'), 10);
+  close(speedOf(made, 1, 'in'), 10);
+  close(influenceOf(made, 1, 'in'), 1 / 3);
+  assert.ok(!cornered(made, round));
+  // From the other end as well.
+  const down = put(keys, handleMoved(keys, 1, 'in', { t: 8, v: 1 }, 0, true, round));
+  close(speedOf(down, 1, 'in'), 2);
+  close(speedOf(down, 0, 'out'), 2);
+  // Broken apart, only the one moves, and the two stay apart until they are lined up again.
+  const apart = put(made, handleMoved(made, 1, 'in', { t: 8, v: 25 }, 0, false, round));
+  close(speedOf(apart, 0, 'out'), 10);
+  close(speedOf(apart, 1, 'in'), -10);
+  assert.ok(cornered(apart, round) && !turnsTogether(apart, 0, 0, round) && !cornered(apart, null) && !cornered(apart, { ...round, rests: true }));
+  for (const i of [0, 1]) assert.ok(!cornered(put(apart, aligned(apart, i, 0, round)), round));
+});
+test('at the end of a loop a straight stretch is taken along by the handle on its other side', () => {
+  const keys = [key(0, 0, 'linear'), key(4, 8, 'linear'), key(10, 0, 'linear')];
+  assert.ok(cornered(keys, round) && turnsTogether(keys, 0, 0, round) && turnsTogether(keys, 2, 0, round) && !turnsTogether(keys, 1, 0, round));
+  assert.ok(!cornered(put(keys, handleMoved(keys, 0, 'out', { t: 2, v: 6 }, 0, true, round)), round));
+  // One that holds its value jumps on purpose.
+  assert.ok(!cornered([key(0, 0, 'step'), key(4, 8, 'linear'), key(10, 0)], round));
 });

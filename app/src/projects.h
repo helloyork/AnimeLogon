@@ -203,12 +203,16 @@ private:
     // project next to it, as the page called it. Kept here only, never written.
     struct Kept : project::Moment {
         std::wstring step;
+        int moment = 0;
     };
     struct Opened {
         std::unique_ptr<project::Folder> folder;
         project::Moment now;
         std::vector<Kept> undo, redo;
         std::vector<Kept> dropped;  // what could be redone before the last step
+        // Which of the project's moments `now` is, numbered as steps make them: undo and redo come back to the same number,
+        // by which the page finds again what was selected then.
+        int moment = 0, moments = 0;
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
         int live = 0;                // the gesture of the message before, when that was a live change
         std::wstring said;                // what the message being answered does, as the page called it

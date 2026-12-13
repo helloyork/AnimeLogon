@@ -34,7 +34,7 @@ import { DopeSheet, PAD } from './DopeSheet';
 import { CurveView } from './CurveView';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { holderName, propertyName, trackName } from './keyframes';
-import { keepTracks, setAutoKey, useKeying } from './keying';
+import { keepTracks, loopsBroken, setAutoKey, tracksActedOn, useKeying } from './keying';
 import { lengthSet, setSmoothLoops, useSmoothLoops } from './loops';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
@@ -46,7 +46,7 @@ import { foldRows, useFoldedRows } from './TrackNames';
 import './toolhold';
 
 // The least room between two numbers on the ruler, in pixels.
-const LABEL_ROOM = 44;
+const LABEL_ROOM = 44, LABEL_HALF = 16;
 const LABEL_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 // On the ruler of a clip: one of seconds may be a few frames long; a day goes by hours and quarters of them, other inputs
 // by parts of their range.
@@ -206,7 +206,7 @@ export function Timeline({ of }: { of: DockHeld }) {
   // Found by what is typed over their names, folded or not.
   const searched = query?.trim() ?? '', folds = [...closed].join('\n');
   const rows = useMemo(() => (!scene ? [] : searched ? foundRows(sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), searched) : sheetRows(scene, holders, closed, namesOf(scene), open?.clip)), [scene, holders, searched, folds, open?.clip]);
-  const smooth = useSmoothLoops();
+  const smooth = useSmoothLoops(), broken = useMemo(() => smooth && !!scene && loopsBroken(tracksActedOn(scene), scene), [smooth, scene, keys.picked, keys.selected]);
   useEffect(() => setQuery(null), [project?.id]);
   // Tracks played alone, picked and taking what is done on the stage are this project's, while it has them.
   useEffect(() => keepTracks(null, true), [project?.id]);
@@ -353,6 +353,11 @@ export function Timeline({ of }: { of: DockHeld }) {
   }
   const pct = (t: number) => `${((t - view.from) / view.span) * 100}%`;
   const label = (t: number) => (open?.input ? inputText(open.input, t) : every < 1 ? `${+t.toFixed(every < 0.1 ? 2 : 1)}s` : `${Math.round(t)}s`);
+  // A number under the handle of the end stands beside it, on the side it is on.
+  const covered = (t: number) => {
+    const past = (t - length) * perSecond;
+    return !folded && !open?.input && Math.abs(past) < LABEL_HALF && (past > 0.5 ? 'after-end' : 'before-end');
+  };
   const playing = !headHeld(), title = tr('timeline.title'), heldFor = timed ? stageHeldFor() : '';
   const ruler = (
     <div ref={strip} className="time-strip" role="slider" tabIndex={timed ? 0 : -1} aria-label={tr('canvas.time')} aria-valuemin={low} aria-valuemax={length}
@@ -360,7 +365,7 @@ export function Timeline({ of }: { of: DockHeld }) {
       <div ref={track} className="time-track">
         {ticks.map(k => (
           <span key={k.at} className={k.major ? 'tick major' : 'tick'} style={{ left: pct(k.at) }}>
-            {k.major && <i className={cx('num', open?.input && k.at > open.high - 1e-9 && 'at-end')}>{label(k.at)}</i>}
+            {k.major && <i className={cx('num', open?.input && k.at > open.high - 1e-9 && 'at-end', covered(k.at))}>{label(k.at)}</i>}
           </span>
         ))}
         {!folded && !open?.input && (
@@ -417,7 +422,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         {heldFor && <span className="time-held" role="status"><Pause16Regular />{tr('timeline.held', { tool: tr(heldFor as Key) })}</span>}
         <IconButton size="sm" className="time-loop" aria-pressed={loop} label={tr('timeline.loop')} icon={<ArrowRepeatAll16Regular />}
           onClick={() => setLooping(!loop)} />
-        <IconButton size="sm" className="time-loop" aria-pressed={smooth} label={tr('timeline.smooth')} tip={tr('timeline.smooth.tip')} icon={<SmoothLoop />} onClick={() => setSmoothLoops(!smooth)} />
+        <IconButton size="sm" className="time-loop" aria-pressed={broken ? 'mixed' : smooth} label={tr('timeline.smooth')} tip={tr(broken ? 'timeline.smooth.broken' : 'timeline.smooth.tip')} icon={<SmoothLoop />} onClick={() => setSmoothLoops(!smooth)} />
         {open?.input ? null : lengthTyped === null ? (
           <Button size="sm" className="time-length" title={tr(open ? 'clip.length.tip' : 'timeline.length.tip')} onClick={() => setLengthTyped(String(+length.toFixed(3)))}>
             {tr('timeline.length.is', { n: +length.toFixed(2) })}

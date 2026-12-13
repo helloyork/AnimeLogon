@@ -7,10 +7,10 @@ import { useEffect, useReducer, useSyncExternalStore } from 'react';
 import { t as tr, tn } from '../i18n';
 import { send } from '../native';
 import { toast } from '../store';
-import type { ProjectScene } from '../types';
+import type { Project, ProjectScene } from '../types';
 import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview';
-import { cutAt } from './curves';
-import { isClosed, loopOf, opened, plainKeys } from './loops';
+import { aligned, cornered, cutAt, shapeText } from './curves';
+import { isClosed, loopOf, opened, plainKeys, seamed } from './loops';
 import { trackName } from './keyframes';
 import { addedTo, alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lanesOf, lieOf, localAt, mainRun, mutedTrack, pasted, resultAt, trackKey, tracksByKey, valueAlong, valueAt, weightAt, type Copied, type Heard, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
@@ -63,6 +63,24 @@ export function keepSheet(s: ProjectScene, moved?: Parameters<typeof keepSelecti
   const lanes = state.picked.length ? new Set(lanesOf(s).map(l => trackKey(l.ref))) : null, picked = state.picked.filter(k => lanes!.has(k));
   if (kept.size !== state.selected.size || [...state.selected].some(([k, v]) => !tracks.has(k) || kept.get(k)!.at.join() !== v.at.join()) || picked.length !== state.picked.length)
     set({ selected: kept, picked });
+}
+// What was selected at each of the project's moments when it was left for another: undo and redo, which come back to one,
+// select that again.
+const then = new Map<number, Pick<Keying, 'selected' | 'picked'>>();
+// Told as the project goes from `was` to `now`.
+export function keysAt(was: Project | null, now: Project | null) {
+  if (was?.id !== now?.id) then.clear();
+  if (!was || !now || was.id !== now.id || was.moment === now.moment) return;
+  const known = then.get(now.moment);
+  then.delete(was.moment);
+  then.set(was.moment, { selected: state.selected, picked: state.picked });
+  if (then.size > 256) then.delete(then.keys().next().value!);
+  if (!known?.selected.size || !was.scene || !now.scene) return;
+  // Only where the step was about them: after any other, what is selected stays.
+  const old = tracksByKey(was.scene), made = tracksByKey(now.scene), keysOf = (t: Track | undefined) => JSON.stringify(t?.motion.keys ?? null);
+  if ([...known.selected.keys()].every(k => keysOf(old.get(k)) === keysOf(made.get(k)))) return;
+  const selected = keepSelection(known.selected, now.scene), lanes = new Set(lanesOf(now.scene).map(l => trackKey(l.ref)));
+  if (selected.size) set({ selected, picked: known.picked.filter(k => lanes.has(k)) });
 }
 const trackOfKey = (s: ProjectScene, key: string) => tracksByKey(s).get(key);
 
@@ -203,11 +221,19 @@ export function firstKey(ref: TrackRef, s: ProjectScene, value: string | number)
 }
 
 /* --- loops --- */
-// Whether every one of these tracks that goes round comes to its end as it began (loops.ts); null where none goes round.
-export function loopsClosed(refs: TrackRef[], s: ProjectScene): boolean | null {
-  const round = refs.map(r => trackOf(s, r)).filter((t): t is Track => !!t && !!loopOf(t, s));
-  return round.length ? round.every(t => isClosed(keysOfMotion(t.motion, s), loopOf(t, s))) : null;
+// Whether a track that goes round comes to its end as it began (loops.ts) and goes on from there without a corner.
+function comesRound(t: Track, s: ProjectScene): boolean {
+  const loop = loopOf(t, s), keys = seamed(opened(keysOfMotion(t.motion, s), loop), loop);
+  return isClosed(keys, loop) && !cornered(keys, loop);
 }
+const roundOf = (refs: TrackRef[], s: ProjectScene) => refs.map(r => trackOf(s, r)).filter((t): t is Track => !!t && !!loopOf(t, s));
+// Whether every one of these that goes round does; null where none goes round.
+export function loopsClosed(refs: TrackRef[], s: ProjectScene): boolean | null {
+  const round = roundOf(refs, s);
+  return round.length ? round.every(t => comesRound(t, s)) : null;
+}
+// Whether one of these with keys enough to come round does not, though loops are kept smooth.
+export const loopsBroken = (refs: TrackRef[], s: ProjectScene) => roundOf(refs, s).some(t => (t.motion.keys?.length ?? 0) > 1 && !comesRound(t, s));
 // Closes them, with a smooth curve through the end, or opens them again: one step.
 export function closeLoops(refs: TrackRef[], on: boolean) {
   const s = scene(), edits: Edit[] = [];
@@ -216,6 +242,14 @@ export function closeLoops(refs: TrackRef[], on: boolean) {
     const t = trackOf(s, ref), loop = t && loopOf(t, s);
     if (!t || !loop) continue;
     const written = keysOfMotion(t.motion, s), keys = opened(written, loop), closed = isClosed(keys, loop), last = keys.at(-1)!;
+    if (on && closed) {
+      // Only a corner is left to take away: handles set by hand are turned onto one line, other curves run on by themselves.
+      const shown = seamed(keys, loop), ends = [shown[0], shown.at(-2)!];
+      if (!cornered(shown, loop)) continue;
+      if (ends.every(k => k.ease === 'bezier')) edits.push(...aligned(shown, 0, 0, loop).map(({ i, ...shape }) => keySet(ref, { at: shown[i].at, ease: 'bezier', ...shapeText(shape) })));
+      else edits.push(...ends.filter(k => k.ease !== 'bezier' && k.ease !== 'auto').map(k => keySet(ref, { at: k.at, ease: 'auto' })));
+      continue;
+    }
     if (closed === on) continue;
     if (!on) {
       edits.push(keyRemove(ref, [last.at]));

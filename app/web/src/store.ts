@@ -9,6 +9,7 @@ import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, re
 import { onSnapshot } from './editor/eyedropper';
 import { previewTook } from './editor/exposed';
 import { thumbMade } from './editor/fxthumbs';
+import { keysAt } from './editor/keying';
 import { flushDrafts } from './feed/drafts';
 import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setHit, setOffsets, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
@@ -575,6 +576,7 @@ function showProject(project: Project | null) {
   const gone = state.sel.inst === CAMERA ? !now?.camera.motions.length : !!findLayer(state.sel.inst, was) && !at;
   const also = state.also.filter(id => findLayer(id, now));
   const lost = !!at && !!state.sel.part && !effectOf(at.layer, state.sel.part) && !chainOf(at.layer, state.sel.part, now);
+  const before = state.project;
   // Its page is shown while there is one.
   setState({
     project, lib, view: project ? 'theme' : 'library', also: gone ? [] : also,
@@ -583,6 +585,7 @@ function showProject(project: Project | null) {
     ...(gone || (at && !state.sel.part && now!.layers[0].id === at.layer.id && at.layer.attributes.full === 'true') ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
     ...(project ? {} : { adding: false, addHover: null, browsing: false, hover: null, stageWhy: '' }),
   });
+  keysAt(before, project);
 }
 
 // Who waits for the answer to one of the project's messages, by its number; it says then what there is to say.
