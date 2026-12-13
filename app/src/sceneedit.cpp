@@ -2527,8 +2527,8 @@ std::optional<Carry> CarriedBy(Scene &s, const std::wstring &on, const project::
         words += "\n";
     }
     for (const auto &[id, property] : c.left) words += ToUtf8(id + L":" + property) + " ";
-    for (const double v : {physics.elasticity, physics.damping, physics.gravity, physics.inertia}) words += std::to_string(std::llround(v * 100)) + " ";
-    c.from = Word(c.scene + words + std::to_string(std::llround(physics.direction)));
+    for (const double v : {physics.stiffness, physics.air, physics.gravity, physics.inertia, physics.wind}) words += std::to_string(std::llround(v * 100)) + " ";
+    c.from = Word(c.scene + words);
     return c;
 }
 
@@ -2644,9 +2644,12 @@ std::optional<Swung> SwingOf(const Carry &c, const project::BonePhysics &physics
         put(&run.turn, turned - rest.turn);
         for (size_t p = 0; p < chain.size(); ++p) put(&run.own[p], now.joints[p] - rest.joints[p]);
     }
-    const strand::Nature nature{physics.elasticity, physics.damping, physics.gravity, physics.direction, physics.inertia};
+    const strand::Nature nature{physics.stiffness, physics.air, physics.gravity, physics.inertia, physics.wind};
+    const double metre = std::min(d.width, d.height) * kMetre;
+    // The wind goes over the picture: what hangs a hand farther is reached by a gust a little later.
+    run.gust = -(0.45 * rest.x + 0.2 * rest.y) / metre;
     Swung out;
-    out.swing = strand::Follow(strand::Made(strand, nature, std::min(d.width, d.height) * kMetre), run, 2);
+    out.swing = strand::Follow(strand::Made(strand, nature, metre), run, 2);
     out.across = std::hypot(rest.box.a, rest.box.b) / std::max(1, (int)rig.mesh.width);
     out.down = std::hypot(rest.box.c, rest.box.d) / std::max(1, (int)rig.mesh.height);
     out.turns = rest.box.a * rest.box.d - rest.box.b * rest.box.c < 0 ? -1 : 1;
@@ -2763,12 +2766,12 @@ Result PhysicsValues(const Values &values, project::BonePhysics *of) {
     for (const auto &[what, value] : values) {
         double v = 0;
         if (value && !Number(*value, &v)) return Refuse("project.refused.value");
-        v = what == L"direction" ? std::round(v) : std::round(v * 100) / 100;
-        if (what == L"elasticity") physics.elasticity = value ? v : plain.elasticity;
-        else if (what == L"damping") physics.damping = value ? v : plain.damping;
+        v = std::round(v * 100) / 100;
+        if (what == L"stiffness") physics.stiffness = value ? v : plain.stiffness;
+        else if (what == L"air") physics.air = value ? v : plain.air;
         else if (what == L"gravity") physics.gravity = value ? v : plain.gravity;
-        else if (what == L"direction") physics.direction = value ? v : plain.direction;
         else if (what == L"inertia") physics.inertia = value ? v : plain.inertia;
+        else if (what == L"wind") physics.wind = value ? v : plain.wind;
         else return Refuse("project.refused.value");
     }
     if (!project::BonePhysics::Fits(physics)) return Refuse("project.refused.value");
@@ -5114,8 +5117,8 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
     if (!m.physics.empty()) {
         Scene s(m);
         for (const auto &[bone, p] : m.physics) {
-            w.Key(bone).BeginObject().Member(L"elasticity", p.elasticity).Member(L"damping", p.damping).Member(L"gravity", p.gravity);
-            w.Member(L"direction", p.direction).Member(L"inertia", p.inertia).Member(L"old", p.old).Member(L"changed", MadeNow(s, p.tracks) != p.made);
+            w.Key(bone).BeginObject().Member(L"stiffness", p.stiffness).Member(L"air", p.air).Member(L"gravity", p.gravity);
+            w.Member(L"inertia", p.inertia).Member(L"wind", p.wind).Member(L"old", p.old).Member(L"changed", MadeNow(s, p.tracks) != p.made);
             w.Key(L"tracks").BeginArray();
             for (const std::wstring &id : p.tracks) w.String(id);
             w.EndArray();

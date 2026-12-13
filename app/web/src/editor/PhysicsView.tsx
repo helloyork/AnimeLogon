@@ -21,11 +21,11 @@ import { ownerOf } from './trackvalue';
 
 const percent = (most: number) => range(0, most, 100, 0, '%');
 const FIELDS: { name: keyof Nature; scale: Scale; plain: number }[] = [
-  { name: 'elasticity', scale: percent(1), plain: 0.35 },
-  { name: 'damping', scale: percent(1), plain: 0.3 },
-  { name: 'gravity', scale: percent(2), plain: 0.5 },
-  { name: 'direction', scale: range(0, 360, 1, 0, '°', { min: -360 }), plain: 90 },
+  { name: 'stiffness', scale: percent(1), plain: 0.15 },
+  { name: 'air', scale: percent(1), plain: 0.5 },
+  { name: 'gravity', scale: percent(2), plain: 1 },
   { name: 'inertia', scale: percent(2), plain: 1 },
+  { name: 'wind', scale: percent(1), plain: 0 },
 ];
 const word = (name: keyof Nature) => tr(`physics.${name}` as Key);
 

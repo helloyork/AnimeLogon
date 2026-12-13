@@ -10,13 +10,15 @@ import type { Strengths } from './strengths';
 import { motionsOf, SWAY } from './sheet';
 import { bake, trackSet, tracksOf, type TrackRef } from './tracks';
 
-export type Nature = Pick<BonePhysics, 'elasticity' | 'damping' | 'gravity' | 'direction' | 'inertia'>;
-export const NATURE: (keyof Nature)[] = ['elasticity', 'damping', 'gravity', 'direction', 'inertia'];
-// What hangs from a figure, by how it hangs: the direction gravity has is the picture's, so none of them says it.
+export type Nature = Pick<BonePhysics, 'stiffness' | 'air' | 'gravity' | 'inertia' | 'wind'>;
+export const NATURE: (keyof Nature)[] = ['stiffness', 'air', 'gravity', 'inertia', 'wind'];
+// What hangs from a figure, by how it hangs. Hair and cloth are drawn through the air and come to rest; what springs back
+// - an ornament on a wire, a tuft of hair that stands up - is stiff and has little of the air. The wind is the author's.
 export const HANGS: Strengths = [
-  ['physics.long_hair', { elasticity: 0.35, damping: 0.3, gravity: 0.5, inertia: 1 }],
-  ['physics.short_hair', { elasticity: 0.7, damping: 0.4, gravity: 0.2, inertia: 0.8 }],
-  ['physics.scarf', { elasticity: 0.15, damping: 0.5, gravity: 0.8, inertia: 1.2 }],
+  ['physics.long_hair', { stiffness: 0.15, air: 0.5, gravity: 1, inertia: 1 }],
+  ['physics.short_hair', { stiffness: 0.45, air: 0.5, gravity: 0.8, inertia: 1 }],
+  ['physics.scarf', { stiffness: 0.05, air: 0.75, gravity: 0.8, inertia: 1 }],
+  ['physics.spring', { stiffness: 0.9, air: 0.1, gravity: 0, inertia: 1 }],
 ];
 
 export const physicsOf = (s: ProjectScene | null | undefined, layer: SceneLayer, chain: BoneChain): BonePhysics | undefined => s?.physics?.[boneId(layer, chain.id)];
@@ -28,7 +30,7 @@ export function nextNature(s: ProjectScene | null | undefined, layer: SceneLayer
   const last = Object.entries(s?.physics ?? {}).filter(([id]) => id.startsWith(layer.id + '/')).at(-1)?.[1];
   return last ? natureOf(last) : {};
 }
-export const natureOf = (p: BonePhysics): Nature => ({ elasticity: p.elasticity, damping: p.damping, gravity: p.gravity, direction: p.direction, inertia: p.inertia });
+export const natureOf = (p: BonePhysics): Nature => ({ stiffness: p.stiffness, air: p.air, gravity: p.gravity, inertia: p.inertia, wind: p.wind });
 
 // The chains beside it hang as it does (rig.ts beside), in one step to undo; it is said which were changed.
 export const physicsBesideEdits = (layer: SceneLayer, chain: BoneChain, p: BonePhysics): Edit[] => beside(layer, chain).map(c => physicsSet(layer, c.id, natureOf(p)));
