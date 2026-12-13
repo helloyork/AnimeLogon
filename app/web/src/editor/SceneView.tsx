@@ -144,11 +144,12 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
   const [naming, setNaming] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const pick = () => select(layer.id, effectPart(effect.id));
-  // Selected elsewhere, on the stage or by adding it, it is brought into sight.
-  const seen = useRef(on);
+  // Selected elsewhere, on the stage or by adding it, it is brought into sight. Not by a press on what is in it: that has to
+  // stay under the pointer until it is let go of, or it is no click.
+  const seen = useRef(on), pressed = useRef(false);
   if (on !== seen.current) {
     seen.current = on;
-    if (on) requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
+    if (on && !pressed.current) requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
   }
   const press = () => {
     if (!on) {
@@ -206,7 +207,12 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
         </span>
       </div>
       {/* A press anywhere in it selects its effect first: the mask it paints is the selected effect's. */}
-      {open && <div className="fx-b" onPointerDownCapture={() => { if (!on) pick(); }}><EffectFields layer={layer} effect={effect} /></div>}
+      {open && <div className="fx-b" onPointerDownCapture={() => {
+        if (on) return;
+        pressed.current = true;
+        pick();
+        requestAnimationFrame(() => { pressed.current = false; });
+      }}><EffectFields layer={layer} effect={effect} /></div>}
     </div>
   );
 }

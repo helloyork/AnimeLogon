@@ -47,7 +47,8 @@ export function Inspector() {
   // An effect is shown in its layer's stack, unfolded: the panel stays where it is.
   const depth = chain ? 2 : effect ? 0 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
   const bones = useBoneTool(), meshing = bones.on && bones.mode === 'mesh', shaping = bones.on && bones.mode === 'shapes';
-  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}/${meshing}/${shaping}`;
+  // An effect of the background is selected with the background's panel as it is, though it is that layer's.
+  const area = useAreaTool().on, key = `${isGround(sel.inst) ? '' : sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}/${meshing}/${shaping}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
   const shownKey = useRef(key);
