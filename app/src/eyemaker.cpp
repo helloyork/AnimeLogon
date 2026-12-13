@@ -1379,13 +1379,19 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
                 }
             }
         // It ends little by little there, or a line would show on a screen larger than the picture, where the pixels beside
-        // one another are mixed. The two over one another stay what they were.
-        const Plane one = Grown(gone, 1), two = Grown(gone, 2), three = Grown(gone, 3);
+        // one another are mixed. The two over one another stay what they were, and the eye as white as that leaves it: what
+        // stays dark of it is seen once the iris has gone to the other side.
+        const Plane one = Grown(gone, 1), two = Grown(gone, 2);
         for (size_t i = 0; i < gone.at.size(); ++i) {
-            const float less = irises.at[i] * (1 - (gone.at[i] + one.at[i] + two.at[i] + three.at[i]) / 4);
+            const float less = irises.at[i] * (gone.at[i] > 0 ? 0 : one.at[i] > 0 ? 0.4f : two.at[i] > 0 ? 0.7f : 1);
             if (less >= irises.at[i]) continue;
             if (shows.at[i] > 0)
-                for (int n = 0; n < 3; ++n) eye.at[i][n] = std::clamp((untaken.at[i][n] - less * iris.at[i][n]) / (1 - less), 0.0f, 1.0f);
+                for (int n = 0; n < 3; ++n) {
+                    const float c = untaken.at[i][n];
+                    float &white = eye.at[i][n], &of = iris.at[i][n];
+                    white = std::clamp(white, std::max(0.0f, (c - less) / (1 - less)), std::min(1.0f, c / (1 - less)));
+                    if (less > 0) of = std::clamp((c - (1 - less) * white) / less, 0.0f, 1.0f);
+                }
             irises.at[i] = less;
         }
     }

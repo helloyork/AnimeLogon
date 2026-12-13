@@ -469,6 +469,33 @@ TEST(EyesLookAbout) {
         return off;
     };
     CHECK(outside(made) == 0);
+    // Nor is anything dark left in the eye where the iris was, in any place that shows once that has gone to a side. An iris
+    // close to a corner goes under the skin there, where it ends: the hardest of it.
+    for (const double aside : {0.0, -18.0, 18.0}) {
+        sd::Pixels face = *Face();
+        std::vector<Eye> two = Pair();
+        for (const DrawnEye &e : {kLeft, kRight})
+            for (int y = (int)e.cy - 20; y < e.cy + 20; ++y)
+                for (int x = (int)e.cx - kEyeHalf + 1; x < e.cx + kEyeHalf; ++x) {
+                    if (y + 0.5 <= e.upper(x + 0.5) + kLash + 0.5 || y + 0.5 >= e.lower(x + 0.5) - 1.5) continue;
+                    const bool in = std::hypot(x + 0.5 - e.cx - aside, (y + 0.5 - e.cy - 1) / 1.2) < 12;
+                    for (int c = 0; c < 3; ++c) face.bytes[((size_t)y * kFaceWidth + x) * 4 + c] = in ? 60 : 240;
+                }
+        for (size_t i = 0; i < two.size(); ++i) {
+            const DrawnEye &e = i ? kRight : kLeft;
+            const auto at = [&](double x, double y) { return Eye::Point{(e.cx + aside + x) / kFaceWidth, (e.cy + 1 + y) / kFaceHeight}; };
+            two[i].iris = Eye::Iris{at(0, 0), at(12, 0), at(0, 14.4)};
+        }
+        Made moved;
+        CHECK(Make(face, two, style, &moved, &why) && moved.iris.width > 0);
+        int dark = 0;
+        for (const DrawnEye &e : {kLeft, kRight})
+            for (int y = (int)e.cy - 16; y < e.cy + 16; ++y)
+                for (int x = (int)e.cx - kEyeHalf + 4; x < e.cx + kEyeHalf - 4; ++x)
+                    if (y > e.upper(x + 0.5) + kLash + 1.5 && y < e.lower(x + 0.5) - 3) dark += moved.eye.bytes[((size_t)(y - moved.area.top) * moved.eye.width + x - moved.area.left) * 4 + 1] < 150;
+        std::printf("  an iris %.0f aside leaves %d dark pixels behind\n", aside, dark);
+        CHECK(dark == 0);
+    }
     // On a screen larger than the picture no line shows where the iris's pixels end: no more than its soft outline gives.
     const auto line = [&](const Made &of) {
         const sd::Pixels with = Looking(of, .5f, .5f, 0, .5), without = Drawn(plain, 0, 0, .5);
