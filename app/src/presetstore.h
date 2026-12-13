@@ -41,8 +41,8 @@ namespace app::presets {
 // a preset that says nothing new stays readable here.
 constexpr int kFormat = 1;
 constexpr size_t kMaxFileBytes = 32 * 1024 * 1024;
-constexpr size_t kMaxInFile = 200;  // presets in one file
 constexpr size_t kMaxKept = 500;    // presets in the store
+constexpr size_t kMaxInFile = kMaxKept;
 constexpr size_t kMaxName = 64;     // characters
 constexpr int kMaxPictureSide = 256;
 constexpr int kDeletedDays = 7;     // how long one that was deleted can be had back
@@ -55,7 +55,8 @@ bool KindOf(const std::wstring &word, Kind *kind);
 struct Picture {
     int width = 0, height = 0;
     std::vector<uint8_t> png;
-    bool operator==(const Picture &o) const { return width == o.width && height == o.height && png == o.png; }
+    std::wstring pixels;  // the name a project keeps the same pixels by (projectfolder.h NameOf)
+    bool operator==(const Picture &o) const { return width == o.width && height == o.height && png == o.png && pixels == o.pixels; }
 };
 
 // What one preset holds. Values, motions and curves are as the scene format writes them; a motion's `property` is one
@@ -92,7 +93,7 @@ std::wstring DigestOf(const std::string &text, size_t at);
 bool Encode(const animelogon::scenedraft::Pixels &pixels, Picture *picture);
 animelogon::scenedraft::PixelsRef Decode(const Picture &picture);
 
-// For the page: a preset's members into the object being written, of its pictures only their sizes; and back, as it
+// For the page: a preset's members into the object being written, of its pictures only their sizes and names; and back, as it
 // asks for one to be kept, without pictures. What FromJson makes is only as good as the message: Store::Add checks it.
 void WriteJson(json::Writer &w, const Preset &preset);
 Preset FromJson(const json::Value &v);

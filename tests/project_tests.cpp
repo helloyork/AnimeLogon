@@ -435,6 +435,31 @@ TEST(ProjectStepsAreCalledWhatThePageCalledThem) {
     CHECK(page.library.Edited(page.projects.id()).components.size() == before);
 }
 
+// Edits shown one after another in a gesture, each made to the scene as it was when the gesture began: what the one before
+// added is not under the next, and letting go of the last is one step.
+TEST(ProjectEditsCanBeMadeToWhatTheGestureBeganWith) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.projects.Animate(page.library, &page.why));
+    CHECK(page.Edit(LR"({"do":"effectAdd","id":"layer-1","type":"bend"})"));
+    const std::string was = page.Now();
+    const auto show = [&](const wchar_t *period, bool live) {
+        json::Value v;
+        page.projects.Gesture(21, L"Try", live);
+        return json::Parse(Format(LR"([{"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"bend-1.strength","amplitude":"0.1","period":"%s"}}])", period), &v) &&
+               page.projects.Edit(page.library, v.Items(), &page.made, &page.why, {}, false, true);
+    };
+    const auto waves = [&] {
+        size_t n = 0;
+        const std::string now = page.Now();
+        for (size_t at = now.find("<wave"); at != std::string::npos; at = now.find("<wave", at + 1)) ++n;
+        return n;
+    };
+    CHECK(show(L"2", true) && show(L"3", true) && waves() == 1);
+    CHECK(show(L"4", false) && waves() == 1 && page.Now().find("period=\"4\"") != std::string::npos);
+    CHECK(page.Undo() && page.Now() == was && page.Redo() && waves() == 1);
+}
+
 // A project and an installed theme that show the same picture, both in one window.
 TEST(ProjectAndInstalledThemesAreApart) {
     const Box box;

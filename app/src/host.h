@@ -20,6 +20,7 @@
 
 #include "animelogon/monitors.h"
 #include "animelogon/paint.h"
+#include "animelogon/paths.h"
 #include "exporter.h"
 #include "staging.h"
 
@@ -35,6 +36,7 @@
 #include "locksession.h"
 #include "pace.h"
 #include "pictures.h"
+#include "presetstore.h"
 #include "projectbuild.h"
 #include "projects.h"
 #include "restarts.h"
@@ -62,6 +64,8 @@ std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &clien
 
 // A picture the person picks as a Workshop item's preview: a JPEG, a PNG or a GIF; empty when they pick none.
 std::wstring PickPicture(HWND owner);
+// The same for a file of presets (presetstore.h), to open or to write, which is called `name` to begin with.
+std::wstring PickPresets(HWND owner, bool save, const std::wstring &name);
 
 class Host {
 public:
@@ -621,6 +625,19 @@ private:
     static constexpr UINT kEffectThumbs = WM_APP + 61;
     std::unique_ptr<effectthumbs::Maker> effectThumbs_;
     std::shared_ptr<effectthumbs::Gate> effectGate_ = std::make_shared<effectthumbs::Gate>();
+
+    // --- the author's own presets (host_presets.cpp, presetstore.h)
+    void OnPresetMessage(const std::wstring &op, const json::Value &m);
+    bool ExportPresets(const json::Value &m, presets::Refusal *why);
+    // `ids`: those kept; `there`: how many of the file were there already.
+    bool ImportPresets(const json::Value &m, std::vector<std::wstring> *ids, size_t *there, presets::Refusal *why);
+    void PresetsRead();
+    void SendPresets();
+    static constexpr UINT kPresetsRead = WM_APP + 62;
+    presets::Store presets_{animelogon::paths::UserDataDir() + L"\\presets"};
+    bool presetsRead_ = false;
+    std::shared_ptr<presets::Contents> presetsFound_ = std::make_shared<presets::Contents>();  // as the first reading leaves them
+    std::unique_ptr<Messaging> presetReading_;  // once they are asked for
 
     // --- areas of it, painted, picked and cut out (host_area.cpp)
     static constexpr UINT kAreaDone = WM_APP + 37;

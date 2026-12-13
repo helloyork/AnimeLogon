@@ -186,7 +186,7 @@ bool Holds(const Preset &p, std::wstring *why) {
         const std::wstring *property = m.Find(L"property"), *clip = m.Find(L"clip");
         if (!property) return fail(L"a motion needs a property");
         // The layer it is tried on has values of its own too, which are none of a preset's. A track's weight the format checks.
-        if (p.kind != Kind::Camera && property->find(L'.') == std::wstring::npos && !Takes(p, *property) && !(p.kind == Kind::Sway && *property == L"phase"))
+        if (p.kind != Kind::Camera && property->find(L'.') == std::wstring::npos && !Takes(p, *property))
             return fail(L"a preset of this kind does not move " + *property);
         if (m.name != L"keys") continue;
         if (m.Find(L"add") && !m.Find(L"id")) return fail(L"additive keys need an id");
@@ -217,6 +217,7 @@ bool ReadPng(const std::wstring &text, Picture *picture, std::wstring *why) {
         return false;
     picture->width = pixels.width;
     picture->height = pixels.height;
+    picture->pixels = project::NameOf({scenedraft::Format::Color, pixels.width, pixels.height, std::move(pixels.bgra)});
     return true;
 }
 
@@ -379,6 +380,7 @@ bool Encode(const scenedraft::Pixels &pixels, Picture *picture) {
     if (pixels.format != scenedraft::Format::Color || !scenedraft::Valid(pixels) || std::max(pixels.width, pixels.height) > kMaxPictureSide) return false;
     picture->width = pixels.width;
     picture->height = pixels.height;
+    picture->pixels = project::NameOf(pixels);
     return image::EncodeStraightPng(pixels.width, pixels.height, pixels.bytes.data(), pixels.bytes.size(), &picture->png, nullptr);
 }
 
@@ -457,7 +459,7 @@ void WriteJson(json::Writer &w, const Preset &p) {
     }
     w.EndArray();
     w.Key(L"pictures").BeginArray();
-    for (const Picture &i : p.pictures) w.BeginObject().Member(L"width", i.width).Member(L"height", i.height).EndObject();
+    for (const Picture &i : p.pictures) w.BeginObject().Member(L"width", i.width).Member(L"height", i.height).Member(L"pixels", i.pixels).EndObject();
     w.EndArray();
 }
 

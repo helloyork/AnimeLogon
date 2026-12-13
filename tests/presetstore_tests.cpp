@@ -278,6 +278,7 @@ TEST(PresetFileSaysNothingItMayNot) {
         {"<preset kind=\"particles\" name=\"a\"><values emit=\"mask\"/></preset>", L"emit-mask"},
         {"<preset kind=\"particles\" name=\"a\"><wave property=\"x\" amplitude=\"1\" period=\"1\"/></preset>", L"does not move x"},
         {"<preset kind=\"sway\" name=\"a\"><values seed=\"4\"/></preset>", L"does not take seed"},
+        {"<preset kind=\"sway\" name=\"a\"><wave property=\"phase\" amplitude=\"1\" period=\"1\"/></preset>", L"does not move phase"},
         {"<preset kind=\"camera\" name=\"a\" width=\"1920\" height=\"1080\"><values x=\"4\"/></preset>", L"does not take x"},
         // Values out of their range, of no kind there is, or that move what cannot.
         {wind + "<values speed=\"11\"/>" + end, L"speed"},
@@ -333,7 +334,9 @@ TEST(PresetPicturesAreSmallPngs) {
     CHECK(Encode(Noise(40, 30, 9), &good));
     const auto with = [&](std::vector<uint8_t> png) {
         Preset p = Petals();
-        p.pictures = {{1, 1, std::move(png)}};
+        Picture picture;
+        picture.png = std::move(png);
+        p.pictures = {picture};
         std::vector<Preset> out;
         Refusal why;
         ReadText(Write({p}), &out, &why);

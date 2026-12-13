@@ -34,12 +34,14 @@ constexpr int kMaxWidth = 480, kMaxHeight = 320;
 constexpr int kMaxSide = 2048;
 
 // One thumbnail: a scene (scenegraph::Mode::Package) whose <image id="picture">, if it has one, is the batch's
-// picture `picture`, and whose <image id="sprite"> the batch's sprite; drawn at `frames` moments `step` seconds
+// picture `picture`, and whose <image id="sprite"> the batch's sprite; with `worn`, <image id="worn-1"> and on are what
+// that gives on the thread that draws; drawn at `frames` moments `step` seconds
 // apart from `from`.
 struct Ask {
     std::wstring key;  // the page's name for it: letters, digits and '-', at most 80
     std::wstring picture;
     std::string document;
+    std::function<std::vector<animelogon::scenedraft::PixelsRef>()> worn;
     double from = 0, step = 0;
     int frames = 1;
 };

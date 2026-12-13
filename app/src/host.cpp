@@ -507,6 +507,11 @@ std::wstring PickPicture(HWND owner) {
     return PickFile(owner, Filters({{i18n::Tr("filter.pictures"), L"*.jpg;*.jpeg;*.png;*.gif"}}).c_str(), nullptr, false, L"");
 }
 
+std::wstring PickPresets(HWND owner, bool save, const std::wstring &name) {
+    const std::wstring pattern = std::wstring(L"*") + presets::kExtension;
+    return PickFile(owner, Filters({{i18n::Tr("filter.presets"), pattern.c_str()}}).c_str(), presets::kExtension + 1, save, save ? FileNameFor(name) + presets::kExtension : L"");
+}
+
 Host::Host(bool editor) : editor_(editor), library_(projects_), pictures_(library_) {
     storesStamp_ = StoresStamp();
     monitors_ = Displays();
@@ -923,6 +928,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kEffectThumbs:
         EffectThumbsMade();
+        return 0;
+    case kPresetsRead:
+        PresetsRead();
         return 0;
     case kCopied:
         Copied();
@@ -3388,6 +3396,7 @@ void Host::OnMessage(const json::Value &m) {
     // What the other window saved a moment ago is read before anything here changes it.
     if (ready_ && library_.SettingsChanged()) Reread();
     if (op == L"effectThumbs") return EffectThumbs(m);
+    if (op.rfind(L"preset", 0) == 0) return OnPresetMessage(op, m);
     if (OnProjectMessage(op, m)) return;
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
