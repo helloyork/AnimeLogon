@@ -10,6 +10,7 @@
 #include "animelogon/rig.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/scenestage.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "json.h"
 #include "project_box.h"
@@ -138,7 +139,7 @@ TEST(StrandOfOnePartIsAPendulum) {
         st::Body b;
         b.rest = Hanging(300, 1);
         b.spring = b.friction = {0};
-        b.gravity = 9810, b.down = kPi / 2;
+        b.pull = 9810;
         // 2 pi sqrt(2 L / 3 g) over the arithmetic-geometric mean of 1 and cos(angle / 2).
         double m = 1, g = std::cos(from / 2);
         for (int i = 0; i < 8; ++i) {
@@ -178,11 +179,11 @@ TEST(StrandIsTheSameEveryTime) {
     const struct {
         int part, at;
         double turn, speed;
-    } fixed[] = {{0, 150, -0x1.03de7b956b93bp-6, -0x1.dced9606073b3p-9},
-                 {2, 157, -0x1.44a79fa0ecf10p-6, 0x1.0149889faf738p-4},
-                 {5, 163, -0x1.35067d80b5240p-9, 0x1.2bb11f4aa008cp-4},
-                 {5, 380, -0x1.08cc9864a9880p-9, 0x1.0c05d7b1fbd54p-4},
-                 {3, 719, 0x1.2244b936ed170p-17, -0x1.26727bcdf991ep-16}};
+    } fixed[] = {{0, 150, -0x1.4d910ab7e0034p-5, -0x1.aa2002edfc6f6p-5},
+                 {2, 157, -0x1.bdb8869e52bf8p-5, -0x1.4c73446da0988p-7},
+                 {5, 163, -0x1.351c384e027a0p-6, 0x1.80422bedd590cp-4},
+                 {5, 380, -0x1.02e45769d8fa0p-9, 0x1.1f933b946d350p-4},
+                 {3, 719, 0x1.3b63719101648p-44, 0x1.4496e3a316e18p-47}};
     for (const auto &f : fixed) {
         if (once.turn[f.part][f.at] != f.turn || once.speed[f.part][f.at] != f.speed) std::printf("  part %d at %d: %a, %a\n", f.part, f.at, once.turn[f.part][f.at], once.speed[f.part][f.at]);
         CHECK(once.turn[f.part][f.at] == f.turn && once.speed[f.part][f.at] == f.speed);
@@ -211,7 +212,7 @@ TEST(StrandNothingMovesStaysAsDrawn) {
     for (const double angle : {90.0, 30.0, 0.0, -90.0, 200.0}) {
         st::Strand s = Hanging(300, 5);
         for (size_t i = 0; i < 5; ++i) s.angle[i] = (angle + 11.0 * i) * kPi / 180;
-        const st::Swing still = st::Follow(st::Made(s, {0.1, 0.1, 2, 90, 2}, 1080), run, 2);
+        const st::Swing still = st::Follow(st::Made(s, {0.1, 0.1, 2, 2, 0}, 1080), run, 2);
         for (const auto &part : still.turn)
             for (const double v : part) CHECK(v == 0);
     }
@@ -229,14 +230,96 @@ TEST(StrandDoesNotFoldOver) {
     for (const auto &[name, run] : drives) {
         double most = 0;
         bool finite = true;
-        for (const double gravity : {0.0, 0.5, 2.0})
-            for (const double elasticity : {0.0, 0.35, 1.0})
-                for (const double damping : {0.0, 1.0})
-                    for (const auto &part : st::Follow(st::Made(Hanging(300, 5), {elasticity, damping, gravity, 90, 2}, 1080 * 0.35), *run, 2).turn)
+        for (const double gravity : {0.0, 1.0, 2.0})
+            for (const double stiffness : {0.0, 0.15, 1.0})
+                for (const double air : {0.0, 1.0})
+                    for (const auto &part : st::Follow(st::Made(Hanging(300, 5), {stiffness, air, gravity, 1, 0}, 1080 * 0.35), *run, 2).turn)
                         for (const double v : part) finite = finite && std::isfinite(v), most = std::max(most, std::abs(v));
         std::printf("  %s: a joint bends by up to %.0f degrees\n", name, most * 180 / kPi);
-        CHECK(finite && most < 0.8);
+        CHECK(finite && most < 1.2);
     }
+}
+
+// Hair and cloth are drawn after what carries them and stay where they come to: the nearer the tip the later, and once what
+// carries them has stopped, not back and past it. What is stiff and has little of the air does swing past: it is a spring.
+TEST(StrandIsDrawnAfterAndDoesNotSpringBack) {
+    const st::Run run = Nods(12, 12);
+    constexpr size_t kStays = 345;  // the last moment it is still turned
+    struct Seen {
+        std::vector<std::vector<double>> turn, aside;  // of each part, as it is seen: what carries it with it
+    };
+    const auto seen = [&](const st::Nature &nature, int parts) {
+        const st::Swing s = st::Follow(st::Made(Hanging(430, parts), nature, 1080 * 0.35), run, 2);
+        CHECK(s.open == 0);
+        Seen all{std::vector<std::vector<double>>(parts, run.turn), std::vector<std::vector<double>>(parts, std::vector<double>(run.moments(), 0))};
+        for (int p = 0; p < parts; ++p)
+            for (size_t i = 0; i < run.moments(); ++i) {
+                for (int q = 0; q <= p; ++q) all.turn[p][i] += s.turn[q][i];
+                all.aside[p][i] = (p ? all.aside[p - 1][i] : 0) + 430.0 / parts * std::sin(all.turn[p][i]);
+            }
+        return all;
+    };
+    // How long after the turn begins the end of a part has gone half of its way; and how much farther than its way it goes.
+    const auto half = [&](const std::vector<double> &aside) {
+        return (std::find_if(aside.begin(), aside.end(), [&](double v) { return v > aside[kStays] / 2; }) - aside.begin()) / 60.0 - 2;
+    };
+    const auto past = [&](const std::vector<double> &aside) { return *std::max_element(aside.begin(), aside.begin() + kStays) / aside[kStays] - 1; };
+    for (const st::Nature &nature : {st::Nature{}, st::Nature{0.05, 0.75, 0.8, 1, 0}}) {
+        const Seen all = seen(nature, 6);
+        std::printf("  half the way after %.2f s at the root, %.2f in the middle and %.2f at the tip, which goes %.1f%% too far\n", half(all.aside[0]), half(all.aside[2]), half(all.aside[5]),
+                    past(all.aside[5]) * 100);
+        for (int p = 1; p < 6; ++p) CHECK(half(all.aside[p]) >= half(all.aside[p - 1]) && past(all.aside[p]) < 0.03);
+        CHECK(half(all.aside[5]) > half(all.aside[0]) + 0.3);
+        // It hangs the way it is drawn while what carries it stays turned, but for its root.
+        CHECK(all.turn[0][kStays] > 4 * kPi / 180 && std::abs(all.turn[5][kStays]) < 1 * kPi / 180);
+    }
+    const Seen sprung = seen({0.9, 0.1, 0, 1, 0}, 6);
+    std::printf("  the tip of a spring goes %.1f%% too far\n", past(sprung.aside[5]) * 100);
+    CHECK(past(sprung.aside[5]) > 0.1 && std::abs(sprung.turn[5][kStays] - run.turn[kStays]) < 1 * kPi / 180);
+    // The wind goes down along it, and comes round with the run.
+    st::Nature windy;
+    windy.wind = 0.5;
+    const st::Swing blown = st::Follow(st::Made(Hanging(430, 6), windy, 1080 * 0.35), Nods(12, 0), 2);
+    double most = 0;
+    for (const auto &part : blown.turn)
+        for (const double v : part) most = std::max(most, std::abs(v) * 180 / kPi);
+    std::printf("  in the wind a joint turns by up to %.2f degrees\n", most);
+    CHECK(blown.open == 0 && most > 0.5 && most < 15);
+}
+
+// However it is made and however it is thrown about it stays a strand: its tip would crack like a whip, and what is worked
+// out in steps too long for that would never come down again.
+TEST(StrandStaysOneHoweverItIsThrown) {
+    uint32_t seed = 7;
+    const auto any = [&](double from, double to) {
+        seed = seed * 1664525 + 1013904223;
+        return from + (to - from) * (seed >> 8) / 16777216.0;
+    };
+    const auto some = [&](double to) { return any(0, 1) < 0.25 ? 0 : any(0, to); };
+    double worst = 0;
+    for (int n = 0; n < 40; ++n) {
+        st::Run run;
+        run.length = 4;
+        const double turns = any(0, 3), often = std::floor(any(1, 16)), goes = any(0, 400), round = std::floor(any(1, 12)), every = std::floor(any(10, 90));
+        const bool jumps = any(0, 1) < 0.3, thrown = any(0, 1) < 0.3;
+        for (int i = 0; i < 240; ++i) {
+            double turn, x, y, unused;
+            st::SineCosine(2 * kPi * often * i / 240, &turn, &unused);
+            st::SineCosine(2 * kPi * round * i / 240, &x, &y);
+            const bool there = (int)(i / every) % 2;
+            run.turn.push_back(turns * (jumps ? there : turn)), run.x.push_back(goes * (thrown ? there : x)), run.y.push_back(goes * 0.4 * y);
+        }
+        const int parts = 1 + (int)any(0, 16);
+        const st::Nature nature{some(1), some(1), some(2), any(0, 2), some(1)};
+        const st::Swing s = st::Follow(st::Made(Hanging(any(40, 900), parts), nature, any(150, 900)), run, 2);
+        double most = 0;
+        for (const auto &part : s.turn)
+            for (const double v : part) most = std::isfinite(v) ? std::max(most, std::abs(v)) : 1e9;
+        if (most > 3) std::printf("  %d parts, stiffness %.2f air %.2f gravity %.2f: a joint turns by %.3g\n", parts, nature.stiffness, nature.air, nature.gravity, most);
+        CHECK(most < 3);
+        worst = std::max(worst, most);
+    }
+    std::printf("  a joint turns by up to %.0f degrees\n", worst * 180 / kPi);
 }
 
 // What carries it being put elsewhere in no time does not throw it: it goes along, and swings to how it hangs there. A
@@ -259,7 +342,7 @@ TEST(StrandGoesAlongWithAJump) {
         most = std::max(most, std::abs(tip)), step = std::max(step, std::abs(next - tip));
     }
     std::printf("  a turn of 20 degrees at once: the tip swings by up to %.1f, by at most %.2f from one moment to the next\n", most * 180 / kPi, step * 180 / kPi);
-    CHECK(s.open == 0 && most < 40 * kPi / 180 && step < 3 * kPi / 180);
+    CHECK(s.open == 0 && most < 40 * kPi / 180 && step < 5 * kPi / 180);
     st::Body any = body;
     any.most = 0;
     CHECK(st::Follow(body, Nods(12, 60), 2).turn == st::Follow(any, Nods(12, 60), 2).turn);
@@ -341,7 +424,7 @@ TEST(ScenePhysicsTakesADriveThatJumps) {
         }
         const double seam = std::abs(speed(12) - speed(12 - h));
         std::printf("  %ls: up to %.1f degrees, at most %.2f in a step; its speed changes by up to %.1f a second in one, by %.1f at the seam\n", bone, most, step, turn, seam);
-        CHECK(most > 1 && most < 40 && step < 0.5 && std::abs(Turned(d, bone, 12 - 1e-6) - Turned(d, bone, 12)) < 1e-3 && seam <= turn && turn < 15);
+        CHECK(most > 1 && most < 40 && step < 1 && std::abs(Turned(d, bone, 12 - 1e-6) - Turned(d, bone, 12)) < 1e-3 && seam <= turn && turn < 45);
     }
 }
 
@@ -424,11 +507,11 @@ TEST(ScenePhysicsStaysWithItsChain) {
         CHECK(std::abs(Turned(d, L"hair-3", 2.4)) > 0.2 && std::abs(Turned(d, L"hair-3", 1.9)) < 0.1);
     }
     const double alone = Turned(Read(m), L"hair-3", 2.6);
-    m = Hung(m, L"\"damping\":0.1", L"layer-1/bow-1");
-    CHECK(m->physics.size() == 2 && m->physics.at(L"layer-1/bow-1").tracks.size() == 1 && m->physics.at(L"layer-1/bow-1").damping == 0.1);
+    m = Hung(m, L"\"air\":0.1", L"layer-1/bow-1");
+    CHECK(m->physics.size() == 2 && m->physics.at(L"layer-1/bow-1").tracks.size() == 1 && m->physics.at(L"layer-1/bow-1").air == 0.1);
     CHECK(Turned(Read(m), L"hair-3", 2.6) == alone);
     const std::wstring bow = m->physics.at(L"layer-1/bow-1").made;
-    const MomentRef stiff = Hung(m, L"\"elasticity\":1,\"gravity\":0");
+    const MomentRef stiff = Hung(m, L"\"stiffness\":1,\"gravity\":0");
     CHECK(stiff->physics.at(L"layer-1/bow-1").made != bow && !stiff->physics.at(L"layer-1/bow-1").old);
 
     const MomentRef two = Done(m, LR"({"do":"duplicate","id":"layer-1"})");
@@ -443,13 +526,27 @@ TEST(ScenePhysicsStaysWithItsChain) {
 
     app::project::Moment read;
     CHECK(app::project::Parse(Saved(two), &read) && read.animation && read.animation->physics == two->physics && *read.animation == *two);
-    MomentRef odd = Hung(Of(kLayer + "><wander property=\"x\" amplitude=\"80\" period=\"3\"/></layer>"), L"\"elasticity\":0.07,\"gravity\":1.99,\"direction\":-35,\"inertia\":0");
+    MomentRef odd = Hung(Of(kLayer + "><wander property=\"x\" amplitude=\"80\" period=\"3\"/></layer>"), L"\"stiffness\":0.07,\"gravity\":1.99,\"inertia\":0,\"wind\":0.31");
     CHECK(app::project::Parse(Saved(odd), &read) && *read.animation == *odd);
-    CHECK(Saved(Of(kTurns)).find("physics") == std::string::npos);
+    CHECK(Saved(Of(kTurns)).find("strand") == std::string::npos);
+    // One kept when a chain was a spring hangs as a new one does, and is made anew with the next edit that is made.
+    std::string before = Saved(m);
+    const size_t line = before.find("strand layer-1/hair-1 "), numbers = line + 22;
+    CHECK(line != std::string::npos);
+    size_t after = numbers;
+    for (int i = 0; i < 5; ++i) after = before.find(' ', after) + 1;
+    // Its first line ends with the hash of all that comes after it.
+    const size_t first = before.find('\n') + 1;
+    const std::string rest = before.substr(first, line - first) + "physics layer-1/hair-1 35 30 50 90 100 " + before.substr(after);
+    before = before.substr(0, first - 65) + ToUtf8(Sha256Of(rest.data(), rest.size())) + "\n" + rest;
+    CHECK(app::project::Parse(before, &read) && read.animation);
+    const app::project::BonePhysics plain, &was = read.animation->physics.at(kHair);
+    CHECK(was.stiffness == plain.stiffness && was.air == plain.air && was.gravity == plain.gravity && was.inertia == 1 && was.wind == 0 && was.tracks == m->physics.at(kHair).tracks);
+    CHECK(edit::PhysicsKept(read.animation, Canvas())->physics.at(kHair) == m->physics.at(kHair));
 
     // What it cannot be is refused in words.
     for (const wchar_t *e : {LR"({"do":"physicsSet","id":"layer-1/none-1","values":{}})", LR"({"do":"physicsSet","id":"layer-1/hair-1","values":{"gravity":9}})",
-                             LR"({"do":"physicsSet","id":"layer-1/hair-1","values":{"wind":1}})", LR"({"do":"physicsRemove","id":"layer-1/bow-2"})"}) {
+                             LR"({"do":"physicsSet","id":"layer-1/hair-1","values":{"elasticity":1}})", LR"({"do":"physicsRemove","id":"layer-1/bow-2"})"}) {
         const edit::Result r = Do(*m, e);
         CHECK(!r && !r.why.empty() && r.why.find(L"project.") == std::wstring::npos);
     }
@@ -524,7 +621,7 @@ TEST(ProjectPhysicsIsUndoneToTheByte) {
     step("without its first bone", bend(LR"({"do":"join","chain":"bone-1","at":0})"), 3);
     step("longer", edit(LR"({"do":"sceneLength","length":20})"), 3);
     step("copied", edit(LR"({"do":"duplicate","id":"layer-1"})"), 3);
-    step("set", edit(LR"({"do":"physicsSet","id":"layer-1/bone-1-1","values":{"elasticity":0.8}})"), 3);
+    step("set", edit(LR"({"do":"physicsSet","id":"layer-1/bone-1-1","values":{"stiffness":0.8}})"), 3);
     step("bones gone", bend(LR"({"do":"remove","chains":["bone-1"]})"), 0);
     for (size_t i = states.size() - 1; i-- > 0;) CHECK(page.Undo() && page.Now() == states[i]);
     for (size_t i = 1; i < states.size(); ++i) CHECK(page.Redo() && page.Now() == states[i]);
