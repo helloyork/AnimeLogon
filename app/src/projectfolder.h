@@ -139,7 +139,7 @@ struct EyeParts {
 // tracks of the turn of its bones (sceneedit::SetPhysics), which are all the scene has of it. Its numbers are kept in
 // whole hundredths, the direction in whole degrees.
 struct BonePhysics {
-    double elasticity = 0.35, damping = 0.35, gravity = 0.5, direction = 90, inertia = 1;
+    double elasticity = 0.35, damping = 0.3, gravity = 0.5, direction = 90, inertia = 1;
     std::vector<std::wstring> tracks;  // the ids of those made, one a bone
     // What the tracks were worked out from and what was made of it, each in a word: they say whether either is another now.
     std::wstring from, made;

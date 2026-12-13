@@ -62,7 +62,7 @@ void Step(const Body &body, const Carried &to, double h, State *state);
 
 struct Nature {
     double elasticity = 0.35;  // 0..1: how soon it goes back into its shape
-    double damping = 0.35;     // 0..1: how soon a swing dies down
+    double damping = 0.3;      // 0..1: how soon a swing dies down
     double gravity = 0.5;      // 0..2: how much it keeps hanging the way gravity pulls while what carries it turns
     double direction = 90;     // degrees clockwise from rightwards on the stage: where that is
     double inertia = 1;        // 0..2: how strongly the movement of what carries it throws it

@@ -14,7 +14,7 @@ export type Nature = Pick<BonePhysics, 'elasticity' | 'damping' | 'gravity' | 'd
 export const NATURE: (keyof Nature)[] = ['elasticity', 'damping', 'gravity', 'direction', 'inertia'];
 // What hangs from a figure, by how it hangs: the direction gravity has is the picture's, so none of them says it.
 export const HANGS: Strengths = [
-  ['physics.long_hair', { elasticity: 0.35, damping: 0.35, gravity: 0.5, inertia: 1 }],
+  ['physics.long_hair', { elasticity: 0.35, damping: 0.3, gravity: 0.5, inertia: 1 }],
   ['physics.short_hair', { elasticity: 0.7, damping: 0.4, gravity: 0.2, inertia: 0.8 }],
   ['physics.scarf', { elasticity: 0.15, damping: 0.5, gravity: 0.8, inertia: 1.2 }],
 ];
