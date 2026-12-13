@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { edit, newGesture } from '../preview';
 import { getState } from '../store';
 import { focusText } from '../focus';
+import { typedInto } from './keyplace';
 import type { Focus } from '../types';
 
 let on = false;
@@ -63,9 +64,8 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-  const target = e.target as HTMLElement;
-  const tag = (target.tagName || '').toLowerCase();
-  if ((!dx && !dy) || e.altKey || e.ctrlKey || e.metaKey || tag === 'input' || tag === 'textarea' || target.isContentEditable) return;
+  // A slider moves by them itself.
+  if ((!dx && !dy) || e.altKey || e.ctrlKey || e.metaKey || typedInto(e.target) || (e.target as HTMLInputElement).type === 'range') return;
   const t = getState().open;
   if (!t) return;
   e.preventDefault();

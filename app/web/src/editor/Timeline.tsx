@@ -35,6 +35,7 @@ import { CurveView } from './CurveView';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { holderName, propertyName, trackName } from './keyframes';
 import { keepTracks, loopsBroken, setAutoKey, tracksActedOn, useKeying } from './keying';
+import { typedInto } from './keyplace';
 import { lengthSet, setSmoothLoops, useSmoothLoops } from './loops';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
@@ -106,8 +107,8 @@ export function Timeline({ of }: { of: DockHeld }) {
   // clip's properties are open, which take them.
   const keyed = (e: ReactKeyboardEvent<HTMLElement>) => {
     const at = e.target as HTMLElement;
-    if (e.defaultPrevented || at.tagName === 'INPUT' || !section.current?.contains(at)) return;
-    if (!timelineKey(e, !!at.closest('button, [role="combobox"], [role="slider"], [role="separator"]'))) return;
+    if (e.defaultPrevented || typedInto(at) || !section.current?.contains(at)) return;
+    if (!timelineKey(e, !!at.closest('button, input, [role="combobox"], [role="slider"], [role="separator"]'))) return;
     e.preventDefault();
     e.stopPropagation();
   };

@@ -11,7 +11,7 @@ import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, setAreaTool, useAreaTool, type AreaWay } from './areatool';
 import { dropBone, hangBone, removeChain } from './bonehand';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
+import { leaveBones, setBoneMode, setBoneTool, setShapeTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
 import { boneKey, boneLabel, boneLabelIn, countOf, parentOf, parentsOf, type BoneAt } from './bonetree';
 import { WeightSections } from './BoneWeights';
 import { bodyOf, swayOf } from './bakeable';
@@ -143,8 +143,7 @@ function BoneOptions() {
               { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }, { value: 'shapes', label: tr('bones.shapes'), disabled: !layer?.attributes.rig }]} />
           {tool.mode === 'shapes' && (
             <>
-              {/* The eyes are framed with the mesh out of the way; it is shown again by its switch. */}
-              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setBoneTool({ shaping: v as ShapeTool, ...(v === 'eyes' && tool.shaping !== 'eyes' ? { mesh: false } : {}) })}
+              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setShapeTool(v as ShapeTool)}
                 options={[{ value: 'view', label: tr('bones.shape.view') }, { value: 'push', label: tr('bones.shape.push') }, { value: 'smooth', label: tr('bones.shape.smooth') },
                   { value: 'restore', label: tr('bones.shape.restore') }, { value: 'vertices', label: tr('bones.shape.vertices'), disabled: !locked }, { value: 'eyes', label: tr('bones.shape.eyes') }]} />
               {tool.shaping !== 'view' && tool.shaping !== 'vertices' && tool.shaping !== 'eyes' && (
@@ -278,7 +277,7 @@ export function SwayFields({ layer, chain }: { layer: SceneLayer; chain: BoneCha
     <>
       <div className="props scene-props">
         {/* The period is said for one swing, whatever the number of them after which it repeats. */}
-        <PresetPick id={`wind-${id}`} of={{ kind: 'sway', layer, bone: rootOf(chain.id) }} owner={id} label={tr('bones.wind')} presets={values.strength?.startsWith('$') ? [] : WINDS} free={free} said={said}
+        <PresetPick id={`wind-${id}`} of={{ kind: 'sway', layer, bone: rootOf(chain.id) }} owner={id} label={tr('bones.wind')} detail={tr('bones.wind.detail')} presets={values.strength?.startsWith('$') ? [] : WINDS} free={free} said={said}
           has={name => (name === 'period' ? String((+valueOf(o, period) / swings) * 3) : valueOf(o, find(name)!))}
           edits={v => [{ do: 'boneSet', id, values: { 'sway.strength': v.strength, 'sway.period': +((Number(v.period) / 3) * swings).toFixed(4) } }]} />
         <SceneField o={o} a={find('strength')!} />

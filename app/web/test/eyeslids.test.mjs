@@ -152,3 +152,26 @@ test('where the eyes look is shown for as long as they are worked on', () => {
   lids.leaveLids();
   assert.equal(lids.lookAt(), null);
 });
+
+test('the mesh is out of the way of the eyes, however their tool is come to', async () => {
+  const { boneTool, setBoneMode, setBoneTool, setShapeTool } = await import('../src/editor/bonetool.ts');
+  show();
+  setBoneTool({ on: true, mode: 'adjust', mesh: false, shaping: 'push' });
+  setBoneMode('shapes');
+  assert.ok(boneTool().mesh);
+  setShapeTool('eyes');
+  assert.ok(!boneTool().mesh);
+  // Shown by its switch it stays, until another mode is taken; back from that the tool is still the eyes'.
+  setBoneTool({ mesh: true });
+  setShapeTool('eyes');
+  assert.ok(boneTool().mesh);
+  for (const mode of ['adjust', 'mesh', 'weights']) {
+    setBoneMode(mode);
+    setBoneMode('shapes');
+    assert.equal(boneTool().shaping, 'eyes');
+    assert.ok(!boneTool().mesh, mode);
+  }
+  setBoneMode('mesh');
+  assert.ok(boneTool().mesh);
+  setBoneTool({ on: false, mode: 'adjust', mesh: false, shaping: 'push' });
+});

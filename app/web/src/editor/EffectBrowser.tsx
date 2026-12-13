@@ -15,7 +15,7 @@ import { cx, IconButton } from '../ui/controls';
 import { add, addCamera, addParticles, targetOf } from './AddMenu';
 import { GROUPS, groupOf, matches, openPart, stepTo, THUMB, thumbDocument, thumbKey, thumbStage, thumbTiming, type Entry, type Group, type Under } from './effectlist';
 import { askThumbs, listenThumbs, thumbOf, thumbsVersion } from './fxthumbs';
-import { applyPreset, askPresets, HOW, importPresets, kindLabel, presetEdits, presetStep, usePresets, wornOf } from './ownpresets';
+import { applyPreset, askPresets, choosePreset, HOW, importPresets, kindLabel, presetEdits, presetStep, usePresets, wornOf } from './ownpresets';
 import { fitted } from './presetapply';
 import { CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, ownEffect, ownParticles, plain, type Ready } from './ready';
 import { holds, rootOf } from './rig';
@@ -48,7 +48,10 @@ function ownTile(p: OwnPreset): Tile {
   const how = { ...HOW, step: presetStep(p) }, kind = p.kind === 'effect' ? 'effect.' + p.type : ({ particles: 'fx.group.particles', sway: 'bones.sway', physics: 'bones.physics', camera: 'layers.camera' } as const)[p.kind];
   const tile = { id: 'own-' + p.id, group: 'mine' as const, names: [p.name, ...everyLanguage(kind), ...everyLanguage('preset.mine')], label: p.name, own: p, carries: p };
   switch (p.kind) {
-    case 'effect': return { ...tile, shows: ownEffect(p).shows, run: inst => void add(ownEffect(p), inst, how), whole: false };
+    case 'effect': return { ...tile, shows: ownEffect(p).shows, whole: false, run: async inst => {
+      const id = await add(ownEffect(p), inst, how);
+      if (id) choosePreset({ kind: 'effect', effect: { id } }, p.id);
+    } };
     case 'particles': return { ...tile, shows: ownParticles(p, []).shows, run: async inst => add(ownParticles(p, await wornOf(p)), inst, how), whole: true };
     case 'camera': return { ...tile, shows: { camera: [] }, carries: fitted(p, { length: +(p.length ?? 12), ...thumbStage() }), whole: true,
       run: async () => { if (await change(s => presetEdits({ kind: 'camera' }, p, [], s), how)) select(CAMERA); } };

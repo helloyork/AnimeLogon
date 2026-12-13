@@ -3,12 +3,12 @@
 // in the curve editor (CurveCanvas.tsx), its keys at a part of a life, a colour's channels each a curve of its own;
 // any change writes the whole curve again (`lifeSet`), and a drag is one step to undo.
 import { Add16Regular } from '@fluentui/react-icons';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { t as tr } from '../i18n';
 import type { SceneLayer, SceneLifeKey } from '../types';
 import { Button } from '../ui/controls';
 import { applied, shapeText, type Bezier, type CurveOp, type Handles, type Picked } from './curves';
-import { CURVE_COLOURS, CurveCanvas, KeyFields, keptPicks, type Curve, type CurveHost } from './CurveCanvas';
+import { CURVE_COLOURS, CurveCanvas, KeyFields, keptPicks, type Curve, type CurveHost, type Reveal } from './CurveCanvas';
 import { ToggleField } from './fields';
 import { edit, theCatalog, type Edit } from './scene';
 import { keyOf, keysAt, shiftRoom, written, type Key } from './sheet';
@@ -51,7 +51,7 @@ function asLife(keys: Key[], p: Life): SceneLifeKey[] {
 
 function LifeCurve({ layer, p, colour }: { layer: SceneLayer; p: Life; colour: string }) {
   const keys = layer.life?.[p] ?? [], most = theCatalog()?.most.lifeKeys ?? 32, id = `life-${layer.id}-${p}`;
-  const [picked, setPicked] = useState<Picked>(new Map());
+  const [picked, setPicked] = useState<Picked>(new Map()), reveal = useRef<Reveal>(null);
   const put = (list: SceneLifeKey[]) => edit([{ do: 'lifeSet', id: layer.id, property: p, keys: list }]);
   const curve: Curve = {
     id: p, colour, colours: p === 'color', like: keys[0]?.value ?? '1', keys: asKeys(keys), length: 1,
@@ -90,8 +90,8 @@ function LifeCurve({ layer, p, colour }: { layer: SceneLayer; p: Life; colour: s
       </div>
       {keys.length > 0 && (
         <div className="life-curve">
-          <CurveCanvas curves={[curve]} picked={shown} onPick={setPicked} view={{ from: 0, span: 1 }} pad={10} host={host} wheel="page" label={tr(`scene.life.${p}`)} />
-          <KeyFields curves={[curve]} picked={shown} host={host} time="part" />
+          <CurveCanvas curves={[curve]} reveal={reveal} picked={shown} onPick={setPicked} view={{ from: 0, span: 1 }} pad={10} host={host} wheel="page" label={tr(`scene.life.${p}`)} />
+          <KeyFields curves={[curve]} picked={shown} host={host} reveal={reveal} time="part" />
           <div className="life-curve-tools">
             <Button size="sm" icon={<Add16Regular />} disabled={keys.length >= most} onClick={add}>{tr('scene.life.add')}</Button>
           </div>

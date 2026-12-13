@@ -17,7 +17,8 @@ import { layerName, particlesName } from './scenewords';
 // The layer an effect goes on (selection.ts).
 export const targetOf = (s: ProjectScene, inst: string | null): SceneLayer => effectTarget(inst, s);
 
-export async function add(r: Adds, inst: string | null, how: Parameters<typeof change>[1] = {}) {
+// The id of the effect it has made comes back, where it was one.
+export async function add(r: Adds, inst: string | null, how: Parameters<typeof change>[1] = {}): Promise<string | undefined> {
   let made: ReturnType<Adds['make']> | null = null, on = '';
   const done = await change(async s => {
     const layer = targetOf(s, inst);
@@ -26,7 +27,7 @@ export async function add(r: Adds, inst: string | null, how: Parameters<typeof c
     made = r.make(s, layer, r.look ? await r.look(s, layer) : undefined);
     return made.edits;
   }, how);
-  if (!done || !made) return;
+  if (!done || !made) return undefined;
   const { layer, effect } = made as ReturnType<Adds['make']>;
   if (layer) select(layer);
   else if (effect) select(on, effectPart(effect));
@@ -35,6 +36,7 @@ export async function add(r: Adds, inst: string | null, how: Parameters<typeof c
     await takeArea('brush');
     toast(tr(r.paints));
   }
+  return effect;
 }
 export async function addCamera() {
   if (await change(CAMERA_MOVES)) select(CAMERA);

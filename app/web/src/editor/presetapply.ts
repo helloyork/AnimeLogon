@@ -225,6 +225,10 @@ export function same(a: PresetBody, b: PresetBody, plain: (name: string, values:
   return [...new Set([...Object.keys(a.values), ...Object.keys(b.values)])].every(k => alike(a.values[k] ?? plain(k, a.values)) === alike(b.values[k] ?? plain(k, b.values)));
 }
 
+// Which of the presets whose values something has it is said to be as: the one of the author's own (`own`, by their ids) that
+// was chosen for it, else ours, by its place in the list, else the first of the author's own.
+export const saidAs = (own: string[], ours: number, chosen: string): string => (own.includes(chosen) ? chosen : ours >= 0 ? String(ours) : own[0] ?? '');
+
 /* --- putting one --- */
 // What takes away what moves `of`'s values, or only what `which` says, each by where it is once those before it are gone.
 function unmoved(s: ProjectScene, of: PresetOf, catalog: SceneCatalog, which: (m: SceneMotion, name: string) => boolean = () => true): Edit[] {
