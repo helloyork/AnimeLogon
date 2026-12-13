@@ -18,6 +18,12 @@ test('a value is bound to what sets it, before what moves it about', () => {
   // A wave on top of key frames or a drive: what sets it is what it is bound to.
   assert.equal(bindingOf([m('wave'), m('keys')], false), 'keys');
   assert.equal(bindingOf([m('wander'), m('drive', { by: 'audio.level' })], false), 'sound');
+  // Keys along an input are a curve of what a drive is; those in a clip are key frames, whatever that follows.
+  assert.equal(bindingOf([m('keys', { by: 'audio.bass' })], false), 'sound');
+  assert.equal(bindingOf([m('wave'), m('keys', { by: 'clock.day' })], false), 'data');
+  assert.equal(bindingOf([m('keys', { by: '$much' })], false), 'user');
+  assert.equal(bindingOf([m('keys', { clip: 'clip-1' })], false), 'keys');
+  assert.equal(bindingOf([m('keys', { by: 'clock.day', add: 'true', id: 'track-1' })], false), 'none');
   // A setting is the value itself.
   assert.equal(bindingOf([m('wave')], true), 'user');
 });

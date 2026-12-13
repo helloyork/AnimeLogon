@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,13 +45,16 @@ public:
     std::shared_ptr<const animelogon::plugin::Layers> Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
                                                             animelogon::RenderQuality quality, bool *fresh);
     // Inputs of the scene held at values of the page's choosing, by their data names, in place of what Frame is given: the
-    // time of day, waking. Until the next call; none holds none.
+    // time of day, waking, a measure of the sound. Until the next call; none holds none.
     void Hold(std::map<std::wstring, double> held);
     // The frame given last, if there has been one since Stop.
     std::shared_ptr<const animelogon::plugin::Layers> Last() const { return any_ ? last_ : nullptr; }
     // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
     // drawn with, which may be those of a call or two before.
     double DrawnAt() const { return lastInputs_.data.time; }
+    // What an input was in it, by its data name or a number setting's "$id", a measure of the sound as it is followed at
+    // `smoothing`; none where nothing is known of it.
+    std::optional<double> InputDrawn(const std::wstring &name, double smoothing) const;
     // What the renderer costs while it runs: the graphics card's time for its newest frame, in milliseconds,
     // and the graphics card's memory it takes, in bytes. Both 0 while there is none.
     float Milliseconds() const { return live_ ? live_->Milliseconds() : 0; }

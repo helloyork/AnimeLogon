@@ -4,7 +4,8 @@
 import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
-import type { SceneEffect, SceneLayer } from '../types';
+import type { SceneEffect, SceneLayer, SceneMotion } from '../types';
+import { followsInput } from './binding';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { CAMERA, chainsOf, EMIT, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
 import { clipName, trackLabel, trackName } from './keyframes';
@@ -16,7 +17,7 @@ const said = (key: Key, name: string) => tr(key, { name });
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 // A layer, an effect, a bone or the camera, by the id an edit names it by.
-function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null {
+export function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null {
   const walk = (list: SceneLayer[]): { layer: SceneLayer; effect: SceneEffect } | null => {
     for (const layer of list) {
       const effect = layer.effects.find(e => e.id === id);
@@ -126,7 +127,13 @@ function editName(e: Args, all: Args[]): string {
       // The camera's slow moves are added as several of them at once.
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
       return said('step.change', moverName(id, e.at, e.motion));
-    case 'motionSet': case 'motionRemove': return said('step.change', moverName(id, e.at, e.motion));
+    case 'motionSet': {
+      // The curve a value follows an input by, whatever of it changed.
+      const m = e.motion as SceneMotion;
+      if (followsInput(m)) return said('step.response', trackLabel({ id, property: m.property, ...(m.add === 'true' ? { track: m.id } : {}) }));
+      return said('step.change', moverName(id, e.at, e.motion));
+    }
+    case 'motionRemove': return said('step.change', moverName(id, e.at, e.motion));
     case 'maskAdd': return said(areaStep(id), nameOf(id));
     case 'eyesSet': return said('step.eyes', nameOf(id));
     case 'meshSet': {
