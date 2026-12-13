@@ -529,6 +529,184 @@ std::vector<Eye> Find(const Pixels &picture, const std::array<double, 4> &box) {
     return eyes;
 }
 
+FoundIris FindIris(const Pixels &picture, const Eye &eye) {
+    const int W = picture.width, H = picture.height;
+    const auto line = [&](const std::array<Eye::Point, Eye::kPoints> &points) {
+        std::vector<Eye::Point> out = Curve(eye.corners[0], points, eye.corners[1], 128);
+        for (Eye::Point &p : out) p.x *= W, p.y *= H;
+        return out;
+    };
+    const std::vector<Eye::Point> lash = line(eye.lash), lower = line(eye.lower);
+    const double wide = std::hypot(lash.back().x - lash.front().x, lash.back().y - lash.front().y);
+    FoundIris out;
+    // In a frame along the line from corner to corner, at a size at which every eye is kWide across.
+    constexpr double kWide = 64;
+    const double cosine = wide > 0 ? (lash.back().x - lash.front().x) / wide : 1, sine = wide > 0 ? (lash.back().y - lash.front().y) / wide : 0, scale = std::max(wide, 1.0) / kWide;
+    const double mx = (lash.front().x + lash.back().x) / 2, my = (lash.front().y + lash.back().y) / 2;
+    const auto in = [&](const Eye::Point &p) { return Eye::Point{((p.x - mx) * cosine + (p.y - my) * sine) / scale, (-(p.x - mx) * sine + (p.y - my) * cosine) / scale}; };
+    const auto place = [&](double u, double v) { return Eye::Point{mx + (u * cosine - v * sine) * scale, my + (u * sine + v * cosine) * scale}; };
+    const auto part = [&](const Eye::Point &p) {
+        const auto keep = [](double v) { return std::clamp(std::round(v / Eye::kUnit) * Eye::kUnit, 0.0, 1.0); };
+        return Eye::Point{keep(p.x / W), keep(p.y / H)};
+    };
+    const auto iris = [&](double u, double v, double a, double b, double turn) {
+        const double c = std::cos(turn), s = std::sin(turn);
+        return Eye::Iris{part(place(u, v)), part(place(u + a * c, v + a * s)), part(place(u - b * s, v + b * c))};
+    };
+    // The opening between the lids: its outline, then how far down it goes over u.
+    constexpr int kMore = 12, kAcross = (int)kWide + 2 * kMore;
+    std::vector<double> top(kAcross, 1e9), bottom(kAcross, -1e9);
+    for (const auto *l : {&lash, &lower})
+        for (size_t i = 0; i + 1 < l->size(); ++i) {
+            const Eye::Point a = in((*l)[i]), b = in((*l)[i + 1]);
+            for (int x = 0; x < kAcross; ++x) {
+                const double u = x + 0.5 - kAcross / 2.0;
+                if (u < std::min(a.x, b.x) || u > std::max(a.x, b.x)) continue;
+                const double v = a.x == b.x ? a.y : a.y + (u - a.x) * (b.y - a.y) / (b.x - a.x);
+                top[x] = std::min(top[x], v), bottom[x] = std::max(bottom[x], v);
+            }
+        }
+    double highest = 1e9, lowest = -1e9, open = 0;
+    for (int x = 0; x < kAcross; ++x)
+        if (bottom[x] > top[x]) highest = std::min(highest, top[x]), lowest = std::max(lowest, bottom[x]), open = std::max(open, bottom[x] - top[x]);
+    out.iris = iris(0, (highest < lowest ? (highest + lowest) / 2 : 0), 0.24 * kWide, 0.28 * kWide, 0);
+    if (picture.format != Format::Color || W <= 0 || H <= 0 || picture.bytes.size() != (size_t)W * H * 4 || !(wide > 6) || !(open > 4)) return out;
+    const double base = highest - kMore;
+    const int down = (int)std::ceil(lowest - highest) + 2 * kMore;
+    // Each place of that frame: the mean of the pixels it covers.
+    const int fine = std::max(1, (int)std::lround(scale));
+    std::vector<std::array<float, 3>> rgb((size_t)kAcross * down);
+    Map tells(kAcross, down);  // what tells the white from the iris: light, and without colour
+    for (int y = 0; y < down; ++y)
+        for (int x = 0; x < kAcross; ++x) {
+            std::array<double, 3> sum{};
+            for (int j = 0; j < fine; ++j)
+                for (int i = 0; i < fine; ++i) {
+                    const Eye::Point p = place(x - kAcross / 2.0 + (i + 0.5) / fine, base + y + (j + 0.5) / fine);
+                    const double px = std::clamp(p.x - 0.5, 0.0, W - 1.0), py = std::clamp(p.y - 0.5, 0.0, H - 1.0);
+                    const int X = (int)px, Y = (int)py, X1 = std::min(X + 1, W - 1), Y1 = std::min(Y + 1, H - 1);
+                    const double fx = px - X, fy = py - Y;
+                    const auto add = [&](int at, int row, double k) { for (int c = 0; c < 3; ++c) sum[c] += k * picture.bytes[((size_t)row * W + at) * 4 + 2 - c]; };
+                    add(X, Y, (1 - fx) * (1 - fy)), add(X1, Y, fx * (1 - fy)), add(X, Y1, (1 - fx) * fy), add(X1, Y1, fx * fy);
+                }
+            for (int c = 0; c < 3; ++c) rgb[(size_t)y * kAcross + x][c] = (float)(sum[c] / (255.0 * fine * fine));
+            const auto &c = rgb[(size_t)y * kAcross + x];
+            tells.at(x, y) = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] - 0.6 * (std::max({c[0], c[1], c[2]}) - std::min({c[0], c[1], c[2]}));
+        }
+    const auto between = [&](double u, double v) {
+        const double x = std::clamp(u + kAcross / 2.0 - 0.5, 0.0, kAcross - 1.001), y = std::clamp(v - base - 0.5, 0.0, down - 1.001);
+        const int X = (int)x, Y = (int)y;
+        const double fx = x - X, fy = y - Y;
+        return (tells.at(X, Y) * (1 - fx) + tells.at(X + 1, Y) * fx) * (1 - fy) + (tells.at(X, Y + 1) * (1 - fx) + tells.at(X + 1, Y + 1) * fx) * fy;
+    };
+    // Whether a place is in the opening; or, where the outline is upright, just beside it: an iris that reaches the side of
+    // the eye has its edge there.
+    const auto within = [&](double u, double v, double aside) {
+        const int x = (int)std::floor(u + kAcross / 2.0);
+        for (int d = 0; d <= (int)aside; ++d)
+            for (const int X : {x - d, x + d})
+                if (X >= 0 && X < kAcross && v > top[X] && v < bottom[X]) return true;
+        return false;
+    };
+    // What there is in the opening, evenly taken.
+    struct Seen {
+        double u, v;
+        std::array<float, 3> c;
+    };
+    std::vector<Seen> all;
+    for (int y = 0; y < down; ++y)
+        for (int x = 0; x < kAcross; ++x)
+            if (const double v = base + y + 0.5; v > top[x] + 1 && v < bottom[x] - 1) all.push_back({x + 0.5 - kAcross / 2.0, v, rgb[(size_t)y * kAcross + x]});
+    const size_t every = all.size() / 260 + 1;
+    std::vector<Seen> some;
+    for (size_t i = every / 2; i < all.size(); i += every) some.push_back(all[i]);
+    if (some.size() < 12) return out;
+
+    constexpr int kTurns = 48;
+    constexpr double kPi = 3.14159265358979323846;
+    std::array<double, kTurns> cosines, sines;
+    for (int i = 0; i < kTurns; ++i) cosines[i] = std::cos(2 * kPi * i / kTurns), sines[i] = std::sin(2 * kPi * i / kTurns);
+    using Try = std::array<double, 5>;  // u, v, the half axes across and down, and the turn
+    const auto score = [&](const Try &t) {
+        const auto [u, v, a, b, turn] = t;
+        const double c = std::cos(turn), s = std::sin(turn);
+        // Along the outline: lighter outside than inside, over as much of it as shows, on either side.
+        double edges = 0, length = 0, sides[2]{};
+        for (int i = 0; i < kTurns; ++i) {
+            double nx = cosines[i] / a, ny = sines[i] / b;
+            const double n = std::hypot(nx, ny), piece = std::hypot(a * sines[i], b * cosines[i]) * 2 * kPi / kTurns;
+            nx /= n, ny /= n;
+            const double x = u + a * cosines[i] * c - b * sines[i] * s, y = v + a * cosines[i] * s + b * sines[i] * c, ox = nx * c - ny * s, oy = nx * s + ny * c;
+            const double aside = std::abs(ox) > 0.75 ? 2 : 0;
+            if (!within(x - ox, y - oy, 0) || !within(x + 1.4 * ox, y + 1.4 * oy, aside)) continue;
+            const double near_ = between(x + 1.4 * ox, y + 1.4 * oy) - between(x - ox, y - oy), far_ = between(x + 2.7 * ox, y + 2.7 * oy) - between(x - 0.3 * ox, y - 0.3 * oy);
+            edges += piece * std::clamp(0.65 * near_ + 0.35 * far_, -0.25, 0.45);
+            length += piece;
+            sides[cosines[i] > 0] += piece;
+        }
+        double value = edges / (length + 0.12 * kWide) * (0.6 + 0.4 * std::min(1.0, 4 * std::min(sides[0], sides[1]) / open));
+        // And what is in it is unlike the white beside it, which is all alike.
+        std::array<double, 3> mean{};
+        size_t outside = 0;
+        static thread_local std::vector<char> inside;
+        inside.assign(some.size(), 0);
+        for (size_t i = 0; i < some.size(); ++i) {
+            const double du = some[i].u - u, dv = some[i].v - v, p = (du * c + dv * s) / a, q = (dv * c - du * s) / b;
+            inside[i] = p * p + q * q < 1;
+            if (inside[i]) continue;
+            for (int n = 0; n < 3; ++n) mean[n] += some[i].c[n];
+            ++outside;
+        }
+        const size_t within_ = some.size() - outside;
+        if (outside && within_) {
+            for (double &m : mean) m /= (double)outside;
+            double unlike = 0, stray = 0;
+            for (size_t i = 0; i < some.size(); ++i) {
+                double d = 0;
+                for (int n = 0; n < 3; ++n) d += (some[i].c[n] - mean[n]) * (some[i].c[n] - mean[n]);
+                d = std::min(1.0, std::sqrt(d) / 0.45);
+                (inside[i] ? unlike : stray) += d;
+            }
+            value += 0.35 * (unlike / within_ - 1.5 * stray / outside) * std::min(1.0, outside / (0.12 * some.size())) * std::min(1.0, within_ / (0.2 * some.size()));
+        }
+        // Of two as good the likelier one: a little higher than wide, upright.
+        return value - 0.07 * std::abs(std::log(b / a / 1.15)) - 0.04 * std::abs(turn);
+    };
+    std::vector<std::pair<double, Try>> tries;
+    for (int i = 0; i <= 18; ++i)
+        for (int j = 0; j <= 8; ++j)
+            for (int k = 0; k <= 10; ++k)
+                for (const double shape : {0.85, 1.05, 1.3, 1.6})
+                    for (const double turn : {-0.25, 0.0, 0.25}) {
+                        const double a = kWide * (0.14 + 0.03 * k);
+                        const Try t{kWide * (-0.36 + 0.04 * i), highest + (lowest - highest) * (0.1 + 0.1 * j), a, a * shape, turn};
+                        tries.push_back({score(t), t});
+                    }
+    constexpr size_t kBest = 20;
+    std::partial_sort(tries.begin(), tries.begin() + kBest, tries.end(), [](const auto &p, const auto &q) { return p.first > q.first; });
+    tries.resize(kBest);
+    for (auto &[value, t] : tries) {
+        Try step{0.02 * kWide, 0.05 * (lowest - highest), 0.015 * kWide, 0.04 * kWide, 0.12};
+        for (int round = 0; round < 24; ++round) {
+            bool better = false;
+            for (size_t n = 0; n < t.size(); ++n)
+                for (const double way : {-1.0, 1.0}) {
+                    Try next = t;
+                    next[n] += way * step[n];
+                    next[2] = std::clamp(next[2], 0.11 * kWide, 0.48 * kWide), next[3] = std::clamp(next[3], 0.75 * next[2], 2 * next[2]), next[4] = std::clamp(next[4], -0.5, 0.5);
+                    if (const double v = score(next); v > value) value = v, t = next, better = true;
+                }
+            if (!better)
+                for (double &s : step) s /= 2;
+        }
+    }
+    const auto &best = *std::max_element(tries.begin(), tries.end(), [](const auto &p, const auto &q) { return p.first < q.first; });
+    out.score = best.first;
+    out.found = best.first > 0.2;
+    if (out.found) out.iris = iris(best.second[0], best.second[1], best.second[2], best.second[3], best.second[4]);
+    return out;
+}
+
 std::vector<Eye::Point> Curve(const Eye::Point &from, const std::array<Eye::Point, Eye::kPoints> &points, const Eye::Point &to, int count) {
     std::vector<Eye::Point> p{from};
     p.insert(p.end(), points.begin(), points.end());

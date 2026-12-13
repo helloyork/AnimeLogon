@@ -1,6 +1,6 @@
 // The eyes of the layer the bone tool works on (types.ts SceneEye), framed in its shapes' Eyes tool: a box drawn round
 // an eye, or round both, in which the native side finds them and their three lines (app/src/eyefinder.h); then the
-// points of the lines dragged onto the picture's own. Each is one step. Until a drag is let go it is only here, and the
+// points of the lines dragged onto the picture's own, and with eyes that look about (eyeslids.ts) those of the irises. Each is one step. Until a drag is let go it is only here, and the
 // marks (EyeMarks.tsx) are drawn from here.
 import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
@@ -8,7 +8,7 @@ import { toast } from '../store';
 import type { SceneEye, SceneLayer } from '../types';
 import { boneTool } from './bonetool';
 import { track } from './brush';
-import { repairBrush, setRepairBrush } from './eyeslids';
+import { findIrises, lidsOf, lookStraight, repairBrush, setRepairBrush, styleOf } from './eyeslids';
 import { askEyes, edit, scene } from './scene';
 import { inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
@@ -63,18 +63,42 @@ export function curveThrough(points: Point[], per = 12): Point[] {
   return out;
 }
 
-// A mark's place in the eyes: "eye <n> corner <0|1>" or "eye <n> <line> <i>".
-export interface EyeMark { eye: number; line: EyeLine | 'corner'; at: number }
+// Whether a layer's irises are shown, to be put right: those of eyes that look about.
+export const irisesOf = (layer: string) => styleOf(layer).gaze && !lidsOf(layer)?.whole;
+// The outline of an iris, `n` places round it.
+export function irisRound(iris: [number, number][], n = 48): [number, number][] {
+  const [m, s, u] = iris;
+  return Array.from({ length: n }, (_, i) => {
+    const t = (i / n) * 2 * Math.PI, c = Math.cos(t), d = Math.sin(t);
+    return [m[0] + (s[0] - m[0]) * c + (u[0] - m[0]) * d, m[1] + (s[1] - m[1]) * c + (u[1] - m[1]) * d] as [number, number];
+  });
+}
+
+// A mark's place in the eyes: "eye <n> corner <0|1>", "eye <n> <line> <i>" or "eye <n> iris <i>": an iris's middle, the
+// right and the lower end of its axes, and the ends across from those.
+export interface EyeMark { eye: number; line: EyeLine | 'corner' | 'iris'; at: number }
+export const IRIS_MARKS = 5;
 export function markOf(mark: string | undefined): EyeMark | null {
-  const m = /^eye (\d+) (corner|upper|lash|lower) (\d+)$/.exec(mark ?? '');
+  const m = /^eye (\d+) (corner|upper|lash|lower|iris) (\d+)$/.exec(mark ?? '');
   return m ? { eye: +m[1], line: m[2] as EyeMark['line'], at: +m[3] } : null;
 }
 export const markName = (m: EyeMark) => `eye ${m.eye} ${m.line} ${m.at}`;
-export const placeOf = (eye: SceneEye, m: EyeMark): [number, number] => (m.line === 'corner' ? eye.corners[m.at] : eye[m.line][m.at]);
+const across = (middle: [number, number], p: [number, number]): [number, number] => [2 * middle[0] - p[0], 2 * middle[1] - p[1]];
+export function placeOf(eye: SceneEye, m: EyeMark): [number, number] {
+  if (m.line !== 'iris') return m.line === 'corner' ? eye.corners[m.at] : eye[m.line][m.at];
+  const iris = eye.iris!;
+  return m.at > 2 ? across(iris[0], iris[m.at - 2]) : iris[m.at];
+}
 const fine = (v: number) => +Math.min(1, Math.max(0, v)).toFixed(5);
-function moved(eyes: SceneEye[], m: EyeMark, to: [number, number]): SceneEye[] {
+export function movedEyes(eyes: SceneEye[], m: EyeMark, to: [number, number]): SceneEye[] {
   return eyes.map((eye, i) => {
     if (i !== m.eye) return eye;
+    if (m.line === 'iris') {
+      if (!eye.iris) return eye;
+      // By its middle all of it goes; by an end that axis turns and grows, the middle staying.
+      const iris = eye.iris, by = [to[0] - iris[0][0], to[1] - iris[0][1]], end = m.at > 2 ? across(iris[0], to) : to;
+      return { ...eye, iris: iris.map((p, j) => (m.at === 0 ? [p[0] + by[0], p[1] + by[1]] : j === (m.at > 2 ? m.at - 2 : m.at) ? end : p).map(fine) as [number, number]) };
+    }
     const put = (list: [number, number][]) => list.map((p, j) => (j === m.at ? [fine(to[0]), fine(to[1])] as [number, number] : p));
     return m.line === 'corner' ? { ...eye, corners: put(eye.corners) } : { ...eye, [m.line]: put(eye[m.line]) };
   });
@@ -124,7 +148,9 @@ async function lookIn(layer: string, b: Box) {
   const found = a.eyes?.length ? a.eyes : [plainEye(b)];
   const eyes = together(eyesOf(layer), found, b);
   picked = { layer, eye: eyes.indexOf(found[0]) };
-  await put(layer, eyes);
+  const gesture = newGesture();
+  await put(layer, eyes, gesture);
+  if (a.eyes?.length && irisesOf(layer)) await findIrises(layer, gesture);
 }
 // The box an eye was framed by, looked in again: its lines as they are found there.
 export async function findAgain(layer: string, eye: number) {
@@ -140,14 +166,16 @@ function dragPoint(layer: string, m: EyeMark, p: Point, size: Size, event: Point
   pickEye(layer, m.eye);
   const was = placeOf(eye, m);
   let going = false, now = eyes;
+  lookStraight(m.line === 'iris');
   track(event, by => {
     const at = inBox(layer, { x: p.x + by.x, y: p.y + by.y }, size);
     if (!at || (!going && Math.hypot(by.x, by.y) < START)) return;
     going = true;
-    now = moved(eyes, m, [was[0] + at[0] - from[0], was[1] + at[1] - from[1]]);
+    now = movedEyes(eyes, m, [was[0] + at[0] - from[0], was[1] + at[1] - from[1]]);
     held = { layer, eyes: now };
     changed();
   }, cancelled => {
+    lookStraight(false);
     if (cancelled || !going) {
       held = null;
       return bump();
@@ -193,8 +221,13 @@ export function nudgeEyePoint(layer: SceneLayer, m: EyeMark, by: [number, number
   if (!nudging || nudging.layer !== layer.id || nudging.mark !== name) nudging = { layer: layer.id, mark: name, gesture: newGesture(), timer: 0, eyes: eyesOf(layer.id) };
   const n = nudging, at = placeOf(n.eyes[m.eye], m);
   clearTimeout(n.timer);
-  n.timer = window.setTimeout(() => { if (nudging === n) nudging = null; }, NUDGE_MS);
-  n.eyes = moved(n.eyes, m, [at[0] + by[0] / picture.width, at[1] + by[1] / picture.height]);
+  lookStraight(m.line === 'iris');
+  n.timer = window.setTimeout(() => {
+    if (nudging !== n) return;
+    nudging = null;
+    lookStraight(false);
+  }, NUDGE_MS);
+  n.eyes = movedEyes(n.eyes, m, [at[0] + by[0] / picture.width, at[1] + by[1] / picture.height]);
   void put(layer.id, n.eyes, n.gesture);
 }
 // Delete takes away the eye picked, Esc lets go of it. False when they are not the tool's.

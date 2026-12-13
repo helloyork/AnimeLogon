@@ -173,6 +173,15 @@ export function askEyes(layer: string, box: [number, number, number, number]): P
   });
 }
 
+// The eyes a layer has, each with its iris, looked for where it has none.
+export function askIrises(layer: string): Promise<EyesFound> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    eyeing.set(seq, done);
+    send('projectEyes', { layer, irises: true, seq });
+  });
+}
+
 // Where the brush that repairs the skin over a layer's eyes can change anything (app/src/eyemaker.h Reach).
 type EyesReach = Extract<FromNative, { type: 'projectEyesReach' }>;
 const reaching = new Map<number, (a: EyesReach) => void>();

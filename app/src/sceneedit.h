@@ -275,22 +275,26 @@ project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer);
 // layer that shows no picture, and for more than a pair. They are kept on the picture and to what a state keeps.
 Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::Eye> eyes);
 std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer);
-// What the eyes of a layer are made of now, in a word: its picture and the lines. EyeParts::from says what it was when
-// they were made.
-std::wstring EyesOfNow(const Moment &m, const std::wstring &layer);
+// What the eyes of a layer are made of now, in a word: its picture and the lines, and with `gaze` the irises. EyeParts::from
+// says what it was when they were made.
+std::wstring EyesOfNow(const Moment &m, const std::wstring &layer, bool gaze);
 
 // The closing eyes of a layer (project::EyeParts): what eyemaker.h made of them, kept by these names among the project's
 // pixels. The first time they come as a group just over the layer and attached to its mesh, its layers the eye, the skin
 // and the lashes, with a clip in which they blink; made again, only the pictures and the rigs are others, and whatever the
 // person did to the layers, their tracks and the clip stays. Going over to shapes of the layer's own rig (`whole`, which
 // Bend has put into it by then) or back, the tracks go along. `was` is the scene before all this.
+//
+// Where they look about (EyeStyle::gaze) the iris is a layer between the eye and the skin, and two clips move its gaze;
+// made without, it goes again with the clips nothing else is in.
 struct EyesMade {
     std::wstring layer;
     bool whole = false;
-    std::wstring eye, skin, lashes, skinRig, lashesRig;
+    std::wstring eye, skin, lashes, skinRig, lashesRig, iris, irisRig;
     std::array<double, 4> part{};      // where on the layer's picture they lie: left, top, right, bottom
     std::vector<std::wstring> shapes;  // the rigs' shapes, one for each eye
     std::wstring finer;                // a mask for the mesh of the layer's own rig (project::MeshSetup::finer), or empty
+    std::vector<project::Eye::Iris> irises;  // one for each eye, which an eye without its own has from now on; or none
     project::EyeStyle style;
     std::wstring repair;
     int repairX = 0, repairY = 0;
@@ -305,7 +309,8 @@ using Reaching = std::function<bool(const std::wstring &pixels, const std::array
 Result FollowEyes(const Moment &m, const Moment &was, const Reaching &reaches);
 
 // An eye as the page has it, and back: {box: [left, top, right, bottom], corners: [[x, y], [x, y]], upper, lash and
-// lower: Eye::kPoints of [x, y] each}. EyesFrom is false for anything else, or for more than a pair.
+// lower: Eye::kPoints of [x, y] each}, and where it has one iris: [middle, side, under]. EyesFrom is false for anything
+// else, or for more than a pair.
 void WriteEye(json::Writer &w, const project::Eye &eye);
 bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out);
 

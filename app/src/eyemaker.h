@@ -10,6 +10,13 @@
 // Open, the three give back the picture that is under them. Closing is a shape (rig.h) of the skin's mesh and of the
 // lashes', one for each eye, at any weight from 0 to 1.
 //
+// With EyeStyle::gaze a fourth lies between the eye and the skin, so that the lids cover it wherever it goes and however
+// far they are closed:
+//   the iris   with its pupil and its highlights, going on under the lids. The eye under it is white where it was.
+// It looks about by two shapes of its mesh, both eyes at once, whose weights have the picture's own gaze at their middle,
+// 0.5: kLookAcross goes from the left side of the face to the right, kLookUp from down to up. A third, always whole, takes
+// back the halves of the two (kLookMiddle). Along the lids the iris slides instead of coming out from under them.
+//
 // What the skin is under the lashes and over the eye, the picture does not say. It is put together of what is beside the
 // eye (Fill): strands of hair that cross the eye go on, flat skin stays flat. No model, nothing learned.
 //
@@ -32,6 +39,8 @@ namespace app::eyemaker {
 constexpr const wchar_t *kShapes[project::kMostEyes] = {L"left", L"right"};
 // And of those on the figure's own mesh (Shapes).
 constexpr const wchar_t *kOnFigure[project::kMostEyes] = {L"blink-left", L"blink-right"};
+// The iris's.
+constexpr const wchar_t *kLookAcross = L"look-across", *kLookUp = L"look-up", *kLookMiddle = L"look-middle";
 
 // What the person painted on the skin the eyes are covered with: colours over a part of the picture, see-through where
 // nothing was painted. It lies over what is put together, whenever that is.
@@ -53,6 +62,9 @@ struct Made {
     RECT area{};  // the part of the picture the three lie over, in its pixels
     animelogon::scenedraft::Pixels eye, skin, lashes;  // of that size
     animelogon::rig::Rig skinRig, lashesRig;           // their meshes, over that area
+    // With EyeStyle::gaze, of the eyes that have an iris (project::Eye); without pixels where none has.
+    animelogon::scenedraft::Pixels iris;
+    animelogon::rig::Rig irisRig;
 };
 // False, with `why` a sentence for a log, when the lines make no eye: a line without a length, or no height.
 // `repair` (or null) is what was painted, with `stroke` (or null) painted on it first.

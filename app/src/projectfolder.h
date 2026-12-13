@@ -36,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -89,8 +90,9 @@ struct MeshSetup {
 
 // An eye framed on a layer's picture (the Editor's eyes, eyefinder.h): the box it was framed by, and its three lines --
 // the top edge of the upper lashes, their bottom edge where they meet the eye, and the lower lid -- each running from
-// the left corner through kPoints points of its own to the right corner, which all three share. Places are parts of the
-// picture's width and height, in whole hundred-thousandths (kUnit), which is what a state keeps of them.
+// the left corner through kPoints points of its own to the right corner, which all three share; and its iris, once it has
+// been looked for. Places are parts of the picture's width and height, in whole hundred-thousandths (kUnit), which is what
+// a state keeps of them.
 struct Eye {
     struct Point {
         double x = 0, y = 0;
@@ -101,19 +103,33 @@ struct Eye {
     std::array<double, 4> box{};  // left, top, right, bottom
     std::array<Point, 2> corners{};
     std::array<Point, kPoints> upper{}, lash{}, lower{};
+    // An ellipse, which the lids cover part of: its middle, and the ends of its half axes to the right and down. Any two
+    // places that are not in line with the middle make one: the middle + (side - middle) cos t + (under - middle) sin t.
+    struct Iris {
+        Point middle, side, under;
+        bool operator==(const Iris &o) const { return middle == o.middle && side == o.side && under == o.under; }
+    };
+    std::optional<Iris> iris;
     bool operator==(const Eye &o) const {
-        return box == o.box && corners == o.corners && upper == o.upper && lash == o.lash && lower == o.lower;
+        return box == o.box && corners == o.corners && upper == o.upper && lash == o.lash && lower == o.lower && iris == o.iris;
     }
 };
-// How the eyes of a layer close, as the person set it (eyemaker.h).
+// How the eyes of a layer close, as the person set it, and whether they look about (eyemaker.h).
 struct EyeStyle {
     double closed = 0.85;    // where the closed line lies, from the lashes' bottom edge (0) to the lower lid (1)
     double thickness = 0.7;  // how thick the upper lashes are when closed, of what they are open
     double curve = 0;        // how much more the closed line hangs than from corner to corner, -1 to 1; below 0 it rises
     bool strands = true;     // what lies beside the eye goes on over the eyelid, strands of hair too; else its skin alone, smooth
+    bool gaze = false;       // the iris is a layer of its own, which looks about
+    double reach = 1;        // how far it goes, of what is usual
+    static constexpr double kLeastReach = 0.2, kMostReach = 1.6;
     // Within what a person can set, in whole hundredths, which is what a state keeps of it.
-    static bool Fits(const EyeStyle &s) { return s.closed >= 0 && s.closed <= 1.2 && s.thickness >= 0.2 && s.thickness <= 1.5 && s.curve >= -1 && s.curve <= 1; }
-    bool operator==(const EyeStyle &o) const { return closed == o.closed && thickness == o.thickness && curve == o.curve && strands == o.strands; }
+    static bool Fits(const EyeStyle &s) {
+        return s.closed >= 0 && s.closed <= 1.2 && s.thickness >= 0.2 && s.thickness <= 1.5 && s.curve >= -1 && s.curve <= 1 && s.reach >= kLeastReach && s.reach <= kMostReach;
+    }
+    bool operator==(const EyeStyle &o) const {
+        return closed == o.closed && thickness == o.thickness && curve == o.curve && strands == o.strands && gaze == o.gaze && reach == o.reach;
+    }
 };
 // A layer has at most its two eyes, left to right on the picture.
 constexpr size_t kMostEyes = 2;
@@ -122,6 +138,7 @@ constexpr size_t kMostEyes = 2;
 // they are, in a group attached to the layer, or shapes of the layer's own rig; and what they were made with.
 struct EyeParts {
     std::wstring group, eye, skin, lashes;  // the layers; all empty for shapes of the layer's own rig
+    std::wstring iris;                      // with style.gaze the iris's, between the eye and the skin; empty without
     std::wstring from;                      // what picture and lines they were made of (sceneedit::EyesOfNow): others now, they are old
     int count = 0;                          // how many eyes
     double width = 0, height = 0;           // the layer's box in the units the group's layers are placed in
@@ -130,7 +147,7 @@ struct EyeParts {
     int repairX = 0, repairY = 0;           // and where on the picture they begin
     bool whole() const { return group.empty(); }
     bool operator==(const EyeParts &o) const {
-        return group == o.group && eye == o.eye && skin == o.skin && lashes == o.lashes && from == o.from && count == o.count && width == o.width && height == o.height && style == o.style &&
+        return group == o.group && eye == o.eye && skin == o.skin && lashes == o.lashes && iris == o.iris && from == o.from && count == o.count && width == o.width && height == o.height && style == o.style &&
                repair == o.repair && repairX == o.repairX && repairY == o.repairY;
     }
 };

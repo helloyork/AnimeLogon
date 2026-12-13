@@ -1,6 +1,6 @@
 // The eyes of a layer's picture in the right column while they are framed (eyespointer.ts): each of them, picked by a
 // press, with what can be done to it; which line is which; and the closing eyes made of them (eyeslids.ts): how they
-// close, and the brush that repairs the skin over them.
+// close, whether they look about, and the brush that repairs the skin over them.
 import { useEffect } from 'react';
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { MoreHorizontal16Regular } from '@fluentui/react-icons';
@@ -8,8 +8,8 @@ import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { SceneLayer } from '../types';
 import { Button, cx, IconButton, NumberInput, ResetButton, Segmented, Slider, Switch } from '../ui/controls';
-import { leaveLids, lidsOf, makeLids, makingLids, repairBrush, REPAIR_SIZES, setRepairBrush, setStyle, shutAt, shutEyes, STYLE_RANGES, styleOf, tooSmall, tryStyle, useLids, type EyeStyle } from './eyeslids';
-import { EYE_LINES, eyesOf, eyeSide, findAgain, lookingForEyes, pickedEye, pickEye, removeEye, useEyes } from './eyespointer';
+import { leaveLids, lidsOf, lookPreview, lookTo, makeLids, makingLids, repairBrush, REPAIR_SIZES, setGaze, setRepairBrush, setStyle, shutAt, shutEyes, STYLE_RANGES, styleOf, tooSmall, tryStyle, useLids, type EyeStyle } from './eyeslids';
+import { EYE_LINES, eyesOf, eyeSide, findAgain, irisesOf, lookingForEyes, pickedEye, pickEye, removeEye, useEyes } from './eyespointer';
 import { Prop } from './fields';
 import { scene } from './scene';
 import { Head } from './SceneView';
@@ -59,6 +59,7 @@ export function EyesView({ layer }: { layer: SceneLayer }) {
       <Section value="lines" title={tr('eyes.lines')} sections={sections}>
         <ul className="eye-legend">
           {EYE_LINES.map(line => <li key={line}><span className={cx('swatch', line)} />{tr(line === 'upper' ? 'eyes.upper' : line === 'lash' ? 'eyes.lash' : 'eyes.lower')}</li>)}
+          {irisesOf(layer.id) && eyes.some(e => e.iris) && <li><span className="swatch iris" />{tr('eyes.iris')}</li>}
         </ul>
       </Section>
       {eyes.length > 0 && <CloseSection layer={layer} sections={sections} />}
@@ -66,15 +67,26 @@ export function EyesView({ layer }: { layer: SceneLayer }) {
   );
 }
 
-type Amount = 'closed' | 'thickness' | 'curve';
-const AMOUNTS: [Amount, 'eyes.closed' | 'eyes.thickness' | 'eyes.curve'][] = [['closed', 'eyes.closed'], ['thickness', 'eyes.thickness'], ['curve', 'eyes.curve']];
+type Amount = 'closed' | 'thickness' | 'curve' | 'reach';
+type AmountWord = 'eyes.closed' | 'eyes.thickness' | 'eyes.curve' | 'eyes.reach';
+const AMOUNTS: [Amount, AmountWord][] = [['closed', 'eyes.closed'], ['thickness', 'eyes.thickness'], ['curve', 'eyes.curve']];
+const LOOKS = ['eyes.gaze_across', 'eyes.gaze_up'] as const;
 
 function CloseSection({ layer, sections }: { layer: SceneLayer; sections: Sections }) {
   useLids();
   const id = layer.id, made = lidsOf(id), style = styleOf(id), busy = makingLids() || lookingForEyes(), small = tooSmall(layer, eyesOf(id)), shut = shutAt();
   // What is only for the eyes while they are worked on goes with them.
   useEffect(() => leaveLids, [id]);
-  const whole = small || !!made?.whole;
+  const whole = small || !!made?.whole, look = lookPreview();
+  const amount = ([name, word]: [Amount, AmountWord]) => {
+    const [least, most] = STYLE_RANGES[name], value = style[name], set = (v: number): Partial<EyeStyle> => ({ [name]: v });
+    return (
+      <Prop key={name} id={`eyes-${name}`} label={tr(word)} summary={`${Math.round(value * 100)} %`}>
+        <Slider id={`eyes-${name}`} label={tr(word)} min={least} max={most} step={0.01} value={value} disabled={busy} onChange={v => tryStyle(id, set(v))} onDone={() => setStyle(id)} />
+        <NumberInput label={tr(word)} value={Math.round(value * 100)} min={least * 100} max={most * 100} step={1} digits={0} unit="%" onCommit={v => setStyle(id, set(v / 100))} />
+      </Prop>
+    );
+  };
   return (
     <>
       <Section value="close" title={tr('eyes.close')} sections={sections}>
@@ -85,15 +97,17 @@ function CloseSection({ layer, sections }: { layer: SceneLayer; sections: Sectio
               {shut !== null && !repairBrush().on && <ResetButton label={tr('eyes.preview.stop')} onClick={() => shutEyes(null)} />}
             </Prop>
           )}
-          {AMOUNTS.map(([name, word]) => {
-            const [least, most] = STYLE_RANGES[name], value = style[name], set = (v: number): Partial<EyeStyle> => ({ [name]: v });
+          {made?.gaze && LOOKS.map((word, i) => {
+            // From -1, to the left or down, to 1; 0 is as the picture looks.
+            const at = look ? look[i] * 2 - 1 : 0;
             return (
-              <Prop key={name} id={`eyes-${name}`} label={tr(word)} summary={`${Math.round(value * 100)} %`}>
-                <Slider id={`eyes-${name}`} label={tr(word)} min={least} max={most} step={0.01} value={value} disabled={busy} onChange={v => tryStyle(id, set(v))} onDone={() => setStyle(id)} />
-                <NumberInput label={tr(word)} value={Math.round(value * 100)} min={least * 100} max={most * 100} step={1} digits={0} unit="%" onCommit={v => setStyle(id, set(v / 100))} />
+              <Prop key={word} id={`eyes-look-${i}`} label={tr(word)} summary={look ? `${Math.round(at * 100)} %` : null}>
+                <Slider id={`eyes-look-${i}`} label={tr(word)} min={-1} max={1} step={0.01} value={at} onChange={v => lookTo((look ?? [0.5, 0.5]).map((p, j) => (j === i ? (v + 1) / 2 : p)) as [number, number])} onDone={() => {}} />
+                {look && <ResetButton label={tr('eyes.preview.stop')} onClick={() => lookTo(null)} />}
               </Prop>
             );
           })}
+          {AMOUNTS.map(amount)}
           {!whole && (
             <Prop id="eyes-fill" label={tr('eyes.fill')}>
               <Segmented id="eyes-fill" label={tr('eyes.fill')} value={style.strands ? 'strands' : 'smooth'} onChange={v => setStyle(id, { strands: v === 'strands' })}
@@ -105,6 +119,10 @@ function CloseSection({ layer, sections }: { layer: SceneLayer; sections: Sectio
               <Switch id="eyes-whole" checked={whole} disabled={busy || small} onChange={on => void makeLids(id, { whole: on })} />
             </Prop>
           )}
+          <Prop id="eyes-gaze" label={tr('eyes.gaze')}>
+            <Switch id="eyes-gaze" checked={style.gaze && !whole} disabled={busy || whole} onChange={on => setGaze(id, on)} />
+          </Prop>
+          {style.gaze && !whole && amount(['reach', 'eyes.reach'])}
         </div>
         <Button size="sm" className="in-section" variant={!made || made.old ? 'primary' : 'secondary'} disabled={busy} onClick={() => void makeLids(id)}>{tr(made ? 'eyes.remake' : 'eyes.make')}</Button>
       </Section>

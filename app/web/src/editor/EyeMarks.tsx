@@ -1,13 +1,13 @@
 // The eyes of the layer the bone tool works on, over the stage (eyespointer.ts): each eye's three lines, smooth curves
-// through their points, and the points themselves, which are buttons that a drag or the arrow keys move; and the box
-// being drawn to find eyes in. While the skin over them is repaired (eyeslids.ts), instead of all this the brush, the
+// through their points, with eyes that look about the outline of the iris, and the points themselves, which are buttons
+// that a drag or the arrow keys move; and the box being drawn to find eyes in. While the skin over them is repaired (eyeslids.ts), instead of all this the brush, the
 // place it takes from and the stroke being drawn. Drawn straight in the page, again with every frame, as the other marks are.
 import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import type { SceneEye, SceneLayer } from '../types';
 import { cx } from '../ui/controls';
-import { curveThrough, EYE_LINES, eyeMarquee, eyesOf, eyeSide, lineOf, lookingForEyes, markName, nudgeEyePoint, pickedEye, pickEye, placeOf, useEyes, type EyeLine, type EyeMark } from './eyespointer';
+import { curveThrough, EYE_LINES, eyeMarquee, eyesOf, eyeSide, IRIS_MARKS, irisesOf, irisRound, lineOf, lookingForEyes, markName, nudgeEyePoint, pickedEye, pickEye, placeOf, useEyes, type EyeLine, type EyeMark } from './eyespointer';
 import { penRadius } from './brush';
 import { BrushPen } from './BrushPen';
 import { dabRepair, findReach, makingLids, repairBrush, repairReach, repairStroke, useLids } from './eyeslids';
@@ -19,12 +19,15 @@ const at = (p: Point) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 const LINE_WORD: Record<EyeLine, 'eyes.upper' | 'eyes.lash' | 'eyes.lower'> = { upper: 'eyes.upper', lash: 'eyes.lash', lower: 'eyes.lower' };
 
 // Every point of an eye, the corners first.
-function marksOf(eye: SceneEye, n: number): EyeMark[] {
+function marksOf(eye: SceneEye, n: number, irises: boolean): EyeMark[] {
   const corners: EyeMark[] = [0, 1].map(i => ({ eye: n, line: 'corner', at: i }));
-  return [...corners, ...EYE_LINES.flatMap(line => eye[line].map((_, i): EyeMark => ({ eye: n, line, at: i })))];
+  // Those of the iris first, under the others where they meet: the lines say where it can be seen.
+  const iris: EyeMark[] = irises && eye.iris ? Array.from({ length: IRIS_MARKS }, (_, i) => ({ eye: n, line: 'iris', at: i })) : [];
+  return [...iris, ...corners, ...EYE_LINES.flatMap(line => eye[line].map((_, i): EyeMark => ({ eye: n, line, at: i })))];
 }
 export function eyePointName(eyes: SceneEye[], m: EyeMark): string {
   const eye = tr(eyeSide(eyes, m.eye) === 'left' ? 'eyes.left' : 'eyes.right');
+  if (m.line === 'iris') return m.at ? tr('eyes.iris_point', { eye, n: m.at }) : tr('eyes.iris_center', { eye });
   return m.line === 'corner' ? tr('eyes.corner', { eye, n: m.at + 1 }) : tr('eyes.point', { eye, line: tr(LINE_WORD[m.line]), n: m.at + 1 });
 }
 
@@ -32,7 +35,7 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   useStore();
   useEyes();
   useLids();
-  const root = useRef<HTMLDivElement>(null), id = layer.id, eyes = eyesOf(id), picked = pickedEye(id), brush = repairBrush();
+  const root = useRef<HTMLDivElement>(null), id = layer.id, eyes = eyesOf(id), picked = pickedEye(id), brush = repairBrush(), irises = irisesOf(id);
 
   const draw = () => {
     const el = root.current, q = boxOf(id, size, true);
@@ -45,7 +48,11 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
         const d = 'M' + curveThrough(lineOf(eye, line).map(([x, y]) => pointAt(q, x, y))).map(at).join('L');
         el.querySelectorAll<SVGPathElement>(`[data-line="${n} ${line}"]`).forEach(p => p.setAttribute('d', d));
       }
-      for (const m of marksOf(eye, n)) {
+      if (eye.iris) {
+        const d = 'M' + irisRound(eye.iris).map(([x, y]) => at(pointAt(q, x, y))).join('L') + 'Z';
+        el.querySelectorAll<SVGPathElement>(`[data-line="${n} iris"]`).forEach(p => p.setAttribute('d', d));
+      }
+      for (const m of marksOf(eye, n, irises)) {
         const [x, y] = placeOf(eye, m), p = pointAt(q, x, y);
         const b = el.querySelector<HTMLElement>(`[data-mark="${markName(m)}"]`);
         if (b) b.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
@@ -114,8 +121,9 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   return (
     <div ref={root} className="eye-marks">
       <svg aria-hidden="true">
-        {eyes.map((_, n) => (
+        {eyes.map((eye, n) => (
           <g key={n} className={cx('eye', n === picked && 'on')}>
+            {irises && eye.iris && <><path className="line dark" data-line={`${n} iris`} /><path className="line light iris" data-line={`${n} iris`} /></>}
             {EYE_LINES.map(line => (
               <Fragment key={line}>
                 <path className="line dark" data-line={`${n} ${line}`} />
@@ -126,10 +134,10 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
         ))}
         <rect className="marquee" />
       </svg>
-      {eyes.map((eye, n) => marksOf(eye, n).map(m => {
+      {eyes.map((eye, n) => marksOf(eye, n, irises).map(m => {
         const name = eyePointName(eyes, m);
         return (
-          <button key={markName(m)} type="button" data-mark={markName(m)} className={cx('eye-point', m.line, n === picked && 'on')} aria-label={name} title={name}
+          <button key={markName(m)} type="button" data-mark={markName(m)} className={cx('eye-point', m.line, m.line === 'iris' && !m.at && 'middle', n === picked && 'on')} aria-label={name} title={name}
             onFocus={() => pickEye(id, n)} onKeyDown={e => onKey(e, m)} />
         );
       }))}

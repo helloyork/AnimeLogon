@@ -1,24 +1,28 @@
 // The closing eyes made of a layer's picture and the lines of its eyes (app/src/eyemaker.h): made and made again, how far
-// the stage shows them closed while they are worked on, and the brush that repairs the skin they are covered with. The
-// native side makes the pictures and puts them into the scene (sceneedit::PutEyes); each make is one step.
+// the stage shows them closed and where they look while they are worked on, and the brush that repairs the skin they are
+// covered with. The native side makes the pictures and puts them into the scene (sceneedit::PutEyes); each make is one step.
 import { useSyncExternalStore } from 'react';
 import { t as tr } from '../i18n';
 import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { SceneEye, SceneEyeLids, SceneLayer } from '../types';
 import { followPen, penRadius, sized } from './brush';
-import { ask, askEyesReach, scene } from './scene';
+import { ask, askEyesReach, askIrises, edit, scene } from './scene';
 import { boxOf, inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
 
-export interface EyeStyle { closed: number; thickness: number; curve: number; strands: boolean }
-export const USUAL_STYLE: EyeStyle = { closed: 0.85, thickness: 0.7, curve: 0, strands: true };
+// `gaze`: the iris is a layer of its own, which looks about, as far as `reach` of the usual way.
+export interface EyeStyle { closed: number; thickness: number; curve: number; strands: boolean; gaze: boolean; reach: number }
+export const USUAL_STYLE: EyeStyle = { closed: 0.85, thickness: 0.7, curve: 0, strands: true, gaze: false, reach: 1 };
 // What each may be, as app/src/projectfolder.h EyeStyle::Fits has it.
-export const STYLE_RANGES = { closed: [0, 1.2], thickness: [0.2, 1.5], curve: [-1, 1] } as const;
+export const STYLE_RANGES = { closed: [0, 1.2], thickness: [0.2, 1.5], curve: [-1, 1], reach: [0.2, 1.6] } as const;
 
 /* --- what is shown --- */
 // How far the stage shows the eyes closed, or null for as the scene has them. The brush is used on them closed.
 let shut: number | null = null;
+// Where it shows them looking, across and up, 0 to 1 each, or null for as the scene has them; as the picture does, 0.5,
+// while an iris is put in its place.
+let look: [number, number] | null = null, straight = false;
 // A style not made yet: all of it before the eyes are, then what a slider that is held has.
 let trying: { layer: string; style: EyeStyle } | null = null;
 let making = false;
@@ -52,12 +56,23 @@ export const lidsOf = (layer: string): SceneEyeLids | null => scene()?.lids?.[la
 export const styleOf = (layer: string): EyeStyle => {
   const made = lidsOf(layer);
   if (trying?.layer === layer) return trying.style;
-  return made ? { closed: made.closed, thickness: made.thickness, curve: made.curve, strands: made.strands } : USUAL_STYLE;
+  return made ? { closed: made.closed, thickness: made.thickness, curve: made.curve, strands: made.strands, gaze: made.gaze, reach: made.reach } : USUAL_STYLE;
 };
 export const makingLids = () => making;
 export const shutAt = () => (brush.on ? 1 : shut);
 export function shutEyes(at: number | null) {
   shut = at;
+  changed();
+}
+export const lookAt = (): [number, number] | null => (straight ? [0.5, 0.5] : look);
+export const lookPreview = () => look;
+export function lookTo(at: [number, number] | null) {
+  look = at;
+  changed();
+}
+export function lookStraight(on: boolean) {
+  if (straight === on) return;
+  straight = on;
   changed();
 }
 export const repairBrush = () => brush;
@@ -69,8 +84,9 @@ export const sizeRepair = (by: number) => setRepairBrush({ size: sized(brush.siz
 export const repairStroke = (layer: string) => (stroke?.layer === layer ? stroke : null);
 // With another layer or tool nothing is held closed and nothing is painted.
 export function leaveLids() {
-  if (shut === null && !brush.on && !trying) return;
-  shut = trying = null;
+  if (shut === null && !look && !straight && !brush.on && !trying) return;
+  shut = look = trying = null;
+  straight = false;
   brush = { ...brush, on: false, from: null };
   changed();
 }
@@ -109,6 +125,20 @@ export function setStyle(layer: string, change: Partial<EyeStyle> = {}) {
   }
   trying = { layer, style };
   void makeLids(layer);
+}
+// Whether the eyes look about. What makes them finds the irises; before they are made, they are looked for now, to be
+// put right first.
+export function setGaze(layer: string, on: boolean) {
+  if (!on) look = null;
+  setStyle(layer, { gaze: on });
+  if (on && !lidsOf(layer)) void findIrises(layer);
+}
+// The irises of a layer's eyes that have none, in the step with this gesture.
+export async function findIrises(layer: string, gesture = newGesture()) {
+  if (!scene()?.eyes?.[layer]?.some(e => !e.iris)) return;
+  const a = await askIrises(layer);
+  if (a.why) return toast(a.why);
+  if (a.eyes?.length) await edit([{ do: 'eyesSet', id: layer, eyes: a.eyes }], { gesture });
 }
 
 /* --- the brush --- */

@@ -222,12 +222,42 @@ TEST(ProjectStateRefusesEyesItDidNotWrite) {
     const std::string text = app::project::Serialize(m);
     app::project::Moment back;
     CHECK(app::project::Parse(text, &back) && back.animation && back.animation->eyes.at(L"layer-2").size() == 2 && app::project::Serialize(back) == text);
+    // With an iris, which an eye may have or not; one that is not whole is no iris.
+    Eye seen = eye;
+    seen.iris = Eye::Iris{{0.2, 0.3}, {0.23, 0.3}, {0.2, 0.34}};
+    a->eyes[L"layer-2"] = {seen, eye};
+    CHECK(app::project::Parse(app::project::Serialize(m), &back) && app::project::Serialize(back) == app::project::Serialize(m) && app::project::Serialize(m) != text);
+    CHECK(back.animation && back.animation->eyes.at(L"layer-2")[0].iris && !back.animation->eyes.at(L"layer-2")[1].iris);
+    a->eyes[L"layer-2"][0].iris->under.y = 1.2;
+    CHECK(!app::project::Parse(app::project::Serialize(m), &back));
+    a->eyes[L"layer-2"] = {eye, eye};
     // Three lines for one layer: the hash is made again, so that only the lines are wrong.
     a->eyes[L"layer-2"].push_back(eye);
     CHECK(!app::project::Parse(app::project::Serialize(m), &back));
     a->eyes[L"layer-2"] = {eye};
     a->eyes[L"layer-2"][0].box[0] = 1.5;
     CHECK(!app::project::Parse(app::project::Serialize(m), &back));
+}
+
+// The iris of each eye is where it is painted; where there is none to find it is put in the middle, and said so.
+TEST(IrisesAreFoundBetweenTheLids) {
+    const std::array<double, 4> both{60.0 / kFaceWidth, 85.0 / kFaceHeight, 360.0 / kFaceWidth, 165.0 / kFaceHeight};
+    const std::vector<Eye> pair = app::eyefinder::Find(*Face(), both);
+    CHECK(pair.size() == 2);
+    for (size_t i = 0; i < pair.size(); ++i) {
+        const DrawnEye &e = i ? kRight : kLeft;
+        const app::eyefinder::FoundIris found = app::eyefinder::FindIris(*Face(), pair[i]);
+        const double x = found.iris.middle.x * kFaceWidth, y = found.iris.middle.y * kFaceHeight;
+        const double wide = std::hypot(found.iris.side.x * kFaceWidth - x, found.iris.side.y * kFaceHeight - y), high = std::hypot(found.iris.under.x * kFaceWidth - x, found.iris.under.y * kFaceHeight - y);
+        std::printf("  iris %zu: %.1f %.1f of %.0f %.0f, %.1f by %.1f of 13; %.2f\n", i, x, y, e.cx, e.cy + 2, wide, high, found.score);
+        // The lids leave little of its height to see.
+        CHECK(found.found && std::abs(x - e.cx) < 1.5 && std::abs(y - e.cy - 2) < 4 && std::abs(wide - 13) < 1.5 && high > 9 && high < 19);
+        CHECK(app::eyefinder::FindIris(*Face(), pair[i]).iris == found.iris);
+    }
+    sd::Pixels plain = *Face();
+    for (size_t i = 0; i < plain.bytes.size(); ++i) plain.bytes[i] = i % 4 == 3 ? 255 : 230;
+    const app::eyefinder::FoundIris none = app::eyefinder::FindIris(plain, pair[0]);
+    CHECK(!none.found && std::abs(none.iris.middle.x * kFaceWidth - kLeft.cx) < 3 && none.iris.side.x > none.iris.middle.x);
 }
 
 // --- The eyes closed (eyemaker.h) ---
@@ -303,6 +333,23 @@ int Open(const sd::Pixels &p, const DrawnEye &e) {
         }
     return n;
 }
+// The same with the iris between the eye and the skin, looking across and up by these weights.
+sd::Pixels Looking(const app::eyemaker::Made &made, float across, float up, float shut) {
+    sd::Pixels all = *Face();
+    Lay(&all, made.area, made.eye, nullptr, {});
+    Lay(&all, made.area, made.iris, &made.irisRig, {across, up, 1});
+    Lay(&all, made.area, made.skin, &made.skinRig, {shut, shut});
+    Lay(&all, made.area, made.lashes, &made.lashesRig, {shut, shut});
+    return all;
+}
+// The middle of what is the iris's colour in an eye's box, and how many pixels of it there are.
+std::array<double, 3> Iris(const sd::Pixels &p, const DrawnEye &e) {
+    double x = 0, y = 0, n = 0;
+    for (int j = (int)e.cy - 18; j < e.cy + 18; ++j)
+        for (int i = (int)e.cx - kEyeHalf; i < e.cx + kEyeHalf; ++i)
+            if (const uint8_t *c = &p.bytes[((size_t)j * p.width + i) * 4]; c[0] > c[2] + 40) x += i + 0.5, y += j + 0.5, ++n;
+    return {x / std::max(n, 1.0), y / std::max(n, 1.0), n};
+}
 std::vector<Eye> Pair() {
     const std::array<double, 4> both{60.0 / kFaceWidth, 85.0 / kFaceHeight, 360.0 / kFaceWidth, 165.0 / kFaceHeight};
     return app::eyefinder::Find(*Face(), both);
@@ -350,6 +397,82 @@ TEST(EyesCloseAndOpenAsTheyWere) {
     flat.corners[1] = flat.corners[0];
     for (auto *line : {&flat.upper, &flat.lash, &flat.lower}) line->fill(flat.corners[0]);
     CHECK(!Make(*Face(), {flat}, {}, &again, &why) && !why.empty());
+}
+
+// With the iris a layer of its own: looking as the picture does the eyes are as they are without; to a side both go by the
+// same part, and stay in the eye however far; the white is whole where the iris was; and the lids close over it.
+TEST(EyesLookAbout) {
+    using namespace app::eyemaker;
+    std::vector<Eye> eyes = Pair();
+    for (Eye &eye : eyes) eye.iris = app::eyefinder::FindIris(*Face(), eye).iris;
+    app::project::EyeStyle style;
+    style.gaze = true;
+    Made plain, made;
+    std::wstring why;
+    CHECK(Make(*Face(), eyes, {}, &plain, &why) && plain.iris.bytes.empty() && plain.irisRig.shapes.empty());
+    CHECK(Make(*Face(), eyes, style, &made, &why) && made.iris.width == made.eye.width && made.irisRig.shapes.size() == 3);
+    CHECK(made.irisRig.shapes[0].id == kLookAcross && made.irisRig.shapes[1].id == kLookUp && made.irisRig.shapes[2].id == kLookMiddle);
+    const std::vector<uint8_t> bytes = rig::Write(made.irisRig);
+    rig::Rig back;
+    CHECK(!bytes.empty() && rig::Read(bytes.data(), bytes.size(), &back, nullptr) && back.shapes.size() == 3);
+    // At half of both shapes and the whole of the third every point is at rest, to the last bit.
+    {
+        const rig::Mesh &mesh = made.irisRig.mesh;
+        std::vector<rig::Place> at(mesh.vertices.size());
+        rig::Deform(made.irisRig, rig::Solve(made.irisRig, std::vector<rig::BonePose>(made.irisRig.bones.size())), at.data(), {.5f, .5f, 1});
+        double most = 0;
+        for (size_t i = 0; i < at.size(); ++i) {
+            const rig::Place rest = rig::RestPlace(mesh, mesh.vertices[i]);
+            most = std::max({most, (double)std::abs(at[i].x - rest.x), (double)std::abs(at[i].y - rest.y)});
+        }
+        CHECK(most < 1e-6);
+    }
+    const sd::Pixels was = Drawn(plain, 0, 0), middle = Looking(made, .5f, .5f, 0);
+    int most = 0;
+    for (size_t i = 0; i < was.bytes.size(); ++i) most = std::max(most, std::abs(was.bytes[i] - middle.bytes[i]));
+    const sd::Pixels left = Looking(made, 0, .5f, 0), right = Looking(made, 1, .5f, 0), up = Looking(made, .5f, 1, 0), low = Looking(made, .5f, 0, 0);
+    for (const DrawnEye &e : {kLeft, kRight}) {
+        const auto m = Iris(middle, e), l = Iris(left, e), r = Iris(right, e), u = Iris(up, e), d = Iris(low, e);
+        std::printf("  in the middle %d of 255 from without; iris at %.1f %.1f (%.0f px), left %.1f, right %.1f, up %.1f, down %.1f\n", most, m[0], m[1], m[2], l[0], r[0], u[1], d[1]);
+        CHECK(l[0] < m[0] - 2.5 && r[0] > m[0] + 2.5 && std::abs(l[0] + r[0] - 2 * m[0]) < 1.5 && u[1] < m[1] - 0.4 && d[1] > m[1] + 0.4);
+        // Nothing of it is lost on the way, and nothing of it left behind.
+        for (const auto &at : {l, r, u, d}) CHECK(std::abs(at[2] - m[2]) < 0.15 * m[2]);
+    }
+    CHECK(most <= 3);
+    const double near_ = Iris(right, kLeft)[0] - Iris(middle, kLeft)[0], far_ = Iris(right, kRight)[0] - Iris(middle, kRight)[0];
+    CHECK(std::abs(near_ - far_) < 1);
+    // Outside the lines of the lids nothing changes, wherever they look; shut, nothing of the eye is seen.
+    const auto within = [&](double x, double y) {
+        for (const Eye &eye : Pair()) {
+            const auto at = [&](const std::array<Eye::Point, Eye::kPoints> &points) {
+                const std::vector<Eye::Point> line = app::eyefinder::Curve(eye.corners[0], points, eye.corners[1], 60);
+                for (size_t i = 0; i + 1 < line.size(); ++i)
+                    if (const double l = line[i].x * kFaceWidth, r = line[i + 1].x * kFaceWidth; x >= l && x < r) return (line[i].y + (line[i + 1].y - line[i].y) * (x - l) / (r - l)) * kFaceHeight;
+                return -1.0;
+            };
+            if (const double lash = at(eye.lash), lower = at(eye.lower); lash >= 0 && y > lash - 2 && y < lower + 1.5) return true;
+        }
+        return false;
+    };
+    int off = 0;
+    for (int y = 90; y < 160; ++y)
+        for (int x = 80; x < 340; ++x)
+            for (int c = 0; c < 3; ++c) {
+                int change = 0;
+                for (const sd::Pixels *p : {&left, &right, &up, &low}) change = std::max(change, std::abs(p->bytes[((size_t)y * kFaceWidth + x) * 4 + c] - middle.bytes[((size_t)y * kFaceWidth + x) * 4 + c]));
+                if (change > 6) off += !within(x + 0.5, y + 0.5);
+            }
+    CHECK(off == 0);
+    CHECK(Open(Looking(made, 1, 0, 1), kLeft) == 0 && Open(Looking(made, 0, 1, 1), kRight) == 0);
+    // Further where it is asked for; an eye without an iris stays as it is, and with none there is no such layer.
+    Made other;
+    style.reach = 1.5;
+    CHECK(Make(*Face(), eyes, style, &other, &why) && Iris(Looking(other, 1, .5f, 0), kLeft)[0] > Iris(right, kLeft)[0] + 1);
+    style.reach = 1;
+    eyes[1].iris.reset();
+    CHECK(Make(*Face(), eyes, style, &other, &why) && std::abs(Iris(Looking(other, 1, .5f, 0), kRight)[0] - Iris(middle, kRight)[0]) < 0.2);
+    eyes[0].iris.reset();
+    CHECK(Make(*Face(), eyes, style, &other, &why) && other.iris.bytes.empty() && other.eye.bytes == plain.eye.bytes && other.skin.bytes == plain.skin.bytes);
 }
 
 // What is painted on the skin shows once the eye is closed and not before, whatever the eyes are made with afterwards;
@@ -515,6 +638,9 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
             std::wstring why;
             CHECK(maker::Make(*Face(), of, style, &all, &why));
             for (const rig::Shape &s : all.skinRig.shapes) m.shapes.push_back(s.id);
+            if (all.iris.width > 0) m.iris = folder.Put(all.iris), m.irisRig = keep(all.irisRig);
+            for (const Eye &eye : of)
+                if (style.gaze && eye.iris) m.irises.push_back(*eye.iris);
             m.eye = folder.Put(all.eye), m.skin = folder.Put(all.skin), m.lashes = folder.Put(all.lashes), m.skinRig = keep(all.skinRig), m.lashesRig = keep(all.lashesRig);
             m.part = {all.area.left / (double)kFaceWidth, all.area.top / (double)kFaceHeight, all.area.right / (double)kFaceWidth, all.area.bottom / (double)kFaceHeight};
         }
@@ -583,6 +709,38 @@ TEST(ProjectKeepsTheClosingEyesOfALayer) {
     CHECK(made(other, false, {eyes[0]}) && shape(L"lashes-1", L"right").empty() && shape(L"lashes-1", L"left") == weight);
     CHECK(made(other, false, eyes) && shape(L"lashes-1", L"right").find("clip-1") != std::string::npos && shape(L"lashes-1", L"left") == weight);
 
+    // With the iris a layer of its own: between the eye and the skin, looking about in two clips more; made again it keeps
+    // what the person did to it; without it once more, all is as it was.
+    {
+        std::vector<Eye> looking = eyes;
+        for (Eye &eye : looking) eye.iris = app::eyefinder::FindIris(*Face(), eye).iris;
+        app::project::EyeStyle about = other;
+        about.gaze = true, about.reach = 1.2;
+        const std::string before = now().scene.document;
+        CHECK(made(about, false, looking) && now().lids.at(L"layer-2").iris == L"iris-1" && now().lids.at(L"layer-2").style == about);
+        CHECK(scene::EyesOf(now(), L"layer-2") == looking && now().lids.at(L"layer-2").from == scene::EyesOfNow(now(), L"layer-2", true) && scene::EyesOfNow(now(), L"layer-2", true) != scene::EyesOfNow(now(), L"layer-2", false));
+        std::vector<std::wstring> order;
+        const auto group = find(L"eyes-1");
+        for (const xml::Element &c : group ? group->children : std::vector<xml::Element>{})
+            if (c.name == L"layer") order.push_back(*c.Find(L"id"));
+        CHECK((order == std::vector<std::wstring>{L"eyeball-1", L"iris-1", L"eyelid-1", L"lashes-1"}));
+        CHECK(find(L"clip-3") && find(L"clip-4") && attribute(attribute(L"iris-1", L"source"), L"exact") == L"true");
+        const std::string across = shape(L"iris-1", L"look-across");
+        CHECK(across.find("weight=\"0.5\"") != std::string::npos && across.find("clip-3") != std::string::npos && across.find("add=\"true\"") != std::string::npos && shape(L"iris-1", L"look-middle").find("weight=\"1\"") != std::string::npos);
+        const std::string state = page.Now();
+        app::project::Moment read;
+        CHECK(app::project::Parse(state, &read) && read.animation && read.animation->lids == now().lids && read.animation->eyes == now().eyes && app::project::Serialize(read) == state);
+        CHECK(page.Edit(LR"({"do":"keySet","id":"iris-1/shape:look-up","property":"weight","at":1.3,"value":"0.9"},{"do":"clipSet","clip":"clip-3","values":{"gap":"5-9"}})", 20));
+        const std::string mine = now().scene.document;
+        about.reach = 0.8;
+        CHECK(made(about, false, looking) && now().scene.document == mine);
+        CHECK(made(other, false, looking) && !find(L"iris-1") && !find(L"clip-3") && !find(L"clip-4") && find(L"clip-1") && now().lids.at(L"layer-2").iris.empty());
+        CHECK(now().scene.document == before && scene::EyesOf(now(), L"layer-2") == looking);
+        // With the eyes as shapes of the layer's mesh it goes too.
+        CHECK(made(about, false, looking) && find(L"iris-1") && made(about, true, looking) && !find(L"iris-1") && !find(L"clip-3") && !now().lids.at(L"layer-2").style.gaze);
+        CHECK(made(other, false, looking));
+    }
+
     // On the layer's own mesh, and back.
     CHECK(made(other, true, eyes) && !find(L"eyes-1") && now().lids.at(L"layer-2").whole() && tracks(shape(L"layer-2", L"blink-left")).find("0.8") != std::string::npos);
     CHECK(made(other, false, eyes) && shape(L"layer-2", L"blink-left").empty() && tracks(shape(L"lashes-1", L"left")).find("0.8") != std::string::npos);
@@ -628,6 +786,12 @@ TEST(ProjectStateRefusesClosingEyesItDidNotWrite) {
     m.animation = a;
     const std::string text = app::project::Serialize(m);
     CHECK(app::project::Parse(text, &back) && back.animation && back.animation->lids == a->lids && app::project::Serialize(back) == text);
+    p.iris = L"iris-1", p.style.gaze = true, p.style.reach = 1.25;
+    a->lids[L"layer-2"] = p;
+    CHECK(app::project::Parse(app::project::Serialize(m), &back) && back.animation && back.animation->lids == a->lids);
+    a->lids[L"layer-2"].style.reach = 3;
+    CHECK(!app::project::Parse(app::project::Serialize(m), &back));
+    a->lids[L"layer-2"] = p;
     a->lids[L"layer-2"].count = 3;
     CHECK(!app::project::Parse(app::project::Serialize(m), &back));
     a->lids[L"layer-2"] = p;

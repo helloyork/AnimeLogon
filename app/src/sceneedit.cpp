@@ -19,6 +19,7 @@
 #include "animelogon/xml.h"
 
 #include "base64.h"
+#include "eyemaker.h"
 #include "strand.h"
 
 using namespace animelogon;
@@ -35,7 +36,7 @@ constexpr int kMaxWorn = 256;
 // What the ids of layers cut out of a picture begin with ("cut-1"), which names them (DefaultName).
 constexpr const wchar_t *kCut = L"cut";
 // And those of the closing eyes ("eyes-1", "eyeball-1"; PutEyes): their group and its layers.
-constexpr const wchar_t *kEyes = L"eyes", *kEyeParts[3] = {L"eyeball", L"eyelid", L"lashes"};
+constexpr const wchar_t *kEyes = L"eyes", *kEyeParts[4] = {L"eyeball", L"iris", L"eyelid", L"lashes"};
 // What ends the ids of the effects the closing eyes have from their layer, after the id each has there (FollowEyes).
 constexpr const wchar_t *kFollows = L"-eyes";
 // What gives their group its layer's box ("bounds-1"; Frame).
@@ -593,6 +594,16 @@ Scene::At MotionAt(Element *in, int at) {
     return {};
 }
 
+// Takes away those of the clips that nothing is in any more.
+void DropClips(Scene &s, std::set<std::wstring> ids) {
+    Each(s.root, [&](const Element &e) { if (IsMotion(e)) ids.erase(Get(e, L"clip")); });
+    if (Element *clips = ids.empty() ? nullptr : s.Clips(false)) {
+        auto &list = clips->children;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return ids.count(Get(c, L"id")) > 0; }), list.end());
+        if (list.empty()) s.root.children.erase(s.root.children.begin() + (clips - s.root.children.data()));
+    }
+}
+
 // The name of a layer the person has not named: what it is, and its number. A picture's part cut out of it
 // (CutOut) is its foreground; those after the first have their number.
 std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
@@ -601,7 +612,7 @@ std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
     if (dash == std::wstring::npos || !ParseInt(std::wstring_view(id).substr(dash + 1), &n)) return id;
     const std::wstring stem = id.substr(0, dash);
     if (stem == kCut && kind == L"layer") return n > 1 ? i18n::Tr("project.layer.cut") + L" " + std::to_wstring(n) : i18n::Tr("project.layer.cut");
-    for (const wchar_t *part : {kEyes, kEyeParts[0], kEyeParts[1], kEyeParts[2], kBounds})
+    for (const wchar_t *part : {kEyes, kEyeParts[0], kEyeParts[1], kEyeParts[2], kEyeParts[3], kBounds})
         if (stem == part) return n > 1 ? i18n::Tr("project.layer." + ToUtf8(stem)) + L" " + std::to_wstring(n) : i18n::Tr("project.layer." + ToUtf8(stem));
     if (stem != kind) return id;
     return i18n::Tr("project.layer." + ToUtf8(kind), {{L"n", std::to_wstring(n)}});
@@ -779,12 +790,7 @@ Result Remove(const Moment &m, const std::vector<std::wstring> &given, const sce
         if (const Scene::At at = s.Layer(id)) at.parent->children.erase(at.parent->children.begin() + at.index);
         else if (Scene fresh(m); !fresh.Layer(id)) return Refuse("project.refused.gone");
     }
-    Each(s.root, [&](const Element &e) { if (IsMotion(e)) blinks.erase(Get(e, L"clip")); });
-    if (Element *clips = blinks.empty() ? nullptr : s.Clips(false)) {
-        auto &list = clips->children;
-        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return blinks.count(Get(c, L"id")) > 0; }), list.end());
-        if (list.empty()) s.root.children.erase(s.root.children.begin() + (clips - s.root.children.data()));
-    }
+    DropClips(s, std::move(blinks));
     return s.Done();
 }
 
@@ -3307,6 +3313,8 @@ Result SetEyes(const Moment &m, const std::wstring &layer, std::vector<project::
         for (auto *points : {&eye.upper, &eye.lash, &eye.lower})
             for (project::Eye::Point &p : *points) keep(p.x), keep(p.y);
         for (project::Eye::Point &p : eye.corners) keep(p.x), keep(p.y);
+        if (eye.iris)
+            for (project::Eye::Point *p : {&eye.iris->middle, &eye.iris->side, &eye.iris->under}) keep(p->x), keep(p->y);
     }
     std::stable_sort(eyes.begin(), eyes.end(), [](const project::Eye &a, const project::Eye &b) { return a.corners[0].x < b.corners[0].x; });
     if (eyes.empty()) s.eyes.erase(layer);
@@ -3319,7 +3327,7 @@ std::vector<project::Eye> EyesOf(const Moment &m, const std::wstring &layer) {
     return it == m.eyes.end() ? std::vector<project::Eye>{} : it->second;
 }
 
-std::wstring EyesOfNow(const Moment &m, const std::wstring &layer) {
+std::wstring EyesOfNow(const Moment &m, const std::wstring &layer, bool gaze) {
     std::wstring of, pixels;
     const auto eyes = m.eyes.find(layer);
     if (eyes == m.eyes.end() || !PictureUnder(m, {layer}, &of, &pixels)) return {};
@@ -3329,6 +3337,7 @@ std::wstring EyesOfNow(const Moment &m, const std::wstring &layer) {
         for (const project::Eye::Point &p : eye.corners) add(p);
         for (const auto *line : {&eye.upper, &eye.lash, &eye.lower})
             for (const project::Eye::Point &p : *line) add(p);
+        if (gaze && eye.iris) add(eye.iris->middle), add(eye.iris->side), add(eye.iris->under);
     }
     return Sha256Of(text.data(), text.size() * sizeof(wchar_t)).substr(0, 16);
 }
@@ -3358,6 +3367,41 @@ Element Blink(const std::wstring &clip, bool twice) {
     };
     key(L"0", L"0", L"smooth"), key(L"0.12", L"1", nullptr), key(L"0.18", L"1", L"smooth"), key(L"0.36", L"0", twice ? L"smooth" : nullptr);
     if (twice) key(L"0.5", L"1", nullptr), key(L"0.56", L"1", L"smooth"), key(L"0.76", L"0", nullptr);
+    return e;
+}
+
+// How eyes look about by themselves: they rest on one thing for a second or three, drifting a little, and go on to the
+// next at once. The weights of eyemaker::kLookAcross and kLookUp, 0.5 looking as the picture does, over a clip that begins
+// and ends there; and over a shorter one, which adds to it, how the eyes are never quite at rest. The two come round at
+// times of their own, so that it is never twice the same.
+constexpr const wchar_t *kGazeLength = L"15", *kGazeMoreLength = L"5.2";
+Element Gaze(const std::wstring &clip, bool across, const std::wstring &more) {
+    struct Look {
+        double at, across, up;  // from when on, and where to
+    };
+    static constexpr Look kLooks[] = {{1.3, 0.69, 0.53}, {3.1, 0.62, 0.45}, {4.6, 0.33, 0.47}, {7.2, 0.4, 0.6}, {8.5, 0.5, 0.5}, {10.4, 0.28, 0.4}, {12.1, 0.36, 0.44}, {13.6, 0.5, 0.5}};
+    static constexpr Look kMore[] = {{0.7, 0.035, -0.02}, {1.6, -0.03, 0.03}, {2.9, 0.02, 0.035}, {3.5, -0.035, -0.03}, {4.5, 0, 0}};
+    const bool adds = !more.empty();
+    Element e{L"keys", {{L"property", L"weight"}}, {}, 0};
+    if (adds) e.attributes.insert(e.attributes.end(), {{L"add", L"true"}, {L"id", more}});
+    e.attributes.emplace_back(L"clip", clip);
+    const auto key = [&](double at, double value, bool leaves) {
+        Element k{L"key", {{L"at", Text(at)}, {L"value", Text(value)}}, {}, 0};
+        if (leaves) k.attributes.emplace_back(L"ease", L"smooth");
+        e.children.push_back(std::move(k));
+    };
+    double now = adds ? 0 : 0.5;
+    key(0, now, false);
+    const auto go = [&](const Look &look) {
+        const double to = across ? look.across : look.up, rest = adds ? 0 : 0.5;
+        // Towards the middle a little while it rests. A longer way takes longer, as it does an eye.
+        const double drifted = std::round((now + (rest - now) * 0.06) * 1000) / 1000;
+        key(look.at, drifted, true);
+        key(std::round((look.at + (adds ? 0.05 : 0.06 + 0.1 * std::abs(look.across - 0.5))) * 1000) / 1000, to, false);
+        now = to;
+    };
+    if (adds) for (const Look &l : kMore) go(l);
+    else for (const Look &l : kLooks) go(l);
     return e;
 }
 
@@ -3418,6 +3462,12 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
         return e ? std::optional(*e) : std::nullopt;
     };
     const bool other = again && then.whole() != made.whole;
+    const bool gaze = !made.whole && !made.iris.empty();
+    // The clips the iris's tracks are in, which go with it.
+    std::set<std::wstring> looked;
+    if (again && !gaze && !then.iris.empty())
+        if (const Scene::At iris = s.Layer(then.iris))
+            Each(*iris, [&](const Element &e) { if (IsMotion(e) && e.Find(L"clip")) looked.insert(Get(e, L"clip")); });
     std::wstring blink, twice;
     const auto closing = [&](Element *layer, size_t eye) {
         const std::wstring &id = made.shapes[eye];
@@ -3480,7 +3530,7 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
     if (made.whole) {
         if (again && !then.whole())
             if (const Scene::At group = s.Layer(then.group)) group.parent->children.erase(group.parent->children.begin() + group.index);
-        parts.group = parts.eye = parts.skin = parts.lashes = L"";
+        parts.group = parts.eye = parts.iris = parts.skin = parts.lashes = L"";
         for (size_t i = 0; i < made.shapes.size(); ++i) closing(&*s.Layer(made.layer), i);
         const std::wstring rig = Get(*s.Layer(made.layer), L"rig");
         if (!made.finer.empty()) s.meshes[rig].finer = made.finer;
@@ -3495,12 +3545,47 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             for (const wchar_t *name : {L"opacity", L"hidden", L"when"})
                 if (const std::wstring *value = at->Find(name)) Put(&group, name, *value);
             parts.group = Get(group, L"id");
-            std::wstring *const ids[3] = {&parts.eye, &parts.skin, &parts.lashes};
-            for (int i = 0; i < 3; ++i) {
+            std::wstring *const ids[4] = {&parts.eye, &parts.iris, &parts.skin, &parts.lashes};
+            for (int i = 0; i < 4; ++i) {
+                if (ids[i] == &parts.iris) continue;
                 *ids[i] = s.NewId(kEyeParts[i]);
                 group.children.push_back({L"layer", {{L"id", *ids[i]}}, {}, 0});
             }
             at.parent->children.insert(at.parent->children.begin() + at.index + 1, std::move(group));
+            parts.iris = L"";
+        }
+        if (!gaze && !parts.iris.empty()) {
+            if (const Scene::At iris = s.Layer(parts.iris)) iris.parent->children.erase(iris.parent->children.begin() + iris.index);
+            parts.iris = L"";
+        }
+        // Over the eye and under the skin, which covers it wherever the lids are.
+        if (gaze && parts.iris.empty()) {
+            parts.iris = s.NewId(kEyeParts[1]);
+            Element iris{L"layer", {{L"id", parts.iris}}, {}, 0};
+            const auto add = [&](const wchar_t *shape, const Element *moved, const Element *more) {
+                Element e{L"shape", {{L"id", shape}, {L"weight", moved ? L"0.5" : L"1"}}, {}, 0};
+                for (const Element *track : {moved, more})
+                    if (track) e.children.push_back(*track);
+                iris.children.push_back(std::move(e));
+            };
+            const auto clip = [&](const char *name, const wchar_t *length, const wchar_t *delay, const wchar_t *gap) {
+                const std::wstring id = s.NewId(L"clip");
+                s.Clips(true)->children.push_back({L"clip", {{L"id", id}, {L"length", length}, {L"delay", delay}, {L"gap", gap}}, {}, 0});
+                s.Name(id, i18n::Tr(name));
+                return id;
+            };
+            const std::wstring about = clip("eyes.clip_gaze", kGazeLength, L"0.5", L"0.5-3"), more = clip("eyes.clip_gaze_more", kGazeMoreLength, L"1.7", L"0.3-1.6");
+            const std::wstring track = s.NewId(L"track");
+            long long n = 0;
+            ParseInt(std::wstring_view(track).substr(6), &n);
+            const Element across = Gaze(about, true, L""), up = Gaze(about, false, L""), moreAcross = Gaze(more, true, track), moreUp = Gaze(more, false, L"track-" + std::to_wstring(n + 1));
+            add(eyemaker::kLookAcross, &across, &moreAcross), add(eyemaker::kLookUp, &up, &moreUp), add(eyemaker::kLookMiddle, nullptr, nullptr);
+            const Scene::At skin = s.Layer(parts.skin), eye = s.Layer(parts.eye);
+            Element *group = &*s.Layer(parts.group);
+            const auto first = std::find_if(group->children.begin(), group->children.end(), IsLayer);
+            if (skin) skin.parent->children.insert(skin.parent->children.begin() + skin.index, std::move(iris));
+            else if (eye) eye.parent->children.insert(eye.parent->children.begin() + eye.index + 1, std::move(iris));
+            else group->children.insert(first, std::move(iris));
         }
         // Placed in the units of the layer's box, as that is now.
         sg::Document now;
@@ -3514,11 +3599,11 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
         }
         // In ten-thousandths, as a state keeps them, so that a project opened again has the same.
         parts.width = std::round(box.w * 10000) / 10000, parts.height = std::round(box.h * 10000) / 10000;
-        const std::wstring *const pictures[3] = {&made.eye, &made.skin, &made.lashes}, *const rigs[3] = {nullptr, &made.skinRig, &made.lashesRig};
-        const std::wstring *const ids[3] = {&parts.eye, &parts.skin, &parts.lashes};
-        for (int i = 0; i < 3; ++i) {
+        const std::wstring *const pictures[4] = {&made.eye, &made.iris, &made.skin, &made.lashes}, *const rigs[4] = {nullptr, &made.irisRig, &made.skinRig, &made.lashesRig};
+        const std::wstring *const ids[4] = {&parts.eye, &parts.iris, &parts.skin, &parts.lashes};
+        for (int i = 0; i < 4; ++i) {
             // One the person has taken out stays out.
-            if (!s.Layer(*ids[i])) continue;
+            if (ids[i]->empty() || !s.Layer(*ids[i])) continue;
             const auto keep = [&](const wchar_t *attribute, const wchar_t *kind, const wchar_t *folder, const std::wstring &pixels) {
                 const std::wstring asset = Get(*s.Layer(*ids[i]), attribute);
                 if (!asset.empty() && s.Uses(asset) == 1) return s.SetPixels(asset, pixels), asset;
@@ -3535,6 +3620,11 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             const std::wstring rig = keep(L"rig", L"rig", L"rigs", *rigs[i]);
             // Its points lie along the lids: it is never made anew but with the eyes.
             s.meshes[rig].locked = true;
+            if (ids[i] == &parts.iris) {
+                for (const auto &[shape, name] : {std::pair{eyemaker::kLookAcross, "eyes.look_across"}, std::pair{eyemaker::kLookUp, "eyes.look_up"}, std::pair{eyemaker::kLookMiddle, "eyes.look_middle"}})
+                    if (const std::wstring of = rig + L"/" + std::wstring(Scene::kShape) + shape; s.NameOf(of).empty()) s.Name(of, i18n::Tr(name));
+                continue;
+            }
             auto &list = s.Layer(*ids[i])->children;
             list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) {
                 return c.name == L"shape" && (Get(c, L"id") == L"left" || Get(c, L"id") == L"right") && std::find(made.shapes.begin(), made.shapes.end(), Get(c, L"id")) == made.shapes.end();
@@ -3546,9 +3636,18 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
         }
         s.made.push_back(parts.group);
     }
-    parts.from = EyesOfNow(m, made.layer);
+    DropClips(s, looked);
+    if (!made.irises.empty()) {
+        std::vector<project::Eye> &eyes = s.eyes[made.layer];
+        for (size_t i = 0; i < eyes.size() && i < made.irises.size(); ++i)
+            if (!eyes[i].iris) eyes[i].iris = made.irises[i];
+    }
     parts.count = (int)made.shapes.size();
     parts.style = made.style;
+    parts.style.gaze = gaze;
+    Moment lines = m;
+    lines.eyes = s.eyes;
+    parts.from = EyesOfNow(lines, made.layer, gaze);
     parts.repair = made.repair, parts.repairX = made.repairX, parts.repairY = made.repairY;
     s.lids[made.layer] = parts;
     return s.Done();
@@ -4861,6 +4960,11 @@ void WriteEye(json::Writer &w, const project::Eye &eye) {
         for (const project::Eye::Point &p : *points) point(p);
         w.EndArray();
     }
+    if (eye.iris) {
+        w.Key(L"iris").BeginArray();
+        for (const project::Eye::Point &p : {eye.iris->middle, eye.iris->side, eye.iris->under}) point(p);
+        w.EndArray();
+    }
     w.EndObject();
 }
 
@@ -4880,6 +4984,10 @@ bool EyesFrom(const json::Value &v, std::vector<project::Eye> *out) {
         for (const auto &[name, points] : {std::pair{L"upper", &eye.upper}, std::pair{L"lash", &eye.lash}, std::pair{L"lower", &eye.lower}}) {
             ok = ok && e[name].size() == (size_t)project::Eye::kPoints;
             for (size_t i = 0; ok && i < points->size(); ++i) ok = point(e[name][i], &(*points)[i]);
+        }
+        if (const json::Value &iris = e[L"iris"]; !iris.IsNull()) {
+            project::Eye::Iris &to = eye.iris.emplace();
+            ok = ok && iris.size() == 3 && point(iris[0], &to.middle) && point(iris[1], &to.side) && point(iris[2], &to.under);
         }
         if (!ok) return false;
         out->push_back(eye);
@@ -5116,8 +5224,9 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
     // What closes them: the layers, or shapes of the layer's own rig; `old` once the picture or a line is another.
     w.Key(L"lids").BeginObject();
     for (const auto &[layer, parts] : m.lids) {
-        w.Key(layer).BeginObject().Member(L"whole", parts.whole()).Member(L"group", parts.group).Member(L"old", parts.from != EyesOfNow(m, layer));
+        w.Key(layer).BeginObject().Member(L"whole", parts.whole()).Member(L"group", parts.group).Member(L"old", parts.from != EyesOfNow(m, layer, parts.style.gaze));
         w.Member(L"closed", parts.style.closed).Member(L"thickness", parts.style.thickness).Member(L"curve", parts.style.curve).Member(L"strands", parts.style.strands);
+        w.Member(L"gaze", parts.style.gaze).Member(L"reach", parts.style.reach);
         w.Member(L"repaired", !parts.repair.empty()).EndObject();
     }
     w.EndObject();

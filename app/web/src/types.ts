@@ -293,17 +293,20 @@ export interface BonePhysics {
 }
 // An eye framed on a layer's picture (app/src/projectfolder.h Eye): the box it was framed by, left, top, right and
 // bottom, and its three lines -- the top edge of the upper lashes, their bottom edge, and the lower lid -- each from
-// the left corner through its own points to the right corner. Places are parts of the picture, [x, y].
+// the left corner through its own points to the right corner. `iris`, once it has been looked for: an ellipse, by its
+// middle and the ends of its half axes to the right and down. Places are parts of the picture, [x, y].
 export interface SceneEye {
   box: [number, number, number, number];
   corners: [number, number][];
   upper: [number, number][];
   lash: [number, number][];
   lower: [number, number][];
+  iris?: [number, number][];
 }
 // The closing eyes made of a layer (app/src/projectfolder.h EyeParts) and the style they have: a group of layers, or with
 // `whole` shapes of the layer's own rig. `old`: the picture or the lines are others now. `repaired`: skin was painted.
-export interface SceneEyeLids { whole: boolean; group: string; old: boolean; closed: number; thickness: number; curve: number; strands: boolean; repaired: boolean }
+// `gaze`: the iris is a layer of its own, which looks about, `reach` of the usual way.
+export interface SceneEyeLids { whole: boolean; group: string; old: boolean; closed: number; thickness: number; curve: number; strands: boolean; gaze: boolean; reach: number; repaired: boolean }
 // How a rig's mesh is made (app/src/projectfolder.h MeshSetup): how much closer its points are than by themselves, how far
 // it reaches past what the picture shows as a part of its longer side (0 for as far as by itself), and the pixels of the
 // masks of where its points lie closer still and of what no swaying bone moves, empty for none. `effects`: how far the

@@ -10,7 +10,7 @@ import { countOf, endsAt } from './bonetree';
 import { track } from './brush';
 import { liesOf } from './posemath';
 import { pickBone, posedBone, pressPose } from './posing';
-import { onLids, shutAt } from './eyeslids';
+import { lookAt, onLids, shutAt } from './eyeslids';
 import { bend, boneLayer, holds, nextSway } from './rig';
 import { askHit, bonePart, chainPart, chainsOf, findLayer, sceneLayer } from './scene';
 import { inBox, boxOf, framesOf, jointsOf, tell, type Size } from './scenepointer';
@@ -28,17 +28,18 @@ export const moved = () => joint;
 /* --- what the stage is told --- */
 // Pointed at, the bones stand still to be taken, and go on a little after.
 const ON_MS = 350;
-let on = '', said = '', pointed = false, later = 0, shownShut: number | null = null, alone = false;
+let on = '', said = '', pointed = false, later = 0, shownShut: number | null = null, shownLook = '', alone = false;
 function say() {
   // Weights, and the mesh, are shown where the picture is at rest; a shape that is edited alone at its whole weight; the
   // eyes on the picture at rest, as their lines are of it, with nothing drawn over it. Bones are posed as they are at the playhead.
   const t = boneTool(), eyes = !!on && t.mode === 'shapes' && t.shaping === 'eyes', shape = on && t.mode === 'shapes' && t.shaping !== 'view' && !eyes && t.shape ? t.shape : '';
-  const shown = eyes ? shutAt() : null;
-  const m = { layer: on, alone: eyes, rest: t.mode !== 'pose' && (!!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh))), shape, ...(shown !== null ? { lids: shown } : {}) }, text = JSON.stringify(m);
+  const shown = eyes ? shutAt() : null, gaze = eyes ? lookAt() : null;
+  const m = { layer: on, alone: eyes, rest: t.mode !== 'pose' && (!!line || !!joint || pointed || !!shape || eyes || (!!on && (t.mode === 'weights' || t.mode === 'mesh' || t.mesh))), shape, ...(shown !== null ? { lids: shown } : {}), ...(gaze ? { gaze } : {}) }, text = JSON.stringify(m);
   if (text !== said) send('projectBones', m);
   // Held at one moment, the stage does not ask for another frame by itself.
-  if (shown !== shownShut || eyes !== alone) askStage();
+  if (shown !== shownShut || `${gaze}` !== shownLook || eyes !== alone) askStage();
   shownShut = shown;
+  shownLook = `${gaze}`;
   alone = eyes;
   said = text;
   tell();

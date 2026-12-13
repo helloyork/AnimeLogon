@@ -65,13 +65,16 @@ bool MeshOf(std::wstring_view text, MeshSetup *out) {
 }
 
 // An eye's places as a state line has them: its box, its corners, then the points of its upper line, its lash line and
-// its lower lid, x before y, each in whole hundred-thousandths of the picture (Eye::kUnit), from 0 to 100000.
-constexpr int kEyeNumbers = 4 + 2 * (2 + 3 * Eye::kPoints);
+// its lower lid, and where it has one its iris's middle, side and under, x before y, each in whole hundred-thousandths of
+// the picture (Eye::kUnit), from 0 to 100000.
+constexpr int kEyeNumbers = 4 + 2 * (2 + 3 * Eye::kPoints), kIrisNumbers = 6;
 template <class F> void EachNumberOf(Eye &eye, const F &f) {
     for (double &v : eye.box) f(v);
     for (Eye::Point &p : eye.corners) f(p.x), f(p.y);
     for (auto *points : {&eye.upper, &eye.lash, &eye.lower})
         for (Eye::Point &p : *points) f(p.x), f(p.y);
+    if (eye.iris)
+        for (Eye::Point *p : {&eye.iris->middle, &eye.iris->side, &eye.iris->under}) f(p->x), f(p->y);
 }
 std::string EyeText(Eye eye) {
     std::string out;
@@ -81,6 +84,8 @@ std::string EyeText(Eye eye) {
 bool EyeOf(std::wstring_view text, Eye *out) {
     int read = 0;
     bool ok = true;
+    const bool iris = std::count(text.begin(), text.end(), L' ') + 1 == kEyeNumbers + kIrisNumbers;
+    if (iris) out->iris.emplace();
     EachNumberOf(*out, [&](double &v) {
         const size_t space = std::min(text.find(L' '), text.size());
         long long n = 0;
@@ -89,17 +94,18 @@ bool EyeOf(std::wstring_view text, Eye *out) {
         text.remove_prefix(std::min(text.size(), space + 1));
         ++read;
     });
-    return ok && read == kEyeNumbers && text.empty();
+    return ok && read == kEyeNumbers + (iris ? kIrisNumbers : 0) && text.empty();
 }
 
 // "<group> <eye> <skin> <lashes> <made from> <eyes> <closed> <thickness> <curve> <strands> <repair> <x> <y> <width> <height>", "-" for an empty
-// word, the style's numbers in whole hundredths; then the box's two, in ten-thousandths.
+// word, the style's numbers in whole hundredths; then the box's two, in ten-thousandths. Where the eyes look about,
+// " <iris> <reach>" after that.
 std::string PartsText(const EyeParts &p) {
     const auto word = [](const std::wstring &s) { return (s.empty() ? std::string("-") : ToUtf8(s)) + " "; };
     const auto number = [](double v) { return std::to_string(std::llround(v * 100)) + " "; };
     return word(p.group) + word(p.eye) + word(p.skin) + word(p.lashes) + word(p.from) + std::to_string(p.count) + " " + number(p.style.closed) + number(p.style.thickness) +
            number(p.style.curve) + (p.style.strands ? "1 " : "0 ") + word(p.repair) + std::to_string(p.repairX) + " " + std::to_string(p.repairY) + " " + std::to_string(std::llround(p.width * 10000)) + " " +
-           std::to_string(std::llround(p.height * 10000));
+           std::to_string(std::llround(p.height * 10000)) + (p.style.gaze ? " " + word(p.iris) + std::to_string(std::llround(p.style.reach * 100)) : "");
 }
 bool PartsOf(std::wstring_view text, EyeParts *out) {
     std::vector<std::wstring> words;
@@ -108,18 +114,21 @@ bool PartsOf(std::wstring_view text, EyeParts *out) {
         words.emplace_back(text.substr(0, space));
         text.remove_prefix(std::min(text.size(), space + 1));
     }
-    if (words.size() != 15) return false;
+    const bool gaze = words.size() == 17;
+    if (words.size() != 15 && !gaze) return false;
     std::wstring *const named[] = {&out->group, &out->eye, &out->skin, &out->lashes, &out->from};
     for (size_t i = 0; i < std::size(named); ++i) {
         if (!IsWord(words[i])) return false;
         *named[i] = words[i] == L"-" ? L"" : words[i];
     }
-    long long n[9] = {};
-    const size_t at[9] = {5, 6, 7, 8, 9, 11, 12, 13, 14};
-    for (size_t i = 0; i < 9; ++i)
+    long long n[10] = {};
+    const size_t at[10] = {5, 6, 7, 8, 9, 11, 12, 13, 14, 16};
+    if (gaze && !IsWord(words[15])) return false;
+    for (size_t i = 0; i < (gaze ? 10u : 9u); ++i)
         if (!ParseInt(words[at[i]], &n[i]) || std::abs(n[i]) > 10000000000) return false;
     out->count = (int)n[0];
-    out->style = {n[1] / 100.0, n[2] / 100.0, n[3] / 100.0, n[4] != 0};
+    out->style = {n[1] / 100.0, n[2] / 100.0, n[3] / 100.0, n[4] != 0, gaze, gaze ? n[9] / 100.0 : 1};
+    out->iris = !gaze || words[15] == L"-" ? L"" : words[15];
     out->repairX = (int)n[5], out->repairY = (int)n[6];
     out->width = n[7] / 10000.0, out->height = n[8] / 10000.0;
     out->repair = words[10] == L"-" ? L"" : words[10];

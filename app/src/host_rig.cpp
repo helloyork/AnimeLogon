@@ -12,10 +12,11 @@
 // From the page:
 //   projectRig {layer, edits, gesture}   edits to a layer's bones (rigedit::Make), one step; answered by
 //                                        projectAnswer, `made` being the chains drawn
-//   projectBones {layer, rest, shape, lids}   the layer whose joints each frame says the places of
+//   projectBones {layer, rest, shape, lids, gaze}   the layer whose joints each frame says the places of
 //                                        (LiveStage::Places), empty for none, whether it is at rest, and the shape of
 //                                        its rig it shows alone at its whole weight, empty for none; `lids`, how far
-//                                        its eyes are shown closed, 0 to 1, left out for as the scene has them
+//                                        its eyes are shown closed, 0 to 1, left out for as the scene has them, and
+//                                        `gaze`, where they look, [across, up], 0 to 1 each, 0.5 for as the picture does
 //   projectSculpt {layer, edits}         edits of the layer's shapes (rigpaint.h EditShapes) shown on the stage before
 //                                        they are made: a stroke while it is drawn. No step; without edits the stage
 //                                        shows the project again. Answered by projectOffsets {seq, why, shape, moves}:
@@ -26,10 +27,13 @@
 //                                        (rigedit::WriteWeights), made on a thread of its own
 //   projectEyes {layer, box}             the eyes in a box over the layer's picture (eyefinder.h), the box [left, top,
 //                                        right, bottom] in parts of the picture. No step: answered by projectEyes
-//                                        {seq, why, eyes}, each eye as sceneedit::WriteEye writes it
+//                                        {seq, why, eyes}, each eye as sceneedit::WriteEye writes it. With `irises` in
+//                                        place of the box, the eyes the layer has, each with its iris, which is looked
+//                                        for where it has none
 //   projectEyesMake {layer, style, whole, stroke, clear, gesture}   the closing eyes of a layer made of its picture and
 //                                        its eyes' lines (eyemaker.h), or made again, one step. style {closed,
-//                                        thickness, curve, strands}, as they were made last where left out; `whole`,
+//                                        thickness, curve, strands, gaze, reach}, as they were made last where left out;
+//                                        with `gaze` an eye without an iris has the one found for it from then on; `whole`,
 //                                        as shapes of the layer's own rig; `stroke` {points, radius, softness, strength,
 //                                        from, clone} painted on the skin over them, places in parts of the picture,
 //                                        the radius in parts of its width, or `clear`, with what was painted gone.
@@ -250,6 +254,11 @@ void Host::MakeEyes(RigJob &job, project::Folder &folder) {
         }
         lids.rig = true;
     } else {
+        if (lids.made.style.gaze)
+            for (project::Eye &eye : lids.eyes) {
+                if (!eye.iris) eye.iris = eyefinder::FindIris(picture, eye).iris;
+                lids.made.irises.push_back(*eye.iris);
+            }
         eyemaker::Repair repair;
         if (const scenedraft::PixelsRef painted = lids.made.repair.empty() ? nullptr : folder.Get(lids.made.repair)) repair = {lids.made.repairX, lids.made.repairY, *painted};
         eyemaker::Made made;
@@ -261,6 +270,7 @@ void Host::MakeEyes(RigJob &job, project::Folder &folder) {
         }
         for (const rig::Shape &s : made.skinRig.shapes) lids.made.shapes.push_back(s.id);
         lids.made.part = {(double)made.area.left / picture.width, (double)made.area.top / picture.height, (double)made.area.right / picture.width, (double)made.area.bottom / picture.height};
+        if (made.iris.width > 0 && (!put(std::move(made.iris), &lids.made.iris) || !keep(made.irisRig, &lids.made.irisRig))) return;
         if (!put(std::move(made.eye), &lids.made.eye) || !put(std::move(made.skin), &lids.made.skin) || !put(std::move(made.lashes), &lids.made.lashes) ||
             !keep(made.skinRig, &lids.made.skinRig) || !keep(made.lashesRig, &lids.made.lashesRig))
             return;
@@ -310,7 +320,9 @@ void Host::ProjectEyesMake(const json::Value &m, int seq) {
     const json::Value &style = m[L"style"];
     const auto number = [&](const wchar_t *name, double *to) { if (style[name].IsNumber()) *to = std::round(style[name].Num() * 100) / 100; };
     number(L"closed", &lids.made.style.closed), number(L"thickness", &lids.made.style.thickness), number(L"curve", &lids.made.style.curve);
+    number(L"reach", &lids.made.style.reach);
     if (!style[L"strands"].IsNull()) lids.made.style.strands = style[L"strands"].Bool();
+    if (!style[L"gaze"].IsNull()) lids.made.style.gaze = style[L"gaze"].Bool();
     if (!m[L"whole"].IsNull()) lids.made.whole = m[L"whole"].Bool();
     if (!project::EyeStyle::Fits(lids.made.style)) return refuse("project.refused.value");
     for (const project::Eye &eye : lids.eyes) lids.made.whole = lids.made.whole || eyemaker::HeightOf(*picture, eye) < eyemaker::kLeastHeight;
@@ -432,7 +444,7 @@ void Host::CheckRigs() {
     Rigged(d.nodes, &layers);
     // Those of closing eyes are made with their pictures (eyemaker.h), and never anew for them.
     std::set<std::wstring> lids;
-    for (const auto &[layer, parts] : projects_.now().animation->lids) lids.insert({parts.skin, parts.lashes});
+    for (const auto &[layer, parts] : projects_.now().animation->lids) lids.insert({parts.iris, parts.skin, parts.lashes});
     for (const sg::Node *n : layers) {
         if (lids.count(n->id)) continue;
         auto job = std::make_shared<RigJob>();
@@ -501,6 +513,8 @@ void Host::ProjectBones(const json::Value &m) {
     shapeOf_ = layer.empty() ? std::wstring() : m[L"shape"].Str();
     alone_ = m[L"alone"].Bool() && !layer.empty();
     lidsAt_ = !layer.empty() && m[L"lids"].IsNumber() ? std::clamp(m[L"lids"].Num(), 0.0, 1.0) : -1;
+    gazeAt_.reset();
+    if (const json::Value &gaze = m[L"gaze"]; !layer.empty() && gaze.size() == 2) gazeAt_ = {std::clamp(gaze[0].Num(), 0.0, 1.0), std::clamp(gaze[1].Num(), 0.0, 1.0)};
     if (layer.empty()) rigPictures_ = {}, weighedRig_ = nullptr;
     if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
     sg::Document d;
@@ -546,19 +560,25 @@ scenedraft::StateRef Host::StageScene() {
     }
     // A stroke of a shape is shown with the rig it would make, until the project has that or another.
     if (sculpt_.of && sculpt_.of != projects_.now().animation) sculpt_ = {};
-    const auto parts = held && lidsAt_ >= 0 ? projects_.now().animation->lids.find(bonesOf_) : std::map<std::wstring, project::EyeParts>::const_iterator{};
-    const bool lids = held && lidsAt_ >= 0 && parts != projects_.now().animation->lids.end();
-    if (!held || (shapeOf_.empty() && !sculpt_.pixels && !lids)) {
+    const bool eyes = held && (lidsAt_ >= 0 || gazeAt_);
+    const auto parts = eyes ? projects_.now().animation->lids.find(bonesOf_) : std::map<std::wstring, project::EyeParts>::const_iterator{};
+    const bool made = eyes && parts != projects_.now().animation->lids.end(), lids = made && lidsAt_ >= 0;
+    const auto gaze = made && !parts->second.iris.empty() ? gazeAt_ : std::nullopt;
+    if (!held || (shapeOf_.empty() && !sculpt_.pixels && !lids && !gaze)) {
         shaped_ = {};
         return held;
     }
-    if (shaped_.of != held || shaped_.layer != bonesOf_ || shaped_.shape != shapeOf_ || shaped_.live != sculpt_.name || shaped_.lids != (lids ? lidsAt_ : -1)) {
+    if (shaped_.of != held || shaped_.layer != bonesOf_ || shaped_.shape != shapeOf_ || shaped_.live != sculpt_.name || shaped_.lids != (lids ? lidsAt_ : -1) || shaped_.gaze != gaze) {
         auto scene = std::make_shared<scenedraft::State>(*held);
         if (lids) {
             const project::EyeParts &p = parts->second;
             const wchar_t *const *shapes = p.whole() ? eyemaker::kOnFigure : eyemaker::kShapes;
             scene->document = rigedit::Weighed(scene->document, p.whole() ? std::vector<std::wstring>{bonesOf_} : std::vector<std::wstring>{p.skin, p.lashes},
                                                std::vector<std::wstring>(shapes, shapes + p.count), lidsAt_);
+        }
+        if (gaze) {
+            scene->document = rigedit::Weighed(scene->document, {parts->second.iris}, {eyemaker::kLookAcross}, (*gaze)[0]);
+            scene->document = rigedit::Weighed(scene->document, {parts->second.iris}, {eyemaker::kLookUp}, (*gaze)[1]);
         }
         if (sculpt_.pixels) scene->pixels[sculpt_.asset] = sculpt_.name;
         // Only a shape the rig has: one just taken away may still be asked for.
@@ -574,7 +594,7 @@ scenedraft::StateRef Host::StageScene() {
                                   rig::Read(sculpt_.pixels->bytes.data(), sculpt_.pixels->bytes.size(), &live, nullptr);
             if ((rig && has(*rig)) || (sculpted && has(live))) scene->document = rigedit::Shown(scene->document, bonesOf_, shapeOf_);
         }
-        shaped_ = {held, bonesOf_, shapeOf_, sculpt_.name, lids ? lidsAt_ : -1, std::move(scene)};
+        shaped_ = {held, bonesOf_, shapeOf_, sculpt_.name, lids ? lidsAt_ : -1, gaze, std::move(scene)};
     }
     return shaped_.scene;
 }
@@ -636,15 +656,22 @@ void Host::ProjectEyes(const json::Value &m, int seq) {
     };
     std::wstring layer, picture;
     std::array<double, 4> box{};
-    if (m[L"box"].size() != 4) return answer(i18n::Tr("project.refused.value"));
-    for (size_t i = 0; i < 4; ++i) box[i] = std::clamp(m[L"box"][i].Num(), 0.0, 1.0);
+    const bool irises = m[L"irises"].Bool();
+    if (!irises && m[L"box"].size() != 4) return answer(i18n::Tr("project.refused.value"));
+    for (size_t i = 0; i < 4 && !irises; ++i) box[i] = std::clamp(m[L"box"][i].Num(), 0.0, 1.0);
     if (!projects_.open() || !projects_.now().animation ||
         !sceneedit::PictureUnder(*projects_.now().animation, {m[L"layer"].Str()}, &layer, &picture) || picture.empty())
         return answer(i18n::Tr("project.refused.gone"));
     const scenedraft::PixelsRef pixels = projects_.folder()->Get(picture);
     if (!pixels) return answer(i18n::Tr("project.refused.gone"));
     const auto began = std::chrono::steady_clock::now();
-    const std::vector<project::Eye> eyes = eyefinder::Find(*pixels, box);
+    std::vector<project::Eye> eyes = irises ? sceneedit::EyesOf(*projects_.now().animation, m[L"layer"].Str()) : eyefinder::Find(*pixels, box);
+    for (project::Eye &eye : eyes) {
+        if (!irises || eye.iris) continue;
+        const eyefinder::FoundIris found = eyefinder::FindIris(*pixels, eye);
+        ALOG(L"eyes: an iris on %s %s, %.3f", layer.c_str(), found.found ? L"found" : L"put in the middle", found.score);
+        eye.iris = found.iris;
+    }
     ALOG(L"eyes: %zu found on %s in %lld ms", eyes.size(), layer.c_str(),
          (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count());
     w.Key(L"eyes").BeginArray();

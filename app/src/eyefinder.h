@@ -21,6 +21,17 @@ namespace app::eyefinder {
 // scenedraft::Format::Color: none, one, or a pair side by side, left to right. Places are rounded to Eye::kUnit.
 std::vector<project::Eye> Find(const animelogon::scenedraft::Pixels &picture, const std::array<double, 4> &box);
 
+// The iris of an eye whose lines are where they belong, as an ellipse of which the lids leave a part to see: where the
+// white beside it begins, all round, and what is inside is unlike that white. `found` is false where nothing stands out so:
+// it is then one of a usual size in the middle of the eye, for the person to put right. The same pixels and lines always
+// give the same.
+struct FoundIris {
+    project::Eye::Iris iris;
+    bool found = false;
+    double score = 0;  // how well it stands out, for measuring the finder
+};
+FoundIris FindIris(const animelogon::scenedraft::Pixels &picture, const project::Eye &eye);
+
 // A line of an eye as it is drawn: a smooth curve (Catmull-Rom) from `from` through `points` to `to`, as `count` places
 // along it, the first `from` and the last `to`.
 std::vector<project::Eye::Point> Curve(const project::Eye::Point &from, const std::array<project::Eye::Point, project::Eye::kPoints> &points,

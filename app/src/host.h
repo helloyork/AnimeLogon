@@ -729,6 +729,7 @@ private:
         animelogon::scenedraft::StateRef scene;
     } uncovered_;
     double lidsAt_ = -1;  // how far the eyes of the tool's layer are shown closed, 0 to 1, or below 0 for as the scene has them
+    std::optional<std::array<double, 2>> gazeAt_;  // and where they look, across and up, 0 to 1 each; without, as the scene has them
     struct {
         project::AnimationRef of;  // what it was made from: once the project is another, it is done with
         std::wstring asset, name;
@@ -740,6 +741,7 @@ private:
         animelogon::scenedraft::StateRef of;
         std::wstring layer, shape, live;
         double lids = -1;
+        std::optional<std::array<double, 2>> gaze;
         animelogon::scenedraft::StateRef scene;
     } shaped_;
 
