@@ -375,6 +375,11 @@ export function fitted(span: [number, number] | null, margin = 0.1): { lo: numbe
   hi += pad;
   return { lo, hi };
 }
+// What shows opened up to take these values in, with room beyond them as `fitted` leaves; unchanged where it has them all.
+export function including(shown: { lo: number; hi: number }, values: number[], margin = 0.1): { lo: number; hi: number } {
+  const least = Math.min(...values), most = Math.max(...values), lo = Math.min(shown.lo, least), hi = Math.max(shown.hi, most), room = (hi - lo) * margin;
+  return { lo: lo < shown.lo ? lo - room : lo, hi: hi > shown.hi ? hi + room : hi };
+}
 // Lines across the values every so much, as many as leave at least `room` pixels between them.
 export function gridStep(span: number, pixels: number, room = 28): number {
   if (!(span > 0) || !(pixels > 0)) return 1;

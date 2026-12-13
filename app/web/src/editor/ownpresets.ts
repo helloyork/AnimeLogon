@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { currentLang, t as tr, tn, type Key } from '../i18n';
 import { send } from '../native';
 import { pv } from '../preview';
-import { openDialog, toast } from '../store';
+import { getState, openDialog, toast } from '../store';
 import type { FromNative, OwnPreset, PresetAnswer, PresetKind, Worn } from '../types';
 import { put, take, type PresetOf } from './presetapply';
 import { effectName } from './scenewords';
@@ -29,6 +29,34 @@ export function setPresets({ list, deleted, unread }: Presets) {
 }
 // Asked for as a project is opened, and where they are listed: another Editor may have saved some since.
 export const askPresets = () => send('presetList');
+
+// Several presets can have the same values, ours and the author's own. Which of the author's own was chosen for an effect, a
+// strand or a layer is not part of the theme: it is kept on this computer, by project, and then by what it was chosen for.
+const CHOSEN_KEPT = 'editor.presets';
+type Chosen = Record<string, Record<string, string>>;
+function chosenKept(): Chosen {
+  try {
+    const kept = JSON.parse(globalThis.localStorage?.getItem(CHOSEN_KEPT) ?? '{}');
+    return Object.fromEntries(Object.entries(kept ?? {}).filter((e): e is [string, Record<string, string>] => !!e[1] && typeof e[1] === 'object'));
+  } catch {
+    return {};
+  }
+}
+let chosen = chosenKept();
+type ChosenFor = Exclude<PresetOf, { kind: 'effect' }> | { kind: 'effect'; effect: { id: string } };
+const forWhat = (of: ChosenFor) => [of.kind, of.kind === 'effect' ? of.effect.id : of.kind === 'particles' ? of.layer.id : of.kind === 'camera' ? '' : `${of.layer.id}/${of.bone}`].join(' ');
+const inProject = () => getState().project?.id ?? '';
+export const presetChosen = (of: ChosenFor): string => chosen[inProject()]?.[forWhat(of)] ?? '';
+// `preset`: the id of one of the author's own, or '' for one of ours, which is what nothing kept means.
+export function choosePreset(of: ChosenFor, preset: string) {
+  const project = inProject(), what = forWhat(of);
+  if (presetChosen(of) === preset) return;
+  const all = chosenKept(), { [project]: mine = {}, ...others } = all, { [what]: _, ...rest } = mine, next = preset ? { ...rest, [what]: preset } : rest;
+  chosen = Object.keys(next).length ? { ...others, [project]: next } : others;
+  globalThis.localStorage?.setItem(CHOSEN_KEPT, JSON.stringify(chosen));
+  now = { ...now };
+  told.forEach(f => f());
+}
 
 // Those that can be put on it.
 export const presetsFor = (of: PresetOf, list: OwnPreset[]) => list.filter(p => p.kind === of.kind && (of.kind !== 'effect' || p.type === of.effect.type));
@@ -82,6 +110,7 @@ export function saveAsPreset(of: PresetOf, name: string) {
     run: async named => {
       const a = await askPreset('presetSave', { preset: { ...preset, name: named }, ...(of.kind === 'particles' ? { layer: of.layer.id } : {}) });
       if (!a.ok) return refused('preset.refused.save', a);
+      if (a.ids[0]) choosePreset(of, a.ids[0]);
       // Under another name where there was one of that name already.
       toast(tr('preset.saved', { name: now.list.find(p => p.id === a.ids[0])?.name ?? named }));
     },
@@ -97,8 +126,9 @@ export const presetEdits = (of: PresetOf, p: OwnPreset, pictures: Worn[], s = sc
 // What is as it was saved is left so: no loop of it is closed for coming round smoothly.
 export const HOW = { loops: false } as const;
 export async function applyPreset(of: PresetOf, p: OwnPreset) {
-  const pictures = await wornOf(p);
-  return edit(presetEdits(of, p, pictures), { ...HOW, step: presetStep(p) });
+  const a = await edit(presetEdits(of, p, await wornOf(p)), { ...HOW, step: presetStep(p) });
+  if (a.ok) choosePreset(of, p.id);
+  return a;
 }
 
 export async function renamePreset(p: { id: string; name: string }, name: string) {

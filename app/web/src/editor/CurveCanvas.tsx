@@ -14,11 +14,14 @@
 // Dragging is drawn straight from the pointer, its edits going to the native side as they can (scene.ts liveEdits),
 // never through React's state while it lasts: the whole drag is one step to undo.
 import { Menu, MenuDivider, MenuItem, MenuItemRadio, MenuList, MenuPopover } from '@fluentui/react-components';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
+} from 'react';
 import { t as tr, type Key as Words } from '../i18n';
 import { cx, NumberInput } from '../ui/controls';
 import {
-  aligned, applied, curveAt, drawnKeys, fitted, flatOn, gridStep, handleMoved, handlesOf, influenceOf, sideSet, spanOf, speedOf, stillOf, stretchOf, turnsTogether,
+  aligned, applied, curveAt, drawnKeys, fitted, flatOn, gridStep, handleMoved, handlesOf, including, influenceOf, sideSet, spanOf, speedOf, stillOf, stretchOf, turnsTogether,
   type Applied, type CurveKeys, type CurveOp, type Picked, type Point,
 } from './curves';
 import { drawLater, LATER, sayLater, type Later } from './DopeSheet';
@@ -150,8 +153,10 @@ function picks(p: Picked, keys: { id: string; at: number }[], how: 'only' | 'add
 }
 export const pickedCount = (p: Picked) => [...p.values()].reduce((n, v) => n + v.length, 0);
 
+export type Reveal = (id: string, at: number) => void;
+
 const NONE: Total[] = [];
-export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', length = 0, label, className, style, onDrag, children }: {
+export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', length = 0, label, className, style, onDrag, reveal, children }: {
   curves: Curve[];
   totals?: Total[];
   picked: Picked;
@@ -170,6 +175,8 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   style?: CSSProperties;
   // Told when a drag of keys or handles begins and when it is over.
   onDrag?: (on: boolean) => void;
+  // Brings a key into view, up or down, for the numbers beside it that can put one out of it (KeyFields).
+  reveal?: RefObject<Reveal | null>;
   children?: ReactNode;
 }) {
   const wrap = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
@@ -187,6 +194,13 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
     return fitted(low <= high ? [low, high] : null);
   };
   useEffect(() => { values.current = span(); repaint(); }, [shownIds, totals.map(t => t.label).join('\n')]);
+  // Once the page has the curve as the edit left it, which may not have taken the value as it was typed.
+  useImperativeHandle(reveal, () => (id, at) => requestAnimationFrame(() => {
+    const k = now.current.curves.find(c => c.id === id)?.keys.find(x => near(x.at, at));
+    if (!k || !values.current) return;
+    values.current = including(values.current, k.v);
+    repaint();
+  }), []);
 
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -831,8 +845,9 @@ function numberText(v: number, every: number): string {
 // time is shown: in seconds, as a part of a whole (a particle's life, in per cent), or in words of its own (the time of
 // day), and what those typed stand for; `label` is what that is called where it is no time. Without `sides`, its handles are
 // left to the curve; `children` come after the numbers.
-export function KeyFields({ curves, picked, host, time, sides: shaped = true, className, children }: {
-  curves: Curve[]; picked: Picked; host: CurveHost; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null; label?: string }; sides?: boolean; className?: string; children?: ReactNode;
+// What a value typed puts out of view, the canvas brings back into it (`reveal`).
+export function KeyFields({ curves, picked, host, reveal, time, sides: shaped = true, className, children }: {
+  curves: Curve[]; picked: Picked; host: CurveHost; reveal: RefObject<Reveal | null>; time: 'seconds' | 'part' | { text: (at: number) => string; read: (text: string) => number | null; label?: string }; sides?: boolean; className?: string; children?: ReactNode;
 }) {
   const one = pickedCount(picked) === 1 ? [...picked].find(([, at]) => at.length)! : null;
   const cv = one ? curves.find(c => c.id === one[0]) : undefined, i = cv && one ? cv.keys.findIndex(k => near(k.at, one[1][0])) : -1;
@@ -843,6 +858,7 @@ export function KeyFields({ curves, picked, host, time, sides: shaped = true, cl
     if (!edits.length) return;
     const answer = await edit(edits);
     host.settled?.(op, answer.ok);
+    if (answer.ok && op.kind === 'value') reveal.current?.(op.id, op.at);
   };
   const part = time === 'part', scale = part ? 100 : 1, words = typeof time === 'object' ? time : null;
   // The key taken to a moment typed.

@@ -42,6 +42,15 @@ const still = (at: At): Place => (at.root && !at.root.isConnected ? '' : at.plac
 export const keyPlace = () => still(now);
 export const movePlace = () => still(moves);
 
+// Whether what has the focus is typed into, a text or a number, and keeps every key that means something there. A slider
+// and a switch are inputs of the page as well, but nothing is written in them: the stage, undo and the rest have their
+// keys there too. A slider still takes those that move it, which whoever has another use for one of them looks at itself.
+const NOT_TYPED = ['range', 'checkbox', 'radio', 'color', 'button', 'file'];
+export function typedInto(el: EventTarget | null): boolean {
+  const { tagName = '', type = '', isContentEditable = false } = (el ?? {}) as Partial<HTMLInputElement>, tag = tagName.toLowerCase();
+  return isContentEditable || tag === 'textarea' || (tag === 'input' && !NOT_TYPED.includes(type));
+}
+
 // While a page with a stage is there (keys.ts useKeys).
 export function watchKeyboard() {
   keyboardTo('');

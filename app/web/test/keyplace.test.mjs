@@ -1,6 +1,7 @@
 // Who a key is for on the Editor's page (src/editor/keyplace.ts, keys.ts, timelinekeys.ts): the part pressed last, also
 // where that left the focus nowhere. Delete after the timeline deletes the keys selected and never the layer; after the
-// panel, the bars and the list of exposed properties, nothing; Escape closes the clip open on the timeline.
+// panel, the bars and the list of exposed properties, nothing; Escape closes the clip open on the timeline. And what is typed
+// into, which keeps its keys: no slider and no switch.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -38,7 +39,8 @@ Object.assign(globalThis, {
 });
 const { getState, setState } = await import('../src/store.ts');
 const { pageKeys } = await import('../src/editor/keys.ts');
-const { keyboardTo, keyPlace, movePlace, watchKeyboard } = await import('../src/editor/keyplace.ts');
+const { keyboardTo, keyPlace, movePlace, typedInto, watchKeyboard } = await import('../src/editor/keyplace.ts');
+const { pv } = await import('../src/preview.ts');
 const { sheetKey, timelineKey, viewKeys } = await import('../src/editor/timelinekeys.ts');
 const { keying, selectSheet } = await import('../src/editor/keying.ts');
 const { openClip, openedClip } = await import('../src/editor/clipview.ts');
@@ -213,4 +215,21 @@ test('Space plays and pauses for the timeline, unless a button of it has the foc
   assert.ok(!timelineKey({ key: ' ' }, true));
   assert.ok(timelineKey({ key: 'Delete' }, true));
   playStage(false);
+});
+
+test('what is typed into is a field of text or numbers, and no slider, switch, list or button', () => {
+  const el = (tag, type = '', more = {}) => Object.assign(new El('', panel, tag), { type }, more);
+  for (const field of [el('INPUT', 'text'), el('INPUT', 'search'), el('INPUT', 'number'), el('INPUT'), el('TEXTAREA'), el('DIV', '', { isContentEditable: true })]) assert.ok(typedInto(field), field.tagName + field.type);
+  for (const other of [el('INPUT', 'range'), el('INPUT', 'checkbox'), el('INPUT', 'color'), el('BUTTON', 'button'), el('CANVAS'), body, {}, null]) assert.ok(!typedInto(other), JSON.stringify(other));
+});
+
+test('on a slider and a switch undo and the frames have their keys, and Home is the slider\'s', () => {
+  fresh();
+  const field = type => Object.assign(new El('', panel, 'INPUT'), { type }), z = { ctrlKey: true }, was = pv.animated;
+  for (const type of ['range', 'checkbox']) assert.ok(hit('z', field(type), z), type);
+  assert.ok(!hit('z', field('text'), z));
+  pv.animated = true;
+  for (const k of [',', '.']) assert.deepEqual(['range', 'checkbox', 'text'].map(type => hit(k, field(type))), [true, true, false]);
+  assert.deepEqual(['range', 'checkbox', 'text'].map(type => hit('Home', field(type))), [false, true, false]);
+  pv.animated = was;
 });

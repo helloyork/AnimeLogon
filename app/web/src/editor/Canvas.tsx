@@ -84,6 +84,7 @@ import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
 import { stageAsks } from './clipview';
 import { inputAsks } from './heldinput';
+import { typedInto } from './keyplace';
 import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
@@ -426,8 +427,7 @@ export function Canvas() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || busyDragging()) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (typedInto(e.target)) return;
       if (e.key === '0') setView(FIT);
       else if (e.key === '=' || e.key === '+') zoomBy(1.25);
       else if (e.key === '-') zoomBy(0.8);
@@ -452,8 +452,7 @@ export function Canvas() {
         if (spaceRef.current) e.preventDefault();
         return hold(false);
       }
-      const target = e.target as HTMLElement;
-      if (e.ctrlKey || e.altKey || e.metaKey || !pointed || target.isContentEditable || target.matches('textarea, select, input:not([type=range], [type=checkbox])')) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || !pointed || typedInto(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) hold(true);

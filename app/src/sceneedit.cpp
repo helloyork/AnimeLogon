@@ -3618,7 +3618,9 @@ Result PutEyes(const Moment &m, const Moment &was, const EyesMade &made, const s
             const std::wstring track = s.NewId(L"track");
             long long n = 0;
             ParseInt(std::wstring_view(track).substr(6), &n);
-            const Element across = Gaze(about, true, L""), up = Gaze(about, false, L""), moreAcross = Gaze(more, true, track), moreUp = Gaze(more, false, L"track-" + std::to_wstring(n + 1));
+            const std::wstring second = L"track-" + std::to_wstring(n + 1);
+            for (const std::wstring &added : {track, second}) s.Name(added, i18n::Tr("eyes.clip_gaze_more"));
+            const Element across = Gaze(about, true, L""), up = Gaze(about, false, L""), moreAcross = Gaze(more, true, track), moreUp = Gaze(more, false, second);
             add(eyemaker::kLookAcross, &across, &moreAcross), add(eyemaker::kLookUp, &up, &moreUp), add(eyemaker::kLookMiddle, nullptr, nullptr);
             const Scene::At skin = s.Layer(parts.skin), eye = s.Layer(parts.eye);
             Element *group = &*s.Layer(parts.group);

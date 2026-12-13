@@ -74,7 +74,7 @@ function NatureField({ owner, f, value, put }: { owner: string; f: (typeof FIELD
   return (
     <>
       <span />
-      <SceneNumber id={`physics-${f.name}`} label={word(f.name)} value={value} scale={f.scale} lit={lit} modified={value !== f.plain} onReset={() => void edit(put({ [f.name]: f.plain }))} change={v => put({ [f.name]: v })} />
+      <SceneNumber id={`physics-${f.name}`} label={word(f.name)} detail={tr(`physics.${f.name}.detail` as Key)} value={value} scale={f.scale} lit={lit} modified={value !== f.plain} onReset={() => void edit(put({ [f.name]: f.plain }))} change={v => put({ [f.name]: v })} />
     </>
   );
 }

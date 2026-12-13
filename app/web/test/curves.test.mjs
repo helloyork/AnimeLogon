@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  aligned, applied, bezierOf, bezierText, cornered, cutAt, fitted, flatOn, gridStep, handleMoved, handlesOf, handlesText, influenceOf, isAligned, movedKeys, shapeOf, shapeText,
+  aligned, applied, bezierOf, bezierText, cornered, cutAt, fitted, flatOn, gridStep, handleMoved, handlesOf, handlesText, including, influenceOf, isAligned, movedKeys, shapeOf, shapeText,
   sideSet, spanOf, speedOf, stretchOf, turnsTogether,
 } from '../src/editor/curves.ts';
 import { keyOf, keysAt } from '../src/editor/sheet.ts';
@@ -214,6 +214,10 @@ test('the room the values take, and lines across them', () => {
   assert.equal(spanOf(curves, new Map()), null);
   assert.deepEqual(fitted([0, 10]), { lo: -1, hi: 11 });
   assert.deepEqual(fitted([5, 5]), { lo: 4, hi: 6 });
+  // Opened up for a value typed, on the side it is on; left as it is where it has that already.
+  assert.deepEqual(including({ lo: 5, hi: 10 }, [0]), { lo: -1, hi: 10 });
+  assert.deepEqual(including({ lo: 0, hi: 5 }, [2, 10]), { lo: 0, hi: 11 });
+  assert.deepEqual(including({ lo: 0, hi: 5 }, [0, 5]), { lo: 0, hi: 5 });
   assert.equal(gridStep(100, 280), 10);
   assert.equal(gridStep(1, 100), 0.5);
   assert.equal(gridStep(3000, 300), 500);
