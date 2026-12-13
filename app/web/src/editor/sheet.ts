@@ -504,7 +504,12 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
       label: t.ref.track ? names.track(t.ref.id, t.ref.track) : names.property(t.ref.id, t.ref.property),
     });
     const effects = layer?.effects ?? [];
-    const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => t.ref.property.startsWith(e.id + '.')) : undefined);
+    // What a lane is of: the value it moves, or for an additive track's weight the one that the track adds to.
+    const valueOf = ({ ref }: Lane) => {
+      const of = weightOf(ref.property);
+      return (of && motionsOf(s, ref.id).find(m => m.id === of && m.add === 'true')?.property) || ref.property;
+    };
+    const effectOf = (t: Lane) => (t.ref.id === holder ? effects.find(e => valueOf(t).startsWith(e.id + '.')) : undefined);
     // Its own properties, then each effect's, then the bones', then each shape's.
     for (const t of mine) if (t.ref.id === holder && !effectOf(t)) rows.push(track(t, 1));
     for (const e of effects) {
@@ -519,7 +524,7 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     // chains that hang from them. One that has no track nor leads to any is left out.
     const chains = layer ? s.rigs?.[layer.attributes.rig] ?? [] : [], placed = new Set<string>();
     const ofBone = (c: BoneChain, at: number) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, at)}` && !(at === 0 && ofSway(t)));
-    const ofSway = (t: Lane) => t.ref.property === SWAY || t.ref.property.startsWith('sway.');
+    const ofSway = (t: Lane) => t.ref.property === SWAY || valueOf(t).startsWith('sway.');
     const swayOf = (c: BoneChain) => mine.filter(t => t.ref.id === `${holder}/${boneKey(c.id, 0)}` && ofSway(t));
     const part = (label: string, k: string, depth: number, its: Lane[], bone: BoneAt): boolean => {
       const o = !closed.has(k);

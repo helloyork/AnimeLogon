@@ -3142,6 +3142,7 @@
   "keys.delete": "Delete",
   "keys.align_head": "Align to playhead",
   "keys.not_here": "There is no keyframe at the playhead. Turn on Auto key, or select the diamond before the property to add one.",
+  "keys.bound": "“{name}” is bound and can’t take keyframes on the timeline.",
   "keys.mark.add": "Add a keyframe for “{name}” at the playhead",
   "keys.mark.remove": "Remove the keyframe of “{name}” at the playhead"
 }

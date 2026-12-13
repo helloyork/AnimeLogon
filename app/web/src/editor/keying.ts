@@ -12,7 +12,7 @@ import { headNow, inputHeld, inputReal, openNow, useClipView } from './clipview'
 import { aligned, cornered, cutAt, shapeText } from './curves';
 import { inputHeldHere } from './heldinput';
 import { isClosed, loopOf, opened, plainKeys, seamed } from './loops';
-import { trackName } from './keyframes';
+import { trackLabel, trackName } from './keyframes';
 import { addedTo, alongOf, copyKeys, isInput, keepSelection, keysOfMotion, lanesOf, lieOf, localAt, mainRun, mutedTrack, pasted, resultAt, trackKey, tracksByKey, valueAlong, valueAt, weightAt, type Copied, type Heard, type Selection } from './sheet';
 import { edit, scene, type Edit } from './scene';
 import { askStage, stageTime, useStageClock } from './stageclock';
@@ -185,7 +185,7 @@ export function tracksActedOn(s: ProjectScene): TrackRef[] {
   return picked.length ? picked.map(k => trackOfKey(s, k)?.ref).filter((r): r is TrackRef => !!r) : [...selected.values()].map(v => v.ref);
 }
 // K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
-// the dope sheet shows.
+// the dope sheet shows. Of those picked, one whose value follows an input takes none, which is said where none does.
 export function keyTracks() {
   const { picked, selected } = state, s = scene();
   const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;
@@ -196,6 +196,8 @@ export function keyTracks() {
     return value === null ? [] : firstKey(l.ref, s!, value);
   })];
   if (edits.length) void edit(edits);
+  const bound = s && !edits.length && picked.length ? lanesOf(s).find(l => picked.includes(trackKey(l.ref)) && l.autos.some(a => a.kind === 'drive' || a.kind === 'keys')) : null;
+  if (bound) toast(tr('keys.bound', { name: trackLabel(bound.ref, s) }));
   return edits.length > 0;
 }
 

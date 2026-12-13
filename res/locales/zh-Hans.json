@@ -3142,6 +3142,7 @@
   "keys.delete": "删除",
   "keys.align_head": "对齐到播放头",
   "keys.not_here": "播放头处没有关键帧。请打开「自动关键帧」，或点按属性前的菱形添加关键帧。",
+  "keys.bound": "「{name}」已绑定，无法在时间轴上添加关键帧。",
   "keys.mark.add": "在播放头处为「{name}」添加关键帧",
   "keys.mark.remove": "删除「{name}」在播放头处的关键帧"
 }

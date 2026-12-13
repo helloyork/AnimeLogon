@@ -3142,6 +3142,7 @@
   "keys.delete": "刪除",
   "keys.align_head": "對齊播放頭",
   "keys.not_here": "播放頭處沒有關鍵影格。請開啟「自動關鍵影格」，或點按屬性前的菱形新增關鍵影格。",
+  "keys.bound": "「{name}」已繫結，無法在時間軸上新增關鍵影格。",
   "keys.mark.add": "在播放頭處為「{name}」新增關鍵影格",
   "keys.mark.remove": "刪除「{name}」在播放頭處的關鍵影格"
 }
