@@ -1,15 +1,16 @@
 // The Editor before a project is open: what a new one can be made of, and those opened before, the last
 // first. In the Steam edition, beside them, what the account published to the Workshop. Themes are the first
 // window's (library/LibraryPage.tsx), from where a project is made of one.
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, Video20Regular } from '@fluentui/react-icons';
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, MoreHorizontal16Regular, Video20Regular } from '@fluentui/react-icons';
 import { t } from '../i18n';
 import { ORIGIN } from '../native';
 import { PublishedList } from '../steam/PublishedList';
 import { setEditorTab, useSteam } from '../steam/state';
-import { askRecent, choosesFolder, mainMonitor, newProject, openProject, setChoosesFolder, useStore } from '../store';
+import { askRecent, choosesFolder, copyText, mainMonitor, newProject, openProject, removeRecent, renameRecent, setChoosesFolder, showRecent, useStore } from '../store';
 import type { RecentProject } from '../types';
-import { Button, cx, Select } from '../ui/controls';
+import { Button, cx, IconButton, Select } from '../ui/controls';
 
 const TABS = ['projects', 'published'] as const;
 
@@ -57,7 +58,12 @@ export function EditorHome() {
 function Projects() {
   const { recent, busy } = useStore();
   const [choose, setChoose] = useState(choosesFolder);
-  useEffect(() => askRecent(), []);
+  // Again when the person comes back to the window: a folder may have been moved or deleted meanwhile.
+  useEffect(() => {
+    askRecent();
+    window.addEventListener('focus', askRecent);
+    return () => window.removeEventListener('focus', askRecent);
+  }, []);
   const off = !!busy;
   return (
     <>
@@ -98,13 +104,18 @@ function New({ icon, name, detail, off, onChoose }: { icon: ReactNode; name: str
   );
 }
 
-// A project opened before: how it looked when it was left, its name and where it is.
+// A project opened before: how it looked when it was left, its name and where it is. What is done with it is in
+// its menu, under the button over its picture or at the pointer, pressed with its right button.
 function ProjectCard({ project: p, off }: { project: RecentProject; off: boolean }) {
   useStore();
   const [failed, setFailed] = useState('');
+  const [menu, setMenu] = useState(false);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);  // where the pointer asked for the menu; null for the button
+  const target = useMemo(() => (at ? { getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) } : undefined), [at]);
   const m = mainMonitor();
   return (
-    <article className="tcard" style={{ '--arw': String(m.width), '--arh': String(m.height) } as React.CSSProperties}>
+    <article className={cx('tcard', menu && 'menu')} style={{ '--arw': String(m.width), '--arh': String(m.height) } as CSSProperties}
+      onContextMenu={e => { e.preventDefault(); setAt({ x: e.clientX, y: e.clientY }); setMenu(true); }}>
       <button type="button" className="hit" disabled={off} aria-label={t('projects.open_named', { name: p.name })} onClick={() => openProject(p.folder)}>
         <div className="thumb">
           {p.picture && failed !== p.picture ? <img src={ORIGIN + p.picture} alt="" draggable={false} onError={() => setFailed(p.picture)} />
@@ -115,6 +126,27 @@ function ProjectCard({ project: p, off }: { project: RecentProject; off: boolean
           <div className="t-cap3 ellipsis" title={p.folder}>{p.folder}</div>
         </div>
       </button>
+      <div className="over">
+        <div className={cx('hov', menu && 'shown')}>
+          <Menu open={menu} onOpenChange={(_, d) => { if (d.open) setAt(null); setMenu(d.open); }}
+            positioning={target ? { target, position: 'below', align: 'start', offset: 2 } : { position: 'below', align: 'end', offset: 4 }}>
+            <MenuTrigger disableButtonEnhancement>
+              <IconButton size="sm" variant="secondary" label={t('theme.more_named', { name: p.name })} tip={t('common.more')} icon={<MoreHorizontal16Regular />} />
+            </MenuTrigger>
+            <MenuPopover className="menu">
+              <MenuList>
+                <MenuItem disabled={off} onClick={() => openProject(p.folder)}>{t('projects.menu.open')}</MenuItem>
+                <MenuItem onClick={() => renameRecent(p)}>{t('theme.rename')}</MenuItem>
+                <MenuDivider />
+                <MenuItem onClick={() => showRecent(p)}>{t('projects.menu.show')}</MenuItem>
+                <MenuItem onClick={() => copyText(p.folder)}>{t('projects.menu.copy_path')}</MenuItem>
+                <MenuDivider />
+                <MenuItem onClick={() => removeRecent(p)}>{t('projects.menu.remove')}</MenuItem>
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        </div>
+      </div>
     </article>
   );
 }

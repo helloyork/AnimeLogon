@@ -2191,6 +2191,49 @@ TEST(AppLibraryRemembersTheFavourites) {
     CHECK(l.settings().favorites.empty());
 }
 
+// The themes as the page is given them, in the order the person arranged them in.
+TEST(AppLibraryListsTheThemesAsArranged) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    const auto listed = [&] {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        List ids;
+        for (const json::Value &t : v[L"themes"].Items()) ids.push_back(t[L"id"].Str());
+        return ids;
+    };
+    List found;
+    for (const ThemeEntry &e : l.themes()) found.push_back(e.id);
+    CHECK(found.size() >= 3 && listed() == found);
+    const List back(found.rbegin(), found.rend());
+    const auto text = [](const List &ids) {
+        std::wstring joined;
+        for (const std::wstring &id : ids) joined += (joined.empty() ? L"" : L",") + id;
+        return joined;
+    };
+    CHECK(l.SetGlobal(L"themeOrder", text(back)) && l.settings().themeOrder == back && listed() == back);
+    CHECK(l.Save() && s.written.find(L"\r\ntheme_order = " + text(back) + L"\r\n") != std::wstring::npos);
+    // One gone by now is passed over, one named twice has its first place, and one not named comes last.
+    CHECK(l.SetGlobal(L"themeOrder", L"eeeeeeeeeeeeeeee," + back[0] + L"," + back[1] + L"," + back[0]));
+    CHECK(l.settings().themeOrder == (List{back[0], back[1]}));
+    List rest{back[0], back[1]};
+    for (const std::wstring &id : found)
+        if (id != back[0] && id != back[1]) rest.push_back(id);
+    CHECK(listed() == rest);
+    CHECK(!l.SetGlobal(L"themeOrder", L"") && !l.SetGlobal(L"themeOrder", L"eeeeeeeeeeeeeeee") && listed() == rest);
+    // Renamed, a theme keeps its place; removed, it has none.
+    CHECK(l.SetGlobal(L"themeOrder", kThemeU + L"," + kThemeT));
+    l.Move(kThemeU, L"dddddddddddddddd");
+    CHECK(l.settings().themeOrder == (List{L"dddddddddddddddd", kThemeT}));
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().themeOrder == List{kThemeT});
+}
+
 TEST(AppLibraryKeepsTheThemeList) {
     FakeStores s = Stores();
     using List = std::vector<std::wstring>;
