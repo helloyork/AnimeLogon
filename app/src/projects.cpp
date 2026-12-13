@@ -849,6 +849,8 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
         const bool moved = std::any_of(edits.begin(), edits.end(), [](const json::Value &e) { return e[L"do"].Str() == L"keysMove"; });
         all.moment = sceneedit::LoopsKept(all.moment, was, moved ? before : was);
     }
+    // One thing shown in place of another: the step is called what the last one is.
+    if (fresh && begun) open_->undo.back().step = StepName();
     return Set(library, all, made, why, &stack);
 }
 

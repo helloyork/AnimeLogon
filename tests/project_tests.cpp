@@ -445,7 +445,7 @@ TEST(ProjectEditsCanBeMadeToWhatTheGestureBeganWith) {
     const std::string was = page.Now();
     const auto show = [&](const wchar_t *period, bool live) {
         json::Value v;
-        page.projects.Gesture(21, L"Try", live);
+        page.projects.Gesture(21, std::wstring(L"Try ") + period, live);
         return json::Parse(Format(LR"([{"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"bend-1.strength","amplitude":"0.1","period":"%s"}}])", period), &v) &&
                page.projects.Edit(page.library, v.Items(), &page.made, &page.why, {}, false, true);
     };
@@ -457,6 +457,7 @@ TEST(ProjectEditsCanBeMadeToWhatTheGestureBeganWith) {
     };
     CHECK(show(L"2", true) && show(L"3", true) && waves() == 1);
     CHECK(show(L"4", false) && waves() == 1 && page.Now().find("period=\"4\"") != std::string::npos);
+    CHECK(page.projects.UndoStep() == L"Try 4");
     CHECK(page.Undo() && page.Now() == was && page.Redo() && waves() == 1);
 }
 
