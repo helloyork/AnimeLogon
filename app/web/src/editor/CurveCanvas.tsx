@@ -632,7 +632,8 @@ export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onVie
   // of several to the nearest within reach.
   const double = (e: ReactMouseEvent<HTMLCanvasElement>) => {
     const { x, y } = point(e);
-    if (hitAt(x, y) || takesNow(x, y)) return;
+    // A handle often lies on the curve itself, and has no other use for one.
+    if (hitAt(x, y)?.kind === 'key' || takesNow(x, y)) return;
     const geo = geometry(), time = e.ctrlKey ? geo.T(x) : host.snap(geo.T(x));
     let best: { cv: Curve; at: number; d: number } | null = null;
     for (const cv of now.current.curves) {
