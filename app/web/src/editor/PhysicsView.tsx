@@ -104,7 +104,12 @@ function WeightField({ s, p, id, name }: { s: ProjectScene; p: BonePhysics; id: 
                   <span className="ic"><People16Regular /></span><span className="tx">{tr('moves.user')}</span>
                 </button>
                 <span className="bind-line" aria-hidden="true" />
-                <button type="button" className="bind-way" disabled={!setting} onClick={() => { if (setting) void concealWeight(s, p, setting.id, label); }}>
+                <button type="button" className="bind-way" disabled={!setting} onClick={e => {
+                  if (!setting) return;
+                  // This button goes dead with it, and Escape is heard only where the focus is.
+                  e.currentTarget.parentElement?.querySelector('button')?.focus();
+                  void concealWeight(s, p, setting.id, label);
+                }}>
                   <span className="ic"><Dismiss16Regular /></span><span className="tx">{tr('moves.fixed')}</span>
                 </button>
               </div>
