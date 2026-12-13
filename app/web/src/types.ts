@@ -265,6 +265,7 @@ export interface ProjectScene {
   length: number;  // the main timeline, in seconds: what keys of no clip, input or duration of their own run along
   still: number;   // the moment of it the still picture is taken at
   clips: SceneClip[];
+  tracks?: Record<string, { name: string; muted: boolean }>;  // additive tracks that are named or muted, by their ids
   layers: SceneLayer[];  // from the bottom up
   camera: { motions: SceneMotion[] };
   // `area`: the ready-made shape a mask still has, or empty (editor/ready.ts AREAS), and where that begins, in

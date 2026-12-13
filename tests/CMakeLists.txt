@@ -416,6 +416,8 @@ target_sources(animelogon_tests PRIVATE scenekey_tests.cpp)
 # The keyframe edits of a project's scene: each by itself, undone to the byte, any of them in any order against the scene
 # written and read back, and a theme built of keys moving as the project's scene does.
 target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)
+# Additive tracks: called, muted, weighed and dragged; and a sway and waves made into keys.
+target_sources(animelogon_tests PRIVATE sceneadditive_tests.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")
 # The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
 target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)

@@ -33,16 +33,21 @@ export const keysEase = (keys: KeysOf[], ease: Ease, bezier?: string): Edit => (
 // new run as they lay over the old one, else kept where they are (refused when one would fall past its end).
 export const trackClip = (t: TrackRef, clip: string, fit = false): Edit => ({ do: 'trackClip', ...head(t), clip, fit });
 // An additive track of `property`, at `weight`, with keys (else one at 0 that adds nothing), in a clip or not.
-export const trackAdd = (id: string, property: string, o: { weight?: number; clip?: string; keys?: KeyValue[] } = {}): Edit => ({ do: 'trackAdd', id: holder(id), property, ...o });
+export const trackAdd = (id: string, property: string, o: { weight?: number; clip?: string; keys?: KeyValue[]; name?: string } = {}): Edit => ({ do: 'trackAdd', id: holder(id), property, ...o });
 export const trackSet = (t: TrackRef, values: { weight?: number | null; smoothing?: number | null }): Edit => ({ do: 'trackSet', ...head(t), values });
 export const trackRemove = (t: TrackRef): Edit => ({ do: 'trackRemove', ...head(t) });
+// Additive tracks that the stage, the previews and the theme leave out until they are not muted.
+export const trackMute = (tracks: string[], muted: boolean): Edit => ({ do: 'trackMute', tracks, muted });
 // A clip's `length`, `by`, `repeat`, `delay`, `gap`, `seed`, `smoothing` (types.ts SceneClip).
 export const clipAdd = (values: Values = {}): Edit => ({ do: 'clipAdd', values });
 export const clipSet = (clip: string, values: Values, fit = false): Edit => ({ do: 'clipSet', clip, values, fit });
 export const clipRemove = (clip: string, fit = false): Edit => ({ do: 'clipRemove', clip, fit });
 export const sceneLength = (length: number, fit = false): Edit => ({ do: 'sceneLength', length, fit });
-// What moves the property without keys (a drive, waves, wanders) made keys that move it so.
-export const bake = (id: string, property: string): Edit => ({ do: 'bake', id: holder(id), property });
+// What moves the property without keys (a drive, waves, wanders; `sway`, of the bone a chain begins at) made keys that move
+// it so: in an additive track called `name`, or with `add` false the keys that set it; in a clip that comes round as it did,
+// or on the main timeline.
+export interface Baking { add?: boolean; clip?: boolean; name?: string }
+export const bake = (id: string, property: string, how: Baking = {}): Edit => ({ do: 'bake', id: holder(id), property, ...how });
 
 /* --- reading them --- */
 export interface Track { ref: TrackRef; motion: SceneMotion; at: number }

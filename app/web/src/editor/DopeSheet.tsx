@@ -24,9 +24,10 @@ import { t as tr, tn, type Key } from '../i18n';
 import { getState } from '../store';
 import type { ProjectScene } from '../types';
 import {
-  isInput, isSelected, keysOfSelection, lieOf, passesIn, selectKeys, timeOf, trackKey, tracksByKey, tOf, valueAlong, xOf,
+  isInput, isSelected, keysOfSelection, lieOf, passesIn, selectKeys, silent, timeOf, trackKey, tracksByKey, tOf, valueAlong, xOf,
   type Open, type Pass, type Run, type SheetRow, type View,
 } from './sheet';
+import { TrackItems } from './AddedTracks';
 import { clipColour, ClipItems, rowTracks } from './ClipBar';
 import { headNow, inputText, openClip } from './clipview';
 import { alignSelected, keysMoving, movedAt, moveSelected, onKeysMoving, otherKeys, shiftSelected } from './keydrag';
@@ -135,12 +136,12 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
   // layout effects run).
   const scroller = useRef<HTMLElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: SheetRow | null } | null>(null), [naming, setNaming] = useState('');
   const [bound, setBound] = useState<Opened | null>(null);
   const drag = useRef<Drag | null>(null), hits = useRef<Hit[]>([]), ends = useRef<End[]>([]), blocks = useRef<Block[]>([]), bars = useRef<Bar[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
   // What painting reads: the latest of everything, whatever render it came with.
-  const now = useRef({ rows, view, s, open, sel: k.selected, size });
-  now.current = { rows, view, s, open, sel: k.selected, size };
+  const now = useRef({ rows, view, s, open, sel: k.selected, solo: k.solo, size });
+  now.current = { rows, view, s, open, sel: k.selected, solo: k.solo, size };
   useSmoothLoops();
   setShownTracks(rows.flatMap(r => (r.kind === 'track' ? r.of : [])));
 
@@ -305,6 +306,13 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
       if (further.count) {
         drawLater(g, w - LATER / 2 - 2, mid, row.kind === 'track' ? i.key : i.summary);
         later.current.push(further);
+      }
+      // What is muted, and what one played alone leaves out, shows faintly; its weight with it.
+      if (row.ref && silent(row.ref, s, now.current.solo)) {
+        g.fillStyle = i.under;
+        g.globalAlpha = 0.6;
+        g.fillRect(0, y, w, ROW - 1);
+        g.globalAlpha = 1;
       }
     }
     // What the keys dragged have landed on.
@@ -540,7 +548,7 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
     // On a block or a row without keys there, its tracks are what the menu is of.
     const row = now.current.rows[Math.floor(y / ROW)], block = !h && blockAt(x, y);
     if (!h && row && (block || !sel.size)) rowTracks(row);
-    setMenu({ x: e.clientX, y: e.clientY });
+    setMenu({ x: e.clientX, y: e.clientY, row: row?.kind === 'track' ? row : null });
   };
 
   const wheel = (e: WheelEvent) => {
@@ -590,14 +598,14 @@ export function DopeSheet({ top, rows, view, s, open, onView, most, children }: 
 
   return (
     <>
-      <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(k.picked)} onName={name} onMenu={setMenu} />
+      <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(k.picked)} naming={naming} onNaming={setNaming} onName={name} onMenu={(at, row) => setMenu({ ...at, row: row.kind === 'track' ? row : null })} />
       <div ref={area} className="time-keys" data-own-keys style={{ height: Math.max(height, size.h) }}>
         <canvas ref={canvas} tabIndex={0} aria-label={tr('timeline.keys')} style={{ height: size.h, top }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current && drag.current.kind !== 'keys') cancel(); }}
           onDoubleClick={double} onContextMenu={context} onKeyDown={key} />
         {children}
       </div>
-      <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelected} />
+      <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelected} onRename={setNaming} />
       <TrackBinding of={bound} onClose={() => setBound(null)} />
     </>
   );
@@ -696,7 +704,7 @@ function drawKey(g: CanvasRenderingContext2D, x: number, y: number, ease: string
 }
 
 // The keys selected: how the curve runs from them, copied, pasted at the playhead, deleted.
-function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | null; onClose: () => void; onDelete: () => void }) {
+function KeyMenu({ at, onClose, onDelete, onRename }: { at: { x: number; y: number; row: SheetRow | null } | null; onClose: () => void; onDelete: () => void; onRename: (key: string) => void }) {
   const target = useMemo(() => (at ? { getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0) } : null), [at]);
   const sel = keying().selected, any = sel.size > 0;
   // The ease all the keys selected have, if they have one.
@@ -718,6 +726,7 @@ function KeyMenu({ at, onClose, onDelete }: { at: { x: number; y: number } | nul
           <MenuItem secondaryContent="Ctrl+V" disabled={!hasCopied()} onClick={() => pasteHere(selectedLayer()?.id ?? null)}>{tr('keys.paste')}</MenuItem>
           <MenuItem disabled={!any} onClick={() => { const s = scene(); if (s) void alignSelected(keying().selected, s); }}>{tr('keys.align_head')}</MenuItem>
           <MenuItem secondaryContent="Delete" disabled={!any} onClick={onDelete}>{tr('keys.delete')}</MenuItem>
+          <TrackItems row={at?.row ?? null} onRename={onRename} before={<MenuDivider />} />
           <ClipItems />
         </MenuList>
       </MenuPopover>

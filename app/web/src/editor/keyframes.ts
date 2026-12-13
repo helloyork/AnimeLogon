@@ -4,7 +4,7 @@ import { t as tr, type Key } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
 import { boneLabelIn, boneNamed } from './bonetree';
 import { CAMERA, chainsOf, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
-import { SWAY } from './sheet';
+import { addedTo, addsTo, SWAY, weightOf } from './sheet';
 import * as make from './tracks';
 import type { Ease, KeysOf, KeyValue, Shift, TrackRef } from './tracks';
 import { effectLabel, layerName, valueName } from './scenewords';
@@ -22,7 +22,7 @@ export const addClip = (values?: Parameters<typeof make.clipAdd>[0]) => edit([ma
 export const setClip = (clip: string, values: Parameters<typeof make.clipSet>[1], fit = false) => edit([make.clipSet(clip, values, fit)]);
 export const removeClip = (clip: string, fit = false) => edit([make.clipRemove(clip, fit)]);
 export const setSceneLength = (length: number, fit = false) => edit([make.sceneLength(length, fit)]);
-export const bake = (id: string, property: string) => edit([make.bake(id, property)]);
+export const bake = (id: string, property: string, how?: make.Baking) => edit([make.bake(id, property, how)]);
 
 // Keys dragged: each `to` moves them from where they were when the drag began, the latest shown as it comes; `end`
 // writes the last one, `cancel` puts them back. With `refused`, it is told why a move is not made instead of the person.
@@ -51,19 +51,16 @@ const INPUTS: Record<string, Key> = {
 export const inputName = (by: string, s: ProjectScene | null = scene()): string =>
   INPUTS[by] ? tr(INPUTS[by]) : s?.settings?.find(x => '$' + x.id === by)?.label ?? by;
 // What a track moves, as the fields that set it are labelled: "X" of a layer, "Strength" of its glow, a bone's
-// rotation, the camera's zoom; an additive track's weight as what it adds to.
+// rotation, the camera's zoom; an additive track's weight.
 export function propertyName(id: string, property: string, s: ProjectScene | null = scene()): string {
+  const weighs = weightOf(property);
+  if (weighs && s && addsTo(s, id, weighs) !== null) return tr('track.weight');
   if (!id || id === CAMERA) return CAMERA_PROPERTIES[property] ? tr(CAMERA_PROPERTIES[property]) : property;
   if (property === SWAY) return tr('bones.sway');
   const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
   const dot = property.indexOf('.');
   if (dot > 0) {
     const of = property.slice(0, dot), name = property.slice(dot + 1);
-    if (name === 'weight') {
-      const motions = slash > 0 ? layer?.bones?.find(b => b.id === id.slice(slash + 1))?.motions : layer?.motions;
-      const added = motions?.find(m => m.add === 'true' && m.id === of);
-      if (added) return propertyName(id, added.property, s);
-    }
     const effect = layer?.effects.find(e => e.id === of);
     if (effect) return `${effectLabel(layer!, effect)} · ${valueName(effect.type, name)}`;
     if (of === 'sway') return valueName('sway', name);
@@ -76,6 +73,17 @@ export function propertyName(id: string, property: string, s: ProjectScene | nul
   }
   const kind = layer?.kind === 'group' ? 'node' : layer?.kind ?? 'node', own = valueName(kind, property);
   return own !== property ? own : valueName('node', property);
+}
+// An additive track as the person knows it: its name, or "Additive 2" by where it is among those of its value.
+export function trackName(id: string, track: string, s: ProjectScene | null = scene()): string {
+  const named = s?.tracks?.[track]?.name, property = named || !s ? null : addsTo(s, id, track);
+  return named || tr('track.unnamed', { n: property === null ? 1 : addedTo(s!, id, property).findIndex(m => m.id === track) + 1 });
+}
+// What a track is, where nothing over it says more: the value it sets, with the additive track's name where it is one.
+export function trackLabel(t: TrackRef, s: ProjectScene | null = scene()): string {
+  const of = t.track ?? weightOf(t.property), adds = t.track ? t.property : of && s ? addsTo(s, t.id, of) : null;
+  if (!of || adds === null) return propertyName(t.id, t.property, s);
+  return [propertyName(t.id, adds, s), trackName(t.id, of, s), ...(t.track ? [] : [tr('track.weight')])].join(' · ');
 }
 // What holds a track: a layer, a bone, the camera.
 export function holderName(id: string, s: ProjectScene | null = scene()): string {

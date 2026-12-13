@@ -143,6 +143,7 @@ public:
         if (const Refusal r = Drags(drag); r != Refusal::None) return r;
         // The units change at every moment, so all keys do.
         at_ = std::numeric_limits<double>::quiet_NaN();
+        onto_.clear();
         return Follow(was);
     }
 
@@ -151,6 +152,7 @@ private:
         at_ = drag.at;
         by_ = drag.by;
         byAt_ = drag.byAt;
+        onto_ = drag.onto;
         const std::set<std::wstring> ids(drag.ids.begin(), drag.ids.end());
         if (ids.empty() || (drag.kind != Kind::Move && ids.size() != 1)) return Refusal::Gone;
         for (const std::wstring &id : ids) {
@@ -459,16 +461,30 @@ private:
     }
 
     // Sets a property that is `now` at rest: as it is written, or through the keys or the drive that set it. Additive
-    // keys add to that, so they stay as they are. With a moment to set keys at (Drag::at), only the key there changes,
-    // or one is made there; otherwise they all move.
+    // keys add to that, so they stay as they are - but for a track that is to take the change itself (Drag::onto), and
+    // then it alone has it. With a moment to set keys at (Drag::at), only the key there changes, or one is made there;
+    // otherwise they all move.
     void SetTo(Node *n, const wchar_t *property, double now, double to) {
+        const auto takes = std::find_if(onto_.begin(), onto_.end(), [&](const Drag::Onto &o) { return o.id == n->id && o.property == property; });
+        const bool adds = takes != onto_.end();
+        double more = to - now;
+        if (adds) {
+            if (!wcscmp(property, L"rotation")) more = std::remainder(more, 360);
+            if (std::abs(more) < 1e-6) return;
+            if (!(takes->weight > 1e-3)) {
+                wrong_ = true;
+                return;
+            }
+            more /= takes->weight;
+        }
         for (size_t i = 0; i < n->motions.size(); ++i) {
             sg::Motion &m = n->motions[i];
-            if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive) || m.add) continue;
+            if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive)) continue;
+            if (adds ? !m.add || m.id != takes->track : m.add) continue;
             // Sizes grow in proportion; places and angles move along.
-            const bool size = now > 0 && (!wcscmp(property, L"width") || !wcscmp(property, L"height"));
+            const bool size = !adds && now > 0 && (!wcscmp(property, L"width") || !wcscmp(property, L"height"));
             const double grown = !wcscmp(property, L"x") ? grownX_ : !wcscmp(property, L"y") ? grownY_ : 1;
-            const auto moved = [&](double v) { return size ? v * to / now : to + (v - now) * grown; };
+            const auto moved = [&](double v) { return adds ? v + more : size ? v * to / now : to + (v - now) * grown; };
             const auto change = [&](std::wstring *value) {
                 double v = 0;
                 if (!Number(*value, &v)) wrong_ = true;
@@ -512,7 +528,8 @@ private:
             }
             return;
         }
-        Put(n, property, Text(to));
+        if (adds) wrong_ = true;  // there is no such track
+        else Put(n, property, Text(to));
     }
 
     // Places a node, whose box is `box` large now, so that its own top left corner comes to `origin` in its
@@ -562,6 +579,7 @@ private:
     double at_ = std::numeric_limits<double>::quiet_NaN();  // Drag::at
     std::wstring by_;                                        // Drag::by
     double byAt_ = 0;
+    std::vector<Drag::Onto> onto_;                           // Drag::onto
     double grownX_ = 1, grownY_ = 1;  // how much larger the units of x and y have become (Follow)
 };
 

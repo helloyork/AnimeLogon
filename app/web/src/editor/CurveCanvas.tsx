@@ -36,6 +36,7 @@ export interface Curve extends CurveKeys {
   passes: (from: number, to: number) => Pass[];
   hold: (t: number) => number;
   faint?: boolean;
+  quiet?: boolean;  // what it says is not heard now (a track that is muted): all of it is drawn faintly
   // Its first run, and how long a run of its own is (0 on the main timeline, or on that of the clip open): keys of it
   // past the time shown are marked at the right edge. Left out where all its time shows.
   first?: Pass;
@@ -48,6 +49,9 @@ export interface Curve extends CurveKeys {
   // What it is shown times: what is written is what is shown divided by it (used by whoever makes the edits).
   factor?: number;
 }
+// What a value comes to with everything laid over it, drawn behind the curves as a dashed line that nothing takes hold of:
+// its points in the time shown, and what it is of.
+export interface Total { label: string; points: [number, number][] }
 // What uses the editor says what a change is made with and where keys may go.
 export interface CurveHost {
   edits: (op: CurveOp, before: CurveKeys[], a: Applied) => Edit[];
@@ -130,8 +134,10 @@ function picks(p: Picked, keys: { id: string; at: number }[], how: 'only' | 'add
 }
 export const pickedCount = (p: Picked) => [...p.values()].reduce((n, v) => n + v.length, 0);
 
-export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', length = 0, label, className, style, onDrag, children }: {
+const NONE: Total[] = [];
+export function CurveCanvas({ curves, totals = NONE, picked, onPick, view, onView, most, pad, host, wheel = 'zoom', length = 0, label, className, style, onDrag, children }: {
   curves: Curve[];
+  totals?: Total[];
   picked: Picked;
   onPick: (p: Picked) => void;
   view: { from: number; span: number };
@@ -156,10 +162,15 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
   const drag = useRef<Drag | null>(null), hits = useRef<(KeyHit | HandleHit)[]>([]), later = useRef<Later[]>([]), ink = useRef<Ink | null>(null), frame = useRef(0);
   // The values shown, from `lo` to `hi`; fitted to every curve when the curves shown change.
   const values = useRef<{ lo: number; hi: number } | null>(null);
-  const now = useRef({ curves, picked, view, size });
-  now.current = { curves, picked, view, size };
+  const now = useRef({ curves, totals, picked, view, size });
+  now.current = { curves, totals, picked, view, size };
   const shownIds = curves.map(c => c.id).join('\n');
-  useEffect(() => { values.current = fitted(spanOf(now.current.curves)); repaint(); }, [shownIds]);
+  const span = (only?: Picked) => {
+    const [lo, hi] = spanOf(now.current.curves, only) ?? [Infinity, -Infinity], all = only ? [] : now.current.totals.flatMap(t => t.points.map(p => p[1]));
+    const low = Math.min(lo, ...all), high = Math.max(hi, ...all);
+    return fitted(low <= high ? [low, high] : null);
+  };
+  useEffect(() => { values.current = span(); repaint(); }, [shownIds, totals.map(t => t.label).join('\n')]);
 
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -231,6 +242,21 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
       g.fillText(numberText(value, every), 3, y - 1);
     }
 
+    // What values come to, under the curves, each called what it is, one further on than the next.
+    let labelAt = pad + 28;
+    now.current.totals.forEach(total => {
+      g.strokeStyle = g.fillStyle = i.text;
+      g.lineWidth = 1.5;
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      total.points.forEach(([t, value], n) => (n ? g.lineTo(X(t), Y(value)) : g.moveTo(X(t), Y(value))));
+      g.stroke();
+      g.setLineDash([]);
+      const called = now.current.totals.length > 1 ? `${tr('track.total')} · ${total.label}` : tr('track.total'), at = total.points.find(p => X(p[0]) >= labelAt);
+      if (at) g.fillText(called, labelAt, Math.max(12, Y(at[1]) - 3));
+      labelAt += g.measureText(called).width + 24;
+    });
+
     // The curves, the ones with keys selected last, over the others.
     const order = [...curves].sort((a, b) => +!!sel.get(a.id)?.length - +!!sel.get(b.id)?.length);
     for (const cv of order) {
@@ -247,7 +273,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         const flat = (a: number, b: number) => {
           if (b <= a) return;
           const y = Y(curveAt(cv.drawn, cv.hold((a + b) / 2), comp));
-          g.globalAlpha = 0.6;
+          g.globalAlpha = cv.quiet ? 0.2 : 0.6;
           g.beginPath();
           g.moveTo(X(a), y);
           g.lineTo(X(b), y);
@@ -256,7 +282,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
         };
         for (const p of passes) {
           flat(cursor, Math.min(p.start, tTo));
-          g.globalAlpha = cv.faint && p.n > 0 ? 0.4 : 1;
+          g.globalAlpha = cv.quiet ? 0.3 : cv.faint && p.n > 0 ? 0.4 : 1;
           drawRun(g, cv.drawn, p, comp, X, Y);
           g.globalAlpha = 1;
           cursor = Math.max(cursor, p.end);
@@ -295,7 +321,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
                 hits.current.push({ kind: 'handle', x: hx, y: hy, id: cv.id, i: n, c: comp, side, pass: p });
               }
             }
-            g.globalAlpha = faint ? 0.45 : 1;
+            g.globalAlpha = faint || cv.quiet ? 0.45 : 1;
             drawKey(g, x, y, k.ease, chosen ? i.chosen : cv.colours ? CHANNELS[comp] : cv.colour, chosen, comp > 0 ? 3.5 : 4.5);
             g.globalAlpha = 1;
             hits.current.push({ kind: 'key', x, y, id: cv.id, at: k.at, i: n, c: comp, time, pass: p });
@@ -550,7 +576,7 @@ export function CurveCanvas({ curves, picked, onPick, view, onView, most, pad, h
 
   const fit = (only: boolean) => {
     const p = now.current.picked;
-    values.current = fitted(spanOf(now.current.curves, only && pickedCount(p) ? p : undefined));
+    values.current = span(only && pickedCount(p) ? p : undefined);
     repaint();
   };
   // The value axis zoomed by `by` about the value under y.

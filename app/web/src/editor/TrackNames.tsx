@@ -1,13 +1,15 @@
 // The timeline's column of names, beside the dope sheet's keys or the curves: a row for each layer, effect, bone and
 // track that shows, which folds what is under it (with Alt, every row beside it too). Only the rows that show are there,
 // so that hundreds of tracks cost no more than a screenful.
-import { ChevronDown12Regular, ChevronRight12Regular } from '@fluentui/react-icons';
+import { ChevronDown12Regular, ChevronRight12Regular, Edit12Regular } from '@fluentui/react-icons';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { t as tr } from '../i18n';
 import { getState, select } from '../store';
 import type { ProjectScene } from '../types';
 import { cx } from '../ui/controls';
+import { MuteSolo, TrackNameInput } from './AddedTracks';
 import { ClipTag, rowTracks } from './ClipBar';
+import { isTarget, useKeying } from './keying';
 import { pickBone } from './posing';
 import { CAMERA, effectPart, findLayer, isGround } from './scene';
 import { trackKey, type Open, type SheetRow } from './sheet';
@@ -58,11 +60,15 @@ export function followRow(row: SheetRow) {
 }
 
 // `colours` and `drawn`, in the curve view: what each track's curve is drawn in, and which are.
-export function TrackNames({ rows, s, open, top, picked, colours, drawn, onName, onMenu }: {
+// An additive track's has its two switches after it, and of a value with such tracks the one that takes what is done on the
+// stage is marked with a pen. Pressed twice, an additive track's name is typed over.
+export function TrackNames({ rows, s, open, top, picked, colours, drawn, naming = '', onNaming, onName, onMenu }: {
   rows: SheetRow[]; s: ProjectScene; open: Open | null; top: number; picked: ReadonlySet<string>;
   colours?: ReadonlyMap<string, string>; drawn?: ReadonlySet<string>;
-  onName: (row: SheetRow, e: ReactMouseEvent) => void; onMenu: (at: { x: number; y: number }) => void;
+  naming?: string; onNaming: (key: string) => void;  // the row whose name is typed over, by its key
+  onName: (row: SheetRow, e: ReactMouseEvent) => void; onMenu: (at: { x: number; y: number }, row: SheetRow) => void;
 }) {
+  useKeying();
   const column = useRef<HTMLDivElement>(null);
   const [from, setFrom] = useState(0);
   const [height, setHeight] = useState(0);
@@ -87,17 +93,18 @@ export function TrackNames({ rows, s, open, top, picked, colours, drawn, onName,
         const key = row.ref ? trackKey(row.ref) : '', chosen = !!key && picked.has(key), colour = key && row.of.length ? colours?.get(key) : undefined;
         return (
           <div key={row.key} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.kind === 'track' ? undefined : row.open} aria-selected={chosen || undefined}
-            className={cx('time-name', row.kind, chosen && 'picked', drawn && key && !drawn.has(key) && 'undrawn')} style={{ paddingLeft: 6 + row.depth * 14, ...(colour ? { borderLeftColor: colour } : {}) }}
-            title={row.label} onClick={e => onName(row, e)} onContextMenu={e => { e.preventDefault(); rowTracks(row); onMenu({ x: e.clientX, y: e.clientY }); }}>
-            {row.kind === 'track' ? <span className="twist" /> : (
+            className={cx('time-name', row.kind, row.muted && 'muted', chosen && 'picked', drawn && key && !drawn.has(key) && 'undrawn')} style={{ paddingLeft: 6 + row.depth * 14, ...(colour ? { borderLeftColor: colour } : {}) }}
+            title={row.added ? `${tr('timeline.added')} · ${row.label}` : row.label} onClick={e => onName(row, e)} onContextMenu={e => { e.preventDefault(); rowTracks(row); onMenu({ x: e.clientX, y: e.clientY }, row); }}
+            onDoubleClick={row.added ? () => onNaming(row.key) : undefined}>
+            {row.kind === 'track' ? <span className="twist">{row.ref && isTarget(row.ref, s) && <Edit12Regular className="target" aria-label={tr('track.target')} title={tr('track.target')} />}</span> : (
               <button type="button" className="twist" tabIndex={-1} aria-label={tr(row.open ? 'timeline.fold' : 'timeline.unfold', { name: row.label })} title={tr(row.open ? 'timeline.fold.tip' : 'timeline.unfold.tip')}
                 onClick={e => { e.stopPropagation(); fold(rows, first + n, e.altKey); }}>
                 {row.open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
               </button>
             )}
-            <span className="ellipsis">{row.label}</span>
-            {row.added && <span className="tag">{tr('timeline.added')}</span>}
-            {row.clip && !open && <ClipTag clip={row.clip} s={s} />}
+            {row.added && naming === row.key ? <TrackNameInput track={row.ref!} s={s} onDone={() => onNaming('')} /> : <span className="ellipsis">{row.label}</span>}
+            {row.clip && !open && <ClipTag clip={row.clip} s={s} small={row.added} />}
+            {row.added && <MuteSolo track={row.ref!} s={s} />}
           </div>
         );
       })}

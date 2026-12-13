@@ -6,6 +6,7 @@ import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
 import { strengthsOf } from './strengths';
+import { trackAdd, type Ease } from './tracks';
 import { ask, chainsOf, edit, sayLoosened, scene, selectedLayer, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
@@ -71,6 +72,11 @@ export function swayBesideStep(layer: SceneLayer, chain: BoneChain): string {
   const others = beside(layer, chain);
   return tn('step.sway_beside', others.length, { name: others[0]?.name ?? '' });
 }
+// An additive track on another bone is one of its own.
+const addedCopy = (id: string, m: SceneMotion): Edit => trackAdd(id, m.property, {
+  ...(m.weight !== undefined && !m.weight.startsWith('$') ? { weight: +m.weight } : {}), ...(m.clip ? { clip: m.clip } : {}), ...(scene()?.tracks?.[m.id!]?.name ? { name: scene()!.tracks![m.id!].name } : {}),
+  keys: (m.keys ?? []).map(k => ({ ...k, at: +k.at, ease: k.ease as Ease | undefined })),
+});
 export function swayBesideEdits(layer: SceneLayer, chain: BoneChain): Edit[] {
   const of = boneOf(layer, chain.id), edits: Edit[] = [];
   const own = (property: string) => property === 'sway.phase' || property === 'sway.seed';
@@ -82,7 +88,7 @@ export function swayBesideEdits(layer: SceneLayer, chain: BoneChain): Edit[] {
     edits.push(
       ...(was.sways ? [{ do: 'boneSet', id, values: { sway: null } }] : []),
       { do: 'boneSet', id, values: { ...copied, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== null)) } },
-      ...of.motions.filter(m => m.property.startsWith('sway.') && !own(m.property)).map(motion => ({ do: 'motionAdd', id, motion })),
+      ...of.motions.filter(m => m.property.startsWith('sway.') && !own(m.property)).map(motion => (motion.add === 'true' ? addedCopy(id, motion) : { do: 'motionAdd', id, motion })),
       // A sibling's own phase or seed that moves, moves still.
       ...(was.sways ? was.motions.filter(m => own(m.property)).map(motion => ({ do: 'motionAdd', id, motion })) : []),
     );
@@ -114,6 +120,9 @@ export function setBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion
   return bonesOf(layer, chain).flatMap(b => b.motions.flatMap((x, at) => (belongs(m, x)
     ? [{ do: 'motionSet', id: `${layer.id}/${b.id}`, at, motion: { ...x, amplitude: to.amplitude === undefined ? x.amplitude : +x.amplitude! < 0 ? -to.amplitude : to.amplitude, period: to.period ?? x.period } }] : [])));
 }
+// The values it moves, by the bones that have them.
+export const motionsOfBody = (layer: SceneLayer, chain: BoneChain, m: BodyMotion) =>
+  bonesOf(layer, chain).flatMap(b => [...new Set(b.motions.filter(x => belongs(m, x)).map(x => x.property))].map(property => ({ id: `${layer.id}/${b.id}`, property })));
 export function turnBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion, on: boolean) {
   const n = chain.joints.length - 1;
   return edit(on

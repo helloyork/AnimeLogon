@@ -32,7 +32,7 @@ const { tracksOf } = await import('../src/editor/tracks.ts');
 const keys = (property, list, more = {}) => ({ kind: 'keys', property, keys: list.map(([at, value, ease = 'auto', handles]) => ({ at: String(at), value: String(value), ease, ...(handles ? { handles } : {}) })), ...more });
 const layer = (id, motions, more = {}) => ({ id, kind: 'layer', name: id, named: true, attributes: {}, mask: '', effects: [], motions, ...more });
 const sceneOf = (layers, more = {}) => ({ name: 's', width: 1920, height: 1080, length: 12, still: 0, clips: [], camera: { motions: [] }, assets: [], settings: [], layers, chosen: null, clicks: null, ...more });
-const names = { holder: id => id, property: (id, p) => p, effect: (id, e) => e, bone: (id, b) => b };
+const names = { holder: id => id, property: (id, p) => p, effect: (id, e) => e, bone: (id, b) => b, track: (id, t) => t };
 const show = s => { setState({ project: { id: 'p', name: 'p', scene: s }, open: { instances: [], wakeSeconds: 2 } }); return s; };
 const track = (s, id, property) => tracksOf(s).find(t => t.ref.id === id && t.ref.property === property);
 const picked = (...list) => new Map(list.map(([id, property, at]) => [trackKey({ id, property }), { ref: { id, property }, at }]));

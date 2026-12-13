@@ -7,9 +7,9 @@ import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
 import { CAMERA, chainsOf, EMIT, findLayer, scene, SHAPE, shapeHolder, shapeOf } from './scene';
-import { clipName, propertyName } from './keyframes';
+import { clipName, trackLabel, trackName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
-import { keyNear, trackOf } from './tracks';
+import { keyNear, trackOf, tracksOf } from './tracks';
 
 type Args = Record<string, unknown>;
 const said = (key: Key, name: string) => tr(key, { name });
@@ -67,9 +67,14 @@ function moverName(id: string, at: unknown, motion: unknown): string {
   const effect = layer?.effects.find(x => x.id === property.slice(0, dot));
   return layer && effect ? effectLabel(layer, effect) : nameOf(id, property);
 }
+// An additive track by its id alone, as a rename and muting name it.
+function trackCalled(track: string): string {
+  const s = scene(), found = s && tracksOf(s).find(t => t.ref.track === track);
+  return found ? trackName(found.ref.id, track) : '';
+}
 const settingName = (id: string) => scene()?.settings?.find(x => x.id === id)?.label || id;
 // Keys: of a track, "the X of Sea"; several, counted.
-const what = (e: Args) => ({ name: nameOf(str(e.id), str(e.property)), what: propertyName(str(e.id), str(e.property)) });
+const what = (e: Args) => ({ name: nameOf(str(e.id), str(e.property)), what: trackLabel({ id: str(e.id) || CAMERA, property: str(e.property), track: str(e.track) || undefined }) });
 const ats = (v: unknown) => (Array.isArray(v) ? v.length : v === undefined ? 0 : 1);
 const counted = (keys: unknown) => (Array.isArray(keys) ? keys.reduce((n: number, k) => n + ats((k as Args)?.at), 0) : 0);
 function keysSet(all: Args[]): string {
@@ -102,7 +107,7 @@ function editName(e: Args, all: Args[]): string {
     case 'move': return many(e.ids, 'step.order', 'step.order');
     case 'group': return tr('layers.group');
     case 'ungroup': return tr('layers.ungroup');
-    case 'rename': return said('step.rename', nameOf(id));
+    case 'rename': return said('step.rename', trackCalled(id) || nameOf(id));
     case 'set': case 'effectSet': case 'boneSet': {
       const of = e.do === 'effectSet' ? str(e.effect) : id;
       if (e.do === 'boneSet' && keys.some(k => k.startsWith('sway'))) return said('step.change', nameOf(of, 'sway'));
@@ -149,6 +154,7 @@ function editName(e: Args, all: Args[]): string {
     case 'trackClip': return str(e.clip) ? tr('step.track_clip', { ...what(e), clip: clipName(str(e.clip)) }) : tr('step.track_main', what(e));
     case 'trackAdd': return tr('step.track_add', what(e));
     case 'trackSet': return tr('step.track_weight', what(e));
+    case 'trackMute': return said(e.muted ? 'step.track_mute' : 'step.track_unmute', trackCalled(str((e.tracks as unknown[] | undefined)?.[0])));
     case 'trackRemove': return tr('step.track_remove', what(e));
     case 'clipAdd': return tr('step.clip_add');
     case 'clipSet': return said('step.clip_set', clipName(str(e.clip)));

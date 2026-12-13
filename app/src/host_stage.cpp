@@ -13,6 +13,8 @@
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
 //   projectTry {values}      the stage draws the scene with these values of its settings, by id, as if whoever uses the
 //                            theme had set them, until the next; {} for its defaults
+//   projectSolo {tracks}     the stage draws the scene with these additive tracks alone (sceneedit::Drawn), by their ids,
+//                            until the next; none for the scene as it is
 // To the page:
 //   projectHit {x, y, seq, layers}   the ids of the layers there, the topmost first
 //   projectStage {why}       the scene is not drawn as it is now, and why, for the person; empty once it is
@@ -90,6 +92,7 @@ void Host::StopStage() {
     stageValues_.clear();
     stageFrames_ = SceneEntry{};
     stageScene_ = nullptr;
+    heard_ = {};
     still_ = {};
     stage_.Joints(bonesOf_);
 }
@@ -256,6 +259,18 @@ void Host::ProjectTry(const json::Value &m) {
         w.Key(L"settings").BeginArray().EndArray();
     w.EndObject();
     Send(w);
+}
+
+scenedraft::StateRef Host::HeardScene() {
+    const project::AnimationRef &now = projects_.now().animation;
+    if (!now || (now->muted.empty() && solo_.empty())) return project::SceneOf(now);
+    if (heard_.of != now || heard_.solo != solo_) heard_ = {now, solo_, sceneedit::Drawn(now, solo_)};
+    return heard_.scene;
+}
+
+void Host::ProjectSolo(const json::Value &m) {
+    solo_.clear();
+    for (const json::Value &id : m[L"tracks"].Items()) solo_.insert(id.Str());
 }
 
 void Host::ProjectHit(const json::Value &m, int seq) {

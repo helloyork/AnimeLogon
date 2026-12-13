@@ -745,7 +745,7 @@ TEST(SceneMotionsAreMadeKeys) {
     MomentRef baked = Done(m, LR"({"do":"bake","id":"layer-1","property":"x"})");
     sg::Document d = Read(baked);
     const sg::Motion *x = TrackOf(d, L"layer-1", L"x");
-    CHECK(x && !x->add && d.nodes[0].motions.size() == 1 && x->keys.size() >= 8 && x->keys.size() < 60 && x->keys.front().at == 0 && x->keys.back().at == 12);
+    CHECK(x && !x->add && d.nodes[0].motions.size() == 1 && x->keys.size() >= 5 && x->keys.size() < 20 && x->keys.front().at == 0 && x->keys.back().at == 12);
     double worst = 0;
     for (double t = 0; t < 24; t += 0.01) worst = std::max(worst, std::abs(XOf(d, L"layer-1", t) - XOf(waved, L"layer-1", t)));
     CHECK(worst < 0.5);
@@ -1022,7 +1022,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             const std::wstring said = Format(L",\"ease\":\"%s\"", eases[below(7)]);
             return said.find(L"bezier") == std::wstring::npos || below(2) ? said : said + Format(L",\"handles\":\"%.2f %d %.2f %d\"", below(101) / 100.0, below(81) - 40, below(101) / 100.0, below(81) - 40);
         };
-        switch (below(22)) {
+        switch (below(24)) {
         case 0: case 1: case 2: case 3: case 4:
             e = L"{\"do\":\"keySet\"," + head + L",\"at\":" + time() + L",\"value\":" + value(!add.empty()) + (below(2) ? ease() : std::wstring()) + L"}";
             break;
@@ -1063,7 +1063,11 @@ TEST(SceneKeyEditsInAnyOrder) {
         case 18:
             if (!color) e = L"{\"do\":\"motionAdd\",\"id\":\"" + on + L"\",\"motion\":{\"kind\":\"" + (below(2) ? L"wave" : L"wander") + L"\",\"property\":\"" + property + Format(L"\",\"amplitude\":%.2f,\"period\":%.1f}}", 0.05 + below(100) / 100.0, 0.5 + below(80) / 10.0);
             break;
-        case 19: e = L"{\"do\":\"bake\",\"id\":\"" + on + L"\",\"property\":\"" + property + L"\"}"; break;
+        case 19:
+            e = L"{\"do\":\"bake\",\"id\":\"" + on + L"\",\"property\":\"" + property + L"\"" + (below(2) ? L",\"clip\":true" : L"") +
+                (below(3) ? std::wstring(L",\"add\":true,\"name\":\"Wave\"}") : below(2) ? std::wstring(L",\"add\":false}") : std::wstring(L"}"));
+            break;
+        case 22: case 23: e = L"{\"do\":\"trackMute\",\"tracks\":[\"" + (add.empty() ? std::wstring(L"track-1") : add) + L"\"],\"muted\":" + (below(3) ? L"true}" : L"false}"); break;
         case 20: e = L"{\"do\":\"rename\",\"id\":\"" + (clip.empty() ? std::wstring(L"layer-1") : clip) + Format(L"\",\"name\":\"n%d\"}", below(100)); break;
         default:
             e = below(2) ? std::wstring(L"{\"do\":\"add\",\"kind\":\"fill\",\"color\":\"#405060\"}") : L"{\"do\":\"effectAdd\",\"id\":\"" + (on.empty() ? L"layer-1" : on) + L"\",\"type\":\"bend\"}";
@@ -1125,7 +1129,7 @@ TEST(SceneKeyEditsInAnyOrder) {
             CHECK(page.projects.Save());
             const auto folder = app::project::Folder::Open(dir);
             CHECK(folder && folder->state().animation && MoveAlike(read, Read(folder->state().animation->scene.document), "saved and opened again"));
-            CHECK(MoveAlike(read, Read(edit::Built(*now, own).document), "built"));
+            CHECK(MoveAlike(Read(edit::Drawn(now, {})->document), Read(edit::Built(*now, own).document), "built"));
         }
     }
     std::printf("  %zu edits done, %zu refused, %zu bytes in the end:", done, refused, page.projects.now().animation->scene.document.size());

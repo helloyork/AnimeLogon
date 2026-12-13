@@ -33,8 +33,8 @@ import { KeyRange } from './KeyRange';
 import { DopeSheet, PAD } from './DopeSheet';
 import { CurveView } from './CurveView';
 import { boneLabel, boneLabelIn, boneNamed, countOf } from './bonetree';
-import { holderName, propertyName } from './keyframes';
-import { setAutoKey, useKeying } from './keying';
+import { holderName, propertyName, trackName } from './keyframes';
+import { keepTracks, setAutoKey, useKeying } from './keying';
 import { lengthSet, setSmoothLoops, useSmoothLoops } from './loops';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
@@ -197,6 +197,9 @@ export function Timeline({ of }: { of: DockHeld }) {
   const rows = useMemo(() => (!scene ? [] : searched ? foundRows(sheetRows(scene, holders, new Set(), namesOf(scene), open?.clip), searched) : sheetRows(scene, holders, closed, namesOf(scene), open?.clip)), [scene, holders, searched, folds, open?.clip]);
   const smooth = useSmoothLoops();
   useEffect(() => setQuery(null), [project?.id]);
+  // Tracks played alone, picked and taking what is done on the stage are this project's, while it has them.
+  useEffect(() => keepTracks(null, true), [project?.id]);
+  useEffect(() => keepTracks(scene), [scene]);
 
   if (!scene) return null;
 
@@ -508,6 +511,7 @@ const SmoothLoop = () => (
 function namesOf(s: ProjectScene): Names {
   return {
     holder: id => holderName(id === CAMERA ? '' : id, s),
+    track: (id, track) => trackName(id, track, s),
     property: (id, property) => propertyName(id === CAMERA ? '' : id, property, s),
     effect: (layer, effect) => {
       const l = findLayer(layer, s)?.layer, e = l?.effects.find(x => x.id === effect);

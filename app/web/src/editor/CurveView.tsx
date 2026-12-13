@@ -10,19 +10,21 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { t as tr } from '../i18n';
 import type { ProjectScene } from '../types';
 import { cutAt, scaled, shapeText, stillOf, type Applied, type CurveOp, type Picked } from './curves';
-import { CURVE_COLOURS, CurveCanvas, KeyFields, movedPicks, type Curve, type CurveHost } from './CurveCanvas';
+import { CURVE_COLOURS, CurveCanvas, KeyFields, movedPicks, type Curve, type CurveHost, type Total } from './CurveCanvas';
+import { TrackItems } from './AddedTracks';
 import { ClipItems } from './ClipBar';
 import { inputText, isShare, readInput } from './clipview';
 import { alignSelected, keysMoving, onKeysMoving } from './keydrag';
-import { copySelected, hasCopied, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
+import { holderName, propertyName } from './keyframes';
+import { copySelected, hasCopied, heardNow, keepSheet, keyTracks, keying, pasteHere, selectSheet, setShownTracks, useKeying } from './keying';
 import { loopOf, plainKeys, smoothLoops, useSmoothLoops } from './loops';
 import { scene, selectedLayer, type Edit } from './scene';
-import { isInput, lieOf, localAt, passesIn, shiftRoom, timeOf, trackKey, tracksByKey, written, type Open, type Run, type Selection, type SheetRow, type View } from './sheet';
+import { addedTo, isInput, lieOf, motionsOf, resultAt, silent, tOf, localAt, passesIn, shiftRoom, timeOf, trackKey, tracksByKey, written, type Open, type Run, type Selection, type SheetRow, type View } from './sheet';
 import { snapAt, snapFrame } from './snapping';
 import { frameRate } from './stageclock';
 import { TrackBinding, type Opened } from './TrackBinding';
 import { followRow, ROW, TrackNames } from './TrackNames';
-import { shownOf } from './trackvalue';
+import { shownOf, writtenValue } from './trackvalue';
 import { KEY_APART, keyRemove, keysEase, keySet, keysMove, type KeysOf, type Track, type TrackRef } from './tracks';
 
 // The line of numbers over the curves.
@@ -61,7 +63,10 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
       if (c) out.push(c);
     }
     return out;
-  }, [s, open, smooth, shown.map(trackKey).join('\n'), colourOf.size]);
+  }, [s, open, smooth, k.solo, shown.map(trackKey).join('\n'), colourOf.size]);
+  // Of each value shown that something is laid over, what it comes to, at the moments of every other pixel: on the main
+  // timeline alone, as what lies over it is on that of the scene. Where it follows something unknown, none.
+  const totals = useMemo(() => (open ? [] : totalsOf(shown, s, view, k.solo)), [s, open, view, k.solo, shown.map(trackKey).join('\n')]);
   const refs = useMemo(() => new Map(listed.map(r => [trackKey(r), r])), [listed.map(trackKey).join('\n')]);
 
   // Keys selected, of the curves shown.
@@ -142,16 +147,16 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
   const held = useRef<{ of: object; before: Curve[]; picked: Picked; pivots: Map<string, number> } | null>(null);
 
   // The menu of the names, which does with clips what the dope sheet's does.
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: SheetRow | null } | null>(null), [naming, setNaming] = useState('');
   const target = useMemo(() => (menu ? { getBoundingClientRect: () => new DOMRect(menu.x, menu.y, 0, 0) } : null), [menu]);
 
   /* --- the names --- */
   const [bound, setBound] = useState<Opened | null>(null);
   const name = (row: SheetRow, e: ReactMouseEvent) => {
     // What moves without keys has no curve: pressed, it opens what moves it.
-    if (row.ref && !row.of.length) return setBound({ ref: row.ref, x: e.clientX, y: e.clientY });
+    if (row.ref && row.autos && !row.of.length) return setBound({ ref: row.ref, x: e.clientX, y: e.clientY });
     const how = e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only';
-    const mine = row.of.map(trackKey).filter(key => colourOf.has(key)), was = keying().picked;
+    const mine = row.ref && !row.of.length ? [trackKey(row.ref)] : row.of.map(trackKey).filter(key => colourOf.has(key)), was = keying().picked;
     let next: string[];
     if (how === 'only') next = mine.length && mine.every(key => was.includes(key)) && was.every(key => mine.includes(key)) ? [] : mine;
     else if (how === 'add') next = [...new Set([...was, ...mine])];
@@ -163,19 +168,37 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
 
   return (
     <>
-      <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(pickedHere)} colours={colourOf} drawn={new Set(curves.map(c => c.id))} onName={name} onMenu={setMenu} />
+      <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(k.picked)} colours={colourOf} drawn={new Set(curves.map(c => c.id))} naming={naming} onNaming={setNaming} onName={name} onMenu={(at, row) => setMenu({ ...at, row: row.kind === 'track' ? row : null })} />
       <div ref={area} className="time-keys time-curves" data-own-keys style={{ height: Math.max(rows.length * ROW, height) }}>
         <KeyFields curves={curves} picked={picked} host={host} time={!open?.input ? 'seconds' : isShare(open.input) ? 'part' : { text: at => inputText(open.input, at), read: text => readInput(open.input, text) }} className="time-fields" />
-        <CurveCanvas curves={curves} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
+        <CurveCanvas curves={curves} totals={totals} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
           label={tr('timeline.curves')} style={{ top: top + FIELDS, height: Math.max(0, height - FIELDS) }} onDrag={on => { dragging.current = on; }} />
         {children}
       </div>
       <Menu open={!!menu} onOpenChange={(_, d) => { if (!d.open) setMenu(null); }} positioning={{ target, position: 'below', align: 'start', offset: 2 }}>
-        <MenuPopover className="menu"><MenuList><ClipItems first /></MenuList></MenuPopover>
+        <MenuPopover className="menu"><MenuList><TrackItems row={menu?.row ?? null} onRename={setNaming} /><ClipItems first={!menu?.row?.ref} /></MenuList></MenuPopover>
       </Menu>
       <TrackBinding of={bound} onClose={() => setBound(null)} />
     </>
   );
+}
+
+function totalsOf(shown: TrackRef[], s: ProjectScene, view: View, solo: ReadonlySet<string>): Total[] {
+  const values = new Map(shown.map(r => [`${r.id}|${r.property}`, r])), out: Total[] = [], heard = { ...heardNow(s), solo };
+  for (const { id, property } of values.values()) {
+    if (!addedTo(s, id, property).length && !motionsOf(s, id).some(m => m.property === property && (m.kind === 'wave' || m.kind === 'wander'))) continue;
+    // One that is nothing but a single track's curve says nothing more than that does.
+    const over = addedTo(s, id, property), rest = motionsOf(s, id).filter(m => (m.property === property && m.add !== 'true') || over.some(a => m.property === `${a.id}.weight`));
+    const raw = writtenValue({ id, property }, s), { factor } = shownOf({ id, property }, s);
+    if (raw === null || /^#/.test(raw) || (over.length === 1 && !rest.length && +raw === 0 && +(over[0].weight ?? 1) === 1)) continue;
+    const points: [number, number][] = [];
+    for (let x = -2; x <= view.width + 2; x += 2) {
+      const t = tOf(view, x), v = t < 0 ? null : resultAt(s, id, property, t, raw, heard);
+      if (v) points.push([t, v[0] * factor]);
+    }
+    if (points.length) out.push({ label: `${holderName(id, s)} · ${propertyName(id, property, s)}`, points });
+  }
+  return out;
 }
 
 // A track as a curve: its keys on the scene's time, each time its run comes round, or on the time of the clip that is
@@ -194,7 +217,7 @@ function curveOf(t: Track, s: ProjectScene, open: Open | null, colour: string): 
     keys: plainKeys(t, s).map(k => (shown.factor === 1 ? k : { ...k, v: k.v.map(x => x * shown.factor), ...(k.handles ? { handles: scaled(k.handles, shown.factor) } : {}) })),
     passes: (from, to) => passesIn(run, from, to),
     hold: time => localAt(run, time),
-    faint: !!run.main,
+    faint: !!run.main, quiet: silent(t.ref, s, keying().solo),
     first: passesIn(run, 0, Infinity, 1)[0],
     own: run.main || run.open ? 0 : run.length,
   };

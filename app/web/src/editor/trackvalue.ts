@@ -1,18 +1,28 @@
 // What a track of the timeline moves, as the properties panel has it: whose value it is and what the catalogue says of
 // it, for how its numbers are shown and for where its binding is changed.
-import type { CatalogAttribute, ProjectScene } from '../types';
+import type { CatalogAttribute, ProjectScene, SceneLayer } from '../types';
 import { t as tr } from '../i18n';
 import { isSound } from './binding';
 import { boneLabelIn, boneNamed, countOf } from './bonetree';
-import { inputName } from './keyframes';
-import { addedAs, CAMERA, chainsOf, effectInfo, findLayer, SHAPE, shapeHolder, theCatalog, unwritten } from './scene';
+import { inputName, trackLabel } from './keyframes';
+import { addedAs, CAMERA, chainsOf, effectInfo, findLayer, scene, SHAPE, shapeHolder, theCatalog, unwritten } from './scene';
 import type { Owner } from './scenefields';
 import { scaleOf } from './scenewords';
-import type { Auto } from './sheet';
+import { addsTo, motionsOf, weightOf, type Auto } from './sheet';
 import type { TrackRef } from './tracks';
 
-// Null for the camera's, an additive track's weight, and what the catalogue does not have.
+// An additive track's weight, as a value of its own: how much of it there is, from nothing to all of it.
+const WEIGHT: CatalogAttribute = { name: 'weight', type: 'number', min: 0, max: 1, default: '1', moves: true };
+// What stands for the layer where the camera holds it, which nothing of a weight is read from.
+const NO_LAYER: SceneLayer = { id: '', kind: 'group', name: '', named: false, attributes: {}, mask: '', effects: [], motions: [] };
+function weightOwner(id: string, track: string, s: ProjectScene): { o: Owner; a: CatalogAttribute } | null {
+  const layer = findLayer(id.split('/')[0], s)?.layer, motions = motionsOf(s, id), m = motions.find(x => x.id === track);
+  return m ? { o: { layer: layer ?? NO_LAYER, of: 'shape', track: { id, property: m.property, track }, bone: { id, name: trackLabel({ id, property: m.property, track }, s), values: m.weight === undefined ? {} : { weight: m.weight }, motions, before: `${track}.` } }, a: WEIGHT } : null;
+}
+// Null for the camera's, and what the catalogue does not have.
 export function ownerOf(ref: TrackRef, s: ProjectScene): { o: Owner; a: CatalogAttribute } | null {
+  const weighs = weightOf(ref.property);
+  if (weighs && addsTo(s, ref.id, weighs) !== null) return weightOwner(ref.id === CAMERA ? '' : ref.id, weighs, s);
   if (!ref.id || ref.id === CAMERA) return null;
   const slash = ref.id.indexOf('/'), layer = findLayer(slash > 0 ? ref.id.slice(0, slash) : ref.id, s)?.layer, catalog = theCatalog();
   if (!layer || !catalog) return null;
@@ -42,9 +52,22 @@ export function ownerOf(ref: TrackRef, s: ProjectScene): { o: Owner; a: CatalogA
   return own ? { o: { layer, of: layer.kind }, a: own } : null;
 }
 
+// What is written for a value of it, or it is without that; a setting's value where that is what is written.
+export const writtenOf = (o: Owner) => o.bone?.values ?? o.effect?.params ?? o.layer.attributes;
+export function valueOf(o: Owner, a: CatalogAttribute, s: ProjectScene | null = scene()): string {
+  const raw = writtenOf(o)[a.name] ?? unwritten(a, o.bone ? {} : o.layer.attributes);
+  return (raw.startsWith('$') ? s?.settings?.find(x => x.id === raw.slice(1))?.default : undefined) ?? raw;
+}
+// The same of what a track moves, whatever moves it; null where that is not known.
+export function writtenValue(ref: TrackRef, s: ProjectScene): string | null {
+  if (!ref.id || ref.id === CAMERA) if (!weightOf(ref.property)) return ref.property === 'scale' ? '1' : '0';
+  const at = ownerOf(ref, s);
+  return at && valueOf(at.o, at.a, s);
+}
+
 // How a track's values are shown: what is written times `factor`, with so many digits and that unit.
 export function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digits: number; unit: string } {
-  if (!ref.id || ref.id === CAMERA) {
+  if ((!ref.id || ref.id === CAMERA) && !weightOf(ref.property)) {
     if (ref.property === 'rotation') return { factor: 1, digits: 1, unit: '°' };
     // Where it is, written in pixels of the picture, as a part of the picture.
     if (ref.property === 'x') return { factor: 100 / (s.width || 1920), digits: 2, unit: tr('unit.picture_width') };
@@ -52,11 +75,7 @@ export function shownOf(ref: TrackRef, s: ProjectScene): { factor: number; digit
     return { factor: 100, digits: 1, unit: '%' };
   }
   const at = ownerOf(ref, s);
-  if (!at) {
-    // An additive track's weight, from nothing to all of it.
-    const dot = ref.property.indexOf('.');
-    return dot > 0 && ref.property.slice(dot + 1) === 'weight' ? { factor: 100, digits: 0, unit: '%' } : { factor: 1, digits: 2, unit: '' };
-  }
+  if (!at) return { factor: 1, digits: 2, unit: '' };
   const { o, a } = at, plain = !o.effect && !o.bone;
   const c = scaleOf(o.of, a, o.effect ? addedAs(o.effect) : o.layer.attributes.preset ?? '', o.layer.attributes.full === 'true' && !findLayer(o.layer.id, s)?.groups.length, plain && o.layer.attributes.space === 'screen');
   return { factor: c.factor, digits: c.digits, unit: c.unit };
@@ -78,6 +97,6 @@ export function autoText(m: Auto, ref: TrackRef, s: ProjectScene): string {
     const by = m.motion.by ?? '', what = inputName(by, s);
     return [tr(isSound(by) ? 'moves.by_sound' : 'moves.by_data', { what }), `${said(m.motion.from)} → ${said(m.motion.to)}${unit}`].join(' · ');
   }
-  return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude)}${unit}`].join(' · ');
+  return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude).replace('-', '')}${unit}`].join(' · ');
 }
 export const autosText = (autos: Auto[], ref: TrackRef, s: ProjectScene) => autos.map(m => autoText(m, ref, s)).join(' + ');

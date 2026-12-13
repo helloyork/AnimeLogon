@@ -110,7 +110,7 @@ Result Ungroup(const Moment &m, const std::wstring &id);
 // Another place or size typed in leaves what is in a group with the layer where it is, as a drag does. Attached to a
 // layer or a bone (`attach`), to another or to none, a layer stays where it is with everything at rest.
 Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
-// A layer's or an effect's name, a chain of bones' ("<rig>/<chain>"), or with no `id` the scene's. An empty one takes a name away again.
+// A layer's, an effect's, a clip's or an additive track's name, a chain of bones' ("<rig>/<chain>"), or with no `id` the scene's. An empty one takes a name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
 
 // Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others. `as` is
@@ -172,8 +172,16 @@ Result EaseKeys(const Moment &m, const std::vector<Keys> &keys, const std::wstri
 // where they are, and it is refused where one would be past its end.
 Result PutInClip(const Moment &m, const Track &track, const std::wstring &clip, bool fit);
 // A track that adds to a property, times `weight` (a number from 0 to 1 or a $setting; empty for 1), with `keys` or
-// one that adds nothing, on the main timeline or in `clip`. Its id is in `made`.
-Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, const std::vector<KeyAt> &keys, const std::wstring &clip = L"");
+// one that adds nothing, on the main timeline or in `clip`, called `name` where that is given. Its id is in `made`.
+Result AddTrack(const Moment &m, const Track &on, const std::wstring &weight, const std::vector<KeyAt> &keys, const std::wstring &clip = L"",
+                const std::wstring &name = L"");
+// Additive tracks, by their ids, that are there and add nothing, or add again. The scene format has no word for it: the
+// project keeps it (project::Animation::muted), and the theme built is without them.
+Result MuteTracks(const Moment &m, const std::vector<std::wstring> &tracks, bool muted);
+// The scene as it is drawn: with nothing of the muted tracks; and of what an additive track in `solo` moves, that track
+// alone over the value as written - nothing else that moves it, and for the rotation of a bone no sway of its layer. The
+// scene itself, the same object, where that is no other.
+animelogon::scenedraft::StateRef Drawn(const MomentRef &m, const std::set<std::wstring> &solo);
 // A track's own values: "weight" of an additive one, "smoothing" of one along the sound.
 Result SetTrack(const Moment &m, const Track &track, const Values &values);
 Result RemoveTrack(const Moment &m, const Track &track);
@@ -189,12 +197,27 @@ Result SetLength(const Moment &m, double length, bool fit);
 // The moment of the scene, in seconds, its still picture and thumbnail are taken at: 0 to an hour.
 Result SetStill(const Moment &m, double still);
 
-// Everything that moves a property without keys made keys, in one step. A drive becomes keys along its input, the
-// lowest of its range at its `from` and the highest at its `to`. Waves and wanders become keys over the main timeline
-// that come round to where they began at its end, few enough to keep their shape: keys that set the property where
-// nothing else does, else an additive track. A wave's period is made to fit the timeline a whole number of times, and
-// a wander fades at the end into how it began.
-Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property);
+// Everything that moves a property without keys made keys, in one step. Waves and wanders become keys with handles that
+// come round smoothly, as few as stay within kBakedPart of how far they move it. A drive, where there are none, becomes
+// keys along its input, the lowest of its range at its `from` and the highest at its `to`.
+//
+// `property` "sway" of the bone a chain begins at is its sway: keys of the rotation of every bone it turns, as few as keep
+// every point of the layer's mesh within kBakedWithin points of the scene of where the sway has it (`canvas` has the rig).
+//
+// Refused for what is another at every moment for other reasons than the time: a sway whose own numbers are moved, and
+// whatever takes a setting's value.
+struct Baking {
+    // Into an additive track, or keys that set the property, which is refused where something does. Not given, what
+    // waves and wanders come to sets the property where nothing else does, and a sway is added.
+    std::optional<bool> add;
+    // In a clip as long as what is baked takes to come round, which then is as it was; else on the main timeline, into
+    // which its period is made to fit a whole number of times. A wander never comes round: it is always on the main
+    // timeline, and fades at the end into how it began.
+    bool clip = false;
+    std::wstring name;  // of the additive tracks, and of the clip
+};
+constexpr double kBakedPart = 0.005, kBakedWithin = 0.25;
+Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property, const Baking &how = {}, const scenedrag::Canvas &canvas = {});
 
 // --- Loops that come round smoothly ---
 // What goes round - the main timeline, a clip or a track's own run that loops - comes to its end as it began when the

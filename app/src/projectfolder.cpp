@@ -292,6 +292,7 @@ std::string Serialize(const Moment &m) {
         for (const auto &[layer, eyes] : m.animation->eyes)
             for (const Eye &eye : eyes) rest += "eye " + ToUtf8(layer) + " " + EyeText(eye) + "\n";
         for (const auto &[layer, parts] : m.animation->lids) rest += "lids " + ToUtf8(layer) + " " + PartsText(parts) + "\n";
+        for (const std::wstring &track : m.animation->muted) rest += "muted " + ToUtf8(track) + " track\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -322,6 +323,7 @@ bool Parse(std::string_view text, Moment *out) {
         else if (what == "mesh" && MeshOf(value, &a.meshes[id])) continue;
         else if (Eye eye; what == "eye" && a.eyes[id].size() < kMostEyes && EyeOf(value, &eye)) a.eyes[id].push_back(eye);
         else if (what == "lids" && PartsOf(value, &a.lids[id])) continue;
+        else if (what == "muted" && value == L"track") a.muted.insert(id);
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }

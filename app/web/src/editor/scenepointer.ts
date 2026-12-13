@@ -5,7 +5,7 @@
 import { getState, select, setState } from '../store';
 import { pv } from '../preview';
 import type { LayerPlaces, ProjectScene } from '../types';
-import { keyedAt } from './keying';
+import { keyedAt, mayPlace } from './keying';
 import { askHit, chosen, findLayer, groundOf, isGround, liveEdits, outermost, scene, type Edit } from './scene';
 import { inside, mix, picks, quadOf, snapBox, snapPoint, spanOf, within, type Line, type Point, type Quad, type Span } from './scenesnap';
 
@@ -216,7 +216,7 @@ function dragLayers(which: string[] | Promise<string[]>, p: Point, size: Size, e
   const edit = (to: Point): Edit[] => [{ do: 'drag', ids, from: fraction(p, size), to: fraction(to, size), ...keyedAt() }];
   follow(event, p, async () => {
     ids = outermost(await which).filter(id => !isGround(id));
-    if (!ids.length) return null;
+    if (!ids.length || !mayPlace(ids, ['x', 'y'])) return null;
     g = gesture();
     const boxes = ids.map(id => boxOf(id, size)).filter((q): q is Quad => !!q), span = boxes.length ? spanOf(boxes.flat()) : null, lines = others(ids, size);
     return (to, e) => {
@@ -239,7 +239,7 @@ function dragLayers(which: string[] | Promise<string[]>, p: Point, size: Size, e
 // A handle of the box round the one layer selected: a side, a corner, or the one that turns it.
 export function pressHandle(handle: string, p: Point, size: Size, event: PointerEvent) {
   const id = chosen()[0], q = id ? boxOf(id, size) : null;
-  if (!id || !q) return;
+  if (!id || !q || !mayPlace([id], handle === 'turn' ? ['rotation'] : ['x', 'y', 'width', 'height'])) return;
   const g = gesture(), upright = Math.abs(q[1].y - q[0].y) < 0.5 && Math.abs(q[3].x - q[0].x) < 0.5;
   if (handle === 'turn') {
     const turn = (to: Point, step: number): Edit[] => [{ do: 'turn', id, from: fraction(p, size), to: fraction(to, size), ...(step ? { step } : {}), ...keyedAt() }];
@@ -308,6 +308,7 @@ export function pixelStep(): { x: number; y: number } | null {
 export function nudgeLayers(dx: number, dy: number): boolean {
   const ids = outermost(chosen()).filter(id => !isGround(id));
   if (!ids.length) return false;
+  if (!nudge && !mayPlace(ids, ['x', 'y'])) return true;
   if (nudge && nudge.ids !== ids.join()) endNudge();
   nudge ??= { g: gesture(), ids: ids.join(), x: 0, y: 0, timer: 0 };
   nudge.x += dx;
