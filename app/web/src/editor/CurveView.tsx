@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { t as tr } from '../i18n';
 import type { ProjectScene } from '../types';
 import { cutAt, scaled, shapeText, stillOf, type Applied, type CurveOp, type Picked } from './curves';
-import { CURVE_COLOURS, CurveCanvas, KeyFields, movedPicks, type Curve, type CurveHost, type Total } from './CurveCanvas';
+import { CURVE_COLOURS, CurveCanvas, KeyFields, movedPicks, type Curve, type CurveHost, type Reveal, type Total } from './CurveCanvas';
 import { TrackItems } from './AddedTracks';
 import { ClipItems } from './ClipBar';
 import { inputText, isShare, readInput } from './clipview';
@@ -145,7 +145,7 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
     ),
   };
 
-  const others = useRef<{ before: Curve[]; at: number[] } | null>(null);
+  const others = useRef<{ before: Curve[]; at: number[] } | null>(null), reveal = useRef<Reveal>(null);
   const held = useRef<{ of: object; before: Curve[]; picked: Picked; pivots: Map<string, number> } | null>(null);
 
   // The menu of the names, which does with clips what the dope sheet's does.
@@ -172,8 +172,8 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
     <>
       <TrackNames rows={rows} s={s} open={open} top={top} picked={new Set(k.picked)} colours={colourOf} drawn={new Set(curves.map(c => c.id))} naming={naming} onNaming={setNaming} onName={name} onMenu={(at, row) => setMenu({ ...at, row: row.kind === 'track' ? row : null })} />
       <div ref={area} className="time-keys time-curves" data-own-keys style={{ height: Math.max(rows.length * ROW, height) }}>
-        <KeyFields curves={curves} picked={picked} host={host} time={!open?.input ? 'seconds' : isShare(open.input) ? 'part' : { text: at => inputText(open.input, at), read: text => readInput(open.input, text) }} className="time-fields" />
-        <CurveCanvas curves={curves} totals={totals} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
+        <KeyFields curves={curves} picked={picked} host={host} reveal={reveal} time={!open?.input ? 'seconds' : isShare(open.input) ? 'part' : { text: at => inputText(open.input, at), read: text => readInput(open.input, text) }} className="time-fields" />
+        <CurveCanvas curves={curves} totals={totals} reveal={reveal} picked={picked} onPick={pick} view={view} onView={v => onView({ ...view, ...v })} most={most} pad={pad} host={host} length={s.length || 12}
           label={tr('timeline.curves')} style={{ top: top + FIELDS, height: Math.max(0, height - FIELDS) }} onDrag={on => { dragging.current = on; }} />
         {children}
       </div>

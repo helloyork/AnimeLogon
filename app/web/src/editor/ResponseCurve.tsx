@@ -7,14 +7,14 @@
 // head or along the bottom, or with the row under the curve, it puts the input somewhere for the stage to be drawn as if it
 // were there (heldinput.ts): until it is let go of there, or the curve is closed. It is no part of the project.
 import { Add16Regular, ArrowCounterclockwise16Regular } from '@fluentui/react-icons';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t as tr } from '../i18n';
 import type { ProjectScene, SceneMotion } from '../types';
 import { IconButton, Select } from '../ui/controls';
 import { dataInputs, isSound, SOUND_INPUTS } from './binding';
 import { inputText, readInput } from './clipview';
 import type { CurveOp, Picked } from './curves';
-import { CURVE_COLOURS, CurveCanvas, EASES, KeyFields, keptPicks, movedPicks, TextValue, type Curve, type CurveHost, type InputNow } from './CurveCanvas';
+import { CURVE_COLOURS, CurveCanvas, EASES, KeyFields, keptPicks, movedPicks, TextValue, type Curve, type CurveHost, type InputNow, type Reveal } from './CurveCanvas';
 import { ChoiceField, Prop } from './fields';
 import { decimals } from './geometry';
 import { holdInput, inputWatched, onInput, unwatchInput, useInputWatched, watchInput } from './heldinput';
@@ -46,7 +46,7 @@ const put = ({ id, at }: Follower, motion: SceneMotion): Edit => ({ do: 'motionS
 // `pick` is the row that chooses the input, where that is not one of its kind alone.
 export function ResponseCurve({ of, shown, pick }: { of: Follower; shown: ShownAs; pick?: ReactNode }) {
   const { motion } = of, by = motion.by ?? '', sound = isSound(by), smoothing = sound ? +(motion.smoothing ?? SMOOTHING) : 0;
-  const [picked, setPicked] = useState<Picked>(new Map());
+  const [picked, setPicked] = useState<Picked>(new Map()), reveal = useRef<Reveal>(null);
   useEffect(() => { watchInput(by, smoothing); }, [by, smoothing]);
   useEffect(() => unwatchInput, []);
   // While this is open and nothing plays, the stage moves as if something did.
@@ -100,8 +100,8 @@ export function ResponseCurve({ of, shown, pick }: { of: Follower; shown: ShownA
     <div className="props response">
       {pick ?? <InputChoice of={of} s={s} />}
       <div className="life-curve">
-        <CurveCanvas curves={[curve]} picked={chosen} onPick={setPicked} view={{ from: 0, span: 1 }} pad={PAD} host={host} wheel="page" label={tr('moves.curve')} />
-        <KeyFields curves={[curve]} picked={chosen} host={host} sides={false} time={{ label: tr('moves.input'), text: at => view.text(inputAt(r, at)), read: text => { const v = view.read(text); return v === null ? null : placeOf(r, v); } }}>
+        <CurveCanvas curves={[curve]} reveal={reveal} picked={chosen} onPick={setPicked} view={{ from: 0, span: 1 }} pad={PAD} host={host} wheel="page" label={tr('moves.curve')} />
+        <KeyFields curves={[curve]} picked={chosen} host={host} reveal={reveal} sides={false} time={{ label: tr('moves.input'), text: at => view.text(inputAt(r, at)), read: text => { const v = view.read(text); return v === null ? null : placeOf(r, v); } }}>
           <KeyEase keys={r.keys} picked={chosen.get(CURVE) ?? []} write={(ease, at) => void make({ kind: 'ease', changes: at.map(a => ({ id: CURVE, at: a, ease })) },
             r.keys.map(k => { const { handles: _, ...rest } = k; return at.includes(k.at) ? { ...rest, ease, bezier: [] } : k; }))} />
           <IconButton size="sm" className="key-add" label={tr('scene.life.add')} icon={<Add16Regular />} disabled={r.keys.length >= (theCatalog()?.most.keys ?? 128)} onClick={add} />
