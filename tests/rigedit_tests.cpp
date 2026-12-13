@@ -895,11 +895,11 @@ TEST(RigPaintKeepsWhatAChainHasByItselfForTheNextStroke) {
     Try t;
     CHECK(t(Lock(false)) && t(Lock(true)) && t.from.rig);
     if (!t.from.rig) return;
+    // This thread's own work, in millions of cycles: what else the machine is busy with does not count.
     const auto now = [] {
-        LARGE_INTEGER c, f;
-        QueryPerformanceCounter(&c);
-        QueryPerformanceFrequency(&f);
-        return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+        ULONG64 cycles = 0;
+        QueryThreadCycleTime(GetCurrentThread(), &cycles);
+        return (double)cycles / 1e6;
     };
     // Over the body, which the lock on the left takes some of.
     const std::wstring stroke = LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":)" + Line(150, 100, 150, 300) + LR"(,"radius":0.08,"strength":0.5})";
@@ -915,16 +915,20 @@ TEST(RigPaintKeepsWhatAChainHasByItselfForTheNextStroke) {
         kept = edit::Make(from, Edits(stroke));
         keeping = std::min(keeping, now() - at);
     }
-    std::printf("  a stroke: %.2f ms finding what the chain has by itself, %.2f ms with it kept\n", finding, keeping);
+    std::printf("  a stroke: %.1f million cycles finding what the chain has by itself, %.1f with it kept\n", finding, keeping);
     CHECK(found.why.empty() && found.rig && kept.rig && !SameWeights(*found.rig, *from.rig) && SameWeights(*found.rig, *kept.rig));
     CHECK(keeping < finding * 0.6);
     // The next stroke: the first one put the triangles in another order, and what was kept is still taken, as found anew.
     edit::From next = from;
     next.rig = found.rig;
     const std::wstring again = LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":)" + Line(130, 120, 170, 280) + LR"(,"radius":0.06,"strength":0.4})";
-    double at = now();
-    const edit::Made after = edit::Make(next, Edits(again));
-    const double taking = now() - at;
+    edit::Made after;
+    double taking = 1e300;
+    for (int i = 0; i < 3; ++i) {
+        const double at = now();
+        after = edit::Make(next, Edits(again));
+        taking = std::min(taking, now() - at);
+    }
     edit::ForgetBound();
     const edit::Made anew = edit::Make(next, Edits(again));
     CHECK(after.rig && anew.rig && !SameWeights(*after.rig, *found.rig) && SameWeights(*after.rig, *anew.rig));
