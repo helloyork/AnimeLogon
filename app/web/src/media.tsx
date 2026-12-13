@@ -225,7 +225,7 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // moves on its own: a CSS animation, words scrolling round -- drawn by the native side as it is each
 // moment, cut to what it can touch (livepanels.h), and laid here where the panel is, over a parent that
 // covers the whole display. A frame is asked for when the last one says (X-Live-Next): a step of the
-// components' frame rate cap while the panel moves (thirty a second at most), a few times a second
+// components' frame rate cap while the panel moves (sixty a second at most), a few times a second
 // while it does not, when the answer is empty unless something in it changed; and a frame is often
 // only the part that changed (X-Part-Patch), put over the last on a canvas. Its pixels come through memory
 // shared with the page (X-Part-Shared, sharedMemory below), which is kept from frame to frame, and which the

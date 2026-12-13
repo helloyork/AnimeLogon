@@ -3209,7 +3209,7 @@ void Host::FrameLater(ICoreWebView2WebResourceRequestedEventArgs *args, const He
     });
 }
 
-// A panel that moves may be as large as the display, thirty times a second: as a response's body each of its frames
+// A panel that moves may be as large as the display, sixty times a second: as a response's body each of its frames
 // held the window's thread for some 40 to 100 ms, and the wallpaper's frames with it. It is drawn on a thread of its
 // own and goes through memory shared with the page, which keeps it, as a wallpaper's frames do (SharedFrame); the
 // response says where the frame goes and what it is, and the page puts it on a canvas before it asks for the next.
