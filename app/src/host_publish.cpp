@@ -264,7 +264,7 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
     ownComing_.clear();
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     std::vector<std::pair<std::wstring, project::Info>> projects;
-    for (const std::wstring &dir : Projects::Recent())
+    for (const std::wstring &dir : Projects::Known())
         if (project::Info info; project::ReadInfo(dir, &info)) projects.emplace_back(dir, info);
     json::Writer w;
     w.BeginObject().Member(L"type", L"steamOwn").Member(L"ok", ok);

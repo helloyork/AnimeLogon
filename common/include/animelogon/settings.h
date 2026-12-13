@@ -110,6 +110,9 @@ constexpr size_t kRecentMax = kTrayRecentMax;
 // The themes marked as favourites come first wherever themes are chosen from; settings.ini
 // remembers up to kFavoritesMax of them.
 constexpr size_t kFavoritesMax = 1024;
+// The theme library lists the themes in the order the person arranged them in; settings.ini remembers
+// the places of up to kThemeOrderMax of them.
+constexpr size_t kThemeOrderMax = 1024;
 
 // The plugins (plugin.h) whose program is not to be started; settings.ini remembers up to
 // kDisabledPluginsMax of them.
@@ -364,6 +367,10 @@ struct Settings {
     // `favorites`: the themes marked as favourites, comma-separated, in the order they were marked,
     // at most kFavoritesMax. Only the settings app reads it.
     std::vector<std::wstring> favorites;
+    // `theme_order`: the installed themes as the person arranged them in the theme library,
+    // comma-separated, at most kThemeOrderMax. A theme it does not name comes after those it does; empty,
+    // the themes are in the order they are found in. Only the settings app reads it.
+    std::vector<std::wstring> themeOrder;
     // `disabled_plugins`: the installed plugins whose program is not started, by their ids,
     // comma-separated, at most kDisabledPluginsMax. A theme of one shows the plugin's still picture,
     // with its components, and gives way when woken as any theme does; nothing of the plugin's runs,
