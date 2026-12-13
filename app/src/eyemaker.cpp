@@ -603,13 +603,17 @@ int FineOf(const std::vector<Lid> &lids) {
     return thin >= 8 ? 1 : thin >= 4 ? 2 : 4;
 }
 
-// Whether what is painted on the skin at a pixel is ever seen (Reach).
-bool Seen(const Spot &s, const std::vector<Lid> &lids, double thickness, int fine) {
+// How much of a stroke on the skin a pixel takes, 0 to 1 in whole steps of a mask (Reach). All of it as far round an eye as
+// its lashes are looked for, which is where the skin they leave behind is put together, and less and less just past that, so
+// that a stroke across the end leaves no edge there; over the eye itself, as far as the eyelid comes down.
+double Takes(const Spot &s, const std::vector<Lid> &lids, double thickness, int fine) {
     const Lid &l = lids[s.lid];
-    return s.beyond > 0 || s.v <= std::max(s.lash, l.Pressed(s.u, l.LidBottom(s.u), thickness, fine) + 0.5);
+    if (s.beyond <= 0 && s.v > std::max(s.lash, l.Pressed(s.u, l.LidBottom(s.u), thickness, fine) + 0.5)) return 0;
+    const double away = std::hypot(s.beyond, std::max({0.0, s.upper - s.v, s.v - s.lower})), room = std::max(l.up, l.Along()) + 3;
+    return std::round(Step(1.4 * room, room, away) * 255) / 255;
 }
 
-// Paints a stroke, where `can` lets it, on what was painted before, which grows to hold it. `face` is the skin as it is with
+// Paints a stroke, as much of it as `can` takes, on what was painted before, which grows to hold it. `face` is the skin as it is with
 // that, its top left corner at X, Y of the picture.
 void Paint(const Stroke &stroke, const Colors &face, const Plane &can, int X, int Y, Repair *repair) {
     if (stroke.points.empty()) return;
@@ -638,8 +642,8 @@ void Paint(const Stroke &stroke, const Colors &face, const Plane &can, int X, in
                 away = std::min(away, std::hypot(px - a.first - t * ux, py - a.second - t * uy));
             }
             const double inside = stroke.radius * (1 - std::clamp(stroke.softness, 0.0, 1.0));
-            const double part = stroke.strength * (stroke.softness > 0 ? Step(stroke.radius, std::min(inside, stroke.radius - 0.5), away) : std::clamp(stroke.radius - away + 0.5, 0.0, 1.0));
-            if (part <= 0 || can(x, y) <= 0) continue;
+            const double part = can(x, y) * stroke.strength * (stroke.softness > 0 ? Step(stroke.radius, std::min(inside, stroke.radius - 0.5), away) : std::clamp(stroke.radius - away + 0.5, 0.0, 1.0));
+            if (part <= 0) continue;
             const Color c = stroke.clone ? face.Between(px + dx - X, py + dy - Y) : one;
             uint8_t *to = &repair->paint.bytes[((size_t)(Y + y - repair->y) * repair->paint.width + X + x - repair->x) * 4];
             const double was = to[3] / 255.0, now = part + was * (1 - part);
@@ -926,8 +930,8 @@ Pixels Reach(const Pixels &picture, const std::vector<Eye> &eyes, const project:
     const std::vector<Spot> spots = SpotsOf(lids, w, h);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            if (Seen(spots[(size_t)y * w + x], lids, style.thickness, fine) && picture.bytes[((size_t)(y + area->top) * picture.width + x + area->left) * 4 + 3] > 0)
-                reach.bytes[(size_t)y * w + x] = 255;
+            if (picture.bytes[((size_t)(y + area->top) * picture.width + x + area->left) * 4 + 3] > 0)
+                reach.bytes[(size_t)y * w + x] = (uint8_t)std::lround(Takes(spots[(size_t)y * w + x], lids, style.thickness, fine) * 255);
     return reach;
 }
 
@@ -1209,7 +1213,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     if (repair && stroke) {
         Plane can(w, h);
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) can(x, y) = solid(x, y) > 0 && Seen(spot(x, y), lids, style.thickness, FineOf(lids));
+            for (int x = 0; x < w; ++x) can(x, y) = solid(x, y) > 0 ? (float)Takes(spot(x, y), lids, style.thickness, FineOf(lids)) : 0;
         Paint(*stroke, face, can, X, Y, repair);
         face = plain;
         Over(*repair, X, Y, &face, &painted);

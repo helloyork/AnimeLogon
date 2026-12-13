@@ -544,10 +544,16 @@ TEST(EyeSkinIsPaintedWhereItIsSaidToBe) {
     RECT area{};
     const sd::Pixels reach = Reach(face, eyes, {}, &area);
     CHECK(sd::Valid(reach) && reach.width == area.right - area.left && reach.height == area.bottom - area.top && area.left >= 0 && area.right <= face.width);
-    const auto can = [&](double x, double y) { return reach.bytes[(size_t)((int)y - area.top) * reach.width + (int)x - area.left] > 0; };
-    // Over the eye as far as it closes; not below it.
-    CHECK(can(kLeft.cx, kLeft.upper(kLeft.cx) - 20) && can(kLeft.cx, kLeft.upper(kLeft.cx) + 8) && can(area.left + 2, 72) && !can(kLeft.cx, area.bottom - 2));
-    CHECK(area.top < 60 && !can(kLeft.cx, 65));
+    const auto takes = [&](double x, double y) { return (int)reach.bytes[(size_t)((int)y - area.top) * reach.width + (int)x - area.left]; };
+    const auto can = [&](double x, double y) { return takes(x, y) > 0; };
+    // Over the eye as far as it closes, not below it; and round it as far as the lashes may go, not over the rest of the face.
+    const double top = kLeft.upper(kLeft.cx);
+    CHECK(takes(kLeft.cx, top - 12) == 255 && takes(kLeft.cx, top + 8) == 255 && takes(kLeft.cx - kEyeHalf - 6, kLeft.cy) == 255 && !can(kLeft.cx, area.bottom - 2));
+    CHECK(area.top < 60 && area.left < kLeft.cx - kEyeHalf - 45 && !can(kLeft.cx, 65) && !can(area.left + 2, 72) && !can(kLeft.cx - kEyeHalf - 40, kLeft.cy));
+    // It ends little by little.
+    int step = 0;
+    for (double x = area.left + 1; x < kLeft.cx - kEyeHalf; ++x) step = std::max(step, std::abs(takes(x, kLeft.cy) - takes(x - 1, kLeft.cy)));
+    CHECK(step > 0 && step < 64);
     Made was;
     std::wstring why;
     CHECK(Make(face, eyes, {}, &was, &why));

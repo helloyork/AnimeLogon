@@ -72,8 +72,9 @@ bool Make(const animelogon::scenedraft::Pixels &picture, const std::vector<proje
           Repair *repair = nullptr, const Stroke *stroke = nullptr);
 
 // Where a stroke can change how the eyes close: a mask over `area`, a part of the picture in its pixels, 255 where it can.
-// Above the lash line and beside the eyes everywhere, and over the eye as far as the eyelid comes down; what is below keeps
-// its own colours, as it is seen whether the eye is open or closed. A stroke paints nowhere else. Without pixels where
+// Close round the eyes, as far as the closing lids uncover skin, and over the eye as far as the eyelid comes down; what is
+// below keeps its own colours, as it is seen whether the eye is open or closed. At the end round the eyes the mask falls
+// off, and takes as much less of a stroke. A stroke paints nowhere else. Without pixels where
 // the lines make no eye.
 animelogon::scenedraft::Pixels Reach(const animelogon::scenedraft::Pixels &picture, const std::vector<project::Eye> &eyes, const project::EyeStyle &style, RECT *area);
 
