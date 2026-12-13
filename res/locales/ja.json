@@ -391,6 +391,7 @@
   "color.white": "白",
 
   "common.more": "その他",
+  "common.open_list": "「{name}」のリストを開く",
 
   "complib.add_to": "テーマに追加…",
   "complib.all": "すべて",

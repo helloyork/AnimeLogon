@@ -391,6 +391,7 @@
   "color.white": "White",
 
   "common.more": "More",
+  "common.open_list": "Open the “{name}” list",
 
   "complib.add_to": "Add to theme…",
   "complib.all": "All",

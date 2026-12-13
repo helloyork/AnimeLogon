@@ -182,6 +182,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor's properties panel, Chinese labels that take two lines break between words.
 - In the Editor, the tooltips of **Horizontal position** and **Vertical position** of an attached layer say what they are measured from: the layer it is attached to.
 - A message at the bottom of AnimeLogon's windows no longer takes clicks meant for what is under it; only the button in it does. Before, for the seconds it showed, what was under it could not be clicked.
+- For screen readers, the button that opens the list of fonts or of places is named in AnimeLogon's display language. Before, its name began with an English word in every language.
 
 ## 1.2.1
 

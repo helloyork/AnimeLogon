@@ -391,6 +391,7 @@
   "color.white": "白色",
 
   "common.more": "更多",
+  "common.open_list": "展開「{name}」清單",
 
   "complib.add_to": "新增至主題…",
   "complib.all": "全部",
