@@ -216,7 +216,9 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
     return (
       <>
         <img src={still} alt="" draggable={false} />
-        <SceneFrames theme={t.id} width={width} moving={play} still={false} slots={slots} onFrame={() => setUp(true)} refresh={t.revision} paused={!!s.lock} />
+        {/* A plugin's still: its program is not started for a picture here. */}
+        <SceneFrames theme={t.id} width={width} moving={play} still={false} slots={slots} onFrame={() => setUp(true)} refresh={t.revision} paused={!!s.lock}
+          query={t.wallpaperKind === 'plugin' ? () => '&still=1' : undefined} />
         {Array.from({ length: MOST_PIECES + 1 }, (_, level) => (
           <Fragment key={level}>
             <div className="live-panels" aria-hidden="true" style={up ? undefined : { visibility: 'hidden' }}>

@@ -1767,8 +1767,9 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     }
     std::wstring why;
     *pictureBytes = 0;
-    // A picture with layers by themselves.
-    if (const Division d = Divided(id, library_.Edited(id)); d.any() && !d.scene) return StillFrame(id, width, height, query, &entry, bytes, headers);
+    // A picture with layers by themselves; and a plugin's still, where its engine is not to be started (still=1).
+    if (const Division d = Divided(id, library_.Edited(id)); d.any() && !d.scene && (!d.plugin || Param(query, L"still") == L"1"))
+        return StillFrame(id, width, height, query, &entry, bytes, headers);
     if (plugged)
         return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
                            headers, pictureBytes);
@@ -1942,6 +1943,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     // screen, the page's sketch alone, as Windows' own screen would show without the program.
     if (entry->failed) {
         if (credential) return false;
+        // In its pieces, where components lie between its layers.
+        if (StillFrame(id, width, height, query, entry, bytes, headers)) return true;
         Picture still;
         const theme::Theme look = library_.Edited(id);
         if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
@@ -2177,6 +2180,8 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     if (ParamSize(query, L"h", 0, 2400) == 0) look.wall = Wall((UINT)f->width, (UINT)f->height);
     look.has = looked;
     look.characters = credential;
+    // A plugin's picture comes whole, and with it how far each of its layers covers it.
+    if (!credential && !f->cover.empty()) look.coverings = Divided(id, t).Coverings();
     const size_t wanted = FrameRoom(*f, look);
     // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
     if (entry->shared.size < wanted && !SharePixels(wanted, (size_t)f->width * f->height * 4, &entry->shared)) {
