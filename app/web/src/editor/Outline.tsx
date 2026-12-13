@@ -89,7 +89,7 @@ function Rows({ r }: { r: Reorder }) {
                 <span className="tx">
                   <span className="ellipsis">{name}</span>
                   {/* Of a component, only that its file is missing. */}
-                  {(l || i?.missing) && <small className="ellipsis">{tr(l ? 'outline.authors' : 'inspector.missing')}</small>}
+                  {(l || i?.missing) && <small className="ellipsis">{!l ? tr('inspector.missing') : t.wallpaper.kind === 'plugin' ? kindName('plugin') : tr('outline.authors')}</small>}
                 </span>
               </button>
               {i && <Switch checked={i.visible} label={tr('inspector.show_named', { name })} onChange={on => edit('visible', { instance: id, on })} />}
