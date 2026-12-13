@@ -3,8 +3,8 @@
 // What is done with an installed theme is here, in its menu, and on its own page (editor/ThemePage.tsx); an
 // author's projects are the Editor's (editor/EditorHome.tsx).
 // The favourites come first, as they were when the page was entered: marking a theme there does not
-// move its card from under the pointer. Within the favourites and within the rest, the cards are dragged
-// into the order the person wants (arranging.tsx).
+// move its card from under the pointer, until a card is dragged. Within the favourites and within the rest, the
+// cards are dragged into the order the person wants (arranging.tsx).
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
@@ -63,12 +63,13 @@ const shapeVars = (id: string) => {
 const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
 // Every theme, the favourites as they were when the library was entered first. The page is mounted
-// anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
+// anew each time it is entered (App.tsx), so the favourites are read as it mounts, and again as cards are moved.
 function ThemeGrid() {
   const { themes } = useStore().lib!;
-  const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
+  const now = () => getState().lib?.settings.favorites ?? [];
+  const [favorites, setFavorites] = useState(now);
   const groups = [themes.filter(t => favorites.includes(t.id)), themes.filter(t => !favorites.includes(t.id))];
-  const arranging = useArranging(groups.map(g => g.map(t => t.id)));
+  const arranging = useArranging(groups.map(g => g.map(t => t.id)), () => setFavorites(now()));
   return (
     <div ref={arranging.grid} className={cx('grid', arranging.arranging && 'arranging')}>
       {groups.flat().map(t => <ThemeCard key={t.id} theme={t} arranging={arranging} />)}
