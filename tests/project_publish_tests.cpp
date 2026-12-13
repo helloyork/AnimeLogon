@@ -123,6 +123,54 @@ TEST(ProjectCopiedLongAfterItWasOpened) {
     CHECK(page.Open(box.dir + L"\\copy") && page.projects.id() != id);
 }
 
+// Taken off the list of recent ones, a project is as it was, and known all the same; opened again, it is listed.
+TEST(ProjectTakenOffTheList) {
+    const Box box;
+    Page page;
+    using List = std::vector<std::wstring>;
+    const std::wstring a = box.dir + L"\\a", b = box.dir + L"\\b";
+    for (const std::wstring &dir : {a, b}) CHECK(page.Opened(page.projects.Begin(project::Folder::New(dir), Projects::Plain(), L"One", &page.why)));
+    const std::wstring id = page.projects.id();
+    page.Close();
+    CHECK(Projects::Recent() == (List{b, a}));
+    Projects::Unlist(b);
+    CHECK(Projects::Recent() == List{a} && Projects::Known() == (List{b, a}));
+    project::Info info;
+    CHECK(project::ReadInfo(b, &info) && info.id == id);
+    // A copy of it is told from it still.
+    fs::copy(b, box.dir + L"\\copy", fs::copy_options::recursive);
+    CHECK(page.Open(box.dir + L"\\copy") && page.projects.id() != id);
+    page.Close();
+    CHECK(Projects::Recent() == (List{box.dir + L"\\copy", a}));
+    CHECK(page.Open(b) && page.projects.id() == id);
+    page.Close();
+    CHECK(Projects::Recent() == (List{b, box.dir + L"\\copy", a}));
+}
+
+// One of the recent ones is given another name without being opened here.
+TEST(ProjectRenamedFromTheList) {
+    const Box box;
+    Page page;
+    const std::wstring a = box.dir + L"\\a", b = box.dir + L"\\b";
+    for (const std::wstring &dir : {a, b}) CHECK(page.Opened(page.projects.Begin(project::Folder::New(dir), Projects::Plain(), L"One", &page.why)));
+    const auto name = [](const std::wstring &dir) {
+        project::Info info;
+        return project::ReadInfo(dir, &info) ? info.name : std::wstring();
+    };
+    const std::wstring id = page.projects.id();
+    CHECK(page.projects.Rename(a, L" Two ", &page.why) && name(a) == L"Two" && name(b) == L"One" && page.projects.id() == id);
+    // The one open here is renamed as it is from its page.
+    CHECK(page.projects.Rename(b, L"Three", &page.why) && name(b) == L"Three" && page.projects.folder()->info().name == L"Three");
+    page.why.clear();
+    CHECK(!page.projects.Rename(a, L"  ", &page.why) && !page.why.empty() && name(a) == L"Two");
+    page.why.clear();
+    CHECK(!page.projects.Rename(box.dir + L"\\none", L"Four", &page.why) && !page.why.empty());
+    // Another window has it.
+    const std::unique_ptr<project::Folder> held = project::Folder::Open(a);
+    page.why.clear();
+    CHECK(held && held->writable() && !page.projects.Rename(a, L"Five", &page.why) && !page.why.empty() && name(a) == L"Two");
+}
+
 TEST(ProjectPublishedAsWhoeverGetsItHasIt) {
     if (!CanDraw()) return;
     const Box box;

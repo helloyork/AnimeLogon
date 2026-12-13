@@ -337,6 +337,19 @@ const ThemeEntry *Library::Entry(const std::wstring &id) const {
     return nullptr;
 }
 
+std::vector<const ThemeEntry *> Library::Arranged() const {
+    std::map<std::wstring, size_t> places;
+    for (const std::wstring &id : set_.themeOrder) places.emplace(id, places.size());
+    const auto place = [&](const ThemeEntry *e) {
+        const auto it = places.find(e->id);
+        return it == places.end() ? places.size() : it->second;
+    };
+    std::vector<const ThemeEntry *> list;
+    for (const ThemeEntry &e : themes_) list.push_back(&e);
+    std::stable_sort(list.begin(), list.end(), [&](const ThemeEntry *a, const ThemeEntry *b) { return place(a) < place(b); });
+    return list;
+}
+
 std::wstring Library::Current() const {
     const std::wstring shown = rotation::Shown(set_, rotation_);
     return Entry(shown) ? shown : std::wstring(kDefaultTheme);
@@ -560,6 +573,7 @@ std::vector<std::wstring> Library::Recent(size_t count) const {
 void Library::Forget(const std::wstring &id) {
     set_.recent.erase(std::remove(set_.recent.begin(), set_.recent.end(), id), set_.recent.end());
     set_.favorites.erase(std::remove(set_.favorites.begin(), set_.favorites.end(), id), set_.favorites.end());
+    set_.themeOrder.erase(std::remove(set_.themeOrder.begin(), set_.themeOrder.end(), id), set_.themeOrder.end());
     set_.rotationThemes.erase(std::remove(set_.rotationThemes.begin(), set_.rotationThemes.end(), id), set_.rotationThemes.end());
     for (RotationPeriod &p : set_.rotationPeriods) p.themes.erase(std::remove(p.themes.begin(), p.themes.end(), id), p.themes.end());
     set_.themeOverrides.erase(id);
@@ -594,6 +608,8 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
     for (std::wstring &id : set_.recent)
         if (id == from) id = to;
     for (std::wstring &id : set_.favorites)
+        if (id == from) id = to;
+    for (std::wstring &id : set_.themeOrder)
         if (id == from) id = to;
     for (std::wstring &id : set_.rotationThemes)
         if (id == from) id = to;
@@ -1801,6 +1817,17 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
             if (!on && at != f.end()) f.erase(at);
             else if (on && at == f.end()) f.push_back(id);
         }
+    } else if (key == L"themeOrder") {
+        // Every theme as the library is to list them. One that is gone by now, taken away in another
+        // window, is passed over.
+        std::vector<std::wstring> ids;
+        for (size_t at = 0; at < value.size();) {
+            const size_t comma = std::min(value.find(L',', at), value.size());
+            const std::wstring id = value.substr(at, comma - at);
+            at = comma + 1;
+            if (ids.size() < kThemeOrderMax && Entry(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+        }
+        if ((ok = !ids.empty())) set_.themeOrder = std::move(ids);
     } else if (key.rfind(L"plugin.", 0) == 0) {
         // plugin.<id>: false keeps an installed plugin's program from being started, true lets it run
         // again (settings.h `disabled_plugins`).
@@ -2154,7 +2181,8 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
 
     w.Key(L"themes").BeginArray();
-    for (const ThemeEntry &e : themes_) {
+    for (const ThemeEntry *entry : Arranged()) {
+        const ThemeEntry &e = *entry;
         const theme::Theme edited = Edited(e.id);
         std::wstring summary;
         for (const theme::Instance &i : edited.components) {
