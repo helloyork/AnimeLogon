@@ -15,6 +15,7 @@ import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { EDITOR, send } from './native';
+import { askPresets, takeDroppedPresets } from './editor/ownpresets';
 import { t, type Key } from './i18n';
 import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
@@ -45,6 +46,11 @@ export function App() {
   const dark = useDark();
   const s = useStore();
   useBack();
+  useEffect(() => {
+    if (!EDITOR) return;
+    askPresets();
+    return takeDroppedPresets();
+  }, []);
   return (
     <FluentProvider theme={dark ? darkTheme : lightTheme}>
       <div className="app">

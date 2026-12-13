@@ -1,20 +1,27 @@
-// The effect browser, in the Editor's right column in place of the properties: every effect, what falls and the
-// camera's motion, in groups, found by any of their names in any language. Each tile shows what it does, moving, on
-// the author's own picture: the layer it would go on, or the background (fxthumbs.ts). A click, Enter or Space adds
-// it to that layer as one step, and selects what was added; Back or Esc leaves it.
+// The effect browser, in the Editor's right column in place of the properties: the author's own presets, then every
+// effect, what falls and the camera's motion, in groups, found by any of their names in any language. Each tile shows what
+// it does, moving, on the author's own picture: the layer it would go on, or the background (fxthumbs.ts). A click, Enter or
+// Space adds it to that layer as one step, and selects what was added; Back or Esc leaves it. A preset of a chain's sway or
+// physics is put on the chain selected, and one of the camera takes the place of the motions it has.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { ArrowLeft16Regular, Search16Regular } from '@fluentui/react-icons';
+import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { ArrowLeft16Regular, MoreHorizontal16Regular, Search16Regular } from '@fluentui/react-icons';
 import { everyLanguage, t as tr, type Key } from '../i18n';
+import { calm } from '../motion';
 import { ORIGIN } from '../native';
-import { getState, setState, useStore } from '../store';
-import type { ProjectScene, SceneLayer } from '../types';
+import { getState, openDialog, select, setState, useStore } from '../store';
+import type { OwnPreset, ProjectScene, SceneLayer } from '../types';
 import { cx, IconButton } from '../ui/controls';
 import { add, addCamera, addParticles, targetOf } from './AddMenu';
 import { GROUPS, groupOf, matches, openPart, stepTo, THUMB, thumbDocument, thumbKey, thumbStage, thumbTiming, type Entry, type Group, type Under } from './effectlist';
 import { askThumbs, listenThumbs, thumbOf, thumbsVersion } from './fxthumbs';
-import { CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, plain, type Ready } from './ready';
-import { askCatalog, groundOf, scene, theCatalog } from './scene';
+import { applyPreset, askPresets, HOW, importPresets, kindLabel, presetEdits, presetStep, usePresets, wornOf } from './ownpresets';
+import { fitted } from './presetapply';
+import { CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, ownEffect, ownParticles, plain, type Ready } from './ready';
+import { holds, rootOf } from './rig';
+import { askCatalog, bonePart, CAMERA, chainOf, chainsOf, change, groundOf, scene, selectedLayer, theCatalog } from './scene';
 import { layerName } from './scenewords';
+import { STRAND, strandOf } from './strand';
 import { drawPetal } from './wornpictures';
 
 // What a tile adds, beside what it shows.
@@ -22,15 +29,37 @@ interface Tile extends Entry {
   label: string;
   run: (inst: string | null) => void;
   whole: boolean;  // it shows on the whole picture, not on the layer it would go on
+  own?: OwnPreset;
 }
 
 const GROUP_NAMES: Record<Group, Key> = {
-  motion: 'fx.group.motion', distortion: 'fx.group.distortion', light: 'fx.group.light', filter: 'fx.group.filter',
+  mine: 'preset.mine', motion: 'fx.group.motion', distortion: 'fx.group.distortion', light: 'fx.group.light', filter: 'fx.group.filter',
   particles: 'fx.group.particles', camera: 'fx.group.camera', other: 'fx.group.other',
 };
 
 // Everything there is to add, in the order of their groups, the ready-made ones first.
-function tilesOf(): Tile[] {
+// The chain a preset of a sway or of physics goes on: the one selected, or the only one of the layer that hangs loose.
+function chainTarget() {
+  const { sel } = getState(), layer = selectedLayer();
+  const chain = chainOf(layer, sel.part) ?? (hanging => (hanging.length === 1 ? hanging[0] : undefined))(chainsOf(layer).filter(c => !holds(c)));
+  return layer && chain ? { layer, chain } : null;
+}
+function ownTile(p: OwnPreset): Tile {
+  const how = { ...HOW, step: presetStep(p) }, kind = p.kind === 'effect' ? 'effect.' + p.type : ({ particles: 'fx.group.particles', sway: 'bones.sway', physics: 'bones.physics', camera: 'layers.camera' } as const)[p.kind];
+  const tile = { id: 'own-' + p.id, group: 'mine' as const, names: [p.name, ...everyLanguage(kind), ...everyLanguage('preset.mine')], label: p.name, own: p, carries: p };
+  switch (p.kind) {
+    case 'effect': return { ...tile, shows: ownEffect(p).shows, run: inst => void add(ownEffect(p), inst, how), whole: false };
+    case 'particles': return { ...tile, shows: ownParticles(p, []).shows, run: async inst => add(ownParticles(p, await wornOf(p)), inst, how), whole: true };
+    case 'camera': return { ...tile, shows: { camera: [] }, carries: fitted(p, { length: +(p.length ?? 12), ...thumbStage() }), whole: true,
+      run: async () => { if (await change(s => presetEdits({ kind: 'camera' }, p, [], s), how)) select(CAMERA); } };
+    default: return { ...tile, shows: { strand: true }, whole: false, run: async () => {
+      const to = chainTarget();
+      if (to && (await applyPreset({ kind: p.kind as 'sway' | 'physics', layer: to.layer, bone: rootOf(to.chain.id) }, p)).ok) select(to.layer.id, bonePart(to.chain.id));
+    } };
+  }
+}
+
+function tilesOf(own: OwnPreset[]): Tile[] {
   const catalog = theCatalog();
   const named = (keys: string[], ...ids: string[]) => [...new Set([...keys.flatMap(everyLanguage), ...ids])];
   const effect = (r: Ready): Tile => {
@@ -39,7 +68,7 @@ function tilesOf(): Tile[] {
       shows: r.shows, label: tr(r.label === 'add.effect' ? ('effect.' + type) as Key : r.label), run: inst => add(r, inst), whole: false };
   };
   const ready = new Set(MOTIONS.map(r => r.icon));
-  const tiles = [...MOTIONS.map(effect), ...(catalog?.effects ?? []).filter(e => !ready.has(e.type)).map(e => effect(plain(e.type)))];
+  const tiles = [...(catalog ? own.map(ownTile) : []), ...MOTIONS.map(effect), ...(catalog?.effects ?? []).filter(e => !ready.has(e.type)).map(e => effect(plain(e.type)))];
   for (const r of FALLING) {
     tiles.push({ id: r.name, group: 'particles', names: named([r.label], r.name), shows: r.shows, label: tr(r.label), run: inst => add(r, inst), whole: true });
   }
@@ -88,10 +117,21 @@ function boxesOver(s: ProjectScene) {
 }
 
 /* --- a tile --- */
+// A strand that moves by a preset of a chain's.
+function Strand({ preset }: { preset: OwnPreset }) {
+  const { paths, seconds } = useMemo(() => strandOf(preset), [preset]);
+  return (
+    <span className="fxthumb drawn" aria-hidden="true">
+      <svg className="fxstrand" viewBox={`0 0 ${STRAND.width} ${STRAND.height}`}>
+        <path d={paths[0]}>{!calm() && <animate attributeName="d" dur={`${seconds}s`} repeatCount="indefinite" values={[...paths, paths[0]].join(';')} />}</path>
+      </svg>
+    </span>
+  );
+}
 function Thumb({ tile, under, keyOf }: { tile: Tile; under: Under; keyOf: string }) {
   useSyncExternalStore(listenThumbs, thumbsVersion);
   const frames = thumbOf(keyOf), [shown, setShown] = useState(false);
-  const timing = thumbTiming(tile.shows);
+  const timing = thumbTiming(tile.shows, tile.carries);
   const still = under.pixels ? `${ORIGIN}pixels/${under.pixels}.png` : '';
   return (
     <span className={cx('fxthumb', shown && 'drawn')} aria-hidden="true" style={under.fill?.color ? { background: String(under.fill.color) } : undefined}>
@@ -109,7 +149,8 @@ export function EffectBrowser() {
   askCatalog();
   const now = scene(), inst = s.sel.inst, project = s.project?.id ?? '';
   const catalog = theCatalog();
-  const tiles = useMemo(tilesOf, [catalog, s.env.lang]);
+  const own = usePresets().list, tiles = useMemo(() => tilesOf(own), [catalog, s.env.lang, own]), loose = now ? chainTarget() : null;
+  useEffect(() => askPresets(), []);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(0);
   const list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
@@ -118,8 +159,8 @@ export function EffectBrowser() {
   const moving = !!now?.camera.motions.length;
   const shown = tiles.filter(x => matches(x, query));
   // Each tile's thumbnail: its scene, its moments and its name.
-  const made = useMemo(() => tiles.map(x => {
-    const under = x.whole ? whole : onLayer, document = thumbDocument(x, under), timing = thumbTiming(x.shows);
+  const made = useMemo(() => tiles.filter(x => !('strand' in x.shows)).map(x => {
+    const under = x.whole ? whole : onLayer, document = thumbDocument(x, under), timing = thumbTiming(x.shows, x.carries);
     return { tile: x, under, document, timing, key: thumbKey(x, under, document, timing) };
   }), [tiles, JSON.stringify(onLayer), JSON.stringify(whole)]);
   const byId = new Map(made.map(m => [m.tile.id, m]));
@@ -129,7 +170,7 @@ export function EffectBrowser() {
     const sprite = made.some(m => 'particles' in m.tile.shows && m.tile.shows.particles.sprite) ? drawPetal() : undefined;
     askThumbs({
       project, width: THUMB.width, height: THUMB.height, side: 1024, sprite,
-      list: order.map(m => ({ key: m.key, picture: m.under.pixels, document: m.document, from: m.timing.from, step: m.timing.step, frames: m.timing.frames })),
+      list: order.map(m => ({ key: m.key, picture: m.under.pixels, ...(m.tile.own?.pictures.length ? { preset: m.tile.own.id } : {}), document: m.document, from: m.timing.from, step: m.timing.step, frames: m.timing.frames })),
     });
   }, [made.map(m => m.key).join()]);
 
@@ -143,8 +184,10 @@ export function EffectBrowser() {
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
+  // What it cannot be used on as things are: the camera that moves already has its motion, no chain is selected.
+  const isOff = (x: Tile) => (x.group === 'camera' && moving) || ('strand' in x.shows && !loose);
   const choose = (x: Tile) => {
-    if (x.group === 'camera' && moving) return;
+    if (isOff(x)) return;
     back();
     x.run(inst);
   };
@@ -174,7 +217,16 @@ export function EffectBrowser() {
       <div className="addpanel-head">
         <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={back} />
         <h2 className="ttl">{tr('add.effect')}</h2>
-        {target && <span className="t-cap ellipsis fxon">{layerName(target)}</span>}
+        <span className="t-cap ellipsis fxon">{target && layerName(target)}</span>
+        <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
+          <MenuTrigger disableButtonEnhancement><IconButton size="sm" label={tr('common.more')} icon={<MoreHorizontal16Regular />} /></MenuTrigger>
+          <MenuPopover className="menu">
+            <MenuList>
+              <MenuItem onClick={() => openDialog({ kind: 'presets' })}>{tr('preset.manage')}</MenuItem>
+              <MenuItem onClick={() => void importPresets()}>{tr('preset.import_file')}</MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
       </div>
       <div className="addpanel-find">
         <label className="field sm">
@@ -196,11 +248,12 @@ export function EffectBrowser() {
             <h3 className="addpanel-kind">{tr(GROUP_NAMES[g])}</h3>
             <div className="fxgrid">
               {l.map(x => {
-                const at = n++, m = byId.get(x.id)!, off = x.group === 'camera' && moving;
+                const at = n++, m = byId.get(x.id), off = isOff(x);
+                const title = x.own && (off ? tr('preset.needs_chain') : `${x.label} · ${kindLabel(x.own.kind, x.own.type)}`);
                 return (
                   <button key={x.id} type="button" className={cx('fxtile', off && 'off')} aria-disabled={off || undefined} tabIndex={at === Math.min(focused, shown.length - 1) ? 0 : -1} data-fx={x.id}
-                    aria-label={x.label} onClick={() => choose(x)} onKeyDown={e => tileKeys(e, at, x)} onFocus={() => setFocused(at)}>
-                    <Thumb tile={x} under={m.under} keyOf={m.key} />
+                    aria-label={x.label} title={title} onClick={() => choose(x)} onKeyDown={e => tileKeys(e, at, x)} onFocus={() => setFocused(at)}>
+                    {m ? <Thumb tile={x} under={m.under} keyOf={m.key} /> : <Strand preset={x.own!} />}
                     <span className="fxname ellipsis">{x.label}</span>
                   </button>
                 );

@@ -234,6 +234,9 @@ Result Bake(const Moment &m, const std::wstring &on, const std::wstring &propert
 // they are; the tracks are made in the same step, in place of those made before and of no others, which keep their names,
 // their weights and whatever moves those. With none they are made anew as they are set, changed by hand or not.
 Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas);
+// The numbers of a chain's physics set by their names, one without a value as it is by itself: refused, with `why`, for a
+// name it does not have, what is no number, and one out of its range. Nothing else says which names there are.
+Result PhysicsValues(const Values &values, project::BonePhysics *of);
 // Takes it away with the tracks made of it; or with `keep` leaves those as tracks like any others.
 Result RemovePhysics(const Moment &m, const std::wstring &bone, bool keep);
 // The scene an edit came to, with the tracks of every chain made anew where what they were worked out from is another now.

@@ -10,6 +10,7 @@ import { onSnapshot } from './editor/eyedropper';
 import { previewTook } from './editor/exposed';
 import { thumbMade } from './editor/fxthumbs';
 import { keysAt } from './editor/keying';
+import { presetAnswered, setPresetPictures, setPresets } from './editor/ownpresets';
 import { flushDrafts } from './feed/drafts';
 import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setEyesReach, setHit, setOffsets, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
@@ -36,6 +37,7 @@ export type Dialog = { id: number } & (
   | { kind: 'name'; title: string; value: string; action: string; free?: boolean; run: (name: string) => void }  // `free`: no administrator is asked
   | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
+  | { kind: 'presets' }  // the author's own presets: to rename, delete, export and import (dialogs/Presets.tsx)
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
@@ -926,6 +928,9 @@ function receive(m: FromNative) {
     case 'projectRecent': setState({ recent: m.projects }); break;
     case 'projectCatalog': setCatalog(m); break;
     case 'effectThumb': thumbMade(m); break;
+    case 'presets': setPresets(m); break;
+    case 'presetAnswer': presetAnswered(m); break;
+    case 'presetPictures': setPresetPictures(m); break;
     case 'projectHit': setHit(m); break;
     case 'projectWeights': setWeights(m); break;
     case 'projectOffsets': setOffsets(m); break;

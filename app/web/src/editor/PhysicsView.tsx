@@ -11,7 +11,7 @@ import { Button, cx } from '../ui/controls';
 import { holderName, trackLabel } from './keyframes';
 import { concealWeight, exposeWeight, HANGS, looseBakes, natureOf, nextNature, physicsBeside, physicsOf, physicsRemove, physicsSet, weighAll, weightOfAll, type Nature } from './physics';
 import { PresetPick, useLit } from './PresetPick';
-import { beside, boneId } from './rig';
+import { beside, boneId, rootOf } from './rig';
 import { edit, type Edit, type Values } from './scene';
 import { ByUser, range, SceneNumber } from './scenefields';
 import type { Scale } from './scenewords';
@@ -52,7 +52,7 @@ function PhysicsFields({ s, p, layer, chain }: { s: ProjectScene; p: BonePhysics
         </div>
       )}
       <div className="props scene-props">
-        <PresetPick id={`hang-${id}`} owner={id} presets={HANGS} said={said} has={name => String(natureOf(p)[name as keyof Nature])} edits={v => put(v as Partial<Nature>)} />
+        <PresetPick id={`hang-${id}`} of={{ kind: 'physics', layer, bone: rootOf(chain.id) }} owner={id} presets={HANGS} said={said} has={name => String(natureOf(p)[name as keyof Nature])} edits={v => put(v as Partial<Nature>)} />
         {FIELDS.map(f => <NatureField key={f.name} owner={id} f={f} value={p[f.name]} put={put} />)}
         <WeightField s={s} p={p} id={id} name={chain.name} />
       </div>

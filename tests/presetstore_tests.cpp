@@ -78,7 +78,7 @@ Preset Physics() {
     Preset p;
     p.kind = Kind::Physics;
     p.name = L"Heavy";
-    p.values = {{L"elasticity", L"0.2"}, {L"damping", L"0.4"}, {L"gravity", L"1.5"}, {L"direction", L"90"}, {L"inertia", L"1"}};
+    p.values = {{L"gravity", L"1.5"}, {L"inertia", L"0.8"}};
     return p;
 }
 Preset Camera() {
@@ -301,9 +301,9 @@ TEST(PresetFileSaysNothingItMayNot) {
         {wind + "<keys property=\"amount\" duration=\"4\" add=\"true\">" + one + "</keys>" + end, L"need an id"},
         {wind + "<keys property=\"amount\" duration=\"4\"/>" + end, L"keys hold 1 to"},
         {wind + "<values/><values/>" + end, L"one <values>"},
-        {"<preset kind=\"physics\" name=\"a\"><values elasticity=\"0.2\" damping=\"0.4\" gravity=\"1.5\" direction=\"90\"/></preset>", L"physics has"},
-        {"<preset kind=\"physics\" name=\"a\"><values elasticity=\"2\" damping=\"0.4\" gravity=\"1.5\" direction=\"90\" inertia=\"1\"/></preset>", L"out of its range"},
-        {"<preset kind=\"physics\" name=\"a\"><values elasticity=\"x\" damping=\"0.4\" gravity=\"1.5\" direction=\"90\" inertia=\"1\"/></preset>", L"elasticity"},
+        {"<preset kind=\"physics\" name=\"a\"><values gravity=\"1.5\" colour=\"1\"/></preset>", L"colour"},
+        {"<preset kind=\"physics\" name=\"a\"><values gravity=\"1000\"/></preset>", L"gravity"},
+        {"<preset kind=\"physics\" name=\"a\"><values gravity=\"x\"/></preset>", L"gravity"},
         {"<preset kind=\"camera\" name=\"a\" width=\"1920\" height=\"1080\"/>", L"holds motions"},
         {"<preset kind=\"camera\" name=\"a\"><wave property=\"x\" amplitude=\"1\" period=\"1\"/></preset>", L"the width and the height"},
         {"<preset kind=\"camera\" name=\"a\" width=\"1920\" height=\"1e9\"><wave property=\"x\" amplitude=\"1\" period=\"1\"/></preset>", L"stage size"},

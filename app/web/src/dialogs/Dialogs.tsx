@@ -14,6 +14,7 @@ import { AgeDialog } from './Age';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
+import { PresetsDialog } from './Presets';
 import { CapabilitiesDialog } from './Capabilities';
 import { PublishComponentDialog } from '../steam/PublishComponentDialog';
 import { PublishDialog } from '../steam/PublishDialog';
@@ -68,6 +69,8 @@ function One({ d }: { d: DialogState }) {
       return <CreditDialog d={d} />;
     case 'monitor':
       return <MonitorDialog d={d} />;
+    case 'presets':
+      return <PresetsDialog d={d} />;
     case 'newTheme':
       return <NewThemeDialog d={d} />;
     case 'wallpaper':

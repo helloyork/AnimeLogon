@@ -3,10 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cwchar>
 #include <initializer_list>
-#include <map>
 #include <set>
 #include <tuple>
 
@@ -19,6 +16,7 @@
 #include "animelogon/text.h"
 #include "base64.h"
 #include "projectfolder.h"
+#include "sceneedit.h"
 
 using namespace animelogon;
 
@@ -80,17 +78,10 @@ bool Takes(const Preset &p, const std::wstring &name) {
     case Kind::Particles: return InTable(L"particles", name) || name == L"opacity" || name == L"blend";
     // Where in its swing a strand is, and how it differs from the others, are that strand's.
     case Kind::Sway: return InTable(L"sway", name) && name != L"phase" && name != L"seed";
-    case Kind::Physics: return name == L"elasticity" || name == L"damping" || name == L"gravity" || name == L"direction" || name == L"inertia";
+    case Kind::Physics: return true;  // Holds asks for each of them by itself
     case Kind::Camera: return false;
     }
     return false;
-}
-
-bool Number(const std::wstring &s, double *n) {
-    if (s.empty() || s.size() > 32 || !(iswdigit(s[0]) || s[0] == L'-' || s[0] == L'.')) return false;
-    wchar_t *end = nullptr;
-    *n = wcstod(s.c_str(), &end);
-    return end == s.c_str() + s.size() && std::isfinite(*n);
 }
 
 // --- checking ---
@@ -172,12 +163,11 @@ bool Holds(const Preset &p, std::wstring *why) {
     for (const auto &[name, value] : p.values)
         if (!Takes(p, name)) return fail(L"a preset of this kind does not take " + name);
     if (p.kind == Kind::Physics) {
-        std::map<std::wstring, double> n;
+        // Which there are, and how far each goes, the scene's editing says; one not written is as it is by itself.
+        project::BonePhysics physics;
         for (const auto &[name, value] : p.values)
-            if (!Number(value, &n[name])) return fail(name + L": invalid value \"" + value.substr(0, 40) + L"\"");
-        if (n.size() != 5) return fail(L"physics has elasticity, damping, gravity, direction and inertia");
-        return project::BonePhysics::Fits({n[L"elasticity"], n[L"damping"], n[L"gravity"], n[L"direction"], n[L"inertia"]}) ||
-               fail(L"a value of the physics is out of its range");
+            if (!sceneedit::PhysicsValues({{name, value}}, &physics).why.empty()) return fail(name + L": invalid value \"" + value.substr(0, 40) + L"\" for physics");
+        return true;
     }
     if (p.kind == Kind::Camera && p.motions.empty()) return fail(L"a camera preset holds motions");
     std::set<std::wstring> followed;

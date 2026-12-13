@@ -116,6 +116,8 @@
 .fxthumb > .fxstrip { opacity: 0; animation: fx-strip 3s steps(1) infinite; transition: opacity .2s; }
 .fxthumb.drawn > .fxstrip { opacity: 1; }
 .fxthumb.drawn > .fxstill { visibility: hidden; }
+.fxstrand { display: block; width: 100%; height: 100%; }
+.fxstrand > path { fill: none; stroke: #e6e6ee; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 @keyframes fx-strip { to { transform: translateY(-100%); } }
 @media (prefers-reduced-motion: reduce) { .fxthumb > .fxstrip { animation: none !important; transition: none; } }
 .fxname { padding: 0 2px; }

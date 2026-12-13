@@ -9,9 +9,10 @@ import { bonesFor, holdersFor } from './attaching';
 import { ChainItems } from './BoneView';
 import { boneNameKey } from './bonehand';
 import { countOf } from './bonetree';
+import { saveAsPreset } from './ownpresets';
 import { chainName } from './rig';
 import { attachLayers, chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, outermost, removeEffect, removeLayers, restackLayer, scene, setEffect, showLayers, ungroupLayer } from './scene';
-import { layerName } from './scenewords';
+import { effectLabel, layerName } from './scenewords';
 import { OrderItems } from './stacking';
 
 export interface ItemAt {
@@ -42,13 +43,14 @@ export function ItemMenu({ at, onClose, onRename }: { at: ItemAt | null; onClose
 }
 
 function EffectItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => void }) {
-  const effect = findLayer(at.id)?.layer.effects.find(e => e.id === at.effect);
-  if (!effect) return null;
+  const layer = findLayer(at.id)?.layer, effect = layer?.effects.find(e => e.id === at.effect);
+  if (!layer || !effect) return null;
   const off = hidden(effect.params);
   return (
     <>
       <MenuItem onClick={() => setEffect(effect.id, { hidden: off ? null : true })}>{tr(off ? 'layers.show_it' : 'layers.hide_it')}</MenuItem>
       {onRename && <MenuItem secondaryContent="F2" onClick={() => onRename(effect.id)}>{tr('layers.rename')}</MenuItem>}
+      <MenuItem onClick={() => saveAsPreset({ kind: 'effect', layer, effect }, effectLabel(layer, effect))}>{tr('preset.save')}</MenuItem>
       <MenuItem secondaryContent="Delete" onClick={() => removeEffect(effect.id)}>{tr('layers.delete')}</MenuItem>
     </>
   );
@@ -116,6 +118,7 @@ export function LayerItems({ id, onRename }: { id: string; onRename?: (id: strin
       {one && onRename && !ground && <MenuItem secondaryContent="F2" onClick={() => onRename(id)}>{tr('layers.rename')}</MenuItem>}
       <MenuItem secondaryContent="Ctrl+D" onClick={() => duplicateLayers(all)}>{tr('layers.duplicate')}</MenuItem>
       {!ground && <MenuItem secondaryContent="Ctrl+G" onClick={() => groupLayers(all)}>{tr('layers.group')}</MenuItem>}
+      {one && layer.kind === 'particles' && <MenuItem onClick={() => saveAsPreset({ kind: 'particles', layer }, layerName(layer))}>{tr('preset.save')}</MenuItem>}
       {one && layer.kind === 'group' && <MenuItem secondaryContent="Ctrl+Shift+G" onClick={() => ungroupLayer(id)}>{tr('layers.ungroup')}</MenuItem>}
       {!ground && <AttachItems ids={outermost(all)} />}
       {one && !ground && (
