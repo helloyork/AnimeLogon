@@ -886,6 +886,8 @@ private:
     // (MovePictures); whether they are known yet. The pictures this window took out of the library.
     std::set<std::wstring> named_;
     bool namedKnown_ = false;
+    // The number of the last change the page had shown before it was told of here, which it counts; 0 before the first.
+    int shown_ = 0;
     PictureBin bin_;
     std::vector<Bound> bounds_;
     std::map<std::wstring, std::wstring> previewCovers_;  // what covers the preview's components (Covers)

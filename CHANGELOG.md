@@ -115,6 +115,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, a double click in **Curves** adds a keyframe wherever it is when one curve is shown, and on the nearest curve close by when several are.
 - In the Editor, while eyes are framed, lined up or their skin is repaired (**Bones** › **Shapes** › **Eyes**), nothing above the layer is drawn, neither layers nor components, so that a petal or the clock is never in the way.
 - In the Editor, while **Skin repair** is on, the stage is darker where the brush cannot change anything. A stroke that changes nothing is no longer a step to undo.
+- In the theme library, a theme added to or removed from your favorites moves to its new place right away, not the next time the library is opened.
 
 ### Fixed
 
