@@ -6,8 +6,11 @@
 // was drawn at, in seconds: X-Scene-Time; and what the renderer costs, for the line under the stage:
 // X-Scene-Cost, the graphics card's milliseconds for its newest frame and the bytes of its memory it takes.
 // The page sets that moment (t, editor/stageclock.ts); one held there
-// is asked for as a single frame (motion=0). While a clip that follows an input is open on the timeline, `in` holds that
-// at a value for the frame ("in=clock.day:0.5"; a setting by "$id"), and the scene has the real one again without it.
+// is asked for as a single frame (motion=0). While a clip that follows an input is open on the timeline, or the curve of a
+// value along one is worked on, `in` holds that at a value for the frame ("in=clock.day:0.5", "in=audio.bass:0.4"; a
+// setting by "$id"), several of them several, and the scene has the real ones again without it. With `say`, the frame says
+// what an input was in it, the sound's as it is followed at a smoothing ("say=audio.bass:0.5"): X-Scene-Input, its name and
+// the number, or "-" where nothing is known of it.
 //
 // From the page:
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
@@ -49,17 +52,20 @@ bool OfTheWall(const std::wstring &query) {
     return true;
 }
 
-// The input a frame asked for with `query` is to be drawn at, "name:value"; an empty name for none.
-std::pair<std::wstring, double> Held(const std::wstring &query) {
-    const size_t at = query.find(L"&in=");
-    if (at == std::wstring::npos) return {};
-    std::wstring text = query.substr(at + 4, query.find(L'&', at + 4) - at - 4);
-    // The page escapes the sign a setting's id begins with.
-    if (text.compare(0, 3, L"%24") == 0) text.replace(0, 3, L"$");
-    const size_t colon = text.find(L':');
-    if (colon == std::wstring::npos) return {};
-    const double value = wcstod(text.c_str() + colon + 1, nullptr);
-    return std::isfinite(value) ? std::make_pair(text.substr(0, colon), value) : std::pair<std::wstring, double>{};
+// The inputs named in `query` by each `word` ("&in="), "name:value".
+std::vector<std::pair<std::wstring, double>> InputsIn(const std::wstring &query, const wchar_t *word) {
+    std::vector<std::pair<std::wstring, double>> out;
+    const size_t length = wcslen(word);
+    for (size_t at = query.find(word); at != std::wstring::npos; at = query.find(word, at + length)) {
+        std::wstring text = query.substr(at + length, query.find(L'&', at + length) - at - length);
+        // The page escapes the sign a setting's id begins with.
+        if (text.compare(0, 3, L"%24") == 0) text.replace(0, 3, L"$");
+        const size_t colon = text.find(L':');
+        if (colon == std::wstring::npos || colon == 0) continue;
+        const double value = wcstod(text.c_str() + colon + 1, nullptr);
+        if (std::isfinite(value)) out.emplace_back(text.substr(0, colon), value);
+    }
+    return out;
 }
 
 }  // namespace
@@ -178,10 +184,11 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     // A stage of the whole wall holds what the scene places by the display on its displays.
     if (OfTheWall(query)) inputs.framing.displays = WallAreas();
     inputs.values = stageValues_;
-    const auto [held, at] = Held(query);
-    const bool setting = !held.empty() && held[0] == L'$';
-    if (setting) inputs.values[held.substr(1)] = Format(L"%.6g", at);
-    stage_.Hold(held.empty() || setting ? std::map<std::wstring, double>{} : std::map<std::wstring, double>{{held, at}});
+    std::map<std::wstring, double> held;
+    for (const auto &[name, at] : InputsIn(query, L"&in="))
+        if (name[0] == L'$') inputs.values[name.substr(1)] = Format(L"%.6g", at);
+        else held[name] = at;
+    stage_.Hold(std::move(held));
     if (stageScene_ != projects_.now().animation) {
         stageScene_ = projects_.now().animation;
         scenegraph::Document document;
@@ -207,6 +214,11 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     add(L"X-Scene-Layers: " + stage_.Places());
     add(Format(L"X-Scene-Time: %.6f", stage_.DrawnAt()));
     add(Format(L"X-Scene-Cost: %.3f %llu", stage_.Milliseconds(), (unsigned long long)stage_.VideoMemory()));
+    for (const auto &[name, smoothing] : InputsIn(query, L"&say=")) {
+        const std::optional<double> input = stage_.InputDrawn(name, smoothing);
+        add(L"X-Scene-Input: " + name + (input ? Format(L" %.5f", *input) : std::wstring(L" -")));
+        break;
+    }
     add(kFrameStep);
     // A single picture drawn before the change it was asked for after: the next is on its way.
     if (!motion && !f->current) add(kMoreFrames);

@@ -252,8 +252,9 @@ struct Inputs {
     std::wstring batteryState = L"none", powerSource = L"none", mediaState = L"none";
 };
 // A number of the inputs by its data name (clock.day, wake, battery.level, audio.bass, ...), read and set: what keys and
-// clips that follow it go along. `known` is false where there is no such name or nothing is known of it (no battery).
-double InputNumber(const Inputs &inputs, const std::wstring &name, bool *known = nullptr);
+// clips that follow it go along. `known` is false where there is no such name or nothing is known of it (no battery). A
+// measure of the sound is read as it is followed at `smoothing`, 0 to 1.
+double InputNumber(const Inputs &inputs, const std::wstring &name, bool *known = nullptr, double smoothing = 0);
 void SetInputNumber(Inputs *inputs, const std::wstring &name, double value);
 // clock.period and date.season, worked out from the inputs.
 std::wstring Period(const Inputs &inputs);
