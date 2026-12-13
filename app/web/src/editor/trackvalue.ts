@@ -97,6 +97,6 @@ export function autoText(m: Auto, ref: TrackRef, s: ProjectScene): string {
     const by = m.motion.by ?? '', what = inputName(by, s);
     return [tr(isSound(by) ? 'moves.by_sound' : 'moves.by_data', { what }), `${said(m.motion.from)} → ${said(m.motion.to)}${unit}`].join(' · ');
   }
-  return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude)}${unit}`].join(' · ');
+  return [tr(m.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), seconds(+(m.motion.period ?? 1)), `±${said(m.motion.amplitude).replace('-', '')}${unit}`].join(' · ');
 }
 export const autosText = (autos: Auto[], ref: TrackRef, s: ProjectScene) => autos.map(m => autoText(m, ref, s)).join(' + ');
