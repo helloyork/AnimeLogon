@@ -63,11 +63,12 @@ function useOwn(of: PresetOf): { list: OwnPreset[]; at: string } {
 // A row of the values' grid: the place before its label (where a value's key frame mark is), then the list. Nothing where
 // there is no preset to choose: ours are offered while the values they set are not left to whoever uses the theme, and
 // while something else sets those, only beside the author's own.
-export function PresetPick({ id, of, owner, label = tr('scene.preset'), presets = [], free = true, has = () => '', edits = () => [], said = () => '' }: {
+export function PresetPick({ id, of, owner, label = tr('scene.preset'), detail, presets = [], free = true, has = () => '', edits = () => [], said = () => '' }: {
   id: string;
   of: PresetOf;                     // what they are put on
   owner: string;
   label?: string;
+  detail?: string;
   presets?: Strengths;              // ours
   free?: boolean;                   // whether nothing sets the values of ours: no key frames, sound or data
   has?: (name: string) => string;   // what a value is now, as a preset writes it
@@ -146,7 +147,7 @@ export function PresetPick({ id, of, owner, label = tr('scene.preset'), presets 
   return (
     <>
       <span />
-      <Prop id={id} label={label} summary={name}>
+      <Prop id={id} label={label} detail={detail} summary={name}>
         <Dropdown id={id} aria-label={label} className="select sm preset-pick" size="small" expandIcon={<ChevronDown12Regular />} clearButton={null}
           listbox={{ className: 'listbox preset-list', onPointerLeave: () => { if (live.current) takeBack(); } }} positioning={{ position: 'above', align: 'end', offset: 4 }}
           button={{ children: <span className="value">{name}</span>, title: name }} value={name} selectedOptions={marked ? [marked] : []}
