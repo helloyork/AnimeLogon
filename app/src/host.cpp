@@ -1243,7 +1243,7 @@ void Host::SendState() {
     named_ = library_.NamedFiles();
     namedKnown_ = true;
     json::Writer w;
-    w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
+    w.BeginObject().Member(L"type", L"state").Member(L"shown", shown_).Member(L"clock", ClockNow(library_.settings().clock));
     w.Key(L"library").BeginObject();
     library_.WriteLibrary(w);
     // The themes a project may be made of, which the library's menus offer.
@@ -3613,6 +3613,7 @@ void Host::OnMessage(const json::Value &m) {
         Edited(true, false, seq);
     } else if (op == L"global") {
         const std::wstring key = m[L"key"].Str();
+        if (const int shown = (int)m[L"shown"].Num()) shown_ = shown;
         if (library_.SetGlobal(key, m[L"value"].Str()) && Save() && key == L"tray") {
             if (library_.settings().tray) StartTray();
             else CloseTray();
