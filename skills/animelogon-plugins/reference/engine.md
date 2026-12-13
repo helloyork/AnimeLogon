@@ -76,6 +76,8 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `soundLevel` | How loud your music and the rest of your sound may be ([Sound](#sound)). Present when `size` reaches it. |
 | `voiceLevel` | How loud a voice may be ([Sound](#sound)). Present when `size` reaches it. |
 | `soundDevice` | Host mode: the output device to play on ([Sound](#sound)). Present when `size` reaches it. |
+| `layerCount` | How many layers to give the cover of with each frame: as many as `plugin.xml` lists, or 0 for none ([Layers](#layers)). Fixed for the run. Present when `size` reaches it. |
+| `under[4]` | Host mode: as `furniture`, the components under each layer and over the one below it, or 0 ([Layers](#layers)). Present when `size` reaches them. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -85,7 +87,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `state` | 0 starting; 1 frames are arriving; 2 took over (host); 3 failed, say why in `error`, then leave; 4 prepared (prepare); 5 idle (host, below). |
 | `frames` | Frames released to AnimeLogon so far. |
 | `heartbeat` | Moved on by your frame thread at least once a second, in every state. In host mode, after taking over, ten seconds without it moving ends the engine and shows Windows' own sign-in screen. |
-| `front` | 1 when the frame just released has a front layer. Write it before releasing the back. |
+| `front` | What the front holds with the frame just released: 0 nothing, 1 a front layer, 2 the cover of the layers ([Layers](#layers)). Write it before releasing the back. |
 | `roomRevision` | Prepare mode: 0 or more, moved on whenever the picture the next screen shows changes. |
 | `wakeSeen` | Host mode: the `wake` value you acted on. |
 | `tookOverTick` | Host mode: `GetTickCount64()` when you set state 2. |
@@ -132,9 +134,41 @@ Each field is there only when `size` reaches it:
   the two. A frame need not have a front.
 - To give a frame: `AcquireSync(0, 0)` on the back (do not wait: if AnimeLogon has not taken the last
   frame, skip this one), draw. For a front: `AcquireSync(0, 0)` on it, draw, flush,
-  `ReleaseSync(1)`. Then set `Status::front` to 1 or 0, flush, `ReleaseSync(1)` on the back, and add
+  `ReleaseSync(1)`. Then set `Status::front` to 1 (2 for a [cover](#layers)) or 0, flush, `ReleaseSync(1)` on the back, and add
   one to `Status::frames`. AnimeLogon takes key 1 without waiting, copies both, and releases key 0.
 - Set `state` to 1 with the first frame. Draw no faster than `fps`.
+
+## Layers
+
+For a plugin whose `plugin.xml` has [`<layers>`](plugin-format.md#layers). Where `layerCount` is not 0,
+the front texture carries their **cover** in place of a front layer, and `Status::front` is 2:
+
+- Channel k of the front -- R for the lowest layer in `plugin.xml`, then G, B and A -- says how much of
+  each pixel of the back, as it is seen, belongs to layer k **or to one over it**: 0 to 255, never more
+  than the channel before it, and 0 in the channels past `layerCount`. With characters and then stalls in
+  front of them, R is where either is seen and G where the stalls are. What a stall hides of a character
+  does not count: the pixel is the stall's.
+- It belongs to the frame it is released with. A soft edge is a value between. Light that is only added
+  to the picture (rays, a glow) is no part of a layer.
+- AnimeLogon draws the back, the components under the first layer, the back again as far as that layer's
+  channel covers, and so on. So the back is always the whole picture, whatever lies between its layers.
+- Frames without a cover (`front` 0) show every component over the picture.
+
+In host mode `layerCount` is 0 unless a component of the theme lies under a layer, so a cover nobody needs
+costs nothing. In prepare and preview mode it is always the number `plugin.xml` lists.
+
+**The still's cover.** With `layerCount` not 0, write a second bitmap with each still, in prepare mode and
+[on the lock screen](#a-fresh-still-on-the-lock-screen): the same size and layout as the still, its B, G, R
+and A bytes the channels above, to the path of `--still-out` with `.cover` after it. Put it in place before
+the still. Without it the components under a layer come in with the engine's frames.
+
+**The components at the wake.** `under[k]` carries the components directly under layer k as `furniture`
+carries those over all the layers: the same kind of texture, drawn at the same moment, taken the same way.
+An engine that takes one takes them all. Draw each, from the lowest up, into your picture times 1 minus
+channel k of the cover of that moment, then `furniture` over everything. `Status::furniture` speaks for all
+of them. With `layerCount` 0, `furniture` carries every component.
+
+New after AnimeLogon 1.2.1, which refuses a plugin that has `<layers>`.
 
 ## On the lock screen (host mode)
 

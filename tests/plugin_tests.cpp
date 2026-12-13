@@ -352,6 +352,44 @@ TEST(PluginManifestReadsParts) {
 
 // Where a part goes, as the theme says it: the theme page and the logon screen place a part as a
 // component's panel is placed, at least a quarter of it kept on the display.
+// What its picture is made of over its lowest part (<layers>), for a theme's components to go between.
+TEST(PluginManifestReadsLayers) {
+    FakePlugin p;
+    const std::string layers =
+        "  <layers replaces=\"high-character\">\n    <layer id=\"people\" label=\"People\"><tr lang=\"ja\" label=\"Hito\"/></layer>\n"
+        "    <layer id=\"desks\" label=\"Desks\"/>\n  </layers>\n";
+    p.parts = layers;
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
+    CHECK(m.layers.size() == 2 && m.layers[0].id == L"people" && m.layers[1].id == L"desks" && m.layersReplace == L"high-character");
+    CHECK(plugin::LabelOf(m.layers[0], L"ja") == L"Hito" && plugin::LabelOf(m.layers[0], L"en") == L"People");
+    // The value the layers replace is left over from an earlier version: not one the engine is given, and nothing to report.
+    std::vector<std::wstring> dropped;
+    plugin::EngineValues(m, {{L"high-character", L"off"}, {L"gone", L"1"}}, &dropped);
+    CHECK(dropped == (std::vector<std::wstring>{L"gone"}));
+    p.parts.clear();
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why) && m.layers.empty() && m.layersReplace.empty());
+    const auto refuses = [&](const std::string &from, const std::string &to) {
+        p.parts = layers;
+        const size_t at = p.parts.find(from);
+        if (at == std::string::npos) return false;
+        p.parts.replace(at, from.size(), to);
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(p.Manifest(), &r, &w) && !w.empty();
+    };
+    CHECK(refuses("id=\"desks\"", "id=\"people\"") && refuses("id=\"desks\"", "id=\"Desks\"") && refuses("id=\"desks\"", "id=\"wallpaper\""));
+    CHECK(refuses("label=\"Desks\"", "label=\"\"") && refuses("label=\"Desks\"", "label=\"Desks\" over=\"1\"") && refuses("lang=\"ja\"", "lang=\"fr\""));
+    CHECK(refuses("replaces=\"high-character\"", "replaces=\"volume\"") && refuses("replaces", "replace") && refuses("<layer id=\"desks\"", "<part id=\"desks\""));
+    const std::string more = "<layer id=\"c\" label=\"C\"/><layer id=\"d\" label=\"D\"/>";
+    CHECK(refuses("  </layers>", more + "<layer id=\"e\" label=\"E\"/></layers>") && !refuses("  </layers>", more + "</layers>"));
+    p.parts = "<layers/>";
+    CHECK(!plugin::ParseManifest(p.Manifest(), &m, &why));
+    p.parts = layers + layers;
+    CHECK(!plugin::ParseManifest(p.Manifest(), &m, &why));
+}
+
 TEST(PluginPartsArePlaced) {
     FakePlugin p;
     p.parts = kCharacter;

@@ -123,6 +123,7 @@ public:
     std::wstring Current() const;
     const animelogon::rotation::State &rotation() const { return rotation_; }
     // The theme as installed, and as shown: with settings.ini's overrides applied.
+    // A plugin's with the layers of its picture as installed (theme.h TakePluginLayers).
     animelogon::theme::Theme Own(const std::wstring &id) const;
     animelogon::theme::Theme Edited(const std::wstring &id) const;
     // The plugin a theme is bound to: the id of the plugin its theme.xml names as its wallpaper, or

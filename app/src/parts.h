@@ -23,15 +23,24 @@ namespace app {
 
 class Library;
 
+// The piece of a plugin's picture that stands for a layer and those over it up to the next piece: where channel `of` of
+// the picture's cover (pluginipc.h Command::layerCount) covers it, past what `above`, the next piece's, does; -1 for
+// the topmost.
+struct Covering {
+    int of = 0, above = -1;
+};
+
 // Where a theme's wallpaper is divided. Hiding a component changes nothing of it.
 struct Division {
     struct Cut {
         std::wstring layer;             // the one the piece begins with
         size_t over = 0;                // how many of the theme's components lie under it, the hidden ones too
         std::vector<std::wstring> own;  // layers by themselves: the files of those in the piece, by library id
+        int channel = -1;               // a plugin's layer: the channel of its picture's cover that is its own
     };
     std::vector<Cut> cuts;  // from the bottom
     bool scene = false;     // the pieces are its renderer's, rather than kept in files
+    bool plugin = false;    // its engine's picture, whose cover says how far each layer covers it (pluginipc.h)
 
     bool any() const { return !cuts.empty(); }
     // How many of the pieces lie under the theme's component `n`.
@@ -41,6 +50,8 @@ struct Division {
     // Without the cuts that have no component that is shown between them and the one before: what it takes to
     // draw `theme` once.
     Division For(const animelogon::theme::Theme &theme) const;
+    // A plugin's: what its picture's cover is read by for each piece.
+    std::vector<Covering> Coverings() const;
 };
 // None for a theme whose layers are shapes, or which has none. `theme` is `themeId` as it is drawn; a project's
 // scene, which is not in the library, has the layers the project says.
@@ -53,7 +64,18 @@ struct Parts {
     std::vector<animelogon::Picture> pieces;
     bool whole = false;
     bool placed = false;  // drawn for a display of its shape already
+    // Or, in place of `pieces`, how far the layers of a plugin's picture cover `back`, which is the whole of it, as large
+    // and in B G R A as its engine says it, and the pieces there are to be of it: they are made where the picture is as
+    // large as it is shown, and blurred (PlaceParts), as the logon screen makes them.
+    animelogon::Picture cover;
+    std::vector<Covering> coverings;
+
+    size_t Pieces() const { return cover.width ? coverings.size() : pieces.size(); }
 };
+
+// How far a pixel belongs to the piece `c` stands for, by its cover `pixel`, B G R A: what is left of the piece once those
+// over it are laid over it, as the logon screen's shader works it out (video.hlsl ThroughCover).
+uint8_t CoveredBy(const uint8_t *pixel, const Covering &c);
 
 // The parts of a frame `width` x `height`, opaque, with its `pieces`.
 Parts PartsOf(int width, int height, const std::vector<uint8_t> &back, const std::vector<animelogon::scene::PiecePixels> &pieces);

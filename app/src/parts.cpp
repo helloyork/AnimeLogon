@@ -29,6 +29,7 @@ std::vector<std::wstring> Division::Layers() const {
 Division Division::For(const theme::Theme &theme) const {
     Division d;
     d.scene = scene;
+    d.plugin = plugin;
     size_t from = 0;
     for (const Cut &c : cuts) {
         const size_t to = std::min(c.over, theme.components.size());
@@ -41,12 +42,25 @@ Division Division::For(const theme::Theme &theme) const {
     return d;
 }
 
+std::vector<Covering> Division::Coverings() const {
+    std::vector<Covering> all;
+    for (size_t k = 0; plugin && k < cuts.size(); ++k) all.push_back({cuts[k].channel, k + 1 < cuts.size() ? cuts[k + 1].channel : -1});
+    return all;
+}
+
 Division DivisionOf(const Library &library, const std::wstring &themeId, const theme::Theme &theme) {
     Division d;
     if (theme.layers.empty() || (!theme.layers.front().own && !theme.layers.front().OfScene())) return d;
     WallpaperKind kind = WallpaperKind::Image;
     std::vector<std::wstring> nodes;
-    if (!theme.layers.front().own) {
+    const auto &all = library.wallpapers();
+    const auto w = std::find_if(all.begin(), all.end(), [&](const WallpaperInfo &i) { return i.id == theme.wallpaper; });
+    if (theme.layers.front().plugins) {
+        if (w == all.end() || !TakesLayers(*w)) return d;
+        d.plugin = true;
+        kind = w->kind;
+        nodes = PluginNodes(*w);
+    } else if (!theme.layers.front().own) {
         d.scene = true;
         kind = WallpaperKind::Scene;
         scenegraph::Document scene;
@@ -59,15 +73,14 @@ Division DivisionOf(const Library &library, const std::wstring &themeId, const t
             return d;
         }
     } else {
-        const auto &all = library.wallpapers();
-        const auto w = std::find_if(all.begin(), all.end(), [&](const WallpaperInfo &i) { return i.id == theme.wallpaper; });
         if (w == all.end() || !TakesLayers(*w)) return d;
         kind = w->kind;
     }
     const std::vector<size_t> at = DividedAt(theme, kind, nodes);
     for (size_t k = 0; k < at.size(); ++k) {
         Division::Cut c{theme.layers[at[k]].id, theme.layers[at[k]].over, {}};
-        for (size_t l = at[k]; !d.scene && l < (k + 1 < at.size() ? at[k + 1] : theme.layers.size()); ++l) c.own.push_back(theme.layers[l].shape);
+        if (d.plugin) c.channel = (int)(std::find(nodes.begin() + 1, nodes.end(), c.layer) - nodes.begin()) - 1;
+        for (size_t l = at[k]; !d.scene && !d.plugin && l < (k + 1 < at.size() ? at[k + 1] : theme.layers.size()); ++l) c.own.push_back(theme.layers[l].shape);
         d.cuts.push_back(std::move(c));
     }
     return d;
@@ -123,6 +136,14 @@ bool Each(const Picture &piece, const To &to, Picture *out) {
 
 }  // namespace
 
+uint8_t CoveredBy(const uint8_t *pixel, const Covering &c) {
+    // R for the lowest layer, then G, B and A; the pixel lies B G R A.
+    static constexpr int kAt[4] = {2, 1, 0, 3};
+    const int of = pixel[kAt[c.of]], above = c.above < 0 ? 0 : pixel[kAt[c.above]];
+    if (of <= above) return 0;
+    return (uint8_t)((255 * (of - above) + (255 - above) / 2) / (255 - above));
+}
+
 Parts PartsOf(int width, int height, const std::vector<uint8_t> &back, const std::vector<scene::PiecePixels> &pieces) {
     Parts p;
     const size_t bytes = (size_t)std::max(0, width) * std::max(0, height) * 4;
@@ -160,6 +181,15 @@ bool ScaleParts(const Parts &from, UINT width, UINT height, Parts *out) {
         *out = from;
         return true;
     }
+    if (from.cover.width) {
+        const auto stretch = [&](const Picture &p, Picture *to) { return Stretch(p, width, height, to); };
+        Parts made;
+        made.placed = from.placed;
+        made.coverings = from.coverings;
+        if (!stretch(from.back, &made.back) || !Each(from.cover, stretch, &made.cover)) return false;
+        *out = std::move(made);
+        return true;
+    }
     return Through(from, [&](const Picture &p, Picture *to) { return Stretch(p, width, height, to); }, out);
 }
 
@@ -167,6 +197,32 @@ bool PlaceParts(const Parts &from, Scaling fit, Focus focus, float brightness, f
                 const std::vector<Screen> &screens, Parts *out) {
     Parts made;
     const auto place = [&](const Picture &p, Picture *to) { return PlaceWallpaper(p, from.placed ? Scaling::Stretch : fit, width, height, to, focus); };
+    if (from.cover.width) {
+        Picture cover;
+        if (!place(from.back, &made.back) || !Each(from.cover, place, &cover)) return false;
+        ApplyBrightness(made.back.bgra.data(), made.back.bgra.size() / 4, 4, brightness);
+        if (blurPercent > 0.0f) {
+            const Picture sharp = std::move(cover);
+            BlurWallpaper(made.back.bgra.data(), width, height, blurPercent, screens);
+            Each(sharp, [&](const Picture &p, Picture *to) {
+                *to = p;
+                BlurWallpaper(to->bgra.data(), width, height, blurPercent, screens);
+                return true;
+            }, &cover);
+        }
+        made.placed = true;
+        for (const Covering &c : from.coverings) {
+            Picture &piece = made.pieces.emplace_back(Picture{width, height, std::vector<uint8_t>((size_t)width * height * 4, 0)});
+            for (size_t i = 0; i < piece.bgra.size(); i += 4) {
+                const int a = CoveredBy(&cover.bgra[i], c);
+                if (!a) continue;
+                for (int k = 0; k < 3; ++k) piece.bgra[i + k] = (uint8_t)((made.back.bgra[i + k] * a + 127) / 255);
+                piece.bgra[i + 3] = (uint8_t)a;
+            }
+        }
+        *out = std::move(made);
+        return true;
+    }
     if (from.whole) {
         // The pieces are taken off where the picture is already as large as it is shown: what is got back from under
         // them is never made smaller together with what is beside it.

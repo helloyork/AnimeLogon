@@ -61,8 +61,9 @@
 //   is the wallpaper itself at that moment; the theme holds only its shape. `id` as a component's, and
 //   unique among both. `name`, 1 to 40 characters, what whoever arranges the theme sees it as. `shape`, the picture of its shape: installed, a library
 //   file id (files.h Shape); in a package, layers/<name>.png, <name> matching [a-z0-9][a-z0-9_-]{0,31},
-//   a greyscale picture (image.h DecodeShape). Two layers may have one shape. The built-in wallpaper, none
-//   and a plugin's wallpaper take no layers: theirs are not drawn. Only in format 3.
+//   a greyscale picture (image.h DecodeShape). Two layers may have one shape. The built-in wallpaper and none
+//   take no layers: theirs are not drawn. Nor does a plugin's wallpaper, whose own the plugin says (plugin.h
+//   <layers>). Only in format 3.
 //   `own`, true or false without it, for a picture wallpaper alone: the file is no shape but the layer by
 //   itself, what it covers and the light it gives (files.h Shape), for edges that are exact and for light that
 //   lies over the components without covering them.
@@ -134,9 +135,13 @@ struct Layer {
     std::wstring shape;  // its shape's library file id; in a package, layers/<name>.png; empty for a scene's own
     size_t over = 0;     // how many of Theme::components lie under it, from the first
     bool own = false;    // the file is the layer by itself rather than its shape
+    bool plugins = false;  // one of the picture its plugin's engine draws (TakePluginLayers)
 
+    // Of the wallpaper itself, its scene's or its plugin's, and without a file.
     bool OfScene() const { return shape.empty(); }
 };
+// Layer::over of a plugin's layer that nobody has put anywhere yet (TakePluginLayers).
+constexpr size_t kOverUnsaid = (size_t)-1;
 
 struct GreetingSound {
     std::wstring ref;   // a library file id; in a package, greeting/<name>.<extension>
@@ -195,6 +200,9 @@ struct Theme {
     // where its `over` says, never lower than the layer before it.
     std::vector<Instance> components;
     std::vector<Layer> layers;
+    // The wallpaper's value that says, where it is "off", that its plugin's layers stand under the components
+    // until the person puts them elsewhere (plugin.h <layers replaces>).
+    std::wstring layersReplace;
 
     const Instance *Find(const std::wstring &instanceId) const;
     const Layer *FindLayer(const std::wstring &layerId) const;
@@ -261,12 +269,21 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
 // component (whose sets then start empty); override values placed over the sets; the stack put in the
 // overrides' `order` (settings.h): the instances it does not name after it, a layer it does not name
 // directly over the topmost instance it names that the theme has under that layer, or at the bottom, and
-// the layers then filling the places layers have in their own order, which nothing changes. With another
+// the layers then filling the places layers have in their own order, which nothing changes. A plugin's
+// layers, which no order names yet, stand over every component, the person's additions among them, or under
+// every one where the setting they replaced is off; one that an update brought beside others an order names
+// goes directly over the layer before it, so that it covers no component that one does not. With another
 // wallpaper in place of the theme's own it has no layers, which were cut out of that one. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before
 // exporting. Overrides that cannot apply, or instances past kMaxInstances, are reported in
 // `problems` and left out.
 Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<std::wstring> *problems = nullptr);
+
+// Gives a plugin's theme the layers of the picture its engine draws, `layers` by id from the bottom
+// (wallpaper.h WallpaperInfo::pluginLayers), their names left to whoever shows them: theme.xml does not name
+// them, and neither does Normalize, as they come and go with the plugin's versions. `replaces` as
+// Theme::layersReplace. One with the id of an instance of the theme is left out.
+void TakePluginLayers(Theme *theme, const std::vector<std::wstring> &layers, const std::wstring &replaces);
 
 // Where one item of a theme's stack, a component or a layer by its id, may be moved to: the places from
 // `lowest` to `highest` in Theme::Stack(), its own among them. A component may go anywhere: under the

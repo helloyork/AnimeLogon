@@ -127,9 +127,31 @@ bool Split(const scene::PiecePixels &piece, float brightness, uint8_t *over, uin
     return true;
 }
 
+namespace {
+
+// Whether a frame comes as a plugin's picture with a cover its pieces are made of.
+bool Covered(const plugin::Layers &frame, const FrameLook &look) {
+    return !look.characters && !look.coverings.empty() && frame.cover.size() == (size_t)frame.width * frame.height * 4;
+}
+
+// How far each pixel is the piece's that `c` stands for (parts.h CoveredBy), by its two channels.
+std::vector<uint8_t> CoverTable(const Covering &c) {
+    std::vector<uint8_t> table(256 * 256);
+    const Covering first{0, c.above < 0 ? -1 : 1};
+    for (int above = 0; above < 256; ++above)
+        for (int of = 0; of < 256; ++of) {
+            const uint8_t pixel[4] = {0, (uint8_t)above, (uint8_t)of, 0};
+            table[(size_t)above * 256 + of] = CoveredBy(pixel, first);
+        }
+    return table;
+}
+
+}  // namespace
+
 size_t FrameRoom(const plugin::Layers &frame, const FrameLook &look) {
     const size_t plane = (size_t)frame.width * frame.height * 4;
     size_t room = plane * 2;
+    if (Covered(frame, look)) room += plane * look.coverings.size();
     // Blurred, a piece reaches further than it did: at most over the whole frame.
     for (const scene::PiecePixels &p : frame.pieces) room += (look.has || look.blur <= 0.0f ? p.bgra.size() : plane) * 2;
     return room;
@@ -145,6 +167,50 @@ std::string LayFrame(const plugin::Layers &frame, const FrameLook &look, int tok
                       L",\"front\":null}");
     }
     const float brightness = look.has ? 1.0f : look.brightness;
+    if (Covered(frame, look)) {
+        // The picture as it is shown, and again for each piece where that covers, as straight colours: they are the
+        // picture's own. Its cover is blurred as the picture is, and the pieces made of that.
+        Straight(frame.back.data(), width, RECT{0, 0, (LONG)width, (LONG)height}, to, brightness, true);
+        std::vector<uint8_t> soft;
+        if (!look.has && look.blur > 0.0f) {
+            BlurWallpaper(to, width, height, look.blur, look.wall);
+            soft = frame.cover;
+            BlurWallpaper(soft.data(), width, height, look.blur, look.wall, true);
+        }
+        const std::vector<uint8_t> &cover = soft.empty() ? frame.cover : soft;
+        std::wstring json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"pieces\":[", token, width, height);
+        size_t at = plane;
+        for (size_t k = 0; k < look.coverings.size(); ++k) {
+            static constexpr size_t kAt[4] = {2, 1, 0, 3};  // R, G, B, A where a pixel lies B G R A
+            const Covering &c = look.coverings[k];
+            const std::vector<uint8_t> table = CoverTable(c);
+            const size_t of = kAt[c.of], above = c.above < 0 ? 0 : kAt[c.above];
+            const auto covers = [&](const uint8_t *p) { return table[(c.above < 0 ? 0 : (size_t)p[above] * 256) + p[of]]; };
+            RECT box{(LONG)width, (LONG)height, 0, 0};
+            for (LONG y = 0; y < (LONG)height; ++y) {
+                const uint8_t *const row = cover.data() + (size_t)y * width * 4;
+                LONG left = 0, right = (LONG)width;
+                while (left < right && !covers(row + (size_t)left * 4)) ++left;
+                if (left == right) continue;
+                while (!covers(row + (size_t)(right - 1) * 4)) --right;
+                box = {std::min(box.left, left), std::min(box.top, y), std::max(box.right, right), y + 1};
+            }
+            if (box.right <= box.left) box = {};
+            uint8_t *out = to + at;
+            for (LONG y = box.top; y < box.bottom; ++y) {
+                const size_t from = ((size_t)y * width + box.left) * 4;
+                const uint8_t *p = cover.data() + from, *seen = to + from;
+                for (LONG x = box.left; x < box.right; ++x, p += 4, seen += 4, out += 4) {
+                    memcpy(out, seen, 3);
+                    out[3] = covers(p);
+                }
+            }
+            json += Format(L"%s{\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld,\"offset\":%llu,\"light\":-1}", k ? L"," : L"", box.left, box.top,
+                           box.right - box.left, box.bottom - box.top, (unsigned long long)at);
+            at += (size_t)(box.right - box.left) * (box.bottom - box.top) * 4;
+        }
+        return ToUtf8(json + L"],\"front\":null}");
+    }
     // Blurred, a frame and its pieces are blurred together, after they are darkened.
     const bool together = !look.has && look.blur > 0.0f && !frame.pieces.empty();
     std::vector<uint8_t> back;

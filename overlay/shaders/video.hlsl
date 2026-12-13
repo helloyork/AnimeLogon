@@ -94,6 +94,10 @@ cbuffer Layer : register(b1) {
     float2 shapeOffset;
     float2 liveShapeScale;  // and where it lies over the frames of a scene or a page
     float2 liveShapeOffset;
+    float4 of;        // ThroughCover: picks the channel that is the cover of the layer and those over it
+    float4 above;     // and the one of the next layer that is drawn over it; nothing for the topmost
+    float coverMix;   // how far the cover of the live frame has taken the place of the still's
+    float3 unused;
 };
 Texture2D<float> shape : register(t6);
 
@@ -117,6 +121,30 @@ float4 ThroughShape(float4 pos : SV_Position) : SV_Target {
 float4 WithShape(float4 pos : SV_Position) : SV_Target {
     return float4(PS(pos).rgb, InLayer(pos.xy));
 }
+
+// The cover of a plugin's picture (animelogon/pluginipc.h Command::layerCount): each channel how far a layer and those
+// over it cover a pixel. The still's lies as the still, the live frame's as that.
+Texture2D<float4> stillCover : register(t11);
+Texture2D<float4> liveCover : register(t12);
+
+float4 CoverAt(float2 at) {
+    float2 uv = at * shapeScale + shapeOffset, live = at * liveShapeScale + liveShapeOffset;
+    float4 c = any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 0) : stillCover.SampleLevel(linearClamp, uv, 0);
+    if (coverMix > 0) c = lerp(c, any(live < 0) || any(live > 1) ? float4(0, 0, 0, 0) : liveCover.SampleLevel(linearClamp, live, 0), coverMix);
+    return c;
+}
+
+// The wallpaper through one layer, premultiplied, blended over the components under it. What is drawn over it later
+// covers it as well, so only what that leaves of it is drawn: the two together are then just the cover of both, and
+// nothing of the components shows along the edge between them.
+float4 ThroughCover(float4 pos : SV_Position) : SV_Target {
+    float4 c = CoverAt(pos.xy);
+    float over = dot(c, above), s = saturate((dot(c, of) - over) / max(1 - over, 1 / 255.));
+    return float4(PS(pos).rgb * s, s);
+}
+
+// All of it, for the blur to blur as the wallpaper is (blur.hlsl UpCover).
+float4 Cover(float4 pos : SV_Position) : SV_Target { return CoverAt(pos.xy); }
 
 // A picture whose layers are there by themselves (animelogon/layers.h): what lies under them, got back from the
 // picture by taking them off, the topmost first. Each holds the part of itself that is kept.

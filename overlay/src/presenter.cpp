@@ -22,7 +22,9 @@
 #include "gpublur.h"
 #include "layout.h"
 #include "picture.h"
+#include "video_cover.h"
 #include "video_ps.h"
+#include "video_throughcover.h"
 #include "video_throughshape.h"
 #include "video_under.h"
 #include "video_vs.h"
@@ -54,7 +56,10 @@ struct LayerParams {
     float offset[2];
     float liveScale[2];
     float liveOffset[2];
+    float of[4]{}, above[4]{};
+    float coverMix = 0, unused[3]{};
 };
+static_assert(sizeof(LayerParams) % 16 == 0, "constant buffer size");
 
 // What Under takes off a picture.
 struct OwnParams {
@@ -63,8 +68,10 @@ struct OwnParams {
 };
 
 // The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
-// t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape.
-constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions;
+// t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape, t7 to t10
+// layers by themselves, t11 and t12 the covers of a plugin's still and of its live frame.
+constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions, kViewsWithCover = 13;
+static_assert(kViewsWithOwn == 11, "video.hlsl's registers");
 
 bool IsLost(HRESULT hr) {
     return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
@@ -208,6 +215,8 @@ bool Presenter::TakesShapes() {
     b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     shapesFailed_ = FAILED(device_->CreatePixelShader(g_throughshape, sizeof(g_throughshape), nullptr, &throughShape_)) ||
                     FAILED(device_->CreatePixelShader(g_withshape, sizeof(g_withshape), nullptr, &withShape_)) ||
+                    FAILED(device_->CreatePixelShader(g_throughcover, sizeof(g_throughcover), nullptr, &throughCover_)) ||
+                    FAILED(device_->CreatePixelShader(g_cover, sizeof(g_cover), nullptr, &cover_)) ||
                     FAILED(device_->CreateBuffer(&b, nullptr, &layerConstants_)) || (blur_ && !blur_->TakesShapes());
     b.ByteWidth = sizeof(OwnParams);
     shapesFailed_ = shapesFailed_ || FAILED(device_->CreatePixelShader(g_under, sizeof(g_under), nullptr, &under_)) ||
@@ -383,6 +392,8 @@ bool Presenter::HasOwnLayers(const plan::Wallpaper &w) {
            std::all_of(w.layers.begin(), w.layers.end(), [&](const plan::Layer &l) { return ImageStatus(l.shape) == ImageState::Ready; });
 }
 
+bool Presenter::HasStillCover(const plan::Wallpaper &w) { return w.hasStillCover && ImageStatus(w.stillCover) == ImageState::Ready; }
+
 bool Presenter::HasStillParts(const plan::Wallpaper &w) {
     if (!w.hasStillParts || w.stillParts.size() != w.layers.size() + 1) return false;
     return std::all_of(w.stillParts.begin(), w.stillParts.end(), [&](const std::wstring &part) { return ImageStatus(part) == ImageState::Ready; });
@@ -455,8 +466,11 @@ void Presenter::DrawVideo(const VideoPlayer::Frame &frame, int width, int height
 
 void Presenter::ReleaseDevice() {
     blur_.reset();
+    coverBlur_.reset();
     throughShape_.Reset();
     withShape_.Reset();
+    throughCover_.Reset();
+    cover_.Reset();
     layerConstants_.Reset();
     under_.Reset();
     ownConstants_.Reset();
@@ -685,7 +699,7 @@ void Presenter::Settle(size_t i) {
     if (s.settled) return;
     const std::vector<size_t> &instances = componentsPerTarget_[i];
     const std::vector<plan::Layer> &layers = targets_[i].wallpaper.layers;
-    if (targets_[i].wallpaper.Divided()) {
+    if (targets_[i].wallpaper.Divided() || targets_[i].wallpaper.Covering()) {
         s.steps.assign(layers.size() + 1, {});
         for (size_t k = 0; k < instances.size(); ++k) {
             size_t step = 0;
@@ -791,11 +805,23 @@ void Presenter::Hide() {
     visible_ = false;
 }
 
-bool Presenter::DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height) {
+std::vector<size_t> Presenter::PrimaryAt(int under) {
+    const plan::Wallpaper &w = targets_[windows_[0].shows].wallpaper;
+    if (!w.Covering()) return under < 0 ? componentsPerTarget_[0] : std::vector<size_t>();
+    Settle(0);
+    const std::vector<Step> &steps = stacks_[0].steps;
+    if (under < 0) return steps.back().instances;
+    for (size_t l = 0; l < w.layers.size(); ++l)
+        if (w.layers[l].channel == under) return steps[l].instances;
+    return {};
+}
+
+bool Presenter::DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height, int under) {
     if (windows_.empty() || !components_ || componentsFailed_ || componentOpacity_ <= 0.0f || componentsPerTarget_.empty() ||
         componentsPerTarget_[0].empty() || windows_[0].shows >= targets_.size() || !targets_[windows_[0].shows].showComponents)
         return false;
-    return components_->Draw(surface, width, height, 0, componentsPerTarget_[0], componentOpacity_, true);
+    const std::vector<size_t> instances = PrimaryAt(under);
+    return !instances.empty() && components_->Draw(surface, width, height, 0, instances, componentOpacity_, true);
 }
 
 void Presenter::HidePrimary() {
@@ -952,13 +978,14 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     if (components) Settle(i);
     static const std::vector<Step> kNothing;
     const std::vector<Step> &steps = components ? stacks_[i].steps : kNothing;
-    const bool layers = placed && steps.size() > 1 && !t.wallpaper.Divided();
+    const bool covering = placed && steps.size() > 1 && t.wallpaper.Covering() && TakesShapes();
+    const bool layers = placed && steps.size() > 1 && !t.wallpaper.Divided() && !t.wallpaper.Covering();
     // Where the layers' shapes lie: as the wallpaper does. The still is the display's own picture, which
     // shows the wallpaper as it lies there.
     layout::Mapping over = m;
-    if (layers && pic.kind == Picture::Kind::Still)
+    if ((layers || covering) && pic.kind == Picture::Kind::Still)
         over = layout::Map(t.wallpaper.width, t.wallpaper.height, t.canvas, t.rect, t.wallpaper.fit, t.wallpaper.focus);
-    auto setShape = [&](const Step &step, const animelogon::blur::Margins &past) {
+    auto placeLayer = [&](const animelogon::blur::Margins &past) {
         LayerParams l{{over.scaleX, over.scaleY},
                       {over.offsetX - (float)past.left * over.scaleX, over.offsetY - (float)past.top * over.scaleY},
                       {p.liveScale[0], p.liveScale[1]},
@@ -968,6 +995,10 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
             std::copy(l.scale, l.scale + 2, l.liveScale);
             std::copy(l.offset, l.offset + 2, l.liveOffset);
         }
+        return l;
+    };
+    auto setShape = [&](const Step &step, const animelogon::blur::Margins &past) {
+        const LayerParams l = placeLayer(past);
         context_->UpdateSubresource(layerConstants_.Get(), 0, nullptr, &l, 0, 0);
         const auto image = images_.find(step.shape);
         views[kViews] = image == images_.end() ? nullptr : image->second.texture.view.Get();
@@ -1003,7 +1034,7 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
         context_->PSSetSamplers(0, 1, samplers);
         context_->PSSetShaderResources(0, count, resources);
         context_->Draw(3, 0);
-        ID3D11ShaderResourceView *unset[kViewsWithOwn] = {};
+        ID3D11ShaderResourceView *unset[kViewsWithCover] = {};
         context_->PSSetShaderResources(0, count, unset);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     };
@@ -1105,6 +1136,61 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
             } else {
                 piece(k, mix, over_.Get(), drawTo);
             }
+        }
+        return true;
+    }
+    if (covering) {
+        // A plugin's picture with the components between its layers: the whole of it, then each step's components and
+        // the picture again over them, as far as the layer and those over it cover it. The cover is the still's, the
+        // live frame's, or of one fading in over the other, as the picture is; without the still's the components
+        // under the layers wait for the live frames.
+        const std::vector<plan::Layer> &at = t.wallpaper.layers;
+        const bool ofStill = HasStillCover(t.wallpaper), live = pic.kind == Picture::Kind::Scene && pic.cover && pic.sceneMix > 0;
+        ID3D11ShaderResourceView *with[kViewsWithCover] = {};
+        std::copy(views, views + kViews, with);
+        if (ofStill) with[kViewsWithOwn] = images_[t.wallpaper.stillCover].texture.view.Get();
+        if (live) with[kViewsWithOwn + 1] = pic.cover;
+        const auto setCover = [&](size_t k, const animelogon::blur::Margins &past) {
+            LayerParams l = placeLayer(past);
+            l.of[at[k].channel] = 1.0f;
+            if (k + 1 < at.size()) l.above[at[k + 1].channel] = 1.0f;
+            l.coverMix = !ofStill ? 1.0f : pic.kind == Picture::Kind::Scene ? pic.sceneMix : 0.0f;
+            context_->UpdateSubresource(layerConstants_.Get(), 0, nullptr, &l, 0, 0);
+        };
+        const bool covers = ofStill || live;
+        draw(p, ps_.Get(), views, kViews, drawTo, margins);
+        bool soft = false;  // the cover is blurred too
+        if (blurred) {
+            blur_->End(context_.Get(), rtv.Get());
+            if (covers && !coverBlur_) {
+                coverBlur_ = std::make_unique<GpuBlur>();
+                if (!coverBlur_->Create(device_.Get()) || !coverBlur_->TakesShapes()) ALOG(L"present: the blur of a plugin's layers is unavailable -- their edges stay sharp");
+            }
+            if (ID3D11RenderTargetView *to = covers ? coverBlur_->Begin(width, height, sigma, margins) : nullptr) {
+                setCover(0, margins);
+                draw(p, cover_.Get(), with, kViewsWithCover, to, margins);
+                soft = coverBlur_->End(context_.Get(), nullptr, true);
+            }
+        }
+        ComPtr<IDXGISurface> surface;
+        if (FAILED(back->QueryInterface(IID_PPV_ARGS(&surface)))) componentsFailed_ = true;
+        for (size_t k = 0; k < steps.size() && !componentsFailed_; ++k) {
+            const float shown = k < at.size() && !ofStill ? pic.covered : 1.0f;
+            if (!steps[k].instances.empty() && shown > 0.0f &&
+                !components_->Draw(surface.Get(), width, height, i, steps[k].instances, componentOpacity_ * shown)) {
+                // The wallpaper goes on without them.
+                ALOG(L"present: the components could not be drawn -- continuing without them");
+                componentsFailed_ = true;
+            }
+            if (k >= at.size() || !covers || (blurred && !soft)) continue;
+            context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+            if (blurred) {
+                blur_->DrawThroughCover(context_.Get(), rtv.Get(), *coverBlur_, at[k].channel, k + 1 < at.size() ? at[k + 1].channel : -1);
+            } else {
+                setCover(k, {});
+                draw(p, throughCover_.Get(), with, kViewsWithCover, rtv.Get(), {});
+            }
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         }
         return true;
     }

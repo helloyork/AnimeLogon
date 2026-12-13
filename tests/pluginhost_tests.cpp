@@ -173,7 +173,7 @@ TEST(PluginEngineTakesTheComponentsAtTheWake) {
             UINT width = 0, height = 0;
         } drew{device.Get()};
         // The components, as the presenter would draw them: here a premultiplied grey, over the cleared texture.
-        auto draw = [](IDXGISurface *surface, UINT width, UINT height, void *context) {
+        auto draw = [](IDXGISurface *surface, UINT width, UINT height, int, void *context) {
             auto *d = static_cast<Drew *>(context);
             d->width = width;
             d->height = height;
@@ -194,6 +194,49 @@ TEST(PluginEngineTakesTheComponentsAtTheWake) {
         if (drawn) CHECK(drew.width == 64 && drew.height == 32);
         DWORD code = 99;
         CHECK(Within(e, 5000, [&] { return e.Exited(&code); }) && code == pluginipc::kExitDismissed);
+    }
+}
+
+// A plugin whose picture has layers (plugin.h <layers>): its frames come with how far each covers them when
+// that is asked for, and the components under each layer are handed over apart at the wake.
+TEST(PluginEngineSaysWhatItsLayersCover) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    std::wstring why;
+    {
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"layers");
+        l.layers = 2;
+        l.under = 1 << 1;
+        CHECK(e.Start(device.Get(), l, &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+        CHECK(e.Back() && !e.Front() && e.Cover() && TexelOf(device.Get(), e.Cover()) == 0);
+        struct Drew {
+            ID3D11Device *device;
+            std::vector<int> under;
+        } drew{device.Get()};
+        e.Wake([](IDXGISurface *surface, UINT, UINT, int under, void *context) {
+            auto *d = static_cast<Drew *>(context);
+            d->under.push_back(under);
+            ComPtr<ID3D11Texture2D> t;
+            ComPtr<ID3D11RenderTargetView> rtv;
+            ComPtr<ID3D11DeviceContext> c;
+            if (FAILED(surface->QueryInterface(IID_PPV_ARGS(&t))) || FAILED(d->device->CreateRenderTargetView(t.Get(), nullptr, &rtv))) return;
+            d->device->GetImmediateContext(&c);
+            const float colour[4] = {under < 0 ? 1.0f : 0.0f, 0, under == 1 ? 1.0f : 0.0f, 1};
+            c->ClearRenderTargetView(rtv.Get(), colour);
+        }, &drew);
+        CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
+        CHECK(drew.under == (std::vector<int>{1, -1}));
+        CHECK(e.HasFurniture() && e.room() == "under=-,ff0000ff over=ffff0000");
+    }
+    {
+        // Nothing lies under a layer: no cover is asked for, and none drawn.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"layers"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+        CHECK(e.Back() && !e.Front() && !e.Cover());
     }
 }
 

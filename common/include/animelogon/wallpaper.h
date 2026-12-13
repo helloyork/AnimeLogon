@@ -53,6 +53,10 @@ struct WallpaperInfo {
     int pluginContract = 0;
     // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
     float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
+    // Plugin only: the ids of the layers of its picture, from the bottom, and the setting they replace
+    // (plugin.h <layers>): read from its plugin.xml by LoadWallpaper, no part of wallpaper.ini.
+    std::vector<std::wstring> pluginLayers;
+    std::wstring pluginLayersReplace;
     // Web only: the page web.exe opens, a path in web.pak ('/' between folders); how many files the
     // pack holds and how long it is; and where it came from (kWebFromWallpaperEngine or kWebFromFolder).
     std::wstring webEntry;
@@ -131,6 +135,9 @@ std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std
 // pluginstills.h). Empty when an id is not one.
 std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
                              long revision, const std::map<std::wstring, std::wstring> &values);
+// How far each layer of a plugin's picture covers such a still (pluginipc.h Command::layerCount): beside it,
+// kept with it. Empty for an empty `still`.
+std::wstring PluginStillCover(const std::wstring &still);
 // A web wallpaper's page drawn with the values a theme gives its properties (settings.xml), which
 // still.bmp does not show: named as a scene's is, from a hash of the wallpaper and the values. Written
 // by the overlay (overlay/src/webstills.h). Empty when there are no values or an id is not one.

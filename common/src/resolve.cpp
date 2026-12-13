@@ -90,6 +90,12 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     }
     r.themeId = id;
     const ThemeOverrides &overrides = s.OverridesFor(id);
+    const std::wstring ref = overrides.wallpaper.value_or(own.wallpaper);
+    WallpaperInfo wallpaper;
+    std::wstring wallpaperWhy;
+    bool loaded = ref != kNoWallpaper && store.LoadWallpaper(ref, &wallpaper, &wallpaperWhy);
+    if (loaded && wallpaper.kind == WallpaperKind::Plugin && ref == own.wallpaper)
+        theme::TakePluginLayers(&own, wallpaper.pluginLayers, wallpaper.pluginLayersReplace);
     std::vector<std::wstring> editProblems;
     const theme::Theme edited = theme::Edited(own, overrides, &editProblems);
     for (const std::wstring &p : editProblems) Report(problems, L"theme." + id + L": " + p);
@@ -106,10 +112,8 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     bool takesLayers = false;
     std::vector<std::wstring> nodes;  // the scene's at its top level, from the bottom
     if (edited.wallpaper != kNoWallpaper) {
-        WallpaperInfo wallpaper;
-        bool loaded = store.LoadWallpaper(edited.wallpaper, &wallpaper, &why);
         if (!loaded) {
-            Report(problems, L"theme " + id + L": wallpaper " + edited.wallpaper + L": " + why +
+            Report(problems, L"theme " + id + L": wallpaper " + edited.wallpaper + L": " + wallpaperWhy +
                                  L" -- showing the default wallpaper");
             loaded = store.LoadWallpaper(kDefaultWallpaper, &wallpaper, &why);
         } else {
@@ -153,7 +157,10 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     }
     // A plugin's values go as they are: whatever starts it checks them against its plugin.xml, which
     // it reads then anyway, and gives each setting the theme leaves out its default.
-    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Plugin) r.wallpaperValues = overrides.wallpaperValues;
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Plugin) {
+        r.wallpaperValues = overrides.wallpaperValues;
+        nodes = PluginNodes(*r.wallpaper);
+    }
 
     if (!s.components) return r;
     // Each component is read and parsed once, however many instances place it: a theme can place
@@ -163,9 +170,9 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         skin::Skin skin;
         std::wstring why;
     };
-    std::map<std::wstring, Loaded> loaded;
-    // Where the scene is divided for the components between its own layers, and likewise a picture with layers
-    // by themselves: which of them cover what is the same whichever components are hidden.
+    std::map<std::wstring, Loaded> skins;
+    // Where the scene, or a plugin's picture, is divided for the components between its own layers, and likewise a
+    // picture with layers by themselves: which of them cover what is the same whichever components are hidden.
     std::vector<bool> divided(edited.layers.size(), false);
     if (takesLayers) {
         std::vector<size_t> strange;
@@ -202,11 +209,11 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         ResolvedComponent c;
         c.instance = instance.id;
         c.component = instance.ref;
-        auto read = loaded.find(instance.ref);
-        if (read == loaded.end()) {
+        auto read = skins.find(instance.ref);
+        if (read == skins.end()) {
             Loaded l;
             l.ok = store.LoadComponent(instance.ref, &l.skin, &l.why);
-            read = loaded.emplace(instance.ref, std::move(l)).first;
+            read = skins.emplace(instance.ref, std::move(l)).first;
         }
         if (!read->second.ok) {
             Report(problems, L"theme " + id + L": " + instance.id + L": component " + instance.ref + L": " +
@@ -235,7 +242,13 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
 
 }  // namespace
 
-bool TakesLayers(const WallpaperInfo &w) { return !w.builtIn && w.kind != WallpaperKind::Plugin; }
+bool TakesLayers(const WallpaperInfo &w) { return !w.builtIn && (w.kind != WallpaperKind::Plugin || !w.pluginLayers.empty()); }
+
+std::vector<std::wstring> PluginNodes(const WallpaperInfo &w) {
+    std::vector<std::wstring> nodes{L""};
+    nodes.insert(nodes.end(), w.pluginLayers.begin(), w.pluginLayers.end());
+    return nodes;
+}
 
 std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes, std::vector<size_t> *strange) {
     std::vector<size_t> found, over;

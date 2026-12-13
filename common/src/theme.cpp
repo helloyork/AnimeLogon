@@ -758,8 +758,9 @@ namespace {
 // (settings.h). What it does not name: an instance goes over everything it names; a layer directly over
 // the topmost instance it names that the theme has under that layer, so that it still covers what it was
 // made to cover, or at the bottom when it names none of them. Then the layers fill the places layers have
-// in their own order: they were cut out of one picture, where one stands in front of another.
-void Arrange(const std::vector<std::wstring> &order, Theme *e) {
+// in their own order: they were cut out of one picture, where one stands in front of another. `unsaid`: the
+// layers are a plugin's, where Edited puts those nobody has put anywhere.
+void Arrange(const std::vector<std::wstring> &order, bool unsaid, Theme *e) {
     struct Place {
         bool layer = false;
         size_t index = 0;  // in e->components; a layer's is filled in at the end
@@ -778,15 +779,24 @@ void Arrange(const std::vector<std::wstring> &order, Theme *e) {
                 placed[l] = true;
             }
     }
+    const bool named = std::find(placed.begin(), placed.end(), true) != placed.end();
     for (size_t l = 0; l < e->layers.size(); ++l) {
-        if (placed[l]) continue;
+        if (placed[l] || (unsaid && !named)) continue;
         size_t at = 0;
-        for (size_t p = 0; p < places.size(); ++p)
-            if (!places[p].layer && places[p].index < e->layers[l].over) at = p + 1;
+        if (unsaid) {
+            // Directly over the layer before it, the l-th in the stack by now: the layers fill their places in order.
+            for (size_t p = 0, before = 0; before < l && p < places.size(); ++p)
+                if (places[p].layer) at = p + 1, ++before;
+        } else {
+            for (size_t p = 0; p < places.size(); ++p)
+                if (!places[p].layer && places[p].index < e->layers[l].over) at = p + 1;
+        }
         places.insert(places.begin() + (ptrdiff_t)at, {true, 0});
     }
     for (size_t i = 0; i < e->components.size(); ++i)
         if (!taken[i]) places.push_back({false, i});
+    if (unsaid && !named)
+        places.insert(e->layers.front().over ? places.end() : places.begin(), e->layers.size(), {true, 0});
     std::vector<Instance> components;
     size_t l = 0;
     for (const Place &p : places) {
@@ -842,9 +852,27 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
             e.components.push_back({id, *o.ref, o.visible.value_or(true), Migrated(*o.ref, o.values)});
         }
     }
+    const bool unsaid = !e.layers.empty() && e.layers.front().over == kOverUnsaid;
+    if (unsaid) {
+        const auto was = overrides.wallpaperValues.find(e.layersReplace);
+        for (Layer &l : e.layers) l.over = was != overrides.wallpaperValues.end() && was->second == L"off" ? 0 : e.components.size();
+    }
     // The order the person has given them, from the bottom up.
-    if (overrides.order) Arrange(*overrides.order, &e);
+    if (overrides.order) Arrange(*overrides.order, unsaid, &e);
     return e;
+}
+
+void TakePluginLayers(Theme *theme, const std::vector<std::wstring> &layers, const std::wstring &replaces) {
+    theme->layers.clear();
+    theme->layersReplace = replaces;
+    for (const std::wstring &id : layers) {
+        if (theme->Find(id)) continue;
+        Layer l;
+        l.id = l.name = id;
+        l.over = kOverUnsaid;
+        l.plugins = true;
+        theme->layers.push_back(std::move(l));
+    }
 }
 
 bool MoveRange(const Theme &theme, const std::wstring &id, size_t *lowest, size_t *highest) {
@@ -875,6 +903,11 @@ std::vector<std::wstring> Moved(const Theme &theme, const std::wstring &id, size
 }
 
 std::string Normalize(const Theme &theme) {
+    if (!theme.layers.empty() && theme.layers.front().plugins) {
+        Theme written = theme;
+        written.layers.clear();
+        return Normalize(written);
+    }
     xml::Element root;
     root.name = L"theme";
     // A theme with music, a focal point, a crossfade other than the default or more than 8 components says format 2, one without 1,

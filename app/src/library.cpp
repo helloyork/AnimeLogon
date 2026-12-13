@@ -362,11 +362,16 @@ std::wstring Library::PluginOf(const std::wstring &id) const {
 
 theme::Theme Library::Own(const std::wstring &id) const {
     const uint64_t stamp = stores_.ThemeStamp(id);
-    const auto it = owns_.find(id);
-    if (it != owns_.end() && it->second.first == stamp) return it->second.second;
-    theme::Theme t;
-    if (id == kDefaultTheme || !stores_.Store().LoadTheme(id, &t, nullptr)) t = theme::Default();
-    owns_[id] = {stamp, t};
+    auto it = owns_.find(id);
+    if (it == owns_.end() || it->second.first != stamp) {
+        theme::Theme t;
+        if (id == kDefaultTheme || !stores_.Store().LoadTheme(id, &t, nullptr)) t = theme::Default();
+        it = owns_.insert_or_assign(id, std::make_pair(stamp, std::move(t))).first;
+    }
+    // The layers of a plugin's picture are the installed plugin's to say, not the theme's file.
+    theme::Theme t = it->second.second;
+    if (const WallpaperInfo *w = IsWallpaperId(t.wallpaper) ? Wallpaper(t.wallpaper) : nullptr; w && w->kind == WallpaperKind::Plugin)
+        theme::TakePluginLayers(&t, w->pluginLayers, w->pluginLayersReplace);
     return t;
 }
 
@@ -1331,6 +1336,7 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
     o.order = std::move(order);
     ThemeOverrides before;
     before.order = set_.OverridesFor(target).order;
+    before.wallpaperValues = set_.OverridesFor(target).wallpaperValues;  // where a plugin's layers stand until an order says
     o.order = WithLayers(theme::Edited(own, before), o).Stack();
     TidyOrder(target, &o);
     return o;
@@ -2578,9 +2584,13 @@ void Library::WriteOpen(json::Writer &w) const {
     // The layers cut out of its wallpaper, and the whole stack of components and layers, both from the
     // bottom up, with where each may be moved (MoveTo). A layer's picture is named by its shape too: a
     // project's theme keeps its id while a layer of it is cut out anew.
+    // A plugin's are named in the interface's language, as its plugin.xml has them.
+    plugin::Manifest named;
+    if (!edited.layers.empty() && edited.layers.front().plugins) LoadPlugin(open_, &named);
     w.Key(L"layers").BeginArray();
     for (const theme::Layer &l : edited.layers) {
-        w.BeginObject().Member(L"id", l.id).Member(L"name", l.name);
+        const auto label = std::find_if(named.layers.begin(), named.layers.end(), [&](const plugin::Layer &p) { return p.id == l.id; });
+        w.BeginObject().Member(L"id", l.id).Member(L"name", label == named.layers.end() ? l.name : plugin::LabelOf(*label, i18n::Tag(i18n::Current())));
         if (!l.OfScene()) w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png");
         w.EndObject();
     }

@@ -16,7 +16,9 @@
 // overwritten: the engine skips drawing rather than block its own loop.
 //
 // Back is the whole picture; front is only the characters, for the components to go between the
-// two (Status::front says whether this frame has one).
+// two (Status::front says whether this frame has one). For a plugin whose plugin.xml has <layers>, front
+// carries instead how far each of them covers each pixel of back (Command::layerCount), and AnimeLogon
+// shows back itself again there, over the components under the layer.
 //
 // Host mode has a third texture, the furniture (Command::furniture), going the other way: AnimeLogon
 // draws its components into it when the screen is woken, and the engine draws them into its own
@@ -70,6 +72,11 @@ enum : uint32_t {
 struct Rect {
     int32_t x = 0, y = 0, w = 0, h = 0;
 };
+
+// The layers of the engine's picture (plugin.xml <layers>): as many as a texture has channels.
+constexpr uint32_t kLayerSlots = 4;
+// After the path of --still-out: where the still's cover is written (Command::layerCount).
+constexpr const wchar_t *kCoverSuffix = L".cover";
 
 constexpr uint32_t kValuesMax = 16384;
 // Command::soundDevice, in characters with its ending 0. An endpoint id is about 55 characters.
@@ -177,10 +184,36 @@ struct Command {
     // which is what this field would say: an engine that follows the setting then follows it under that
     // AnimeLogon too.
     wchar_t soundDevice[kSoundDeviceMax]{};
+    // The layers plugin.xml lists (<layers>), for the components that lie under them: 0, or how many it
+    // lists when AnimeLogon wants their cover with each frame. Fixed for the run. In host mode it is wanted
+    // only when a component lies under a layer, as it takes the engine work and nothing else needs it; in
+    // prepare mode and in a preview always.
+    //
+    // The cover is how much of each pixel of back, as it is seen, belongs to a layer or to one over it:
+    // channel k of the front texture -- R for the lowest layer in plugin.xml, then G, B and A -- is layer k
+    // and those over it together, 0 to 255, never more than the channel before it; 0 in the channels past
+    // layerCount. So a character behind a desk is in R wherever either is seen, and the desk alone in G;
+    // where the desk hides the character nothing of the character counts. It covers what lies on the lock
+    // screen with the frame it comes with, light and all, so what only adds light is no part of it. The
+    // engine draws it into front, under the same keys, and says 2 in Status::front; a frame without one
+    // says 0, and then the components lie over everything.
+    //
+    // The still has a cover too, in prepare mode and where host mode writes a fresh one: a bitmap as the
+    // still is, laid out and sized alike, whose B, G, R and A are the channels above, at the path of
+    // --still-out with `.cover` after it. It is put in place before the still is.
+    uint32_t layerCount = 0;
+    uint32_t layersReserved = 0;
+    // Host: the components under each layer and over the one below it, as `furniture` carries those over
+    // all the layers: handles of the same kind, handed over and taken the same way, at the same wake; 0
+    // where no component lies. With layerCount 0 they are all 0, and `furniture` carries every component.
+    // The engine draws those of `under[k]` into its picture where its layer k and those over it leave the
+    // picture free -- each pixel of them times 1 minus channel k of the cover at that moment -- from the
+    // lowest up, then `furniture`. Status::furniture speaks for all of them.
+    uint64_t under[kLayerSlots]{};
 };
-static_assert(sizeof(Command) == 17672 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+static_assert(sizeof(Command) == 17712 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
                   offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
-                  offsetof(Command, soundDevice) == 17160,
+                  offsetof(Command, soundDevice) == 17160 && offsetof(Command, layerCount) == 17672 && offsetof(Command, under) == 17680,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.
@@ -190,7 +223,9 @@ struct Status {
     volatile LONG state = kStarting;
     volatile LONG frames = 0;        // frames released to AnimeLogon (key 1)
     volatile LONG heartbeat = 0;     // moved on by the engine's frame thread, at least once a second
-    volatile LONG front = 0;         // 1: the frame just released has a front layer
+    // What front holds with the frame just released: 0 nothing, 1 a front layer, 2 the cover of plugin.xml's
+    // layers (Command::layerCount).
+    volatile LONG front = 0;
     volatile LONG roomRevision = 0;  // prepare: moved on whenever the next screen's picture changes
     volatile LONG wakeSeen = 0;      // host: the Command::wake value acted on
     uint64_t tookOverTick = 0;       // host: GetTickCount64 when kTookOver was set

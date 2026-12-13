@@ -68,6 +68,7 @@ from the plugin folder, naming the files and folders at the top.
   <timing prepare_after_desktop_ms="15000"/>
   <settings>...</settings>
   <part id="guide" page="sign-in" label="Guide" aspect="0.45"/>
+  <layers>...</layers>
   <migrate>...</migrate>
   <files>
     <file path="engine/x64/harbour.exe" bytes="1843200" sha256="..."/>
@@ -100,6 +101,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `<timing prepare_after_desktop_ms/>` | Optional, once. How long, in milliseconds (0–3600000), somebody must have used the desktop after a screen showed the plugin before its engine picks the next screen's picture ([engine.md](engine.md#prepare-mode)). Default 0. |
 | `<settings>` | Optional, once. What the theme page offers; below. |
 | `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
+| `<layers>` | Optional, once. What in the engine's picture stands in front of the components; [below](#layers). |
 | `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
 | `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `alc files <folder>` prints it. |
 
@@ -217,6 +219,35 @@ engine places it as it would by itself.
   it again.
 - Name the sign-in screen's parts after what the person sees, and keep their own settings (a voice,
   say) among the plugin's settings.
+
+## Layers
+
+```xml
+<layers>
+  <layer id="people" label="People"><tr lang="zh-Hans" label="人物"/></layer>
+  <layer id="stalls" label="Stalls"><tr lang="zh-Hans" label="摊位"/></layer>
+</layers>
+```
+
+What the engine's picture of the lock screen is made of over its lowest part: one to four layers, from
+the bottom up. The theme page lists them among the theme's components, and the person drags a component
+under, between or over them. Where a component lies under a layer, the logon screen shows it only where
+neither that layer nor one over it covers it; the engine says with each frame how far they do
+([engine.md](engine.md#layers)). The lowest part, which no component can go under, is not listed.
+
+- `id` is 1 to 16 of `a`–`z`, `0`–`9` and `-`, starting with a letter. Themes keep it, so it stays the
+  same in every version. `label` is what the theme page calls the layer; `<tr lang label/>` gives it in
+  another language, as in `<settings>`.
+- Among themselves the layers keep the order `plugin.xml` lists them in.
+- Until the person puts a component among them, the layers stand over all the components of a theme, the
+  ones it was installed with and the ones added since. A component added later starts over the layers.
+- `replaces` names a toggle an earlier version had for its characters to be drawn over the components
+  (`Status::front`), which this version no longer lists. In a theme where that toggle was turned off, the
+  layers start under all the components instead, so that the theme looks as it did.
+- A version that lists a layer more than the one before puts it directly over the layer before it in
+  themes whose components have been moved among the layers.
+
+New after AnimeLogon 1.2.1, which refuses a plugin that has `<layers>`.
 
 ### `<migrate>`
 

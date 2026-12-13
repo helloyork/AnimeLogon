@@ -59,7 +59,7 @@ void Plugins::TakeStill() {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const ULONGLONG t0 = GetTickCount64();
         std::wstring path, why;
-        if (!StorePluginStill(c.theme, c.id, c.version, c.values, out, width, height, revision, room, &path, &why)) {
+        if (!StorePluginStill(c.theme, c.id, c.version, c.values, out, width, height, revision, room, c.layers > 0, &path, &why)) {
             ALOG(L"plugin: %s's still from the lock screen could not be taken (%s) -- the background stays", c.id.c_str(),
                  why.c_str());
         } else {
@@ -133,6 +133,10 @@ void Plugins::Prepare(const plan::Plan &plan) {
     const RECT r = at->primary ? at->rect : at->canvas;
     c.width = r.right - r.left;
     c.height = r.bottom - r.top;
+    for (const plan::Display &d : plan.displays)
+        if (d.wallpaper.Covering() && d.wallpaper.id == c.id) c.layers = (uint32_t)d.wallpaper.pluginLayers;
+    if (at->wallpaper.Covering())
+        for (const plan::Layer &l : at->wallpaper.layers) c.under |= 1u << l.channel;
     chosen_ = std::move(c);
     // Another plugin, or another version of it, starts with a clean slate.
     if (healthId_ != chosen_->id || healthVersion_ != chosen_->version) {
@@ -220,6 +224,8 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
         ALOG(L"plugin: %s: part %S %s", c.id.c_str(), p.id,
              p.flags & pluginipc::kPartPlaced ? Format(L"placed at %d,%d %dx%d", p.box.x, p.box.y, p.box.w, p.box.h).c_str()
                                               : L"placed by the engine");
+    l.layers = c.layers;
+    l.under = c.under;
     l.dpi = PrimaryDpi();
     l.fps = fps == kFpsDisplay ? 0.0f : (float)fps;
     l.quality = (uint32_t)quality;
@@ -233,6 +239,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     // Where it may write a fresh still before the wake; one left from an earlier screen is not this one's.
     l.stillOut = l.state + L"\\" + kHostStillName;
     DeleteFileW(l.stillOut.c_str());
+    DeleteFileW((l.stillOut + pluginipc::kCoverSuffix).c_str());
     l.aside = true;
     startedAt_ = lastTick_ = GetTickCount64();
     if (!engine_.Start(device, l, &why)) {
@@ -381,12 +388,16 @@ bool Plugins::Tick(bool displayOn, bool onGlass) {
 Presenter::Picture Plugins::Picture(const plan::Wallpaper &w) const {
     Presenter::Picture p;
     p.kind = Presenter::Picture::Kind::Scene;  // the still, with the frames over it
-    if (!live_ || failed_ || !chosen_ || w.id != chosen_->id || !fade_) return p;
+    if (!live_ || failed_ || !chosen_ || w.id != chosen_->id) return p;
+    // Over a still without its layers' cover, the components under them come in with the frames, which have it.
+    p.covered = fade_ ? std::min(1.0f, (float)(GetTickCount64() - fade_) / (float)kFadeMs) : 0.0f;
+    if (!fade_) return p;
     p.scene = engine_.Back();
     p.front = engine_.Front();
+    p.cover = engine_.Cover();
     p.sceneW = engine_.width();
     p.sceneH = engine_.height();
-    p.sceneMix = std::min(1.0f, (float)(GetTickCount64() - fade_) / (float)kFadeMs);
+    p.sceneMix = p.covered;
     return p;
 }
 
@@ -415,8 +426,8 @@ bool Plugins::Wake(Presenter &presenter) {
     if (!Drawing() || woken_) return false;
     woken_ = true;
     wokeAt_ = GetTickCount64();
-    engine_.Wake([](IDXGISurface *surface, UINT width, UINT height, void *context) {
-        static_cast<Presenter *>(context)->DrawPrimaryComponents(surface, width, height);
+    engine_.Wake([](IDXGISurface *surface, UINT width, UINT height, int under, void *context) {
+        static_cast<Presenter *>(context)->DrawPrimaryComponents(surface, width, height, under);
     }, &presenter);
     ALOG(L"plugin: woken -- the engine takes the screen over");
     return true;

@@ -154,6 +154,8 @@ public:
                 migrate = &e;
             } else if (e.name == L"part") {
                 if (!PartOf(e)) return false;
+            } else if (e.name == L"layers") {
+                if (!Layers(e)) return false;
             } else if (e.name == L"files") {
                 if (!Files(e)) return false;
             } else {
@@ -176,6 +178,8 @@ public:
         if (mine != m_.engines.end()) m_.engine = mine->second;
         if (settings && !Settings(*settings)) return false;
         if (migrate && !Migrate(*migrate)) return false;
+        if (!m_.layersReplace.empty() && m_.FindSetting(m_.layersReplace))
+            return Fail(root, L"the setting the layers replace is still one of the plugin's");
         return true;
     }
 
@@ -458,6 +462,35 @@ private:
         return true;
     }
 
+    bool Layers(const xml::Element &list) {
+        for (const auto &[name, value] : list.attributes) {
+            if (name != L"replaces") return Fail(list, L"unknown attribute " + name + L" on <layers>");
+            if (!skin::IsSettingId(value)) return Fail(list, L"replaces is the id of a setting of an earlier version");
+            m_.layersReplace = value;
+        }
+        for (const xml::Element &e : list.children) {
+            if (e.name != L"layer") return Fail(e, L"<layers> holds <layer>");
+            Layer l;
+            for (const auto &[name, value] : e.attributes) {
+                if (name == L"id") l.id = value;
+                else if (name == L"label") l.label = value;
+                else return Fail(e, L"unknown attribute " + name + L" on <layer>");
+            }
+            if (!theme::IsInstanceId(l.id)) return Fail(e, L"a layer id is 1 to 16 of a-z, 0-9 and '-', starting with a letter");
+            if (std::any_of(m_.layers.begin(), m_.layers.end(), [&](const Layer &o) { return o.id == l.id; }))
+                return Fail(e, L"layer " + l.id + L" is repeated");
+            if (!IsLabel(l.label, kMaxLabel)) return Fail(e, L"layer " + l.id + L" needs a label of up to 48 characters");
+            std::map<std::wstring, Text> texts;
+            for (const xml::Element &c : e.children)
+                if (c.name != L"tr") return Fail(c, L"a layer holds <tr>");
+                else if (!Translation(c, &texts, false)) return false;
+            for (const auto &[lang, t] : texts) l.labels[lang] = t.label;
+            m_.layers.push_back(std::move(l));
+        }
+        if (m_.layers.empty() || m_.layers.size() > kMaxLayers) return Fail(list, L"<layers> holds 1 to " + std::to_wstring(kMaxLayers) + L" layers");
+        return true;
+    }
+
     bool Migrate(const xml::Element &list) {
         if (!list.attributes.empty()) return Fail(list, L"<migrate> takes no attributes");
         for (const xml::Element &e : list.children) {
@@ -713,6 +746,11 @@ std::wstring LabelOf(const Part &p, std::wstring_view language) {
     return it != p.labels.end() && !it->second.empty() ? it->second : p.label;
 }
 
+std::wstring LabelOf(const Layer &l, std::wstring_view language) {
+    const auto it = l.labels.find(std::wstring(language));
+    return it != l.labels.end() && !it->second.empty() ? it->second : l.label;
+}
+
 namespace {
 
 // An instance's placement as the theme gives it: false unless all four keys are there and taken.
@@ -956,7 +994,7 @@ std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::ws
             text += ToUtf8(in.id) + "." + ToUtf8(s.base.id) + "=" + ToUtf8(in.values.at(s.base.id)) + "\n";
     if (dropped)
         for (const auto &[id, value] : values)
-            if (!AcceptsPartValue(m, id, value)) dropped->push_back(id);
+            if (id != m.layersReplace && !AcceptsPartValue(m, id, value)) dropped->push_back(id);
     return text;
 }
 

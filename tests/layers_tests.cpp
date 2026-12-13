@@ -31,6 +31,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/plugin.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 #include "commit.h"
@@ -798,6 +799,8 @@ TEST(OnlyLayersThatCoverSomethingReachTheLockScreen) {
     WallpaperInfo plugin;
     plugin.kind = WallpaperKind::Plugin;
     CHECK(!TakesLayers(plugin));
+    plugin.pluginLayers = {L"people"};
+    CHECK(TakesLayers(plugin));
 
     // The steps a stack is drawn in.
     using layers::Steps;
@@ -1241,6 +1244,180 @@ TEST(ASceneSLayersAreFoundInItsOrder) {
 // A ring under a figure, another between her and light with a second figure, as layers by themselves over the
 // picture they were built as and as a scene's pieces: what is under each piece, then the components, then the
 // piece. Where no component is, the picture is the whole one.
+// The layers of a plugin's picture (plugin.h <layers>) are no part of its theme's file: they stand over every
+// component until the person puts one among them, or under every one in a theme that had switched off what they
+// replace, so that each theme looks as it did before the plugin had them.
+TEST(APluginsLayersStandOverTheComponentsUntilOneIsMoved) {
+    theme::Theme t = Parsed(Xml(Clock("a") + Clock("b")));
+    const std::string written = theme::Normalize(t);
+    theme::TakePluginLayers(&t, {L"people", L"desks"}, L"high-character");
+    CHECK(t.layers.size() == 2 && t.layers[0].plugins && t.layers[0].OfScene() && theme::Normalize(t) == written);
+    const auto stack = [&](const ThemeOverrides &o) { return theme::Edited(t, o).Stack(); };
+    ThemeOverrides o;
+    CHECK(stack(o) == (Ids{L"a", L"b", L"people", L"desks"}));
+    // One the person added before, and an order from before that names no layer: under them too, as on the screen then.
+    o.instances[L"c"].ref = L"clock";
+    CHECK(stack(o) == (Ids{L"a", L"b", L"c", L"people", L"desks"}));
+    o.order = Ids{L"b", L"c", L"a"};
+    CHECK(stack(o) == (Ids{L"b", L"c", L"a", L"people", L"desks"}));
+    o.order = Ids{L"b"};
+    CHECK(stack(o) == (Ids{L"b", L"a", L"c", L"people", L"desks"}));
+    for (const wchar_t *was : {L"on", L"off"}) {
+        o.wallpaperValues[L"high-character"] = was;
+        o.order = Ids{L"b", L"c", L"a"};
+        CHECK(stack(o) == (*(was + 1) == L'n' ? Ids{L"b", L"c", L"a", L"people", L"desks"} : Ids{L"people", L"desks", L"b", L"c", L"a"}));
+        // Once an order names them it alone counts; one it does not name lies over the one before it.
+        o.order = Ids{L"b", L"people", L"c", L"desks", L"a"};
+        CHECK(stack(o) == *o.order);
+        o.order = Ids{L"b", L"people", L"c", L"a"};
+        CHECK(stack(o) == (Ids{L"b", L"people", L"desks", L"c", L"a"}));
+        o.order = Ids{L"b", L"desks", L"c", L"a"};
+        CHECK(stack(o) == (Ids{L"people", L"b", L"desks", L"c", L"a"}));
+    }
+    // Another wallpaper has none of them, and neither has a theme with an instance of that name.
+    o.wallpaper = L"default";
+    CHECK(theme::Edited(t, o).layers.empty());
+    theme::Theme named = Parsed(Xml(Clock("desks")));
+    theme::TakePluginLayers(&named, {L"people", L"desks"}, L"");
+    CHECK(named.layers.size() == 1 && theme::Edited(named, {}).Stack() == (Ids{L"desks", L"people"}));
+}
+
+// A plugin's picture and how far each of its layers covers it draw what the same picture does with layers cut
+// out of it: from its still, from its frames, and from one fading in over the other. Blurred, it is the blurred
+// picture wherever no component is.
+TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const int W = 320, H = 240;
+        const image::Picture whole = Smooth(W, H);
+        // Two discs that overlap, the second in front, each where it covers; and as a plugin says it: the two
+        // together, then the one in front.
+        const files::Shape people = Disc(W, H, 0.45, 0.5, 0.16, 0.03), desks = Disc(W, H, 0.58, 0.56, 0.14, 0.03);
+        image::Picture cover = whole;
+        for (size_t i = 0; i < people.pixels.size(); ++i) {
+            const double p = people.pixels[i] / 255.0, d = desks.pixels[i] / 255.0;
+            cover.bgra[i * 4 + 2] = (uint8_t)std::lround(255 * (1 - (1 - p) * (1 - d)));
+            cover.bgra[i * 4 + 1] = desks.pixels[i];
+            cover.bgra[i * 4] = cover.bgra[i * 4 + 3] = 0;
+        }
+        const std::vector<uint8_t> bmp = bitmap::Build(W, H, whole.bgra.data(), whole.bgra.size());
+        WallpaperInfo w;
+        w.id = NewWallpaperId();
+        w.kind = WallpaperKind::Plugin;
+        w.name = L"p";
+        w.importedAt = L"2026-12-12T12:00:00";
+        w.width = W, w.height = H;
+        w.pluginVersion = L"1.0";
+        w.pluginContract = 1;
+        const std::string hash(64, '0');
+        const std::string xml =
+            "<plugin id=\"" + ToUtf8(w.id) + "\" version=\"1.0\" contract=\"1\"><name lang=\"en\" text=\"P\"/>"
+            "<scene width=\"320\" height=\"240\" still=\"still.png\" thumb=\"still.png\"/>"
+            "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
+            "<layers><layer id=\"people\" label=\"People\"/><layer id=\"desks\" label=\"Desks\"/></layers>"
+            "<files><file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/>"
+            "<file path=\"still.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+        w.sha256 = Sha256Of(xml.data(), xml.size());
+        paths::CreateDirectories(WallpaperDir(w.id));
+        Write(WallpaperDir(w.id) + L"\\plugin.xml", xml);
+        Write(WallpaperDir(w.id) + L"\\still.bmp", bmp);
+        Write(WallpaperInfoPath(w.id), ToUtf8(SerializeWallpaperInfo(w)));
+
+        theme::Theme ofPlugin = Parsed(Xml("", "3", ToUtf8(w.id).c_str()));
+        ofPlugin.components = {Ring(L"low", L"center"), Ring(L"middle", L"center"), Ring(L"high", L"bottom")};
+        ofPlugin.components[1].sets[L"p1.offset-x"] = L"14";
+        theme::Theme cut = ofPlugin;
+        cut.wallpaper = FromUtf8(box.Wallpaper(whole));
+        cut.layers = {{L"people", L"people", FromUtf8(box.Shape(people)), 1}, {L"desks", L"desks", FromUtf8(box.Shape(desks)), 2}};
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 640, 480})}, wide{Monitor(1, {0, 0, 640, 360})},
+            two{Monitor(1, {0, 0, 400, 300}), Monitor(2, {400, 0, 800, 300})};
+        struct Case {
+            const std::vector<MonitorInfo> *monitors;
+            Scaling fit;
+            float brightness, blur;
+        };
+        for (const Case &c : {Case{&one, Scaling::Fill, 1, 0}, Case{&one, Scaling::Fill, 0.6f, 0}, Case{&wide, Scaling::Fit, 1, 0},
+                              Case{&two, Scaling::Fill, 1, 0}, Case{&one, Scaling::Fill, 0.8f, 1.0f}, Case{&two, Scaling::Fill, 1, 2.0f}}) {
+            const auto settings = [&](theme::Theme t, const std::vector<std::wstring> &order) {
+                t.fit = c.fit, t.brightness = c.brightness, t.blur = c.blur;
+                Settings s;
+                s.componentDisplays = ComponentDisplays::All;
+                if (c.monitors->size() > 1) s.monitorMode = MonitorMode::Span;
+                s.theme = box.Theme(t);
+                if (!order.empty()) s.themeOverrides[s.theme].order = order;
+                return s;
+            };
+            const Picture expected = Locked(settings(cut, {}), *c.monitors, 2);
+            theme::Theme plain = cut, bare = cut;
+            plain.layers.clear();
+            bare.layers.clear(), bare.components.clear();
+            const Picture uncovered = Locked(settings(plain, {}), *c.monitors, 0), alone = Locked(settings(bare, {}), *c.monitors, 0);
+            const Settings s = settings(ofPlugin, {L"low", L"people", L"middle", L"desks", L"high"});
+            const std::wstring still = PluginStillPath(s.theme, w.id, L"1.0", 0, {});
+            // `live`: how far a frame of the same picture has come in over the still, below 0 without one.
+            const auto drawn = [&](bool covered, float live) {
+                paths::CreateDirectories(StillsDir());
+                Write(still, bmp);
+                if (covered) Write(PluginStillCover(still), bitmap::BuildPiece(W, H, cover.bgra.data(), cover.bgra.size()));
+                else DeleteFileW(PluginStillCover(still).c_str());
+                const plan::Plan plan = plan::Build(s, *c.monitors, DiskStore());
+                const plan::Wallpaper &shown = plan.displays.front().wallpaper;
+                CHECK(shown.Covering() && shown.layers.size() == 2 && shown.layers[0].channel == 0 && shown.layers[1].channel == 1 &&
+                      shown.hasStillCover == covered && shown.pluginLayers == 2);
+                offscreen::Screen screen;
+                std::wstring why;
+                CHECK(screen.Open(plan, s, app::UserFormat(), &why));
+                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame, over;
+                Presenter::Picture p;
+                p.kind = Presenter::Picture::Kind::Scene;
+                p.covered = std::max(live, 0.0f);
+                if (live > 0) {
+                    CHECK(ViewOf(screen.presenter().device(), whole, &frame) && ViewOf(screen.presenter().device(), cover, &over));
+                    p.scene = frame.Get(), p.cover = over.Get();
+                    p.sceneW = W, p.sceneH = H, p.sceneMix = live;
+                }
+                Picture wall;
+                const RECT bounds = VirtualBounds(*c.monitors);
+                wall.width = (UINT)bounds.right, wall.height = (UINT)bounds.bottom;
+                wall.bgra.assign((size_t)wall.width * wall.height * 4, 255);
+                for (size_t i = 0; i < plan.displays.size(); ++i) {
+                    const RECT &r = plan.displays[i].rect;
+                    screen.Show(i, p);
+                    Picture part;
+                    CHECK(screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &part));
+                    for (UINT y = 0; y < part.height; ++y)
+                        memcpy(&wall.bgra[(((size_t)r.top + y) * wall.width + r.left) * 4], &part.bgra[(size_t)y * part.width * 4], (size_t)part.width * 4);
+                }
+                return wall;
+            };
+            const Picture got = drawn(true, -1.0f);
+            int beside = 0;
+            for (size_t i = 0; i < got.bgra.size(); i += 4)
+                if (memcmp(&uncovered.bgra[i], &alone.bgra[i], 3) == 0)
+                    for (int k = 0; k < 3; ++k) beside = std::max(beside, std::abs(got.bgra[i + k] - alone.bgra[i + k]));
+            const int off = Apart(got, expected), faded = Apart(drawn(true, 0.5f), got), live = Apart(drawn(true, 1.0f), got), without = Apart(drawn(false, 1.0f), got);
+            std::printf("    %ux%u on %zu, fit %d, brightness %g, blur %g: %d from layers cut out, %d beside the rings; live %d, fading in %d, over a still without a cover %d; covered %d\n",
+                        got.width, got.height, c.monitors->size(), (int)c.fit, c.brightness, c.blur, off, beside, live, faded, without, Apart(got, uncovered));
+            // Each layer laid over is rounded to what the display takes.
+            CHECK(beside <= 2 && live <= 1 && faded <= 2 && without <= 1 && Apart(got, uncovered) > 40);
+            if (c.blur == 0) CHECK(off <= 2);
+            // Without its cover nothing that a layer may have to cover shows before the frames, the one over all does.
+            const Picture waiting = drawn(false, 0.0f);
+            theme::Theme top = plain;
+            top.components = {ofPlugin.components[2]};
+            CHECK(Apart(waiting, Locked(settings(top, {}), *c.monitors, 0)) <= 1);
+        }
+        // Every component over the layers, and one under them hidden: its picture is not asked what they cover.
+        Settings s;
+        s.theme = box.Theme(ofPlugin);
+        CHECK(plan::Build(s, one, DiskStore()).displays[0].wallpaper.layers.size() == 1);  // a layer with a component right under it
+        s.themeOverrides[s.theme].order = Ids{L"people", L"desks", L"low", L"middle", L"high"};
+        CHECK(!plan::Build(s, one, DiskStore()).displays[0].wallpaper.Covering());
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 TEST(ComponentsLieBetweenTheLayersOfAScene) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     {

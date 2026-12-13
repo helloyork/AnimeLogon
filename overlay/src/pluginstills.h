@@ -42,12 +42,14 @@
 // Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
 // `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
 // `values` and `revision` (wallpaper.h PluginStillPath), and the room record beside it; the theme
-// keeps no other still. `path` gets the library's file. False, with `why`, when the file is not one
+// keeps no other still. With `layers`, what the engine wrote beside it of how far its layers cover it
+// (pluginipc.h Command::layerCount) goes beside it there (wallpaper.h PluginStillCover); a still without
+// that is taken all the same. `path` gets the library's file. False, with `why`, when the file is not one
 // the contract allows or could not be written. Prepare mode's stills come this way, and the ones an
 // engine writes on the lock screen (plugins.h).
 bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
                       const animelogon::skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
-                      const std::string &room, std::wstring *path, std::wstring *why);
+                      const std::string &room, bool layers, std::wstring *path, std::wstring *why);
 
 class PluginStills {
 public:
@@ -63,7 +65,7 @@ public:
     // another room once the desktop has been used long enough.
     void Shown(const plan::Plan &plan);
     // Starts the first still that is due, unless one is being drawn: an advance whose wait is over,
-    // else a still `plan` names that is not there. True while one is being drawn, so that the bake
+    // else a still `plan` names that is not there, or lacks the cover its components need. True while one is being drawn, so that the bake
     // waits for it. `device` is the overlay's, on whose graphics card the engine draws the still, as it
     // will the screen. `busy`: an engine has the password screen, and nothing starts.
     bool Want(const plan::Plan &plan, ID3D11Device *device, bool busy);

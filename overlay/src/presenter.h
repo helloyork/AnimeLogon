@@ -81,7 +81,9 @@ public:
     // The primary window's components as Render draws them over its picture, onto `surface`
     // (`width` x `height`, the primary display's pixels) instead: what a plugin's engine is handed
     // when the screen is woken (plugins.h). False when that window shows none.
-    bool DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height);
+    // Of a plugin whose picture has layers (plan.h Covering) only those at one depth: directly under the layer
+    // whose cover is in channel `under`, or with -1 those over all the layers.
+    bool DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height, int under = -1);
     // Takes the primary window off the screen and leaves the others: a plugin's engine has the
     // primary display, with the components in its picture.
     void HidePrimary();
@@ -143,6 +145,8 @@ public:
     void KeepImages(const std::set<std::wstring> &ids);
     // The same of every layer of a picture that has them by themselves.
     bool HasOwnLayers(const plan::Wallpaper &wallpaper);
+    // Whether the device holds how far a plugin's layers cover its still (plan::Wallpaper::stillCover).
+    bool HasStillCover(const plan::Wallpaper &wallpaper);
     // Whether the device holds a scene's still in pieces: the still itself is then not needed.
     bool HasStillParts(const plan::Wallpaper &wallpaper);
 
@@ -165,6 +169,9 @@ public:
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.
         ID3D11ShaderResourceView *front = nullptr;
+        // How far the layers of a plugin's picture cover `scene` (pluginipc.h Command::layerCount), its size:
+        // `scene` is drawn again there, over the components under each (plan.h Covering).
+        ID3D11ShaderResourceView *cover = nullptr;
         // A scene in pieces (plan::Wallpaper::Divided): `scene` is what lies under the lowest, and these are the
         // pieces of the same moment, one for each of the wallpaper's layers, with the part of `scene` each reaches.
         struct Piece {
@@ -172,8 +179,8 @@ public:
             RECT reach{};
         };
         std::vector<Piece> pieces;
-        // How far the components under those are shown while the still is not there in pieces: not at all
-        // until the live scene has taken its place, unless it never does, when they lie over it.
+        // How far the components under those are shown while the still is not there in pieces, or without its
+        // cover: not at all until the live scene has taken its place, unless it never does, when they lie over it.
         float covered = 1.0f;
     };
     // One picture per target. `dim` fades the picture to black, over the darkening of the
@@ -221,7 +228,8 @@ private:
     };
     // The steps a target's stack is drawn in: some instances, then the layer whose shape `shape` is, which
     // is none in the last step (animelogon/layers.h). Worked out again until `settled`: every shape is
-    // ready or has failed. A scene in pieces has a step for each, with the instances under it, and the last.
+    // ready or has failed. A scene in pieces, and a plugin's picture with layers, has a step for each, with the
+    // instances under it, and the last.
     struct Step {
         std::vector<size_t> instances;
         std::wstring shape;
@@ -241,6 +249,8 @@ private:
     void Settle(size_t i);
     // The shaders that draw a layer, made the first time a theme has one.
     bool TakesShapes();
+    // Those components of the primary target's that DrawPrimaryComponents draws for `under`.
+    std::vector<size_t> PrimaryAt(int under);
     // Whether target `i` shows any component now.
     bool ShowsComponents(size_t i) const;
     // The built-in wallpaper for a canvas: one column, `rows` tall.
@@ -258,7 +268,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> throughShape_, withShape_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> throughShape_, withShape_, throughCover_, cover_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> under_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> layerConstants_, ownConstants_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for what goes over the components
@@ -286,6 +296,7 @@ private:
     // The themes' wallpaper blur; none if its shaders could not be made, and then the wallpaper
     // is drawn sharp.
     std::unique_ptr<GpuBlur> blur_;
+    std::unique_ptr<GpuBlur> coverBlur_;  // the cover of a plugin's layers, blurred as the wallpaper is; made for one
     bool blurFailed_ = false;
     float leaveScale_ = 1.0f, leaveRise_ = 0.0f, leaveScaleSaid_ = 1.0f, leaveRiseSaid_ = 0.0f;
 };

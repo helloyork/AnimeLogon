@@ -14,6 +14,7 @@
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepieces.h"
 
+#include "parts.h"
 #include "wall.h"
 
 namespace app {
@@ -35,6 +36,8 @@ struct FrameLook {
     bool has = false;
     // Its characters over nothing, cut to where they are, rather than a whole picture: a plugin's sign-in screen.
     bool characters = false;
+    // A plugin's picture with components between its layers: the pieces its cover gives (parts.h), the lowest first.
+    std::vector<Covering> coverings;
 };
 // How much memory LayFrame may write for `frame`, shown so.
 size_t FrameRoom(const animelogon::plugin::Layers &frame, const FrameLook &look);

@@ -823,6 +823,33 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
         parts_.insert(parts_.begin(), {key, parts});
         return parts;
     };
+    if (division.plugin) {
+        // The still its engine drew for the theme's next screen, with how far its layers cover it beside that
+        // (overlay/src/pluginstills.h). The one it came with has no such thing.
+        const Held still = OwnStill(themeId, theme.wallpaper);
+        WallpaperInfo info;
+        plugin::Manifest m;
+        if (!still || !library_.LoadPlugin(themeId, &m, &info)) return nullptr;
+        plugin::Room room;
+        plugin::ReadRoom(theme.wallpaper, themeId, &room);
+        const std::wstring path =
+            PluginStillCover(PluginStillPath(themeId, theme.wallpaper, info.pluginVersion, room.revision, library_.settings().OverridesFor(themeId).wallpaperValues));
+        key += L"|" + path;
+        for (const Division::Cut &c : division.cuts) key += L" " + c.layer;
+        if (auto parts = kept()) return parts;
+        std::vector<uint8_t> bytes;
+        int wide = 0, high = 0;
+        if (!secure::ReadFileBytes(path, &bytes, 256ull * 1024 * 1024) ||
+            !bitmap::ReadSize(bytes.data(), std::min(bytes.size(), bitmap::kHeaderBytes), bytes.size(), &wide, &high))
+            return nullptr;
+        Parts whole;
+        whole.back = whole.cover = {(UINT)wide, (UINT)high, std::vector<uint8_t>(bytes.begin() + bitmap::kHeaderBytes, bytes.end())};
+        whole.coverings = division.Coverings();
+        auto parts = std::make_shared<Parts>();
+        if (!ScaleParts(whole, still->width, still->height, parts.get())) return nullptr;
+        parts->back = *still;
+        return keep(std::move(parts));
+    }
     if (!division.scene) {
         for (const Division::Cut &c : division.cuts) {
             key += L"|";
@@ -932,7 +959,7 @@ std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, co
     std::shared_ptr<const Parts> from;
     if (given_.second && !themeId.empty() && given_.first == themeId) {
         from = given_.second;
-        if (from->pieces.size() != division.cuts.size()) return nullptr;
+        if (from->Pieces() != division.cuts.size()) return nullptr;
     } else if (division.any()) {
         from = PartsFor(theme, themeId, division, width, height, screens);
     }
@@ -1130,7 +1157,7 @@ void Pictures::Gather(const theme::Theme &theme, UINT width, UINT height, Draw d
     // A scene given in parts is shown as it is even where nothing lies between them.
     if (draw != Draw::ComponentsOnly) {
         s->division = s->whole.For(theme);
-        if (given_.second && given_.first == themeId) s->division = given_.second->pieces.empty() ? Division{} : s->whole;
+        if (given_.second && given_.first == themeId) s->division = given_.second->Pieces() ? s->whole : Division{};
         if (draw == Draw::Everything || given_.second)
             s->parts = PlacedParts(theme, themeId, s->division, width, height, s->wall, aside ? &s->unplaced : nullptr);
         if (!s->parts && !s->unplaced) {

@@ -88,6 +88,7 @@ struct Preview::State {
         // A front that cannot be read leaves the characters in the back alone, as on a screen
         // where the program drew none.
         if (!engine.Front() || !Read(engine.Front(), &staging[1], &last.front)) last.front.clear();
+        if (!engine.Cover() || !Read(engine.Cover(), &staging[1], &last.cover)) last.cover.clear();
         // The keys are taken in order, so the frames taken count those the program drew.
         last.current = engine.taken() >= phaseFrom;
         any = true;
@@ -117,6 +118,7 @@ bool Preview::Open(const WallpaperInfo &w, int width, int height, unsigned dpi, 
     l.fps = 30;  // as often as the page asks for a frame
     l.values = values;
     l.audio = audio;
+    l.layers = (uint32_t)m.layers.size();
     return Start(nullptr, l, why);
 }
 

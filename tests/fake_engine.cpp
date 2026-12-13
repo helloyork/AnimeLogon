@@ -16,6 +16,10 @@
 //   furnished   as frames; woken, it takes the components it is handed (Command::furniture), says
 //               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
 //               (Status::furniture 1000), before it takes over
+//   layers      as frames, with a cover in front when one is asked for (Command::layerCount): from x = a
+//               quarter of the width on layer 0 or one over it, from half of it on layer 1, all of it there.
+//               Woken, it takes what it is handed under each layer and over them all, and says
+//               "under=<first texel>,<first texel> over=<first texel>", "-" for a texture not handed over
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
 //               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
 //   device      as frames, its room "device=<Command::soundDevice, as UTF-8>"
@@ -33,6 +37,7 @@
 // With --prepare it keeps a revision in --state's "revision" file, moved on by an advance (and by the
 // first call), names the room "room-<revision>", and writes the still to --still-out as a 32-bit
 // top-down BMP of BGRA (revision & 255, 0x40, 0x80, 255) with biSizeImage 0, as the real engine does.
+// With a layerCount it writes the still's cover first, at --still-out with `.cover` after it, as layers' cover.
 //   badstill    the still is half as wide as asked
 //   unprepared  exits 0 without saying it prepared
 //   again       asks for its room drawn again in 90 s (Status::prepareAgainMs)
@@ -73,14 +78,13 @@ bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDX
            SUCCEEDED(t->As(&*mutex)) && SUCCEEDED(device->CreateRenderTargetView(t->Get(), nullptr, &*rtv));
 }
 
-// The components handed over at the wake (Command::furniture), taken as an engine that draws them
-// takes them: key 1, a copy, key 0. Says their first texel in the room, and that it draws them.
-void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
-    if (cmd->size < offsetof(ipc::Command, furniture) + sizeof(cmd->furniture) || !cmd->furniture) return;
+// Components handed over at the wake, taken as an engine that draws them takes them: key 1, a copy, key 0.
+// Their first texel; false when there are none.
+bool Handed(ID3D11Device *device, ID3D11DeviceContext *context, uint64_t handle, uint32_t *first) {
     ComPtr<ID3D11Texture2D> t, copy;
     ComPtr<IDXGIKeyedMutex> mutex;
     ComPtr<ID3D11RenderTargetView> rtv;
-    if (!Open(device, (HANDLE)(uintptr_t)cmd->furniture, &t, &mutex, &rtv) || mutex->AcquireSync(1, 1000) != S_OK) return;
+    if (!Open(device, (HANDLE)(uintptr_t)handle, &t, &mutex, &rtv) || mutex->AcquireSync(1, 1000) != S_OK) return false;
     D3D11_TEXTURE2D_DESC d{};
     t->GetDesc(&d);
     d.BindFlags = 0;
@@ -97,19 +101,48 @@ void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Comm
         }
     }
     mutex->ReleaseSync(0);
+    *first = texel;
+    return true;
+}
+
+// Says the first texel of Command::furniture in the room, and that it draws them.
+void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
+    uint32_t texel = 0;
+    if (cmd->size < offsetof(ipc::Command, furniture) + sizeof(cmd->furniture) || !Handed(device, context, cmd->furniture, &texel)) return;
     snprintf(st->room, sizeof(st->room), "furniture=%08x", texel);
     InterlockedExchange(&st->furniture, 1000);
 }
 
+// The same of those under each of two layers too.
+void FurnishLayers(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
+    char said[3][12];
+    const uint64_t handed[3] = {cmd->under[0], cmd->under[1], cmd->furniture};
+    for (int i = 0; i < 3; ++i) {
+        uint32_t texel = 0;
+        if (Handed(device, context, handed[i], &texel)) snprintf(said[i], sizeof(said[i]), "%08x", texel);
+        else strcpy_s(said[i], "-");
+    }
+    memset(st->room, 0, sizeof(st->room));
+    snprintf(st->room, sizeof(st->room), "under=%s,%s over=%s", said[0], said[1], said[2]);
+    InterlockedExchange(&st->furniture, 1000);
+}
+
+// The cover of `layers`, as a pixel at `x` of `w` has it: R for both layers, G for the upper alone.
+uint32_t CoverAt(UINT x, UINT w) { return (x >= w / 4 ? 0x00ff0000u : 0) | (x >= w / 2 ? 0x0000ff00u : 0); }
+
 // A 32-bit top-down BMP of w x h, every pixel BGRA (blue, 0x40, 0x80, 255), with biSizeImage 0, as the
 // real engine writes its stills.
-bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue) {
+bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue, bool cover = false) {
     std::vector<BYTE> px((size_t)w * h * 4);
     for (size_t i = 0; i < px.size(); i += 4) {
         px[i] = blue;
         px[i + 1] = 0x40;
         px[i + 2] = 0x80;
         px[i + 3] = 255;
+    }
+    for (size_t i = 0; cover && i < px.size(); i += 4) {
+        const uint32_t c = CoverAt((UINT)(i / 4 % w), w);
+        memcpy(&px[i], &c, 4);
     }
     BITMAPFILEHEADER fh{};
     BITMAPINFOHEADER ih{};
@@ -249,6 +282,7 @@ int wmain(int argc, wchar_t **argv) {
         st->roomRevision = revision;
         if (behave == L"again") st->prepareAgainMs = 90000;
         const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
+        if (cmd->layerCount && !WriteStill(stillOut + ipc::kCoverSuffix, w, h, 0, true)) return 1;
         if (!WriteStill(stillOut, w, h, (BYTE)(revision & 255))) return 1;
         if (behave != L"unprepared") InterlockedExchange(&st->state, ipc::kPrepared);
         return 0;
@@ -281,6 +315,7 @@ int wmain(int argc, wchar_t **argv) {
             woken = true;
             st->wakeSeen = cmd->wake;
             if (behave == L"furnished") Furnish(device.Get(), context.Get(), cmd, st);
+            if (behave == L"layers") FurnishLayers(device.Get(), context.Get(), cmd, st);
             st->tookOverTick = tookOverAt = GetTickCount64();
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);
@@ -325,8 +360,16 @@ int wmain(int argc, wchar_t **argv) {
                 context->Flush();
                 frontMutex->ReleaseSync(1);
             }
+            const bool withCover = behave == L"layers" && cmd->layerCount && frontMutex->AcquireSync(0, 0) == S_OK;
+            if (withCover) {
+                std::vector<uint32_t> cover((size_t)cmd->width * cmd->height);
+                for (size_t i = 0; i < cover.size(); ++i) cover[i] = CoverAt((UINT)(i % cmd->width), cmd->width);
+                context->UpdateSubresource(front.Get(), 0, nullptr, cover.data(), cmd->width * 4, 0);
+                context->Flush();
+                frontMutex->ReleaseSync(1);
+            }
             context->Flush();
-            st->front = withFront ? 1 : 0;
+            st->front = withFront ? 1 : withCover ? 2 : 0;
             backMutex->ReleaseSync(1);
             ++frame;
             InterlockedIncrement(&st->frames);

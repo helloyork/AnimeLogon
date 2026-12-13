@@ -6,6 +6,7 @@
 #include "blur_gauss.h"
 #include "blur_gaussshape.h"
 #include "blur_up.h"
+#include "blur_upcover.h"
 #include "blur_uppiece.h"
 #include "blur_upshape.h"
 #include "blur_vs.h"
@@ -23,6 +24,7 @@ struct Constants {
     float scale[2];
     float offset[2];
     float unused[2];
+    float of[4], above[4];
 };
 static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -51,6 +53,7 @@ bool GpuBlur::TakesShapes() {
     if (upShape_) return true;
     return device_ && SUCCEEDED(device_->CreatePixelShader(g_blur_boxshape, sizeof(g_blur_boxshape), nullptr, &boxShape_)) &&
            SUCCEEDED(device_->CreatePixelShader(g_blur_gaussshape, sizeof(g_blur_gaussshape), nullptr, &gaussShape_)) &&
+           SUCCEEDED(device_->CreatePixelShader(g_blur_upcover, sizeof(g_blur_upcover), nullptr, &upCover_)) &&
            SUCCEEDED(device_->CreatePixelShader(g_blur_upshape, sizeof(g_blur_upshape), nullptr, &upShape_));
 }
 
@@ -126,13 +129,15 @@ void GpuBlur::Bind(ID3D11DeviceContext *context) {
     context->PSSetSamplers(0, 1, samplers);
 }
 
-void GpuBlur::Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target) {
+void GpuBlur::Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target, int of, int above) {
     const Surfaces &s = *last_;
     Constants c{};
     c.scale[0] = 1.0f / ((float)factor_ * (float)s.cellsW);
     c.scale[1] = 1.0f / ((float)factor_ * (float)s.cellsH);
     c.offset[0] = (float)margins_.left;
     c.offset[1] = (float)margins_.top;
+    if (of >= 0) c.of[of] = 1.0f;
+    if (above >= 0) c.above[above] = 1.0f;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
     Pass(context, shader, s.cells.srv.Get(), target, width_, height_);
 }
@@ -141,6 +146,17 @@ bool GpuBlur::DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetV
     if (!shaped_) return false;
     Bind(context);
     Up(context, upShape_.Get(), target);
+    return true;
+}
+
+bool GpuBlur::DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const GpuBlur &cover, int of, int above) {
+    if (!last_ || !cover.last_ || !upCover_) return false;
+    Bind(context);
+    ID3D11ShaderResourceView *cells = cover.last_->cells.srv.Get();
+    context->PSSetShaderResources(2, 1, &cells);
+    Up(context, upCover_.Get(), target, of, above);
+    cells = nullptr;
+    context->PSSetShaderResources(2, 1, &cells);
     return true;
 }
 

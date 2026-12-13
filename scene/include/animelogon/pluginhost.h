@@ -43,6 +43,12 @@ struct Launch {
     // the room it draws, before the wake (pluginipc.h Status::stillSequence).
     std::wstring stillOut;
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
+    // How many layers plugin.xml lists (<layers>), when their cover is wanted with each frame, and in prepare
+    // mode with the still; 0 for none (pluginipc.h Command::layerCount).
+    uint32_t layers = 0;
+    // Host: the layers that components lie directly under, a bit for each from the lowest: those are handed over
+    // apart at the wake (Command::under).
+    uint32_t under = 0;
     std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
     // The engine's process is made on a thread of its own (making.h), and Engine::Arrive says when it is
@@ -81,6 +87,7 @@ public:
     bool Poll();
     ID3D11ShaderResourceView *Back() const;   // null until the first frame
     ID3D11ShaderResourceView *Front() const;  // null while the newest frame has no front layer
+    ID3D11ShaderResourceView *Cover() const;  // how far its layers cover it; null while it came without that
     int width() const;
     int height() const;
     unsigned taken() const;  // frames taken so far
@@ -101,8 +108,9 @@ public:
     // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
     // components onto the surface given, which is the furniture texture (pluginipc.h
     // Command::furniture), cleared, the textures' size; the engine draws them into its picture from
-    // then on, if it can. Whatever `furniture` draws, or nothing, goes.
-    using Furniture = void (*)(IDXGISurface *surface, UINT width, UINT height, void *context);
+    // then on, if it can. Whatever `furniture` draws, or nothing, goes. With components under its layers
+    // (Launch::under) it is called once for each of those too, `under` the layer, and -1 for those over all.
+    using Furniture = void (*)(IDXGISurface *surface, UINT width, UINT height, int under, void *context);
     void Wake(Furniture furniture = nullptr, void *context = nullptr);
     // After a takeover: whether the engine draws the components handed to it at the wake.
     bool HasFurniture() const { return furniture() >= 0; }

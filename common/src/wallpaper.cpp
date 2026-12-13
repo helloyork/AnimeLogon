@@ -80,6 +80,8 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
         if (!plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, why)) return false;
         if (m.id != id || m.version != w.pluginVersion) return *why = L"plugin.xml and wallpaper.ini disagree", false;
         for (const plugin::File &f : m.files) w.bytes += f.bytes;
+        for (const plugin::Layer &l : m.layers) w.pluginLayers.push_back(l.id);
+        w.pluginLayersReplace = m.layersReplace;
         w.imagePath = WallpaperDir(id) + L"\\" + plugin::kStillName;
         if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
     }
@@ -225,6 +227,11 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
+std::wstring PluginStillCover(const std::wstring &still) {
+    const size_t dot = still.find_last_of(L'.');
+    return dot == std::wstring::npos ? std::wstring() : still.substr(0, dot) + L"-cover" + still.substr(dot);
 }
 
 std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,

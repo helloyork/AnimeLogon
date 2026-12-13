@@ -42,7 +42,11 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
     w.width = info.width;
     w.height = info.height;
     for (const animelogon::ResolvedLayer &l : theme.layers) {
-        Layer layer{l.shape, l.over, l.shape.empty() && l.own.empty() ? l.id : std::wstring(), l.own};
+        Layer layer;
+        layer.shape = l.shape;
+        layer.over = l.over;
+        if (l.shape.empty() && l.own.empty()) layer.node = l.id;
+        layer.own = l.own;
         for (const std::wstring &file : l.own) layer.shape += (layer.shape.empty() ? L"" : L"|") + file;
         w.layers.push_back(std::move(layer));
     }
@@ -126,6 +130,12 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         store.PluginRoom(info.id, theme.themeId, &revision);
         w.ownStill = animelogon::PluginStillPath(theme.themeId, info.id, info.pluginVersion, revision, w.values);
         if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
+        w.pluginLayers = (int)info.pluginLayers.size();
+        for (Layer &l : w.layers)
+            l.channel = (int)(std::find(info.pluginLayers.begin(), info.pluginLayers.end(), l.node) - info.pluginLayers.begin());
+        // The still the plugin came with has none: the components wait for the engine's frames then.
+        if (w.pluginLayers && w.path == w.ownStill) w.stillCover = animelogon::PluginStillCover(w.path);
+        w.hasStillCover = !w.stillCover.empty() && store.HasPicture(w.stillCover);
     } else {
         w.source = Source::Video;
         w.path = info.videoPath;

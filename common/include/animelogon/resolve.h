@@ -17,7 +17,7 @@
 // - an instance's values are its sets in theme.xml, then its overrides in settings.ini; values
 //   the component does not take are dropped.
 // - a layer (theme.h) is kept when a component that is shown lies under it; one whose shape does not
-//   load is left out of the stack. Of a scene's own layers those are kept that it is divided at
+//   load is left out of the stack. Of a scene's own layers, and a plugin's, those are kept that it is divided at
 //   (layers.h Divided), also where every component between two of them is hidden; layers by themselves
 //   are kept in as many pieces.
 // Everything replaced or dropped is reported in `problems`.
@@ -44,19 +44,24 @@ struct ResolvedComponent {
 };
 
 // Whether layers can be cut out of this wallpaper: a picture, a video, a web wallpaper, or a scene, where
-// shapes stand still and its own layers move with it. A plugin's has a front layer of its own, and the built-in one nothing to cut.
+// shapes stand still and its own layers move with it. Or a plugin's that says what its picture is made of
+// (plugin.h <layers>). The built-in one has nothing to cut.
 bool TakesLayers(const WallpaperInfo &wallpaper);
 
 // The layers of `theme` that its wallpaper, of this `kind`, is divided at for the components between them
 // (layers.h Divided), from the bottom, by their places among its layers: those of a scene whose nodes at the top
-// level are `nodes`, from the bottom, or a picture's by themselves. `strange` gets the layers the wallpaper does not
-// have in that place.
+// level are `nodes`, from the bottom, a plugin's, whose `nodes` are PluginNodes, or a picture's by themselves.
+// `strange` gets the layers the wallpaper does not have in that place.
 std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes,
                               std::vector<size_t> *strange = nullptr);
 
+// What a plugin's picture is made of, from the bottom, as DividedAt takes it: its lowest part, which has no id,
+// then its layers (wallpaper.h WallpaperInfo::pluginLayers).
+std::vector<std::wstring> PluginNodes(const WallpaperInfo &wallpaper);
+
 struct ResolvedLayer {
     std::wstring id;
-    std::wstring shape;  // its shape's file (files.h ReadShape); empty for a scene's own, the node `id`
+    std::wstring shape;  // its shape's file (files.h ReadShape); empty for a scene's own, the node `id`, and a plugin's
     size_t over = 0;     // how many of ResolvedTheme::components lie under it, from the first: at least one
     // Layers by themselves (theme.h Layer::own): the files of this one and of those over it up to the next that
     // is kept, from the bottom, to be laid over the components under it as one.

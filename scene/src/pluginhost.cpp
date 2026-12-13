@@ -73,12 +73,19 @@ struct Engine::State {
     pluginipc::Command *command = nullptr;
     pluginipc::Status *status = nullptr;
     int width = 0, height = 0;
-    bool received = false, hasFront = false;
+    bool received = false;
+    LONG front = 0;  // what the newest frame's front holds (pluginipc.h Status::front), 0 when it was not taken
     unsigned taken = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, front, backCopy, frontCopy, furniture;
+    ComPtr<ID3D11Texture2D> back, frontTexture, backCopy, frontCopy, furniture;
     ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, furnitureMutex;
+    // The same for the components under each layer.
+    struct Under {
+        HANDLE handle = nullptr;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<IDXGIKeyedMutex> mutex;
+    } under[pluginipc::kLayerSlots];
     ComPtr<ID3D11ShaderResourceView> backView, frontView;
     std::unique_ptr<Birth> birth;  // until the engine has arrived
 
@@ -98,6 +105,8 @@ struct Engine::State {
         if (status) UnmapViewOfFile(status);
         for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, furnitureHandle})
             if (h) CloseHandle(h);
+        for (const Under &u : under)
+            if (u.handle) CloseHandle(u.handle);
     }
 
     bool Texture(ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *handle, ComPtr<ID3D11Texture2D> &copy,
@@ -172,9 +181,10 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     memcpy(c.values, l.values.data(), l.values.size());
     c.partCount = (uint32_t)std::min<size_t>(l.parts.size(), pluginipc::kPartSlots);
     for (uint32_t i = 0; i < c.partCount; ++i) c.parts[i] = l.parts[i];
+    c.layerCount = std::min(l.layers, pluginipc::kLayerSlots);
 
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
-                  !s->Texture(s->front, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
+                  !s->Texture(s->frontTexture, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
         return Fail(why, L"the shared textures cannot be made");
     // Host: the furniture, the components handed to the engine at the wake (Command::furniture). It
     // has no copy of this side's: the engine is the one that reads it.
@@ -182,6 +192,8 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     ComPtr<ID3D11ShaderResourceView> unusedView;
     const bool furnished = l.mode == pluginipc::Mode::Host &&
                            s->Texture(s->furniture, s->furnitureMutex, &s->furnitureHandle, unusedCopy, unusedView);
+    for (uint32_t k = 0; furnished && k < c.layerCount; ++k)
+        if (l.under >> k & 1) s->Texture(s->under[k].texture, s->under[k].mutex, &s->under[k].handle, unusedCopy, unusedView);
 
     // The engine gets inheritable copies, the command read-only; this side's own handles never are.
     auto birth = std::make_unique<Birth>();
@@ -196,6 +208,11 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     if (furnished) {
         handles.push_back(Inheritable(s->furnitureHandle, 0));
         c.furniture = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
+        for (uint32_t k = 0; k < pluginipc::kLayerSlots; ++k) {
+            if (!s->under[k].handle) continue;
+            handles.push_back(Inheritable(s->under[k].handle, 0));
+            c.under[k] = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
+        }
     }
     if (std::find(handles.begin(), handles.end(), nullptr) != handles.end())
         return Fail(why, Format(L"the handles for the engine cannot be made (%lu)", GetLastError()));
@@ -303,23 +320,27 @@ bool Engine::Poll() {
     if (!s_ || !s_->backMutex || s_->backMutex->AcquireSync(1, 0) != S_OK) return false;
     s_->context->CopyResource(s_->backCopy.Get(), s_->back.Get());
     // Status::front is written before the back is released, so read now it describes this frame;
-    // the front is taken only when it says there is one, and is then already released to us.
-    bool front = false;
-    if (s_->status->front == 1 && s_->frontMutex->AcquireSync(1, 0) == S_OK) {
-        s_->context->CopyResource(s_->frontCopy.Get(), s_->front.Get());
+    // the front is taken only when it says there is one, or a cover that was asked for, and is then already
+    // released to us.
+    LONG front = s_->status->front;
+    if (front != 1 && (front != 2 || !s_->command->layerCount)) front = 0;
+    if (front && s_->frontMutex->AcquireSync(1, 0) == S_OK) {
+        s_->context->CopyResource(s_->frontCopy.Get(), s_->frontTexture.Get());
         s_->frontMutex->ReleaseSync(0);
-        front = true;
+    } else {
+        front = 0;
     }
     s_->backMutex->ReleaseSync(0);
     s_->context->Flush();
-    s_->hasFront = front;
+    s_->front = front;
     s_->received = true;
     ++s_->taken;
     return true;
 }
 
 ID3D11ShaderResourceView *Engine::Back() const { return s_ && s_->received ? s_->backView.Get() : nullptr; }
-ID3D11ShaderResourceView *Engine::Front() const { return s_ && s_->received && s_->hasFront ? s_->frontView.Get() : nullptr; }
+ID3D11ShaderResourceView *Engine::Front() const { return s_ && s_->received && s_->front == 1 ? s_->frontView.Get() : nullptr; }
+ID3D11ShaderResourceView *Engine::Cover() const { return s_ && s_->received && s_->front == 2 ? s_->frontView.Get() : nullptr; }
 int Engine::width() const { return s_ ? s_->width : 0; }
 int Engine::height() const { return s_ ? s_->height : 0; }
 unsigned Engine::taken() const { return s_ ? s_->taken : 0; }
@@ -374,18 +395,20 @@ void Engine::Wake(Furniture furniture, void *context) {
     if (!s_) return;
     // The components, on the furniture texture, before the wake that has the engine take them. Key 0
     // is this side's until the engine has taken them once; a texture not given back is passed over.
-    if (s_->furniture && s_->furnitureMutex->AcquireSync(0, 0) == S_OK) {
+    const auto hand = [&](const ComPtr<ID3D11Texture2D> &texture, const ComPtr<IDXGIKeyedMutex> &mutex, int under) {
+        if (!texture || mutex->AcquireSync(0, 0) != S_OK) return;
         ComPtr<ID3D11RenderTargetView> rtv;
         ComPtr<IDXGISurface> surface;
-        if (SUCCEEDED(s_->device->CreateRenderTargetView(s_->furniture.Get(), nullptr, &rtv)) &&
-            SUCCEEDED(s_->furniture.As(&surface))) {
+        if (SUCCEEDED(s_->device->CreateRenderTargetView(texture.Get(), nullptr, &rtv)) && SUCCEEDED(texture.As(&surface))) {
             const float clear[4] = {0, 0, 0, 0};
             s_->context->ClearRenderTargetView(rtv.Get(), clear);
-            if (furniture) furniture(surface.Get(), (UINT)s_->width, (UINT)s_->height, context);
+            if (furniture) furniture(surface.Get(), (UINT)s_->width, (UINT)s_->height, under, context);
             s_->context->Flush();
         }
-        s_->furnitureMutex->ReleaseSync(1);
-    }
+        mutex->ReleaseSync(1);
+    };
+    for (uint32_t k = 0; k < pluginipc::kLayerSlots; ++k) hand(s_->under[k].texture, s_->under[k].mutex, (int)k);
+    hand(s_->furniture, s_->furnitureMutex, -1);
     InterlockedExchange(&s_->command->wake, 1);
 }
 

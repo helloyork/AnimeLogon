@@ -27,8 +27,10 @@
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/i18n.h"
 #include "animelogon/monitors.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
@@ -38,6 +40,7 @@
 #include "animelogon/wallpaper.h"
 
 #include "format1_builtins.h"
+#include "json.h"
 #include "library.h"
 #include "livepanels.h"
 #include "parts.h"
@@ -1433,6 +1436,167 @@ TEST(AppPicturesASceneThemeFromTheStillDrawnWithItsValues) {
     stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.tint = #ff0000\r\n";
     library.Reload();
     CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && red(p) && pictures.Drawn().empty());
+}
+
+// A plugin's theme with a component under its layers (plugin.h <layers>): the theme's page names the layers in the
+// window's language and moves components among them, and its pictures show the component where the cover its program
+// drew with the still leaves the picture free; with a still that has none, over everything.
+TEST(AppPicturesShowComponentsBetweenAPluginsLayers) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"plugin-layers-" + RandomHex(6);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring box;
+        HRESULT co;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(box);
+            if (SUCCEEDED(co)) CoUninitialize();
+        }
+    } leave{box, co};
+    const auto write = [](const std::wstring &path, const void *bytes, size_t size) {
+        paths::CreateDirectories(path.substr(0, path.find_last_of(L'\\')));
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD n = 0;
+        const bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, bytes, (DWORD)size, &n, nullptr) && n == size;
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        return ok;
+    };
+
+    const std::wstring id = L"5555555555555555";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"5555555555555555\" version=\"2.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"320\" height=\"180\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
+        "<layers replaces=\"in-front\"><layer id=\"people\" label=\"Renwu\"><tr lang=\"en\" label=\"People\"/></layer>"
+        "<layer id=\"desks\" label=\"Kezhuo\"/></layers><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    struct PluginStore : ThemeStore {
+        WallpaperInfo wallpaper;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            if (theme != kTheme) return false;
+            return theme::Parse("<theme format=\"1\" name=\"P\"><wallpaper ref=\"5555555555555555\" fit=\"fill\"/>"
+                                "<component id=\"clock\" ref=\"clock\"><set key=\"p1.anchor\" value=\"center\"/><set key=\"size\" value=\"30\"/></component></theme>",
+                                theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &ref, WallpaperInfo *info, std::wstring *) const override {
+            if (ref != wallpaper.id) return false;
+            *info = wallpaper;
+            return true;
+        }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct PluginStores : app::Stores {
+        PluginStore store;
+        std::wstring settings;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {kTheme, L"P", L"", false}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {store.wallpaper}; }
+        std::vector<ComponentEntry> Components() const override { return {{L"clock", L"C", L"", true}, {L"countdown", L"D", L"", true}}; }
+        Settings ReadSettings() const override { return ParseSettings(settings); }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    WallpaperInfo &w = stores.store.wallpaper;
+    w.id = id;
+    w.kind = WallpaperKind::Plugin;
+    w.width = 320, w.height = 180;
+    w.pluginVersion = L"2.0", w.pluginContract = 1;
+    w.pluginLayers = {L"people", L"desks"}, w.pluginLayersReplace = L"in-front";
+    w.pluginPath = WallpaperDir(id) + L"\\plugin.xml";
+    w.imagePath = WallpaperDir(id) + L"\\still.bmp";
+    stores.settings = L"theme = " + kTheme + L"\r\n";
+    constexpr int kW = 320, kH = 180;
+    std::vector<uint8_t> picture((size_t)kW * kH * 4), cover((size_t)kW * kH * 4, 0);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            uint8_t *q = &picture[((size_t)y * kW + x) * 4];
+            q[0] = (uint8_t)(x * 255 / kW), q[1] = 60, q[2] = (uint8_t)(y * 255 / kH), q[3] = 255;
+            // The people over the left half, and the desks over the lower part of that.
+            if (x < kW / 2) cover[((size_t)y * kW + x) * 4 + 2] = 255;
+            if (x < kW / 2 && y >= kH / 2) cover[((size_t)y * kW + x) * 4 + 1] = 255;
+        }
+    const std::vector<uint8_t> bmp = bitmap::Build(kW, kH, picture.data(), picture.size());
+    CHECK(write(w.pluginPath, xml.data(), xml.size()) && write(w.imagePath, bmp.data(), bmp.size()));
+    const std::wstring still = PluginStillPath(kTheme, id, L"2.0", 0, {});
+    CHECK(write(still, bmp.data(), bmp.size()));
+
+    app::Library library(stores);
+    CHECK(library.Open(kTheme));
+    using Ids = std::vector<std::wstring>;
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"clock", L"people", L"desks"}));
+    const auto opened = [&] {
+        i18n::UseText(i18n::Lang::En, "{}", "{}");
+        json::Writer writer;
+        library.WriteOpen(writer);
+        i18n::Use(i18n::Lang::ZhHans);
+        json::Value v;
+        CHECK(json::Parse(writer.text(), &v));
+        return v;
+    };
+    const json::Value page = opened();
+    CHECK(page[L"layers"].size() == 2 && page[L"layers"][0][L"name"].Str() == L"People" && page[L"layers"][1][L"name"].Str() == L"Kezhuo");
+    CHECK(page[L"stack"].size() == 3 && page[L"stack"][0][L"highest"].Num() == 2);
+
+    // What is drawn: `half`, whether the left half is as the wallpaper alone.
+    struct Shown {
+        Picture p;
+        bool left = false, lowLeft = false, right = false;
+    };
+    const auto drawn = [&](float blur) {
+        app::Pictures pictures(library);
+        theme::Theme t = library.Edited(kTheme), bare = t, over = t;
+        t.blur = bare.blur = over.blur = blur;
+        for (theme::Instance &i : bare.components) i.visible = false;
+        over.layers.clear();
+        Picture alone, all;
+        Shown s;
+        CHECK(pictures.Theme(t, kW, kH, app::Draw::Everything, &s.p, nullptr, nullptr, L"", nullptr, kTheme));
+        CHECK(pictures.Theme(bare, kW, kH, app::Draw::Everything, &alone, nullptr, nullptr, L"", nullptr, kTheme));
+        CHECK(pictures.Theme(over, kW, kH, app::Draw::Everything, &all, nullptr, nullptr, L"", nullptr, kTheme));
+        const auto same = [&](const Picture &a, RECT r) {
+            for (LONG y = r.top; y < r.bottom; ++y)
+                for (LONG x = r.left; x < r.right; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        if (std::abs(a.bgra[((size_t)y * kW + x) * 4 + c] - s.p.bgra[((size_t)y * kW + x) * 4 + c]) > 1) return false;
+            return true;
+        };
+        // Beside the edge by more than the blur reaches.
+        const RECT upper{0, 0, kW / 2 - 8, kH / 2 - 8}, lower{0, kH / 2 + 8, kW / 2 - 8, kH}, right{kW / 2 + 8, 0, kW, kH};
+        CHECK(!same(Picture{kW, kH, std::vector<uint8_t>((size_t)kW * kH * 4, 0)}, right));
+        s.left = same(alone, upper) && !same(all, upper);
+        s.lowLeft = same(alone, lower) && !same(all, lower);
+        s.right = same(all, right) && !same(alone, right);
+        return s;
+    };
+    // Its still has no cover yet: the clock over everything.
+    Shown s = drawn(0);
+    CHECK(!s.left && !s.lowLeft && s.right);
+    const std::vector<uint8_t> piece = bitmap::BuildPiece(kW, kH, cover.data(), cover.size());
+    CHECK(write(PluginStillCover(still), piece.data(), piece.size()));
+    for (const float blur : {0.0f, 1.0f}) {
+        s = drawn(blur);
+        CHECK(s.left && s.lowLeft && s.right);
+    }
+    // Between the two, and over both.
+    CHECK(library.MoveTo(L"clock", 1) && library.Edited(kTheme).Stack() == (Ids{L"people", L"clock", L"desks"}));
+    s = drawn(0);
+    CHECK(!s.left && s.lowLeft && s.right);
+    CHECK(library.MoveTo(L"clock", 2) && library.Edited(kTheme).Stack() == (Ids{L"people", L"desks", L"clock"}));
+    s = drawn(0);
+    CHECK(!s.left && !s.lowLeft && s.right);
+    // Back where it was keeps no order; one added lies over the layers.
+    CHECK(library.MoveTo(L"clock", 0) && !library.settings().OverridesFor(kTheme).order);
+    const std::wstring added = library.AddInstance(L"countdown");
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"clock", L"people", L"desks", added}));
+    // A theme that had switched off what the layers replace has them under its components.
+    stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.in-front = off\r\n";
+    library.Reload();
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"people", L"desks", L"clock"}));
 }
 
 // A frame that comes with its pieces is blurred only where each reaches, and shows what the whole pictures blurred show:

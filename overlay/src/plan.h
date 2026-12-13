@@ -45,12 +45,14 @@ enum class Source {
 };
 
 // A piece of the wallpaper that covers the components under it (animelogon/layers.h). Of a scene's own layers
-// these are the ones it is divided at: each stands for what is drawn from it up to the next.
+// these are the ones it is divided at: each stands for what is drawn from it up to the next. A plugin's are the
+// layers of its engine's picture (plugin.h <layers>), likewise.
 struct Layer {
     // Its shape's file, empty for a scene's own layer. Of layers by themselves, what names them together.
     std::wstring shape;
     size_t over = 0;     // how many of Display::components lie under it, from the first
-    std::wstring node;   // a scene's own layer: its id there
+    std::wstring node;   // a scene's own layer: its id there; a plugin's: its id in plugin.xml
+    int channel = -1;    // a plugin's: the channel of its picture's cover that is its own (pluginipc.h Command::layerCount)
     std::vector<std::wstring> own;  // layers by themselves: their files, from the bottom, laid over as one
 };
 
@@ -79,6 +81,11 @@ struct Wallpaper {
     // A plugin's still in the light its engine's first frame starts at (plugin.h <scene cover>): the
     // light the screen is covered with it in, here and on the other displays, as its engine draws it.
     float coverGain = 1.0f, coverOffset = 0.0f;
+    // A plugin's picture has layers: how many plugin.xml lists, how far they cover the still that shows
+    // (wallpaper.h PluginStillCover), and whether that is there.
+    int pluginLayers = 0;
+    std::wstring stillCover;
+    bool hasStillCover = false;
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
     // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A web
     // wallpaper's: its page drawn with them (WebStillPath), which webstills.h draws. A
@@ -110,6 +117,8 @@ struct Wallpaper {
     // by themselves.
     bool Divided() const { return DividedScene() || OwnLayers(); }
     bool DividedScene() const { return source == Source::Scene && !layers.empty() && !layers.front().node.empty(); }
+    // A plugin's, shown again over the components where its layers cover them.
+    bool Covering() const { return source == Source::Plugin && !layers.empty(); }
     bool OwnLayers() const { return source == Source::Image && !layers.empty() && !layers.front().own.empty(); }
     // How a scene lies on its canvas.
     animelogon::scenegraph::Framing Framing() const { return {fit, focus, wall}; }

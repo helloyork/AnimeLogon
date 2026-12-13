@@ -108,6 +108,56 @@ TEST(FramesAreAskedForOncePerStep) {
         }
 }
 
+// A plugin's picture with components between its layers: the picture, and again what of it each piece covers, by the
+// cover its program gives with the frame (pluginipc.h Command::layerCount).
+TEST(FramesOfAPluginComeWithWhatItsLayersCover) {
+    // How far a pixel is a piece's, once what is over it is laid over it.
+    const uint8_t pixel[4] = {10, 64, 255, 20};  // B G R A: the third, second, first and fourth layer's channels
+    CHECK(app::CoveredBy(pixel, {0, -1}) == 255 && app::CoveredBy(pixel, {1, -1}) == 64 && app::CoveredBy(pixel, {0, 1}) == 255);
+    const uint8_t half[4] = {0, 128, 192, 0};
+    CHECK(app::CoveredBy(half, {0, 1}) == 129 && app::CoveredBy(half, {1, 0}) == 0);
+    for (int of = 0; of < 256; ++of)
+        for (int above = 0; above <= of; ++above) {
+            const uint8_t p[4] = {0, (uint8_t)above, (uint8_t)of, 0};
+            const double together = 1 - (1 - app::CoveredBy(p, {0, 1}) / 255.0) * (1 - above / 255.0);
+            CHECK(std::abs(together - of / 255.0) <= 0.5 / 255 + 1e-9);
+        }
+
+    plugin::Layers frame;
+    frame.width = 40, frame.height = 20;
+    frame.back.assign(40 * 20 * 4, 0);
+    frame.cover.assign(40 * 20 * 4, 0);
+    for (size_t i = 0; i < 40 * 20; ++i) {
+        const size_t x = i % 40, y = i / 40;
+        frame.back[i * 4] = (uint8_t)(x * 6), frame.back[i * 4 + 1] = (uint8_t)(y * 12), frame.back[i * 4 + 2] = 90, frame.back[i * 4 + 3] = 255;
+        if (x >= 10 && x < 30 && y >= 5 && y < 15) frame.cover[i * 4 + 2] = 255;
+        if (x >= 20 && x < 30 && y >= 5 && y < 15) frame.cover[i * 4 + 1] = 255;
+    }
+    app::FrameLook look;
+    look.brightness = 0.5f;
+    // Nothing between the layers: the picture alone.
+    std::vector<uint8_t> to(app::FrameRoom(frame, look) + 1, 0xA5);
+    CHECK(app::LayFrame(frame, look, 3, to.data()).find("\"pieces\":[],") != std::string::npos && to.back() == 0xA5);
+    look.coverings = {{0, 1}, {1, -1}};
+    to.assign(app::FrameRoom(frame, look) + 1, 0xA5);
+    CHECK(app::LayFrame(frame, look, 3, to.data()) ==
+          "{\"token\":3,\"width\":40,\"height\":20,\"box\":null,\"pieces\":[{\"x\":10,\"y\":5,\"width\":10,\"height\":10,\"offset\":3200,\"light\":-1},"
+          "{\"x\":20,\"y\":5,\"width\":10,\"height\":10,\"offset\":3600,\"light\":-1}],\"front\":null}");
+    CHECK(to.back() == 0xA5 && memcmp(&to[3200], &to[(5 * 40 + 10) * 4], 40) == 0 && memcmp(&to[3600], &to[(5 * 40 + 20) * 4], 40) == 0);
+    CHECK(to[0] == 45 && to[3203] == 255);  // red, at half the brightness
+    // One piece for both, where nothing lies between the two.
+    look.coverings = {{0, -1}};
+    CHECK(app::LayFrame(frame, look, 3, to.data()).find("\"width\":20,\"height\":10,\"offset\":3200") != std::string::npos);
+    // Blurred, a piece reaches further, softly, and the picture is blurred under it just the same.
+    look.blur = 5.0f;
+    to.assign(app::FrameRoom(frame, look) + 1, 0xA5);
+    const std::string soft = app::LayFrame(frame, look, 3, to.data());
+    CHECK(soft.find("\"width\":20,\"height\":10,") == std::string::npos && soft.find("\"offset\":3200") != std::string::npos && to.back() == 0xA5);
+    // A frame without a cover, and the sign-in screen's characters: as if it had no layers.
+    frame.cover.clear();
+    CHECK(app::LayFrame(frame, look, 3, to.data()).find("\"pieces\":[],") != std::string::npos);
+}
+
 TEST(FramesSayWhereEachPartLies) {
     plugin::Layers frame;
     frame.width = 40, frame.height = 20;

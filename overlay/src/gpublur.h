@@ -34,6 +34,10 @@ public:
     // Draws the window's part of what the last End blurred into `target` through its shape: each colour
     // times the shape, the shape as alpha, for the caller's blend state to lay over what is there.
     bool DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
+    // The same through a cover of several channels (animelogon/pluginipc.h Command::layerCount), which `cover`, begun
+    // alike, blurred with its End: as far as channel `of` covers a pixel past what channel `above` does, or where
+    // that is -1 all of it.
+    bool DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const GpuBlur &cover, int of, int above);
 
     // For a scene in pieces (animelogon/layers.h), after TakesPieces and the End that blurred what is under its
     // lowest piece: Piece gives the picture drawn since Begin, to lay the next piece over, its alpha becoming
@@ -60,13 +64,13 @@ private:
     bool Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format);
     void Bind(ID3D11DeviceContext *context);
     void Blur(ID3D11DeviceContext *context, Surfaces &s, bool shape);
-    void Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target);
+    void Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target, int of = -1, int above = -1);
     void Pass(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11ShaderResourceView *from,
               ID3D11RenderTargetView *to, UINT width, UINT height);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_, upPiece_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_, upPiece_, upCover_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     std::map<std::tuple<UINT, UINT, int>, Surfaces> surfaces_;  // by width, height and factor

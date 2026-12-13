@@ -41,6 +41,10 @@
       <option value="owl" label="Owl"/>
     </choice>
   </part>
+  <layers>
+    <layer id="people" label="People"><tr lang="zh-Hans" label="人物"/></layer>
+    <layer id="stalls" label="Stalls"><tr lang="zh-Hans" label="摊位"/></layer>
+  </layers>
   <migrate>
     <key from="volume" to="voice-volume"/>
   </migrate>

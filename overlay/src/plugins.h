@@ -147,6 +147,9 @@ private:
         animelogon::skin::Values values;
         bool primary = false;
         int width = 0, height = 0;
+        // As Launch::layers and Launch::under: its layers' cover where a component lies under one on any display
+        // that shows it, and the layers that do on the display it draws for.
+        uint32_t layers = 0, under = 0;
     };
     // The engine's process once it has been made: lets it run, or fails the lock when it could not be
     // made. False while there is none to look at.

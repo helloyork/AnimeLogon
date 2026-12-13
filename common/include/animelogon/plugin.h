@@ -32,6 +32,8 @@
 //     <timing prepare_after_desktop_ms/>           how long after reaching the desktop it picks the next screen
 //     <settings> ... </settings>                   the settings a theme gives it, below
 //     <part id page label aspect> ... </part> ...  what it draws that the person places, below
+//     <layers [replaces]> <layer id label/> ... </layers>   what of its picture stands in front of the
+//                                                    theme's components, below
 //     <migrate> <key from to/> ... </migrate>      setting ids renamed since an earlier version
 //     <files> <file path bytes sha256/> ... </files>  every other file in the archive, exactly
 //   </plugin>
@@ -73,6 +75,18 @@
 // of a unique choice may say `shared="yes"`: any number of instances hold it at once, and it counts as
 // held by none -- "whoever the scene has", beside each character by name. The manifest's parts
 // together are at most kMaxParts instances.
+//
+// <layers> says what the engine's picture of the lock screen is made of over its lowest part, from the
+// bottom: up to kMaxLayers of <layer id label>, each with <tr lang label/> for `label` in another
+// language -- the characters, then the desks in front of them, say. The theme page lists them among the
+// theme's components, which the person puts under, between and over them, and the logon screen shows a
+// component only where no layer over it covers it: the engine says how far each covers each pixel of the
+// frame (pluginipc.h Command::layerCount). `id` is 1 to 16 of a-z, 0-9 and '-', starting with a letter,
+// and stays the same across versions, as the themes keep it. Until the person has put a component among
+// them, the layers stand over all of a theme's components. `replaces` is the id of a toggle an earlier
+// version had, and this one has not, for its characters to be drawn over the components (Status::front):
+// in a theme that switched it off the layers stand under all of them instead, so that each theme still
+// looks as it did. An AnimeLogon that does not know <layers> refuses the plugin.
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
@@ -163,6 +177,13 @@ struct Instance {
 // neither of which says yet where it goes; the wire already carries a page for every part.
 bool AllowsParts(Page page);
 
+// What stands in front of the components in the engine's picture (<layers>).
+constexpr size_t kMaxLayers = pluginipc::kLayerSlots;
+struct Layer {
+    std::wstring id, label;
+    std::map<std::wstring, std::wstring> labels;  // by language, from <tr>
+};
+
 // Where the theme says a part goes, among the plugin's values: `<part id>.anchor` (one of nine points
 // of the display, kAnchors), `.offset-x` and `.offset-y` (percent of the display's width and height,
 // -100 to 100, from that point to the same point of the part's box) and `.size` (its box's height, in
@@ -207,6 +228,8 @@ struct Manifest {
     unsigned prepareAfterDesktopMs = 0;
     std::vector<Setting> settings;
     std::vector<Part> parts;
+    std::vector<Layer> layers;                   // from the bottom
+    std::wstring layersReplace;                  // <layers replaces>; empty without it
     std::vector<std::pair<std::wstring, std::wstring>> migrate;  // old id, new id
     std::vector<File> files;
 
@@ -254,7 +277,7 @@ std::wstring LibraryFilePath(const Setting &setting, const std::wstring &fileId,
 // as the full path of the library file it names, which `path` finds, and is left out when it names
 // none or `path` finds nothing, so the plugin uses its own file. Then each part instance's own
 // settings in effect (Instances), as `<instance>.<setting id>=<value>`. `dropped` gets the ids of the
-// theme's values that were not used.
+// theme's values that were not used, but for the one its layers replace (<layers replaces>).
 std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
                          std::vector<std::wstring> *dropped = nullptr, FilePath path = nullptr, void *context = nullptr);
 
@@ -276,8 +299,9 @@ std::vector<Instance> Instances(const Manifest &manifest, const std::map<std::ws
 // holds as many of it as it may, or a unique choice has no value left.
 bool NextInstance(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &partId,
                   std::wstring *instance, std::map<std::wstring, std::wstring> *values);
-// A part's text in `language`, from its <tr>, else as written.
+// A part's text in `language`, from its <tr>, else as written; a layer's.
 std::wstring LabelOf(const Part &part, std::wstring_view language);
+std::wstring LabelOf(const Layer &layer, std::wstring_view language);
 // Whether the theme places instance `instance` itself (all four keys there and taken), rather than
 // the engine.
 bool Placed(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance);

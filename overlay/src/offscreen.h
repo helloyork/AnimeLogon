@@ -79,6 +79,8 @@ public:
             if (w.hasStillParts)
                 for (const std::wstring &part : w.stillParts)
                     if (!presenter_.LoadImageNow(part, part)) return *why = part + L" cannot be read", false;
+            if (w.Covering() && w.hasStillCover && !presenter_.LoadImageNow(w.stillCover, w.stillCover))
+                return *why = w.stillCover + L" cannot be read", false;
             for (const plan::Layer &l : w.layers) if (!l.shape.empty()) presenter_.RequestShape(l);
             for (const plan::Layer &l : w.layers) {
                 if (l.shape.empty()) continue;
