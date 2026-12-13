@@ -4,7 +4,7 @@
 // there comes to the top of the page, and the one being read is marked.
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { Add16Regular, Delete16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
+import { Add16Regular, Delete16Regular, Globe16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { LANGUAGES, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
@@ -388,8 +388,9 @@ export function SettingsPage() {
           </Group>
 
           <Group section="general">
-            {/* Each language in its own name, so that it can be found from any of the others. */}
-            <Row title={t('settings.language')}>
+            {/* Each language in its own name, and the setting marked with a globe, so that it can be found
+                by someone who reads none of the language shown. */}
+            <Row title={t('settings.language')} mark={<Globe16Regular className="globe" />}>
               {() => (
                 <Select label={t('settings.language')} value={s.env.langChoice} onChange={setLanguage}
                   options={[{ value: '', label: t('settings.language.system') }, ...LANGUAGES.map(([value, label]) => ({ value, label }))]} />

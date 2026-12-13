@@ -17,6 +17,8 @@
 .row.dim .lbl { opacity: .55; }
 .row .ctl { flex: none; display: flex; align-items: center; gap: var(--s2); }
 .row .ctl .select { width: 220px; }
+/* After the display language's name. */
+.row .globe { display: inline-block; margin-left: var(--s2); vertical-align: -3px; color: var(--text-2); }
 .row .value { color: var(--text-2); font-size: 13px; }
 .row .range { display: flex; align-items: center; gap: var(--s3); width: 220px; }
 .row .range .value { width: 28px; text-align: right; }
