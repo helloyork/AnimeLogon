@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <optional>
 #include <set>
 
@@ -105,6 +106,19 @@ bool NeedsOf(const sg::Document &d, const sg::Node &layer, const project::Animat
     if (const std::wstring *rig = layer.Find(L"rig"))
         if (const auto setup = a.meshes.find(*rig); setup != a.meshes.end()) out->mesh = setup->second;
     return layer.kind == sg::NodeKind::Layer && !out->picture.empty();
+}
+
+// Gives each eye without an iris the one found for it, the two side by side: it takes a fifth of a second and more each.
+void FindIrises(const scenedraft::Pixels &picture, std::vector<project::Eye> *eyes) {
+    std::vector<std::future<eyefinder::FoundIris>> found(eyes->size());
+    for (size_t i = 0; i < eyes->size(); ++i)
+        if (!(*eyes)[i].iris) found[i] = std::async(std::launch::async, [&picture, eye = (*eyes)[i]] { return eyefinder::FindIris(picture, eye); });
+    for (size_t i = 0; i < eyes->size(); ++i) {
+        if (!found[i].valid()) continue;
+        const eyefinder::FoundIris iris = found[i].get();
+        ALOG(L"eyes: an iris %s, %.3f", iris.found ? L"found" : L"put in the middle", iris.score);
+        (*eyes)[i].iris = iris.iris;
+    }
 }
 
 }  // namespace
@@ -254,11 +268,10 @@ void Host::MakeEyes(RigJob &job, project::Folder &folder) {
         }
         lids.rig = true;
     } else {
-        if (lids.made.style.gaze)
-            for (project::Eye &eye : lids.eyes) {
-                if (!eye.iris) eye.iris = eyefinder::FindIris(picture, eye).iris;
-                lids.made.irises.push_back(*eye.iris);
-            }
+        if (lids.made.style.gaze) {
+            FindIrises(picture, &lids.eyes);
+            for (const project::Eye &eye : lids.eyes) lids.made.irises.push_back(*eye.iris);
+        }
         eyemaker::Repair repair;
         if (const scenedraft::PixelsRef painted = lids.made.repair.empty() ? nullptr : folder.Get(lids.made.repair)) repair = {lids.made.repairX, lids.made.repairY, *painted};
         eyemaker::Made made;
@@ -666,12 +679,7 @@ void Host::ProjectEyes(const json::Value &m, int seq) {
     if (!pixels) return answer(i18n::Tr("project.refused.gone"));
     const auto began = std::chrono::steady_clock::now();
     std::vector<project::Eye> eyes = irises ? sceneedit::EyesOf(*projects_.now().animation, m[L"layer"].Str()) : eyefinder::Find(*pixels, box);
-    for (project::Eye &eye : eyes) {
-        if (!irises || eye.iris) continue;
-        const eyefinder::FoundIris found = eyefinder::FindIris(*pixels, eye);
-        ALOG(L"eyes: an iris on %s %s, %.3f", layer.c_str(), found.found ? L"found" : L"put in the middle", found.score);
-        eye.iris = found.iris;
-    }
+    if (irises) FindIrises(*pixels, &eyes);
     ALOG(L"eyes: %zu found on %s in %lld ms", eyes.size(), layer.c_str(),
          (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count());
     w.Key(L"eyes").BeginArray();
