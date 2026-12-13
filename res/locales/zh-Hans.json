@@ -2425,6 +2425,7 @@
   "settings.monitors.duplicate": "所有屏幕相同",
   "settings.monitors.per": "每个屏幕单独设置",
   "settings.monitors.span": "跨屏显示",
+  "settings.nav": "设置分组",
   "settings.other_displays": "其他屏幕的登录背景",
   "settings.other_displays.black": "黑屏",
   "settings.other_displays.blur": "模糊壁纸",

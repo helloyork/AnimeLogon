@@ -1,4 +1,8 @@
-/* Settings: groups of rows, each group one card. */
+/* Settings: the groups by name down the left (the rail of components.css), and beside it groups of
+   rows, each group one card. */
+.settings { flex: 1; min-height: 0; display: flex; }
+.settings > .scroll { min-width: 0; }
+.settings .crail-item + .crail-item { margin-top: 2px; }
 .group { margin-top: var(--s7); }
 .group:first-of-type { margin-top: 0; }
 .group > .t-group { margin: 0 0 var(--s2) 2px; }
@@ -44,7 +48,9 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-@media (max-width: 640px) {
+/* By the room the rows have, not the window's: the settings' rail takes some of it. */
+.scroll:has(> .page.narrow) { container: rows / inline-size; }
+@container rows (max-width: 640px) {
   .row { flex-wrap: wrap; }
   .row .ctl { width: 100%; }
   .row .ctl .select, .row .range, .row .fps-col { flex: 1; width: auto; }

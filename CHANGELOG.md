@@ -89,6 +89,7 @@ Changes merged into the develop branch for the next release.
 - A plug-in's picture can be made of layers, such as characters and the desks in front of them. The theme's page lists them with its components, and a component can be dragged behind, between or in front of them. Until you move one, a plug-in's theme looks as it did before. The plug-in has to support it. For plug-in authors, `<layers>` in `plugin.xml` names the layers, and the engine says with each frame how far they cover the picture.
 - The themes in the theme library can be put in an order of your own: drag a card to another place, or press Alt and an arrow key while it has the focus. Favorites stay before the other themes, and each of the two groups has its own order. Wherever you choose a theme, the list follows it.
 - In the Editor, a project under **Recent** has a menu, under the **⋯** button on its card or by right-clicking it: **Open**, **Rename…**, **Open in File Explorer**, **Copy path** and **Remove from list**. Removing a project from the list keeps its folder; opening the folder again lists it again.
+- The settings page lists its groups on the left. Click one to go to it; the group you are reading is marked as you scroll.
 
 ### Changed
 
