@@ -2013,6 +2013,8 @@
   "project.refused.keys": "1 つのトラックのキーフレームは {n} 個までです。",
   "project.refused.all_keys": "シーン全体のキーフレームは {n} 個までです。",
   "project.refused.bake": "このプロパティには、キーフレームに変換できるアニメーションがありません。",
+  "project.refused.physics": "ここでは物理をシミュレートできません。レイヤーとそのグループのサイズが 0 でないことを確認してください。",
+  "project.refused.physics_keys": "このボーンチェーンの物理にはキーフレームが多すぎます。減衰を上げるか、メインタイムラインを短くしてください。",
   "project.refused.clips": "クリップは {n} 個までです。",
   "project.refused.key_time": "キーフレームは 0 ～ {n} 秒の範囲に置いてください。",
   "project.refused.keys_near": "キーフレーム同士が近づきすぎます。先にいくつか離すか削除してください。",

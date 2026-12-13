@@ -2013,6 +2013,8 @@
   "project.refused.keys": "A track can have at most {n} keyframes.",
   "project.refused.all_keys": "A scene can have at most {n} keyframes in all.",
   "project.refused.bake": "Nothing animates this property that can be turned into keyframes.",
+  "project.refused.physics": "Physics cannot be simulated here. Check that the layer and its groups have a size.",
+  "project.refused.physics_keys": "The physics of this chain needs too many keyframes. Raise the damping or shorten the main timeline.",
   "project.refused.clips": "A scene can have at most {n} clips.",
   "project.refused.key_time": "Keyframes must be between 0 and {n} seconds.",
   "project.refused.keys_near": "Keyframes would come too close together. Move some apart or delete some first.",

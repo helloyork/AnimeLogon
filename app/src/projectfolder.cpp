@@ -126,6 +126,48 @@ bool PartsOf(std::wstring_view text, EyeParts *out) {
     return out->count >= 0 && out->count <= (int)kMostEyes && EyeStyle::Fits(out->style) && (out->repair.empty() || IsPixelsName(out->repair));
 }
 
+// "<elasticity> <damping> <gravity> <direction> <inertia> <old> <made from> <made> <tracks> <loose> <left>": the numbers in
+// whole hundredths, the direction in degrees; the tracks' ids apart by commas, the last two as "<holder>:<property>" each,
+// and "-" for an empty one.
+std::string PhysicsText(const BonePhysics &p) {
+    const auto number = [](double v) { return std::to_string(std::llround(v)) + " "; };
+    const auto word = [](const std::wstring &s) { return s.empty() ? std::string("-") : ToUtf8(s); };
+    const auto list = [&](const auto &of, const auto &text) {
+        std::wstring all;
+        for (const auto &v : of) all += (all.empty() ? L"" : L",") + text(v);
+        return " " + word(all);
+    };
+    const auto pair = [](const std::pair<std::wstring, std::wstring> &v) { return v.first + L":" + v.second; };
+    return number(p.elasticity * 100) + number(p.damping * 100) + number(p.gravity * 100) + number(p.direction) + number(p.inertia * 100) + (p.old ? "1 " : "0 ") + word(p.from) + " " +
+           word(p.made) + list(p.tracks, [](const std::wstring &id) { return id; }) + list(p.loose, pair) + list(p.left, pair);
+}
+bool PhysicsOf(std::wstring_view text, BonePhysics *out) {
+    const auto cut = [](std::wstring_view s, wchar_t at) {
+        std::vector<std::wstring> parts;
+        while (!s.empty()) {
+            const size_t end = std::min(s.find(at), s.size());
+            parts.emplace_back(s.substr(0, end));
+            s.remove_prefix(std::min(s.size(), end + 1));
+        }
+        return parts;
+    };
+    std::vector<std::wstring> words = cut(text, L' ');
+    if (words.size() != 11 || !std::all_of(words.begin(), words.end(), [](const std::wstring &w) { return !w.empty(); })) return false;
+    long long n[6] = {};
+    for (size_t i = 0; i < 6; ++i)
+        if (!ParseInt(words[i], &n[i]) || std::abs(n[i]) > 1000) return false;
+    for (size_t i = 6; i < words.size(); ++i)
+        if (words[i] == L"-") words[i].clear();
+    *out = {n[0] / 100.0, n[1] / 100.0, n[2] / 100.0, (double)n[3], n[4] / 100.0, cut(words[8], L','), words[6], words[7], n[5] != 0, {}, {}};
+    for (size_t i = 9; i < 11; ++i)
+        for (const std::wstring &pair : cut(words[i], L',')) {
+            const size_t colon = pair.find(L':');
+            if (colon == std::wstring::npos) return false;
+            (i == 9 ? out->loose : out->left).emplace_back(pair.substr(0, colon), pair.substr(colon + 1));
+        }
+    return BonePhysics::Fits(*out);
+}
+
 // The next line of `text`, without its end; false when there is none.
 bool NextLine(std::string_view *text, std::string_view *line) {
     const size_t end = text->find('\n');
@@ -293,6 +335,7 @@ std::string Serialize(const Moment &m) {
             for (const Eye &eye : eyes) rest += "eye " + ToUtf8(layer) + " " + EyeText(eye) + "\n";
         for (const auto &[layer, parts] : m.animation->lids) rest += "lids " + ToUtf8(layer) + " " + PartsText(parts) + "\n";
         for (const std::wstring &track : m.animation->muted) rest += "muted " + ToUtf8(track) + " track\n";
+        for (const auto &[bone, physics] : m.animation->physics) rest += "physics " + ToUtf8(bone) + " " + PhysicsText(physics) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -324,6 +367,7 @@ bool Parse(std::string_view text, Moment *out) {
         else if (Eye eye; what == "eye" && a.eyes[id].size() < kMostEyes && EyeOf(value, &eye)) a.eyes[id].push_back(eye);
         else if (what == "lids" && PartsOf(value, &a.lids[id])) continue;
         else if (what == "muted" && value == L"track") a.muted.insert(id);
+        else if (what == "physics" && PhysicsOf(value, &a.physics[id])) continue;
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }

@@ -2013,6 +2013,8 @@
   "project.refused.keys": "一條軌道最多 {n} 個關鍵影格。",
   "project.refused.all_keys": "整個場景最多 {n} 個關鍵影格。",
   "project.refused.bake": "此屬性沒有可以轉為關鍵影格的動畫。",
+  "project.refused.physics": "無法在此處模擬物理。請確認圖層及其所在群組的大小不為 0。",
+  "project.refused.physics_keys": "該骨骼鏈的物理需要過多關鍵影格。請提高阻尼，或縮短主時間軸。",
   "project.refused.clips": "最多 {n} 個片段。",
   "project.refused.key_time": "關鍵影格必須位於 0 到 {n} 秒之間。",
   "project.refused.keys_near": "關鍵影格間距過小。請先移動或刪除部分關鍵影格。",

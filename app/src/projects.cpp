@@ -732,6 +732,28 @@ bool Projects::Reaches(const std::wstring &pixels, const std::array<double, 4> &
     return it->second;
 }
 
+scenedrag::Canvas Projects::Bare(const sceneedit::MomentRef &m) const {
+    scenedrag::Canvas c;
+    c.own = [folder = open_->folder.get(), m, sizes = std::make_shared<std::map<std::wstring, scenegraph::Size>>()](const scenegraph::Placed &p) {
+        const auto [it, unknown] = sizes->try_emplace(p.source);
+        const auto named = m->scene.pixels.find(p.source);
+        int width = 0, height = 0;
+        if (unknown && named != m->scene.pixels.end() && folder->SizeOf(named->second, &width, &height)) it->second = {(double)width, (double)height};
+        return it->second;
+    };
+    c.rig = [this, m](const std::wstring &asset) -> std::shared_ptr<const rig::Rig> {
+        const auto named = m->scene.pixels.find(asset);
+        if (named == m->scene.pixels.end()) return nullptr;
+        const auto [it, unknown] = open_->rigs.try_emplace(named->second);
+        if (const scenedraft::PixelsRef file = unknown ? open_->folder->Get(named->second) : nullptr; file && file->format == scenedraft::Format::Rig) {
+            auto r = std::make_shared<rig::Rig>();
+            if (rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr)) it->second = std::move(r);
+        }
+        return it->second;
+    };
+    return c;
+}
+
 bool Projects::Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
                    const std::vector<std::wstring> *stack) {
     sceneedit::Result r = stack ? result : Apart(result);
@@ -740,6 +762,13 @@ bool Projects::Set(Library &library, const sceneedit::Result &result, std::vecto
         sceneedit::Result followed = sceneedit::FollowEyes(*r.moment, *open_->now.animation, [this](const std::wstring &pixels, const std::array<double, 4> &part) { return Reaches(pixels, part); });
         if (followed) r.moment = followed.moment;
         else r = std::move(followed);
+    }
+    // And the physics of bones with what carries them.
+    if (r && !r.moment->physics.empty()) {
+        r.moment = sceneedit::PhysicsKept(r.moment, Bare(r.moment));
+        std::set<std::wstring> named;
+        for (const auto &[asset, pixels] : r.moment->scene.pixels) named.insert(pixels);
+        for (auto it = open_->rigs.begin(); it != open_->rigs.end();) it = named.count(it->first) ? std::next(it) : open_->rigs.erase(it);
     }
     if (!r) {
         *why = r.why;

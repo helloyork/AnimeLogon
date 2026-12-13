@@ -219,6 +219,28 @@ struct Baking {
 constexpr double kBakedPart = 0.005, kBakedWithin = 0.25;
 Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property, const Baking &how = {}, const scenedrag::Canvas &canvas = {});
 
+// --- Bone physics ---
+// How a chain of bones, "<layer>/<the bone it begins at>", takes being moved, worked out as physics (strand.h) over the
+// main timeline and kept as keys: an additive track of the rotation of each of its bones, called `name` at first, which is
+// all the scene has of it. The project keeps the rest (project::Animation::physics). So the lock screen plays keys, and
+// the end of the timeline goes on into its start.
+//
+// What carries the chain moves it: the bones it hangs from, posed by keys and swaying, the layer, the groups that is in,
+// and what any of them is attached to; and the chain's own keys, which it is a moment late to follow. Its own sway stays
+// as it is, over this. Not the camera, nor what chance, the sound or data move. What goes by time but does not come round
+// with the main timeline is taken as it is in the first run of it, and goes over at the seam into how it began.
+//
+// `values`: "elasticity", "damping", "gravity", "direction" and "inertia" (project::BonePhysics), those not given staying as
+// they are; the tracks are made in the same step, in place of those made before and of no others, which keep their names,
+// their weights and whatever moves those. With none they are made anew as they are set, changed by hand or not.
+Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas);
+// Takes it away with the tracks made of it; or with `keep` leaves those as tracks like any others.
+Result RemovePhysics(const Moment &m, const std::wstring &bone, bool keep);
+// The scene an edit came to, with the tracks of every chain made anew where what they were worked out from is another now.
+// Not those the person has changed by hand, nor where they would be too many keys: they are marked as old instead. The
+// same object where nothing is to do, and without a canvas that has the rigs.
+MomentRef PhysicsKept(const MomentRef &m, const scenedrag::Canvas &canvas);
+
 // --- Loops that come round smoothly ---
 // What goes round - the main timeline, a clip or a track's own run that loops - comes to its end as it began when the
 // last key of a track is at the end and has the first one's value. Where its first key is at the start as well, the
@@ -410,7 +432,8 @@ struct With {
 Result Apply(const Moment &m, const json::Value &edit, const With &with);
 
 // The scene for the page, as members of the object being written: `name`, `width`, `height`, `length` (of the
-// main timeline) and `still`; `clips`, each with its `id`, `name` and its attributes as written; `layers`,
+// main timeline) and `still`; `clips`, each with its `id`, `name` and its attributes as written; `physics`, by the bone a
+// chain begins at (project::BonePhysics), `changed` when its tracks were changed by hand; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
 // `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
 // its ready-made `area` and that one's `edge` until it is painted on; `eyes`, each layer's by its id (WriteEye);
