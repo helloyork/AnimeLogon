@@ -11,7 +11,7 @@ import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, setAreaTool, useAreaTool, type AreaWay } from './areatool';
 import { dropBone, hangBone, removeChain } from './bonehand';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
+import { leaveBones, setBoneMode, setBoneTool, setShapeTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
 import { boneKey, boneLabel, boneLabelIn, countOf, parentOf, parentsOf, type BoneAt } from './bonetree';
 import { WeightSections } from './BoneWeights';
 import { bodyOf, swayOf } from './bakeable';
@@ -143,8 +143,7 @@ function BoneOptions() {
               { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }, { value: 'shapes', label: tr('bones.shapes'), disabled: !layer?.attributes.rig }]} />
           {tool.mode === 'shapes' && (
             <>
-              {/* The eyes are framed with the mesh out of the way; it is shown again by its switch. */}
-              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setBoneTool({ shaping: v as ShapeTool, ...(v === 'eyes' && tool.shaping !== 'eyes' ? { mesh: false } : {}) })}
+              <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setShapeTool(v as ShapeTool)}
                 options={[{ value: 'view', label: tr('bones.shape.view') }, { value: 'push', label: tr('bones.shape.push') }, { value: 'smooth', label: tr('bones.shape.smooth') },
                   { value: 'restore', label: tr('bones.shape.restore') }, { value: 'vertices', label: tr('bones.shape.vertices'), disabled: !locked }, { value: 'eyes', label: tr('bones.shape.eyes') }]} />
               {tool.shaping !== 'view' && tool.shaping !== 'vertices' && tool.shaping !== 'eyes' && (

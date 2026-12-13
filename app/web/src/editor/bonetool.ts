@@ -86,9 +86,12 @@ export function setBoneMode(mode: BoneMode) {
   // The shapes are of the layer's rig: with none picked, its first.
   const shapes = layer?.attributes.rig ? scene()?.shapes?.[layer.attributes.rig] ?? [] : [];
   const shape = mode === 'shapes' && !shapes.some(s => s.id === tool.shape) ? shapes[0]?.id ?? null : tool.shape;
-  // The mesh's mode and the shapes' show the mesh, which can be hidden there to see what is painted or shaped.
-  setBoneTool({ mode, joint: null, shape, ...((mode === 'mesh' || mode === 'shapes') && tool.mode !== mode ? { mesh: true } : {}) });
+  // The mesh's mode and the shapes' show the mesh, which can be hidden there to see what is painted or shaped; but not over
+  // the eyes, where the shapes' tool is still that.
+  setBoneTool({ mode, joint: null, shape, ...((mode === 'mesh' || mode === 'shapes') && tool.mode !== mode ? { mesh: mode === 'mesh' || tool.shaping !== 'eyes' } : {}) });
 }
+// The eyes are framed with the mesh out of the way; its switch shows it again.
+export const setShapeTool = (shaping: ShapeTool) => setBoneTool({ shaping, ...(shaping === 'eyes' && tool.shaping !== 'eyes' ? { mesh: false } : {}) });
 export const leaveBones = () => setBoneTool({ on: false, joint: null });
 
 // A chain picked in the list is worked on with this tool, and it is put away where what is selected is no picture.
