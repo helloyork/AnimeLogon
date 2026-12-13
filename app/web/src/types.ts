@@ -287,7 +287,7 @@ export interface ProjectScene {
 // bone. `old`: what it was worked out from is another now, and they are not; `changed`: they were changed by hand.
 // `loose`: of what carries the chain, what does not come round with the main timeline; `left`: what is not counted.
 export interface BonePhysics {
-  elasticity: number; damping: number; gravity: number; direction: number; inertia: number;
+  stiffness: number; air: number; gravity: number; inertia: number; wind: number;
   tracks: string[]; old: boolean; changed: boolean;
   loose: { id: string; property: string }[]; left: { id: string; property: string }[];
 }
