@@ -23,6 +23,8 @@ const { thumbDocument, thumbTiming } = await import('../src/editor/effectlist.ts
 const { NATURE } = await import('../src/editor/physics.ts');
 const { defaultOf, fitted, put, same, take, unset } = await import('../src/editor/presetapply.ts');
 const { strandOf } = await import('../src/editor/strand.ts');
+const { movesIn } = await import('../src/editor/PresetPick.tsx');
+const { t: tr } = await import('../src/i18n.ts');
 
 const number = (name, fallback) => ({ name, type: 'number', default: fallback, moves: true });
 const catalog = {
@@ -62,6 +64,20 @@ test('what is left to the theme or follows it is kept as it is by default', () =
   assert.deepEqual(p.values, { strength: '0.5', period: '4' });
   assert.deepEqual(p.motions, []);
   assert.ok(!JSON.stringify(p).includes('$'));
+});
+
+test('a curve along the sound goes as it is, and one along a setting where the setting is', () => {
+  const settings = [{ id: 'speed', kind: 'number', label: 'Speed', default: '5', min: 0, max: 10 }];
+  const along = (property, by) => ({ kind: 'keys', property, by, smoothing: '0.4', keys: [{ at: '0', value: '1' }, { at: by === '$speed' ? '10' : '1', value: '3' }] });
+  const s = scene([layer('a', { effects: [hair()], motions: [along('hair-1.strength', 'audio.bass'), along('hair-1.period', '$speed')] })], { settings });
+  const p = take(s, onEffect(s), catalog);
+  assert.deepEqual(p.motions, [{ ...along('strength', 'audio.bass') }]);
+  assert.equal(p.values.period, '2');
+  assert.equal(p.length, undefined);
+  assert.equal(movesIn(p), tr('moves.sound'));
+  assert.equal(movesIn({ ...p, motions: [along('strength', 'clock.day')] }), tr('moves.data'));
+  const to = scene([layer('b', { effects: [hair()] })]);
+  assert.deepEqual(put(to, onEffect(to), p, catalog).find(e => e.do === 'motionAdd'), { do: 'motionAdd', id: 'b', motion: along('hair-1.strength', 'audio.bass') });
 });
 
 test('additive tracks go with what moves their weight and their names, muted ones do not', () => {

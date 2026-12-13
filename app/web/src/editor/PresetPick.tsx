@@ -10,6 +10,7 @@ import { Dropdown, Option, OptionGroup } from '@fluentui/react-components';
 import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import type { OwnPreset, PresetBody, ProjectScene, SceneMotion } from '../types';
+import { followsInput, isSound } from './binding';
 import { Prop } from './fields';
 import { HOW, presetEdits, presetsFor, presetStep, usePresets, wornNow, wornOf } from './ownpresets';
 import { defaultOf, fitted, same, take, unset, type PresetOf } from './presetapply';
@@ -48,8 +49,8 @@ function lightChosen(owner: string, names: string[]) {
 
 /* --- the list --- */
 const MOVES: Record<SceneMotion['kind'], Key> = { keys: 'moves.by_keys', wave: 'moves.by_wave', wander: 'moves.by_wander', drive: 'moves.data' };
-// What moves what is in a preset of the author's own, in words.
-export const movesIn = (p: PresetBody) => [...new Set(p.motions.map(m => (m.kind === 'drive' && m.by?.startsWith('audio.') ? 'moves.sound' : MOVES[m.kind])))].map(k => tr(k)).join(' · ');
+// What moves what is in a preset of the author's own, in words. Keys along an input follow it, as a drive does.
+export const movesIn = (p: PresetBody) => [...new Set(p.motions.map(m => (!followsInput(m) ? MOVES[m.kind] : isSound(m.by) ? 'moves.sound' : 'moves.data')))].map(k => tr(k)).join(' · ');
 // Those of the author's own that `of` can be given, and which of them it is as, or ''.
 function useOwn(of: PresetOf): { list: OwnPreset[]; at: string } {
   const all = usePresets().list, s = scene(), catalog = theCatalog();
