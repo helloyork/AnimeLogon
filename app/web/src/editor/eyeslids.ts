@@ -7,7 +7,7 @@ import { newGesture } from '../preview';
 import { toast } from '../store';
 import type { SceneEye, SceneEyeLids, SceneLayer } from '../types';
 import { followPen, penRadius, sized } from './brush';
-import { ask, scene } from './scene';
+import { ask, askEyesReach, scene } from './scene';
 import { boxOf, inBox, tell, type Size } from './scenepointer';
 import type { Point } from './scenesnap';
 
@@ -112,6 +112,20 @@ export function setStyle(layer: string, change: Partial<EyeStyle> = {}) {
 }
 
 /* --- the brush --- */
+// Where it can change anything: the part of the layer's picture round the eyes, and a picture over that, dark where it
+// cannot. Asked for anew when the eyes or how they close are others.
+let reach: { key: string; layer: string; part: [number, number, number, number]; image: string } | null = null, reachFor = '';
+export const repairReach = (layer: string) => (reach?.layer === layer && reach.image ? reach : null);
+export function findReach(layer: SceneLayer) {
+  const made = lidsOf(layer.id), key = JSON.stringify([layer.id, layer.attributes.source, scene()?.eyes?.[layer.id], made && [made.closed, made.thickness, made.curve]]);
+  if (key === reachFor) return;
+  reachFor = key;
+  void askEyesReach(layer.id).then(a => {
+    if (key !== reachFor) return;
+    reach = { key, layer: layer.id, part: a.part, image: a.image };
+    changed();
+  });
+}
 const sides = (layer: SceneLayer) => {
   const p = scene()?.assets.find(a => a.id === layer.attributes.source);
   return p?.width && p.height ? Math.max(p.width, p.height) / p.width : 1;

@@ -37,8 +37,11 @@ export function loopOf(t: Track, s: Parameters<typeof alongOf>[1]): Loop | null 
 const alike = (a: Key, b: Key) => a.v.length === b.v.length && a.v.every((v, i) => Math.abs(v - b.v[i]) < 1e-6);
 const endsAt = (keys: Key[], loop: Loop) => keys.length > 1 && Math.abs(keys.at(-1)!.at - loop.length) <= KEY_APART;
 export const isClosed = (keys: Key[], loop: Loop | null): boolean => !!loop && endsAt(keys, loop) && alike(keys[0], keys.at(-1)!);
-// Whether the curve of a closed track goes through the end of its run, rather than resting or being held there.
-export const goesThrough = (keys: Key[], loop: Loop | null) => isClosed(keys, loop) && !loop!.rests && keys.length > 2 && keys[0].at <= KEY_APART;
+// Whether the last key of a closed track and its first are one moment, the run coming round at once rather than resting
+// or being held there.
+export const meets = (keys: Key[], loop: Loop | null) => isClosed(keys, loop) && !loop!.rests && keys[0].at <= KEY_APART;
+// Whether a curve left to itself goes through that moment: one of two keys alone lies flat.
+export const goesThrough = (keys: Key[], loop: Loop | null) => meets(keys, loop) && keys.length > 2;
 
 /* --- the curve at the end --- */
 const THIRD = 1 / 3, round = (h: number[]) => h.map(n => +n.toFixed(5) || 0);

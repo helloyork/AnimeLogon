@@ -2,10 +2,10 @@
 // control, and room at the end for the button that puts a changed value back. Sliders and the
 // colour picker show their changes live and save when let go; a typed number, a choice or a
 // switch saves at once.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
 import { endGesture, importFont, importPageFile, importPicture, importSound, liveSet, newGesture, setValue } from '../preview';
-import { t, type Key } from '../i18n';
+import { currentLang, t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
 import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular, Image20Regular, ImageOff20Regular } from '@fluentui/react-icons';
@@ -33,12 +33,26 @@ interface Common {
 
 // What a value is, said on the label: a tooltip, for those who point at it.
 function Name({ label, detail }: { label: string; detail?: string }) {
-  if (!detail) return <>{label}</>;
+  if (!detail) return <Words of={label} />;
   return (
     <Tooltip content={detail} relationship="description" positioning="above-start" withArrow={false}>
-      <span>{label}</span>
+      <span><Words of={label} /></span>
     </Tooltip>
   );
+}
+// Chinese has no spaces to wrap at, and Chromium would break a label within a word: it is given its words, and breaks
+// only between them (editor.css .plabel). A 不 belongs to the word after it.
+const words = new Map<string, Intl.Segmenter>();
+function Words({ of }: { of: string }) {
+  const lang = currentLang();
+  if (!lang.startsWith('zh') || of.length < 3) return <>{of}</>;
+  if (!words.has(lang)) words.set(lang, new Intl.Segmenter(lang, { granularity: 'word' }));
+  const all: string[] = [];
+  for (const { segment, isWordLike } of words.get(lang)!.segment(of)) {
+    if (all.length && (!isWordLike || all[all.length - 1] === '不')) all[all.length - 1] += segment;
+    else all.push(segment);
+  }
+  return <>{all.map((w, i) => <Fragment key={i}>{i > 0 && <wbr />}{w}</Fragment>)}</>;
 }
 
 function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void }) {

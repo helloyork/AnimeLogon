@@ -182,6 +182,8 @@
 }
 .time-line .time-held svg { width: 12px; height: 12px; }
 .time-line .time-loop[aria-pressed="true"] { color: var(--accent); }
+/* On, but not holding for the tracks selected. */
+.time-line .time-loop[aria-pressed="mixed"] { color: var(--warn); }
 /* What is dragged lands on, and what of that: one button beside the other. */
 .time-snap { display: inline-flex; align-items: center; margin-left: var(--s2); }
 .time-snap > .time-more { width: 16px; min-width: 16px; margin-left: -2px; color: var(--text-3); }
@@ -220,6 +222,8 @@
 .time-track .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); pointer-events: none; }
 .time-track .tick.major { height: 8px; background: var(--text-3); }
 .time-track .tick > i { position: absolute; bottom: 10px; left: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; }
+.time-track .tick > i.before-end { transform: translateX(calc(-100% - 4px)); }
+.time-track .tick > i.after-end { transform: translateX(4px); }
 .time-head { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
 .time-head::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 6px; border-radius: 0 0 3px 3px; background: var(--accent); }
 .time-head[hidden] { display: none; }

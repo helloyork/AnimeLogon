@@ -203,12 +203,16 @@ private:
     // project next to it, as the page called it. Kept here only, never written.
     struct Kept : project::Moment {
         std::wstring step;
+        int moment = 0;
     };
     struct Opened {
         std::unique_ptr<project::Folder> folder;
         project::Moment now;
         std::vector<Kept> undo, redo;
         std::vector<Kept> dropped;  // what could be redone before the last step
+        // Which of the project's moments `now` is, numbered as steps make them: undo and redo come back to the same number,
+        // by which the page finds again what was selected then.
+        int moment = 0, moments = 0;
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
         int live = 0;                // the gesture of the message before, when that was a live change
         std::wstring said;                // what the message being answered does, as the page called it
@@ -224,6 +228,7 @@ private:
         std::shared_ptr<const std::string> theme;
         std::unique_ptr<ProjectStore> store;
         std::map<std::pair<std::wstring, std::array<double, 4>>, bool> reaches;  // what Reaches found: a mask of a name never changes
+        std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs;  // those Bare has read, by name, of the scene as it is
     };
     static std::vector<std::wstring> Known();
     bool Stand(bool anew = false) const;
@@ -232,6 +237,8 @@ private:
     bool TooMuch(const project::Animation &next) const;
     // Whether a mask lets anything through in a part of the picture it is over (sceneedit::Reaching).
     bool Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const;
+    // What places the layers of `m` without a stage: the sizes of their pictures and their rigs.
+    scenedrag::Canvas Bare(const sceneedit::MomentRef &m) const;
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;

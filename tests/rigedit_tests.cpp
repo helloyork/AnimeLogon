@@ -1375,6 +1375,29 @@ TEST(ProjectLocksAMesh) {
     CHECK(page.Undo() && page.Now() == set);
 }
 
+// Nothing is drawn over the layer but what is kept: in its own group, and in the groups that is in.
+TEST(RigLayerIsUncovered) {
+    const std::string scene = R"(<scene format="3" name="t" width="100" height="100"><fill id="sky" color="#000000"/><group id="people"><fill id="back" color="#000000"/>)"
+                              R"(<fill id="girl" color="#000000"/><group id="eyes"><fill id="lid" color="#000000"/></group><group id="more"><fill id="hat" color="#000000"/></group></group>)"
+                              R"(<fill id="rain" color="#000000"/><fill id="gone" color="#000000" hidden="true"/></scene>)";
+    const auto hidden = [&](const wchar_t *layer, const wchar_t *keep) {
+        sg::Document d;
+        std::wstring why, out;
+        CHECK(sg::Parse(edit::Uncovered(scene, layer, keep), sg::Mode::Package, &d, &why));
+        const std::function<void(const sg::Node &)> walk = [&](const sg::Node &n) {
+            if (n.Find(L"hidden")) out += n.id + L" ";
+            for (const sg::Node &c : n.children) walk(c);
+        };
+        for (const sg::Node &n : d.nodes) walk(n);
+        return out;
+    };
+    CHECK(hidden(L"girl", L"eyes") == L"more rain gone ");
+    CHECK(hidden(L"girl", L"") == L"eyes more rain gone ");
+    CHECK(hidden(L"girl", L"hat") == L"eyes rain gone ");
+    CHECK(hidden(L"sky", L"lid") == L"back girl more rain gone ");
+    CHECK(hidden(L"rain", L"") == L"gone " && hidden(L"nobody", L"") == L"gone ");
+}
+
 // Bones held part of the way back to rest: their keys' values and how far their handles reach, not when.
 TEST(BonesHeldKeepTheTimesOfTheirHandles) {
     const std::string head = "<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\"><assets><image id=\"sky\" file=\"sky.png\"/><rig id=\"r\" file=\"rigs/r.rig\"/></assets>"

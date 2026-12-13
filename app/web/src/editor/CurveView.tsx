@@ -22,6 +22,7 @@ import { scene, selectedLayer, type Edit } from './scene';
 import { addedTo, isInput, lieOf, motionsOf, resultAt, silent, tOf, localAt, passesIn, shiftRoom, timeOf, trackKey, tracksByKey, written, type Open, type Run, type Selection, type SheetRow, type View } from './sheet';
 import { snapAt, snapFrame } from './snapping';
 import { frameRate } from './stageclock';
+import { viewKeys } from './timelinekeys';
 import { TrackBinding, type Opened } from './TrackBinding';
 import { followRow, ROW, TrackNames } from './TrackNames';
 import { shownOf, writtenValue } from './trackvalue';
@@ -132,6 +133,7 @@ export function CurveView({ top, rows, view, s, open, onView, most, pad, childre
       else return false;
       return true;
     },
+    takes: viewKeys,
     menu: (
       <>
         <MenuItem secondaryContent="Ctrl+C" disabled={!k.selected.size} onClick={() => copySelected()}>{tr('keys.copy')}</MenuItem>

@@ -59,6 +59,12 @@ struct Made {
 bool Make(const animelogon::scenedraft::Pixels &picture, const std::vector<project::Eye> &eyes, const project::EyeStyle &style, Made *out, std::wstring *why,
           Repair *repair = nullptr, const Stroke *stroke = nullptr);
 
+// Where a stroke can change how the eyes close: a mask over `area`, a part of the picture in its pixels, 255 where it can.
+// Above the lash line and beside the eyes everywhere, and over the eye as far as the eyelid comes down; what is below keeps
+// its own colours, as it is seen whether the eye is open or closed. A stroke paints nowhere else. Without pixels where
+// the lines make no eye.
+animelogon::scenedraft::Pixels Reach(const animelogon::scenedraft::Pixels &picture, const std::vector<project::Eye> &eyes, const project::EyeStyle &style, RECT *area);
+
 // The other way, for an eye too small to be taken apart: the shapes of `mesh`, the figure's own, that close the eyes as it
 // is, pressed into a line with the skin above drawn down over them. Those that move nothing are left out.
 std::vector<animelogon::rig::Shape> Shapes(const animelogon::rig::Mesh &mesh, const animelogon::scenedraft::Pixels &picture, const std::vector<project::Eye> &eyes,

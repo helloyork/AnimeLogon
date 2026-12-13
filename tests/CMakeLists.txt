@@ -248,6 +248,7 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/strand.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
 # Layered Photoshop files from anyone, read, decoded and made a project's scene; their deflate streams.
 target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
@@ -418,6 +419,8 @@ target_sources(animelogon_tests PRIVATE scenekey_tests.cpp)
 target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)
 # Additive tracks: called, muted, weighed and dragged; and a sway and waves made into keys.
 target_sources(animelogon_tests PRIVATE sceneadditive_tests.cpp)
+# Bone physics: strands against what is known of pendulums, and the tracks made of them, which follow what they are of.
+target_sources(animelogon_tests PRIVATE scenephysics_tests.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")
 # The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
 target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)

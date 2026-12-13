@@ -1,6 +1,6 @@
 // Keyframe edits of the project's scene, sent (editor/tracks.ts makes them): each call one step to undo, and a drag
 // of keys one step however long it lasts. What tracks, keys and clips are called, for undo and for whatever shows them.
-import { t as tr, type Key } from '../i18n';
+import { currentLang, t as tr, type Key } from '../i18n';
 import type { ProjectScene, SceneClip } from '../types';
 import { boneLabelIn, boneNamed } from './bonetree';
 import { CAMERA, chainsOf, edit, findLayer, liveEdits, scene, SHAPE, shapeHolder } from './scene';
@@ -50,6 +50,13 @@ const INPUTS: Record<string, Key> = {
 };
 export const inputName = (by: string, s: ProjectScene | null = scene()): string =>
   INPUTS[by] ? tr(INPUTS[by]) : s?.settings?.find(x => '$' + x.id === by)?.label ?? by;
+// That a value follows this data. Chinese and Japanese set no space round a name of their own characters, and one between
+// them and a name's letters or digits.
+export function followsData(what: string): string {
+  if (currentLang() === 'en') return tr('moves.by_data', { what });
+  const latin = /[A-Za-z0-9%)\]]/;
+  return tr('moves.by_data', { what: (latin.test(what[0] ?? '') ? ' ' : '') + what + (latin.test(what.at(-1) ?? '') ? ' ' : '') }).trim();
+}
 // What a track moves, as the fields that set it are labelled: "X" of a layer, "Strength" of its glow, a bone's
 // rotation, the camera's zoom; an additive track's weight.
 export function propertyName(id: string, property: string, s: ProjectScene | null = scene()): string {

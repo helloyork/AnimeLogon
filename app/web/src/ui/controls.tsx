@@ -142,24 +142,24 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   step: number;
   digits: number;
   unit?: string;
-  onCommit: (v: number) => void;
+  onCommit: (v: number, alt: boolean) => void;  // `alt`: written with Alt held as Enter was pressed
   size?: 'md' | 'sm';
 }) {
   const [text, setText] = useState<string | null>(null);
   const shown = text ?? value.toFixed(digits);
   const chars = Math.max(min.toFixed(digits).length, max.toFixed(digits).length, 2);
-  const write = (v: number) => {
+  const write = (v: number, alt = false) => {
     const next = Math.min(max, Math.max(min, roundTo(v, step)));
-    if (next !== value) onCommit(next);
+    if (next !== value) onCommit(next, alt);
   };
-  const commit = () => {
+  const commit = (alt = false) => {
     if (text == null) return;
     const typed = parseFloat(text.replace('−', '-').replace(/[^\d.+-]/g, ''));
     setText(null);
-    if (Number.isFinite(typed)) write(typed);
+    if (Number.isFinite(typed)) write(typed, alt);
   };
   const key = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') commit();
+    if (e.key === 'Enter') commit(e.altKey);
     else if (e.key === 'Escape') { setText(null); e.currentTarget.blur(); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -170,7 +170,7 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   return (
     <label className={cx('field', 'num', size === 'sm' && 'sm')}>
       <input id={id} aria-label={label} inputMode="decimal" value={shown} style={{ width: chars + 0.5 + 'ch' }}
-        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={key} />
+        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={() => commit()} onKeyDown={key} />
       {unit && <span className="unit">{unit}</span>}
     </label>
   );

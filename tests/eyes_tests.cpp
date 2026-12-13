@@ -384,6 +384,51 @@ TEST(EyeSkinKeepsWhatWasPaintedOnIt) {
     CHECK(Make(face, eyes, {}, &made, &why, &none, &stroke) && green(Drawn(made, 1, 1), kLeft.cx, y) && !green(Drawn(made, 1, 1), kLeft.cx + 12, y));
 }
 
+// Where the brush is said to change something it does, and where it is said not to nothing changes.
+TEST(EyeSkinIsPaintedWhereItIsSaidToBe) {
+    using namespace app::eyemaker;
+    const std::vector<Eye> eyes = Pair();
+    // A colour found nowhere else, so that a dab never paints what is there already.
+    sd::Pixels face = *Face();
+    for (int j = 110; j < 116; ++j)
+        for (int i = 205; i < 211; ++i) face.bytes[((size_t)j * face.width + i) * 4] = 40, face.bytes[((size_t)j * face.width + i) * 4 + 1] = 200, face.bytes[((size_t)j * face.width + i) * 4 + 2] = 40;
+    // A figure that ends above its eyes.
+    for (int i = 0; i < face.width * 70; ++i) face.bytes[(size_t)i * 4 + 3] = 0;
+    RECT area{};
+    const sd::Pixels reach = Reach(face, eyes, {}, &area);
+    CHECK(sd::Valid(reach) && reach.width == area.right - area.left && reach.height == area.bottom - area.top && area.left >= 0 && area.right <= face.width);
+    const auto can = [&](double x, double y) { return reach.bytes[(size_t)((int)y - area.top) * reach.width + (int)x - area.left] > 0; };
+    // Over the eye as far as it closes; not below it.
+    CHECK(can(kLeft.cx, kLeft.upper(kLeft.cx) - 20) && can(kLeft.cx, kLeft.upper(kLeft.cx) + 8) && can(area.left + 2, 72) && !can(kLeft.cx, area.bottom - 2));
+    CHECK(area.top < 60 && !can(kLeft.cx, 65));
+    Made was;
+    std::wstring why;
+    CHECK(Make(face, eyes, {}, &was, &why));
+    int changed = 0, same = 0;
+    for (double y = area.top + 4; y < area.bottom - 4; y += 9)
+        for (double x = area.left + 4; x < area.right - 4; x += 23) {
+            // All of a dab on one side.
+            const bool on = can(x, y);
+            bool all = true;
+            for (int j = -3; j <= 3; ++j)
+                for (int i = -3; i <= 3; ++i) all = all && can(x + i, y + j) == on;
+            if (!all) continue;
+            Stroke dab;
+            dab.points = {{x, y}}, dab.radius = 2, dab.softness = 0, dab.from = {208, 113};
+            Repair repair;
+            Made made;
+            CHECK(Make(face, eyes, {}, &made, &why, &repair, &dab));
+            const bool alike = EqualRect(&made.area, &was.area) && made.eye.bytes == was.eye.bytes && made.skin.bytes == was.skin.bytes && made.lashes.bytes == was.lashes.bytes;
+            if (on) changed += !alike;
+            else same += alike;
+            if (alike == on) std::printf("  a dab at %.0f, %.0f %s\n", x, y, on ? "changes nothing" : "changes something");
+            CHECK(alike != on);
+        }
+    std::printf("  %d dabs changed something, %d nothing\n", changed, same);
+    CHECK(changed > 10 && same > 3);
+    CHECK(Reach(face, {}, {}, &area).bytes.empty());
+}
+
 namespace {
 
 // The face's own mesh, close round its eyes, held by one bone.

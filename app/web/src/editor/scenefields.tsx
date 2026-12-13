@@ -22,6 +22,7 @@ import { AddedTracks } from './AddedTracks';
 import { wavesOf } from './bakeable';
 import { BakeKeys } from './BakeKeys';
 import { boneKey, boneNamed } from './bonetree';
+import { followsData } from './keyframes';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordChoices, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -215,7 +216,7 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 // A row: the place for its key frame mark, its label, its control, and at the end what it is bound to. Its label
 // is marked while it is changed from what it is by default, and lit while a preset that sets it is shown.
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  const raw = written(o)[a.name], label = o.label ?? valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
+  const raw = written(o)[a.name], label = o.label ?? valueName(o.of, a.name), detail = (placedOn(o, a) && tr(a.name === 'x' ? 'param.node.x.attached' : 'param.node.y.attached')) || valueDetail(o.of, a.name);
   const owner = o.track?.track ?? o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
   // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
   const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;
@@ -272,6 +273,8 @@ function swaysOver(o: Owner, a: CatalogAttribute): string {
   return at && o.layer.bones?.find(b => b.id === boneKey(at.chain, 0))?.sways ? tr('bones.sway') : '';
 }
 const PLACED = ['x', 'y', 'width', 'height'];
+// Whether it is where a layer attached to another is, which is counted from that one (attaching.ts).
+const placedOn = (o: Owner, a: CatalogAttribute) => o.of === 'node' && (a.name === 'x' || a.name === 'y') && !!o.layer.attributes.attach;
 
 // What can have key frames: a number or a colour that the format lets motions move.
 export const keyableOf = (a: CatalogAttribute) => !!a.moves && (a.type === 'number' || a.type === 'integer' || a.type === 'color');
@@ -333,7 +336,7 @@ function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
     case 'user': return tr('moves.by_user');
     case 'keys': return tr('moves.by_keys');
     case 'sound': return tr('moves.by_sound', { what: tr(SOUNDS.find(([name]) => name === by?.by)?.[1] ?? 'moves.sound.level') });
-    case 'data': return tr('moves.by_data', { what: dataName(by?.by ?? '') });
+    case 'data': return followsData(dataName(by?.by ?? ''));
     case 'wave': return tr(movers(o, a)[0].motion.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander');
     default: return '';
   }
@@ -507,11 +510,12 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
 
 // A setting of the theme: which (another of the same kind takes this value too), its name, and for a number how far
 // it goes; followed by a drive, the values it comes to at the lowest and the highest of the setting.
-function ByUser({ o, a }: { o: Owner; a: CatalogAttribute }) {
+// `alone`: the setting is not one of several the value may take.
+export function ByUser({ o, a, alone = false }: { o: Owner; a: CatalogAttribute; alone?: boolean }) {
   const s = boundSetting(o, a);
   if (!s) return null;
   const put = (values: Partial<SceneSetting>): Edit[] => [{ do: 'setting', id: s.id, ...values }];
-  const pick = <SettingPick o={o} a={a} s={s} />;
+  const pick = !alone && <SettingPick o={o} a={a} s={s} />;
   const drive = movers(o, a).find(m => m.motion.kind === 'drive' && m.motion.by === '$' + s.id);
   if (drive) {
     const common = { scale: scale(o, a) };

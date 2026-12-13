@@ -319,6 +319,13 @@ TEST(ProjectUndoesEverythingInOrder) {
         [&] { return page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"strength":0.9}})"); },
     };
     auto disk = [&] { return project::Serialize(project::Folder::Open(dir)->state()); };
+    // Undo and redo come back to the number each moment had.
+    auto moment = [&] {
+        json::Writer w;
+        json::Value v;
+        page.projects.Write(w, true);
+        return json::Parse(w.text(), &v) && v[L"moment"].IsNumber() ? (int)v[L"moment"].Num() : -1;
+    };
     auto clock = [&] {
         const theme::Theme t = page.library.Edited(page.projects.id());
         const auto &sets = t.Find(L"clock")->sets;
@@ -327,15 +334,17 @@ TEST(ProjectUndoesEverythingInOrder) {
     };
     std::vector<std::string> was{page.Now()};
     std::vector<std::wstring> at{clock()};
+    std::vector<int> moments{moment()};
     for (const auto &edit : edits) {
-        CHECK(edit() && page.Now() != was.back() && disk() == page.Now());
+        CHECK(edit() && page.Now() != was.back() && disk() == page.Now() && moment() > moments.back());
         was.push_back(page.Now());
+        moments.push_back(moment());
         at.push_back(clock());
     }
     CHECK(at[1] == L"4" && at[3] == L"4" && at[4] == L"9" && page.projects.now().animation);
-    for (size_t i = edits.size(); i-- > 0;) CHECK(page.Undo() && page.Now() == was[i] && disk() == was[i] && clock() == at[i]);
+    for (size_t i = edits.size(); i-- > 0;) CHECK(page.Undo() && page.Now() == was[i] && disk() == was[i] && clock() == at[i] && moment() == moments[i]);
     CHECK(!page.projects.CanUndo() && !page.Undo() && !page.projects.now().animation);
-    for (size_t i = 1; i < was.size(); ++i) CHECK(page.Redo() && page.Now() == was[i] && disk() == was[i] && clock() == at[i]);
+    for (size_t i = 1; i < was.size(); ++i) CHECK(page.Redo() && page.Now() == was[i] && disk() == was[i] && clock() == at[i] && moment() == moments[i]);
     CHECK(!page.projects.CanRedo());
 
     // A gesture is one step, over the scene as over the components; edits that change nothing are none.

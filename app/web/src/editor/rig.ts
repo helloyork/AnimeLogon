@@ -4,10 +4,10 @@
 import { tn } from '../i18n';
 import { newGesture } from '../preview';
 import { toast } from '../store';
-import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
+import type { BoneChain, ProjectAnswer, ProjectScene, SceneBone, SceneLayer, SceneMotion } from '../types';
 import { strengthsOf } from './strengths';
-import { trackAdd, type Ease } from './tracks';
-import { ask, chainsOf, edit, sayLoosened, scene, selectedLayer, type Edit, type Values } from './scene';
+import { trackAdd, type Ease, type TrackRef } from './tracks';
+import { ask, chainsOf, edit, findLayer, sayLoosened, scene, selectedLayer, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
 // What the person's name for a chain is kept under.
@@ -119,6 +119,12 @@ export function bodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion): 
 export function setBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion, to: { amplitude?: number; period?: number }): Edit[] {
   return bonesOf(layer, chain).flatMap(b => b.motions.flatMap((x, at) => (belongs(m, x)
     ? [{ do: 'motionSet', id: `${layer.id}/${b.id}`, at, motion: { ...x, amplitude: to.amplitude === undefined ? x.amplitude : +x.amplitude! < 0 ? -to.amplitude : to.amplitude, period: to.period ?? x.period } }] : [])));
+}
+// Whether what moves a value by itself is a body's, set with the rest of it.
+export function isBodyMotion(m: SceneMotion, ref: TrackRef, s: ProjectScene): boolean {
+  const slash = ref.id.indexOf('/'), layer = slash > 0 ? findLayer(ref.id.slice(0, slash), s)?.layer : undefined;
+  const chain = layer && chainsOf(layer, s).find(c => c.id === ref.id.slice(slash + 1).replace(/-\d+$/, ''));
+  return !!chain && isBody(chain) && [BREATH, HEAD].some(b => belongs(b, m));
 }
 // The values it moves, by the bones that have them.
 export const motionsOfBody = (layer: SceneLayer, chain: BoneChain, m: BodyMotion) =>

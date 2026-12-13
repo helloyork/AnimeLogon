@@ -162,6 +162,8 @@ function editName(e: Args, all: Args[]): string {
     case 'sceneLength': return tr('step.length');
     case 'sceneStill': return tr('step.still');
     case 'bake': return tr('step.bake', what(e));
+    case 'physicsSet': return said(!scene()?.physics?.[id] ? 'step.physics_on' : keys.length ? 'step.physics' : 'step.physics_bake', nameOf(id, 'sway'));
+    case 'physicsRemove': return said(e.keep ? 'step.physics_keep' : 'step.physics_off', nameOf(id, 'sway'));
   }
   return '';
 }
