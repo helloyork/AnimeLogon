@@ -2760,11 +2760,8 @@ void DropTracks(Scene &s, const std::vector<std::wstring> &tracks) {
 
 }  // namespace
 
-Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas) {
-    Scene s(m);
-    if (!s.ok()) return s.Broken();
-    project::BonePhysics physics;
-    if (const auto was = s.physics.find(bone); was != s.physics.end()) physics = was->second;
+Result PhysicsValues(const Values &values, project::BonePhysics *of) {
+    project::BonePhysics &physics = *of;
     const project::BonePhysics plain;
     for (const auto &[what, value] : values) {
         double v = 0;
@@ -2778,6 +2775,15 @@ Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &value
         else return Refuse("project.refused.value");
     }
     if (!project::BonePhysics::Fits(physics)) return Refuse("project.refused.value");
+    return {};
+}
+
+Result SetPhysics(const Moment &m, const std::wstring &bone, const Values &values, const std::wstring &name, const scenedrag::Canvas &canvas) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    project::BonePhysics physics;
+    if (const auto was = s.physics.find(bone); was != s.physics.end()) physics = was->second;
+    if (Result set = PhysicsValues(values, &physics); !set.why.empty()) return set;
     if (const char *why = Simulate(s, bone, &physics, name, canvas)) return Refuse(why);
     s.made = physics.tracks;
     s.physics[bone] = std::move(physics);

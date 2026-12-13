@@ -8,7 +8,7 @@ import { openDialog, select, startAdding, startBrowsing, toast, useStore } from 
 import { takeArea } from './areatool';
 import type { ProjectScene, SceneLayer } from '../types';
 import { IconButton } from '../ui/controls';
-import { behindFigure, CAMERA_MOVES, FALLING, OTHER_PARTICLES, type Ready } from './ready';
+import { behindFigure, CAMERA_MOVES, FALLING, OTHER_PARTICLES, type Adds } from './ready';
 import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, nextId, scene, theCatalog } from './scene';
 import { effectTarget } from './selection';
 import { cameraIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
@@ -17,17 +17,17 @@ import { layerName, particlesName } from './scenewords';
 // The layer an effect goes on (selection.ts).
 export const targetOf = (s: ProjectScene, inst: string | null): SceneLayer => effectTarget(inst, s);
 
-export async function add(r: Ready, inst: string | null) {
-  let made: ReturnType<Ready['make']> | null = null, on = '';
+export async function add(r: Adds, inst: string | null, how: Parameters<typeof change>[1] = {}) {
+  let made: ReturnType<Adds['make']> | null = null, on = '';
   const done = await change(async s => {
     const layer = targetOf(s, inst);
     on = layer.id;
     // What it looks for in the picture first.
     made = r.make(s, layer, r.look ? await r.look(s, layer) : undefined);
     return made.edits;
-  });
+  }, how);
   if (!done || !made) return;
-  const { layer, effect } = made as ReturnType<Ready['make']>;
+  const { layer, effect } = made as ReturnType<Adds['make']>;
   if (layer) select(layer);
   else if (effect) select(on, effectPart(effect));
   // What does nothing until its area is painted: the brush is in hand, and it is said what to paint.

@@ -283,20 +283,31 @@ Made Maker::Draw(const Job &job) {
     sd::State state;
     state.document = ask.document;
     sd::PixelsRef picture;
-    std::wstring pictureName, spriteName;
+    std::wstring pictureName;
+    std::map<std::wstring, sd::PixelsRef> pixels;  // by their names
     if (ask.document.find("id=\"picture\"") != std::string::npos) {
         const Shrunk *shrunk = Picture(batch, ask.picture, &made.why);
         if (!shrunk) return made;
         picture = shrunk->pixels;
         pictureName = shrunk->name;
         state.pixels[L"picture"] = pictureName;
+        pixels[pictureName] = picture;
     }
     if (batch.sprite && ask.document.find("id=\"sprite\"") != std::string::npos) {
-        spriteName = project::NameOf(*batch.sprite);
-        state.pixels[L"sprite"] = spriteName;
+        const std::wstring name = project::NameOf(*batch.sprite);
+        state.pixels[L"sprite"] = name;
+        pixels[name] = batch.sprite;
     }
-    const sd::Source source = [picture, sprite = batch.sprite, pictureName, spriteName](const std::wstring &name) {
-        return !name.empty() && name == pictureName ? picture : !name.empty() && name == spriteName ? sprite : nullptr;
+    const std::vector<sd::PixelsRef> worn = ask.worn ? ask.worn() : std::vector<sd::PixelsRef>();
+    for (size_t i = 0; i < worn.size(); ++i) {
+        if (!worn[i]) continue;
+        const std::wstring name = project::NameOf(*worn[i]);
+        state.pixels[L"worn-" + std::to_wstring(i + 1)] = name;
+        pixels[name] = worn[i];
+    }
+    const sd::Source source = [pixels](const std::wstring &name) {
+        const auto it = pixels.find(name);
+        return it == pixels.end() ? nullptr : it->second;
     };
     if (live_ && (liveWidth_ != width || liveHeight_ != height)) live_.reset();
     if (!live_) {

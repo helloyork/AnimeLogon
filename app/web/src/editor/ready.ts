@@ -3,11 +3,12 @@
 // one (the strengths they are offered in: strengths.ts).
 import { ORIGIN } from '../native';
 import { getState } from '../store';
-import { findLayer, groundOf, nextId, type Edit, type Values } from './scene';
+import { effectInfo, findLayer, groundOf, nextId, theCatalog, type Edit, type Values } from './scene';
 import type { Key } from '../i18n';
 import type { Shows } from './effectlist';
+import { dressed, fitted, motionEdits } from './presetapply';
 import { drawPetal } from './wornpictures';
-import type { ProjectScene, SceneLayer } from '../types';
+import type { OwnPreset, ProjectScene, SceneLayer, Worn } from '../types';
 
 // The size of a mask over a layer: its picture's, so that painting on it reaches every pixel, or the stage's.
 export function maskSize(layer: SceneLayer, s: ProjectScene): { width: number; height: number } {
@@ -92,17 +93,18 @@ export async function brightest(s: ProjectScene, layer: SceneLayer): Promise<Val
 }
 
 /* --- on a layer --- */
-export const MOTIONS: Ready[] = [
+const READY: [string, Key, Made][] = [
   // Over nothing until the author paints the hair: a guess of where it is would move the face with it.
-  on('hair', 'ready.hair', { type: 'bend', values: { strength: 0.2, period: 4, waves: 0.35 }, area: 'none', paints: 'ready.hair.paint' }),
+  ['hair', 'ready.hair', { type: 'bend', values: { strength: 0.2, period: 4, waves: 0.35 }, area: 'none', paints: 'ready.hair.paint' }],
   // Below its horizon only where the author paints the water: floors and pillars there stay still.
-  on('water', 'ready.water', { type: 'water', values: { horizon: '0.58 0.58' }, area: 'none', paints: 'ready.water.paint' }),
-  on('breathing', 'ready.breathing', { type: 'breathe', values: { amount: 0.01, period: 4.5 }, area: 'middle' }),
+  ['water', 'ready.water', { type: 'water', values: { horizon: '0.58 0.58' }, area: 'none', paints: 'ready.water.paint' }],
+  ['breathing', 'ready.breathing', { type: 'breathe', values: { amount: 0.01, period: 4.5 }, area: 'middle' }],
   // From where the picture is brightest, when it can be told.
-  on('rays', 'ready.rays', { type: 'rays', values: { strength: 0.15, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.08, period: 7 }, look: brightest }),
-  on('glow', 'ready.glow', { type: 'glow', values: { strength: 0.3, radius: 0.04, threshold: 0.75 }, rises: { name: 'strength', amplitude: 0.15, period: 5 } }),
-  on('clouds', 'ready.clouds', { type: 'flow', values: { direction: 0, speed: 0.05, amount: 0.014 }, area: 'upper', edge: 50 }),
+  ['rays', 'ready.rays', { type: 'rays', values: { strength: 0.15, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.08, period: 7 }, look: brightest }],
+  ['glow', 'ready.glow', { type: 'glow', values: { strength: 0.3, radius: 0.04, threshold: 0.75 }, rises: { name: 'strength', amplitude: 0.15, period: 5 } }],
+  ['clouds', 'ready.clouds', { type: 'flow', values: { direction: 0, speed: 0.05, amount: 0.014 }, area: 'upper', edge: 50 }],
 ];
+export const MOTIONS: Ready[] = READY.map(([name, label, made]) => on(name, label, made));
 
 /* --- layers of their own --- */
 // Where particles go: directly under the topmost picture cut out of the background, the figure, so that they never fall
@@ -150,3 +152,30 @@ export const CAMERA_MOVES = (s: ProjectScene): Edit[] => [
   { do: 'motionAdd', motion: { kind: 'wander', property: 'x', amplitude: Math.round(s.width * 0.015), period: 14 } },
   { do: 'motionAdd', motion: { kind: 'wander', property: 'y', amplitude: Math.round(s.height * 0.012), period: 18 } },
 ];
+
+/* --- the author's own presets --- */
+export type Adds = Pick<Ready, 'make' | 'look' | 'paints' | 'shows'>;
+// One of them as a new effect or a new layer of particles. A preset has no area and no point of the picture: those are as
+// the ready-made one of its name has them, the light looked for and the hair to be painted as with that.
+export function ownEffect(p: OwnPreset): Adds {
+  const type = p.type!, [name, , like] = READY.find(([n, , m]) => n === (p.as ?? type) && m.type === type) ?? [type, 'add.effect', { type, values: STARTS[type] ?? {} } as Made];
+  const points = Object.fromEntries(Object.entries(like.values).filter(([k]) => effectInfo(type)?.params.find(a => a.name === k)?.type === 'pair'));
+  const { make, look, paints, shows } = on(name, 'add.effect', { type, values: { ...points, ...p.values }, area: like.area, edge: like.edge, look: like.look, paints: like.paints });
+  return {
+    look, paints, shows,
+    make: (s, layer, found) => {
+      const made = make(s, layer, found);
+      return { ...made, edits: [...made.edits, ...motionEdits(s, fitted(p, s), layer.id, `${made.effect}.`)] };
+    },
+  };
+}
+export function ownParticles(p: OwnPreset, worn: Worn[]): Adds {
+  const preset = p.values.preset ?? Object.keys(theCatalog()?.presets ?? {})[0] ?? '';
+  return {
+    shows: { particles: { preset, values: {} } },
+    make: s => {
+      const id = nextId('particles', s);
+      return { edits: [{ do: 'add', kind: 'particles', preset, ...behindFigure(s) }, ...dressed(s, id, p, worn)], layer: id };
+    },
+  };
+}

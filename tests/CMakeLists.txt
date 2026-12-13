@@ -254,6 +254,8 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
 target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/psdfile.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/psdproject.cpp)
+# An author's own presets: their file, from anyone, and the folder they are kept in.
+target_sources(animelogon_tests PRIVATE presetstore_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/presetstore.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
 # Answers to the settings page's requests made on a thread of their own.

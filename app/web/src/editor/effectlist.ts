@@ -1,9 +1,11 @@
 // What the effect browser (EffectBrowser.tsx) lists and how it finds and shows each: the groups, the search over
 // every language's name, the moving thumbnail's small scene and its moments, and moving between tiles with the keys.
 // Nothing here reads the page's state: what is listed and on which picture is given.
+import type { PresetBody, SceneMotion } from '../types';
 
 /* --- groups --- */
-export const GROUPS = ['motion', 'distortion', 'light', 'filter', 'particles', 'camera', 'other'] as const;
+// The author's own presets first, of every kind.
+export const GROUPS = ['mine', 'motion', 'distortion', 'light', 'filter', 'particles', 'camera', 'other'] as const;
 export type Group = (typeof GROUPS)[number];
 
 // The group of a built-in effect type; one the browser does not know is among the others.
@@ -31,13 +33,15 @@ export interface CameraMotion {
 export type Shows =
   | { effect: { type: string; values: Values; rises?: Rises } }
   | { particles: { preset: string; values: Values; sprite?: boolean } }
-  | { camera: CameraMotion[] };
+  | { camera: CameraMotion[] }
+  | { strand: true };  // a strand the page draws itself (strand.ts): neither a scene nor moments
 
 export interface Entry {
   id: string;        // what it is added as: a ready-made effect's name, an effect's type, a particles' kind, "camera"
   group: Group;
   names: string[];   // what it is called, in every language, then its id and type
   shows: Shows;
+  carries?: PresetBody;  // one of the author's own presets: what moves what it shows, its curves and pictures
 }
 
 // Whether `entry` is found by what is typed: any of its names, without regard to case or width, containing it;
@@ -92,35 +96,48 @@ function picture(under: Under, nearer: number): string {
   return `<layer id="layer" source="picture" full="true" fit="${under.full ? 'cover' : 'contain'}"${near}`;
 }
 
+// What a preset carries, as the scene writes it; `before`: what its values' names begin with there.
+const written = (values: object, not: string[] = []) => attributes(Object.fromEntries(Object.entries(values).filter(([k, v]) => !not.includes(k) && typeof v === 'string')) as Values);
+const keyed = (keys: object[] = []) => keys.map(k => `<key${written(k)}/>`).join('');
+const moved = (motions: SceneMotion[] = [], before = '') => motions.map(m => {
+  const all = `${written(m, ['kind', 'name', 'property'])} property="${escape(m.property.endsWith('.weight') ? m.property : before + m.property)}"`;
+  return m.kind === 'keys' ? `<keys${all}>${keyed(m.keys)}</keys>` : `<${m.kind}${all}/>`;
+}).join('');
+const clipsOf = (p: PresetBody | undefined) => (p?.clips.length ? `<clips>${p.clips.map(c => `<clip${written(c, ['name'])}/>`).join('')}</clips>` : '');
+
 // The scene of a tile: the picture with what the entry adds to it.
 export function thumbDocument(entry: Entry, under: Under): string {
-  const s = entry.shows;
+  const s = entry.shows, own = entry.carries;
   let assets = under.fill ? '' : '<image id="picture" file="pictures/picture.png"/>', body: string;
   const back = '<fill full="true" color="#1C1C21" depth="0"/>';
   if ('effect' in s) {
     const { type, values, rises } = s.effect;
     // A layer of its own place, shown whole, is nearer already.
-    const nearer = NEARER[entry.group] ?? 1, open = picture(under, under.full ? nearer : Math.sqrt(nearer));
+    const nearer = NEARER[own ? groupOf(type) : entry.group] ?? 1, open = picture(under, under.full ? nearer : Math.sqrt(nearer));
     const wave = rises ? `<wave property="fx.${rises.name}" amplitude="${rises.amplitude}" period="${rises.period}"/>` : '';
-    body = `${open}><effect id="fx" type="${escape(type)}"${attributes(values)}/>${wave}${under.fill ? '</fill>' : '</layer>'}`;
+    body = `${open}><effect id="fx" type="${escape(type)}"${attributes(values)}/>${wave}${moved(own?.motions, 'fx.')}${under.fill ? '</fill>' : '</layer>'}`;
   } else if ('particles' in s) {
     const { preset, values, sprite } = s.particles;
     if (sprite) assets += '<image id="sprite" file="pictures/sprite.png"/>';
-    body = `${picture(under, 1)}/><particles preset="${escape(preset)}"${attributes(values)}${sprite ? ' source="sprite"' : ''}/>`;
+    const worn = own?.pictures.map((_, i) => `worn-${i + 1}`) ?? [];
+    assets += worn.map(id => `<image id="${id}" file="pictures/${id}.png"/>`).join('');
+    const inside = (own?.life ?? []).map(l => `<over-life property="${escape(l.property)}">${keyed(l.keys)}</over-life>`).join('') + moved(own?.motions);
+    body = `${picture(under, 1)}/><particles preset="${escape(preset)}"${attributes(values)}${written(own?.values ?? {}, ['preset'])}${sprite ? ' source="sprite"' : worn.length ? ` source="${worn.join(' ')}"` : ''}${inside ? `>${inside}</particles>` : '/>'}`;
   } else {
-    const motions = s.camera.map(m => {
+    const motions = ('camera' in s ? s.camera : []).map(m => {
       if (m.kind === 'keys') {
         const keys = (m.keys ?? []).map(k => `<key at="${k.at}" value="${k.value}"${k.ease ? ` ease="${escape(k.ease)}"` : ''}/>`).join('');
         return `<keys property="${escape(m.property)}"${m.duration ? ` duration="${m.duration}"` : ''}${m.repeat ? ` repeat="${escape(m.repeat)}"` : ''}>${keys}</keys>`;
       }
       return `<${m.kind === 'wander' ? 'wander' : 'wave'} property="${escape(m.property)}" amplitude="${m.amplitude ?? 0}" period="${m.period ?? 1}"/>`;
     });
-    body = `<camera>${motions.join('')}</camera>${picture(under, 1)}/>`;
+    body = `<camera>${motions.join('')}${moved(own?.motions)}</camera>${picture(under, 1)}/>`;
   }
   // Particles are sized in points of the stage, which a tile shows eight times smaller: on a stage a quarter as large
   // they are seen as on a display, and as many of them in sight.
   const stage = 'particles' in s ? { width: STAGE.width / 4, height: STAGE.height / 4 } : STAGE;
-  return `<scene format="3" name="thumbnail" width="${stage.width}" height="${stage.height}"><assets>${assets}</assets>${back}${body}</scene>`;
+  const length = own?.length && own.motions.some(m => m.kind === 'keys' && !m.clip && !m.by && !m.duration) ? ` length="${escape(own.length)}"` : '';
+  return `<scene format="3" name="thumbnail" width="${stage.width}" height="${stage.height}"${length}><assets>${assets}</assets>${clipsOf(own)}${back}${body}</scene>`;
 }
 // The stage the camera's motions are made for.
 export const thumbStage = () => ({ ...STAGE });
@@ -149,10 +166,21 @@ export function openPart(over: { x: number; y: number; width: number; height: nu
 // over. A motion that repeats is shown once round, so that the loop has no seam; light that does not move, once.
 export interface Timing { from: number; step: number; frames: number; play: number }
 const MOST_FRAMES = 24, RATE = 8;
-// Seconds for one round of what moves; 0 for nothing that moves.
-function round(shows: Shows): number {
+// Seconds for one round of what moves; 0 for nothing that moves. What follows an input stands still here.
+function round(shows: Shows, own?: PresetBody): number {
+  const rounds = (own?.motions ?? []).map(m => {
+    if (m.kind !== 'keys') return m.kind === 'drive' ? 0 : num(m.period, 0);
+    const clip = own!.clips.find(c => c.id === m.clip), runs = clip ?? m;
+    if (runs.by) return 0;
+    const length = num(clip ? clip.length : m.duration ?? own!.length, 1), [rest, most] = (runs.gap ?? '0').split(/[-\s]+/).map(v => parseFloat(v) || 0);
+    return runs.repeat === 'bounce' ? length * 2 : length + ((most ?? rest) + rest) / 2;
+  });
+  return Math.max(basic(shows), ...rounds);
+}
+function basic(shows: Shows): number {
   if ('particles' in shows) return 3;
   if ('camera' in shows) return Math.max(1, ...shows.camera.map(m => m.duration ?? m.period ?? 0));
+  if ('strand' in shows) return 0;
   const { type, values, rises } = shows.effect;
   switch (type) {
     case 'bend': return num(values.period, 3);
@@ -166,8 +194,8 @@ function round(shows: Shows): number {
   }
   return rises ? rises.period : 0;
 }
-export function thumbTiming(shows: Shows): Timing {
-  const span = Math.min(round(shows), 60);
+export function thumbTiming(shows: Shows, own?: PresetBody): Timing {
+  const span = Math.min(round(shows, own), 60);
   if (!span) return { from: 0, step: 0, frames: 1, play: 0 };
   // A long round is played faster: a tile is looked at for a moment.
   const play = Math.min(span, 4), frames = Math.max(2, Math.min(MOST_FRAMES, Math.round(play * RATE)));

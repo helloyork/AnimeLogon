@@ -434,6 +434,31 @@ export interface SceneCatalog {
 // declined or picked nothing; `made` the ids of what the edits made.
 export interface ProjectAnswer { type: 'projectAnswer'; op: string; seq: number; ok: boolean; why: string; made: string[] }
 
+// What a preset of the author's own holds (app/src/presetstore.h): an effect, a layer of particles, the sway or the physics
+// of a chain of bones, or the camera's motions, with what moves them. editor/presetapply.ts makes it of a scene and puts it
+// into one. Clips and tracks have ids of the preset's own.
+export type PresetKind = 'effect' | 'particles' | 'sway' | 'physics' | 'camera';
+export interface PresetBody {
+  kind: PresetKind;
+  type?: string;                    // an effect's
+  as?: string;                      // what an effect was added as (editor/ready.ts), where that is another name
+  length?: string;                  // seconds of the main timeline its keys are on
+  width?: string;                   // the stage the camera's motions are in points of
+  height?: string;
+  values: Record<string, string>;
+  clips: SceneClip[];
+  motions: (SceneMotion & { name?: string })[];  // `property` is a value's name, or "<track>.weight"
+  life: { property: string; keys: SceneLifeKey[] }[];
+  pictures: { width: number; height: number; pixels: string }[];  // `pixels`: their name, as a scene's assets have it
+}
+export interface OwnPreset extends PresetBody { id: string; name: string }
+// One deleted that can be had back; `as` is an effect's type.
+export interface DeletedPreset { id: string; kind: PresetKind; name: string; as: string }
+// Pictures as particles are given them: blue, green, red and alpha, in base64.
+export interface Worn { width: number; height: number; bytes: string }
+// Answers the preset* ops (app/src/host_presets.cpp): the presets kept, and how many of a file there were already.
+export interface PresetAnswer { type: 'presetAnswer'; op: string; seq: number; ok: boolean; why: string; ids: string[]; there: number }
+
 // One opened before, as its folder says it is; `picture` is served from ORIGIN, empty when it has none.
 export interface RecentProject {
   folder: string;
@@ -839,6 +864,11 @@ export type FromNative =
   // A moving thumbnail of the effect browser drawn, to be fetched as fx/<key>.jpg; or not (editor/fxthumbs.ts)
   | { type: 'effectThumb'; key: string; ok: boolean; frames: number }
   | { type: 'projectRecent'; projects: RecentProject[] }
+  // The author's own presets: those there are, those deleted that can be had back, and files that cannot be read, each
+  // with why (editor/ownpresets.ts)
+  | { type: 'presets'; list: OwnPreset[]; deleted: DeletedPreset[]; unread: { id: string; why: string }[] }
+  | PresetAnswer
+  | { type: 'presetPictures'; id: string; seq: number; pictures: Worn[] }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
   | { type: 'edit'; theme: string }  // the Editor: a new project of this theme
