@@ -20,16 +20,20 @@ namespace wizard {
 enum class Tone { Primary, Secondary, Tertiary, Danger, Warning };
 enum class Severity { Info, Warning, Error };
 
+// A picture before a menu's text, from Windows' icon font (ui.cpp).
+constexpr wchar_t kGlyphGlobe = 0xE774;
+
 class Window;
 
 // What Build() says the page holds. Coordinates are DIPs; the body flows down from under the
 // title, the footer is laid out from its right end.
 class Builder {
 public:
-    // The header: a large title, a line under it, and optionally a menu button at the right end.
+    // The header: a large title, a line under it, and optionally a menu button at the right end, with
+    // a glyph before its text, so that what it is for can be told without reading it.
     void Title(const std::wstring &text);
     void Subtitle(const std::wstring &text, Tone tone = Tone::Secondary);
-    void HeaderMenu(int id, const std::wstring &label, const std::wstring &name);
+    void HeaderMenu(int id, const std::wstring &label, const std::wstring &name, wchar_t glyph);
 
     // The body, top to bottom.
     void Para(const std::wstring &text, Tone tone = Tone::Primary);
