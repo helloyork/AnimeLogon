@@ -454,15 +454,29 @@ TEST(EyesLookAbout) {
         }
         return false;
     };
-    int off = 0;
-    for (int y = 90; y < 160; ++y)
-        for (int x = 80; x < 340; ++x)
-            for (int c = 0; c < 3; ++c) {
-                int change = 0;
-                for (const sd::Pixels *p : {&left, &right, &up, &low}) change = std::max(change, std::abs(p->bytes[((size_t)y * kFaceWidth + x) * 4 + c] - middle.bytes[((size_t)y * kFaceWidth + x) * 4 + c]));
-                if (change > 6) off += !within(x + 0.5, y + 0.5);
-            }
-    CHECK(off == 0);
+    const auto outside = [&](const Made &of) {
+        const sd::Pixels still = Looking(of, .5f, .5f, 0), ways[] = {Looking(of, 0, .5f, 0), Looking(of, 1, .5f, 0), Looking(of, 0, 0, 0), Looking(of, 1, 1, 0)};
+        int off = 0;
+        for (int y = 80; y < 170; ++y)
+            for (int x = 70; x < 350; ++x)
+                for (int c = 0; c < 3; ++c) {
+                    const size_t at = ((size_t)y * kFaceWidth + x) * 4 + c;
+                    int change = 0;
+                    for (const sd::Pixels &p : ways) change = std::max(change, std::abs(p.bytes[at] - still.bytes[at]));
+                    if (change > 6) off += !within(x + 0.5, y + 0.5);
+                }
+        return off;
+    };
+    CHECK(outside(made) == 0);
+    // Nor with an iris that goes on far under the lids and looks as far as it can.
+    {
+        std::vector<Eye> large = eyes;
+        for (Eye &eye : large) eye.iris->under.y += 12.0 / kFaceHeight, eye.iris->side.x += 8.0 / kFaceWidth;
+        app::project::EyeStyle most_ = style;
+        most_.reach = app::project::EyeStyle::kMostReach;
+        Made wide;
+        CHECK(Make(*Face(), large, most_, &wide, &why) && outside(wide) == 0);
+    }
     CHECK(Open(Looking(made, 1, 0, 1), kLeft) == 0 && Open(Looking(made, 0, 1, 1), kRight) == 0);
     // Further where it is asked for; an eye without an iris stays as it is, and with none there is no such layer.
     Made other;

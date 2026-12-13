@@ -974,7 +974,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     // The irises, and how they go: both by the same part of their size, so that the eyes look at one place.
     std::vector<std::optional<Disc>> discs(lids.size());
     std::vector<Look> looks(lids.size());
-    double past = 0;  // how far one goes beyond a corner
+    double past = 0;  // how far what shows of one goes beyond a corner
     if (style.gaze) {
         double rise = 0.17;
         for (size_t i = 0; i < lids.size(); ++i) {
@@ -994,7 +994,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
             k.room = std::max({2.0, 3 * k.up, 0.8 * k.across});
             const auto meets = [&](double gap) { return Step(0.15 * l.height + 1, 0.03 * l.height, gap); };
             k.upper = meets(v - high - l.At(l.lash, u)), k.lower = meets(l.At(l.lower, u) - v - high);
-            past = std::max({past, l.from - (u - wide - k.across), u + wide + k.across - l.to});
+            past = std::max(past, std::clamp(std::max(l.from - (u - wide - k.across), u + wide + k.across - l.to), 0.0, k.across));
         }
     }
     const bool gaze = std::any_of(discs.begin(), discs.end(), [](const auto &d) { return d.has_value(); });
@@ -1349,8 +1349,29 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
         Plane shows(w, h);
         for (size_t i = 0; i < shows.at.size(); ++i) shows.at[i] = reaches.at[i] > 0 && cover.at[i] < 0.999f && inky.at[i] < 0.999f;
         shows = Grown(shows, 1);
+        const Colors untaken = eye;
         for (size_t i = 0; i < lids.size(); ++i)
             if (discs[i]) TakeIris(*discs[i], lids[i], (int)i, spots, solid, shows, &eye, &iris, &irises);
+        // What the skin and the lashes cover of them stays covered: what would come out on the far side of the skin is not
+        // theirs, and where it can be seen through the lashes it stays the eye's.
+        Plane bare(w, h);
+        for (size_t i = 0; i < bare.at.size(); ++i) bare.at[i] = open.at[i] <= 0 && cover.at[i] < 0.99f;
+        bare = Grown(bare, 1.5);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                if (irises(x, y) <= 0 || open(x, y) > 0) continue;
+                const Spot &s = spot(x, y);
+                const Lid &l = lids[s.lid];
+                const auto a = looks[s.lid].Across(l, s.u, s.v), b = looks[s.lid].Up(l, s.u, s.v);
+                for (int n = 0; n < 15 && irises(x, y) > 0; ++n) {
+                    const double side = n % 5 / 2.0 - 1, rise = n / 5 - 1;
+                    const Place p = l.Out(s.u + side * a[0] + rise * b[0], s.v + side * a[1] + rise * b[1]);
+                    const int X1 = (int)std::floor(p[0]), Y1 = (int)std::floor(p[1]);
+                    if (X1 >= 0 && Y1 >= 0 && X1 < w && Y1 < h && bare(X1, Y1) <= 0) continue;
+                    irises(x, y) = 0;
+                    if (shows(x, y) > 0) eye(x, y) = untaken(x, y);
+                }
+            }
     }
 
     // The area the three lie over.
