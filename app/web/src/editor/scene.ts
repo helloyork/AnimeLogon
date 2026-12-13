@@ -173,6 +173,21 @@ export function askEyes(layer: string, box: [number, number, number, number]): P
   });
 }
 
+// Where the brush that repairs the skin over a layer's eyes can change anything (app/src/eyemaker.h Reach).
+type EyesReach = Extract<FromNative, { type: 'projectEyesReach' }>;
+const reaching = new Map<number, (a: EyesReach) => void>();
+export function setEyesReach(a: EyesReach) {
+  reaching.get(a.seq)?.(a);
+  reaching.delete(a.seq);
+}
+export function askEyesReach(layer: string): Promise<EyesReach> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    reaching.set(seq, done);
+    send('projectEyesReach', { layer, seq });
+  });
+}
+
 /* --- what can be seen at a point of the stage --- */
 const hits = new Map<number, (layers: string[]) => void>();
 export function setHit(m: { seq: number; layers: string[] }) {

@@ -179,5 +179,8 @@ std::string Held(const std::string &document, const std::wstring &layer, double 
 std::string Shown(const std::string &document, const std::wstring &layer, const std::wstring &shape);
 // The scene with the shapes `ids` of `layers` at one weight, whatever moves them.
 std::string Weighed(const std::string &document, const std::vector<std::wstring> &layers, const std::vector<std::wstring> &ids, double weight);
+// The scene with nothing drawn over `layer`: what stands after it, in the groups it is in too, is hidden, but for `keep`
+// and what that is in.
+std::string Uncovered(const std::string &document, const std::wstring &layer, const std::wstring &keep);
 
 }  // namespace app::rigedit

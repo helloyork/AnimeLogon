@@ -211,6 +211,7 @@
   "eyes.repair.color": "カラー",
   "eyes.repair.clear": "修復を消去",
   "eyes.repair.no_source": "先に Alt+クリックでソースを指定してください",
+  "eyes.repair.outside": "ここは修復できる範囲の外です",
   "eyes.clip": "まばたき",
   "eyes.clip_twice": "2 回まばたき",
   "eyes.shape": "閉じ目",

@@ -10,7 +10,7 @@ import { cx } from '../ui/controls';
 import { curveThrough, EYE_LINES, eyeMarquee, eyesOf, eyeSide, lineOf, lookingForEyes, markName, nudgeEyePoint, pickedEye, pickEye, placeOf, useEyes, type EyeLine, type EyeMark } from './eyespointer';
 import { penRadius } from './brush';
 import { BrushPen } from './BrushPen';
-import { dabRepair, makingLids, repairBrush, repairStroke, useLids } from './eyeslids';
+import { dabRepair, findReach, makingLids, repairBrush, repairReach, repairStroke, useLids } from './eyeslids';
 import { boxOf, onPlaces, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 
@@ -62,6 +62,16 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
       }
     }
     el.classList.toggle('looking', lookingForEyes() || makingLids());
+    const out = el.querySelector<SVGElement>('.repair-out'), reach = out && repairReach(id);
+    if (out) out.style.display = reach ? '' : 'none';
+    if (out && reach) {
+      const [l, t, r, b] = reach.part, a = pointAt(q, l, t), across = pointAt(q, r, t), down = pointAt(q, l, b), far = pointAt(q, r, b);
+      out.querySelector('image')!.setAttribute('transform', `matrix(${[across.x - a.x, across.y - a.y, down.x - a.x, down.y - a.y, a.x, a.y].map(n => n.toFixed(3)).join(' ')})`);
+      // All round the picture, and a pixel over its edge, or a light line would show between the two.
+      const x = (a.x + far.x) / 2, y = (a.y + far.y) / 2, less = 1 - 2 / Math.max(4, Math.hypot(far.x - a.x, far.y - a.y) / 1.5);
+      const hole = [a, across, far, down].map(p => at({ x: x + (p.x - x) * less, y: y + (p.y - y) * less }));
+      out.querySelector('path')!.setAttribute('d', `M-1 -1H${size.width + 1}V${size.height + 1}H-1ZM${hole.join('L')}Z`);
+    }
     const source = el.querySelector<SVGElement>('.repair-from'), from = repairBrush().from, s = repairStroke(id), path = el.querySelector<SVGPathElement>('.repair-stroke');
     if (source) {
       const p = from && pointAt(q, from[0], from[1]);
@@ -73,6 +83,7 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
       path.setAttribute('stroke-width', (2 * penRadius(id, size, repairBrush().size)).toFixed(1));
     }
   };
+  useEffect(() => { if (brush.on) findReach(layer); });
   const latest = useRef(draw);
   latest.current = draw;
   useLayoutEffect(draw);
@@ -91,6 +102,8 @@ export function EyeMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     return (
       <div ref={root} className="eye-marks repairing">
         <svg aria-hidden="true">
+          {/* Darker where the brush changes nothing. */}
+          <g className="repair-out"><path fillRule="evenodd" /><image href={repairReach(id)?.image} width="1" height="1" preserveAspectRatio="none" /></g>
           <path className="repair-stroke" />
           <g className="repair-from"><path className="dark" d="M-7 0H7M0 -7V7" /><path className="light" d="M-7 0H7M0 -7V7" /></g>
         </svg>

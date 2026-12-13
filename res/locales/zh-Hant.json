@@ -211,6 +211,7 @@
   "eyes.repair.color": "取色",
   "eyes.repair.clear": "清除修補",
   "eyes.repair.no_source": "請先按住 Alt 按一下，設定取樣點",
+  "eyes.repair.outside": "此處不在可修補的範圍內",
   "eyes.clip": "眨眼",
   "eyes.clip_twice": "連續眨眼",
   "eyes.shape": "閉眼",

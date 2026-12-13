@@ -807,6 +807,9 @@ export type FromNative =
   | { type: 'projectOffsets'; seq: number; why: string; shape?: string; moves?: number[] }
   // Answers projectEyes: the eyes found in the box over a layer's picture; why there are none to be looked for, or ''.
   | { type: 'projectEyes'; seq: number; why: string; eyes?: SceneEye[] }
+  // Answers projectEyesReach: the part of a layer's picture round its eyes, in parts of it, and a picture over that which
+  // is dark where the brush that repairs the skin changes nothing, as a data URL.
+  | { type: 'projectEyesReach'; seq: number; part: [number, number, number, number]; image: string }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
   | { type: 'projectArea'; on: string; chosen: boolean; mesh: string; width: number; height: number; part: [number, number, number, number]; empty: boolean }

@@ -107,6 +107,8 @@ Changes merged into the develop branch for the next release.
 - For component authors, `Theme.next()` and `Theme.previous()` are gone: a component can no longer show another theme while the lock screen is up. Which theme is shown is the person's choice, in the theme library and the theme rotation. A component whose markup calls them no longer loads, and in a script they are an error on that line.
 - In the Editor, with **Smooth loop** on, dragging a handle of a track's first or last keyframe turns the one at the other end with it, also in a loop of two keyframes, so that the loop has no corner. **Alt** breaks them apart; the **Smooth loop** button then turns yellow while that track is selected, and **Smooth loop** in the track's right-click menu lines them up again.
 - In the Editor, a double click in **Curves** adds a keyframe wherever it is when one curve is shown, and on the nearest curve close by when several are.
+- In the Editor, while eyes are framed, lined up or their skin is repaired (**Bones** › **Shapes** › **Eyes**), nothing above the layer is drawn, neither layers nor components, so that a petal or the clock is never in the way.
+- In the Editor, while **Skin repair** is on, the stage is darker where the brush cannot change anything. A stroke that changes nothing is no longer a step to undo.
 
 ### Fixed
 

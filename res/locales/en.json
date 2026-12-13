@@ -211,6 +211,7 @@
   "eyes.repair.color": "Color",
   "eyes.repair.clear": "Clear repairs",
   "eyes.repair.no_source": "Alt+click to set the source first",
+  "eyes.repair.outside": "This is outside the area that can be repaired",
   "eyes.clip": "Blink",
   "eyes.clip_twice": "Double blink",
   "eyes.shape": "Eye closed",

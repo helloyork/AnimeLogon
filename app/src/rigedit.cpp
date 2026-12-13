@@ -1753,4 +1753,30 @@ std::string Weighed(const std::string &document, const std::vector<std::wstring>
     return xml::Write(d.xml);
 }
 
+std::string Uncovered(const std::string &document, const std::wstring &layer, const std::wstring &keep) {
+    sg::Document d;
+    if (layer.empty() || !sg::Parse(document, sg::Mode::Package, &d, nullptr)) return document;
+    const auto drawn = [](const xml::Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; };
+    const std::function<bool(const xml::Element &, const std::wstring &)> has = [&](const xml::Element &e, const std::wstring &id) {
+        const std::wstring *own = e.Find(L"id");
+        return !id.empty() && ((own && *own == id) || std::any_of(e.children.begin(), e.children.end(), [&](const xml::Element &c) { return drawn(c) && has(c, id); }));
+    };
+    const std::function<void(xml::Element &)> hide = [&](xml::Element &e) {
+        if (const std::wstring *id = e.Find(L"id"); !drawn(e) || (id && *id == keep)) return;
+        if (has(e, keep)) {
+            for (xml::Element &c : e.children) hide(c);
+        } else if (!e.Find(L"hidden")) {
+            e.attributes.emplace_back(L"hidden", L"true");
+        }
+    };
+    const std::function<void(xml::Element &)> walk = [&](xml::Element &in) {
+        const auto at = std::find_if(in.children.begin(), in.children.end(), [&](const xml::Element &c) { return drawn(c) && has(c, layer); });
+        if (at == in.children.end()) return;
+        for (auto over = at + 1; over != in.children.end(); ++over) hide(*over);
+        if (const std::wstring *id = at->Find(L"id"); !id || *id != layer) walk(*at);
+    };
+    walk(d.xml);
+    return xml::Write(d.xml);
+}
+
 }  // namespace app::rigedit

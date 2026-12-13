@@ -11,7 +11,7 @@ import { previewTook } from './editor/exposed';
 import { thumbMade } from './editor/fxthumbs';
 import { keysAt } from './editor/keying';
 import { flushDrafts } from './feed/drafts';
-import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setHit, setOffsets, setWeights } from './editor/scene';
+import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setEyesReach, setHit, setOffsets, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
@@ -930,6 +930,7 @@ function receive(m: FromNative) {
     case 'projectWeights': setWeights(m); break;
     case 'projectOffsets': setOffsets(m); break;
     case 'projectEyes': setEyesFound(m); break;
+    case 'projectEyesReach': setEyesReach(m); break;
     case 'projectArea': setArea(m); break;
     case 'projectStage': setState({ stageWhy: m.why }); break;
     case 'projectTry': previewTook(m.settings); break;

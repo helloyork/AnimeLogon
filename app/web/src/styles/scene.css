@@ -342,6 +342,7 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .eye-marks { position: absolute; inset: 0; pointer-events: none; --eye-upper: #ff6b6b; --eye-lash: #ffd43b; --eye-lower: #4dabf7; }
 .eye-marks.gone { display: none; }
 .eye-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.eye-marks .repair-out { opacity: .45; }
 .eye-marks .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .eye-marks .line.dark { stroke: rgba(0, 0, 0, .55); stroke-width: 3.5; }
 .eye-marks .line.light { stroke-width: 1.5; }

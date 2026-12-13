@@ -79,7 +79,7 @@ import { pressWeights } from './weightbrush';
 import { pressShapes } from './shapepointer';
 import { boneLayer } from './rig';
 import { pickBone } from './posing';
-import { chainPart, stageSound } from './scene';
+import { chainPart, findLayer, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
 import { stageAsks } from './clipview';
@@ -331,6 +331,8 @@ export function Canvas() {
   // A shape edited with the deform brush, or its vertices; or the eyes framed, or the skin over them repaired.
   useLids();
   const shaping = bones && tool.mode === 'shapes' && tool.shaping !== 'view', sculpting = shaping && tool.shaping !== 'vertices' && (tool.shaping !== 'eyes' || repairBrush().on);
+  // While eyes are worked on nothing over their layer is drawn (bonepointer.ts): neither are the components there.
+  const eyed = shaping && tool.shaping === 'eyes' ? findLayer(boneLayer()?.id ?? null) : null, uncovered = eyed && [...eyed.groups, eyed.layer].map(l => l.id);
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -1190,6 +1192,10 @@ export function Canvas() {
   const signInStill = useFetched(signIn ? lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`) : '');
   const m = screenOf(t.id);
   // The components with `level` of the wallpaper's pieces under them.
+  // Components at one level have no layer between them, so that all of them are over a layer or none.
+  // The background is under all of them, and not in the stack.
+  const stack = s.open?.stack ?? [], eyedAt = uncovered ? stack.findIndex(i => uncovered.includes(i.id)) : -1;
+  const covering = (level: number) => !!uncovered && stack.some((i, n) => n > eyedAt && i.kind === 'component' && levelOf(i.id) === level);
   const componentsAt = (level: number) => {
     const framed = framedAt(level), here = liftedLevel === level ? lifted : null;
     return (
@@ -1304,7 +1310,7 @@ export function Canvas() {
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
               {Array.from({ length: frame ? MOST_PIECES + 1 : 1 }, (_, level) => (
                 <Fragment key={level}>
-                  {level <= pv.shownPieces && componentsAt(level)}
+                  {level <= pv.shownPieces && !covering(level) && componentsAt(level)}
                   {level < MOST_PIECES && frame && <ScenePiece slots={pieces} n={level} />}
                 </Fragment>
               ))}

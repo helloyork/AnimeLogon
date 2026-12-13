@@ -558,9 +558,59 @@ bool LidsOf(const Pixels &picture, const std::vector<Eye> &eyes, const project::
     return true;
 }
 
-// Paints a stroke on what was painted before, which grows to hold it. `face` is the skin as it is with that, its top left
-// corner at X, Y of the picture.
-void Paint(const Stroke &stroke, const Colors &face, int X, int Y, Repair *repair) {
+// The part of the picture round the eyes, on which everything is worked out.
+RECT RoundOf(const Pixels &picture, const std::vector<Lid> &lids, const std::vector<Lines> &lines) {
+    double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9, widest = 0;
+    for (size_t i = 0; i < lids.size(); ++i) {
+        for (const auto *line : {&lines[i].upper, &lines[i].lash, &lines[i].lower})
+            for (const Place &p : *line) left = std::min(left, p[0]), top = std::min(top, p[1]), right = std::max(right, p[0]), bottom = std::max(bottom, p[1]);
+        widest = std::max(widest, lids[i].width);
+    }
+    const double room = std::ceil(1.1 * widest) + 8;
+    return {std::max(0, (int)std::floor(left - room)), std::max(0, (int)std::floor(top - room)), std::min(picture.width, (int)std::ceil(right + room)),
+            std::min(picture.height, (int)std::ceil(bottom + room))};
+}
+
+// What each pixel of that part, `w` across, is to the eye nearest it.
+struct Spot {
+    int lid = 0;
+    double u = 0, v = 0, beyond = 0, upper = 0, lash = 0, lower = 0;
+};
+std::vector<Spot> SpotsOf(const std::vector<Lid> &lids, int w, int h) {
+    std::vector<Spot> spots((size_t)w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            double least = 1e9;
+            for (size_t i = 0; i < lids.size(); ++i) {
+                const Lid &l = lids[i];
+                const auto [u, v] = l.In(x + 0.5, y + 0.5);
+                const double away = std::hypot(l.Beyond(u), std::max({0.0, l.At(l.upper, u) - v, v - l.At(l.lower, u)}));
+                if (away >= least) continue;
+                least = away;
+                spots[(size_t)y * w + x] = {(int)i, u, v, l.Beyond(u), l.At(l.upper, u), l.At(l.lash, u), l.At(l.lower, u)};
+            }
+        }
+    return spots;
+}
+
+// The eyelid is drawn out many times over, so where the lashes are thin the skin's picture is finer than the one it is made
+// of, this many times: a power of two, as a picture is made smaller for the screen by halves, and at its own size it is then
+// the very same.
+int FineOf(const std::vector<Lid> &lids) {
+    double thin = 1e9;
+    for (const Lid &l : lids) thin = std::min(thin, l.band);
+    return thin >= 8 ? 1 : thin >= 4 ? 2 : 4;
+}
+
+// Whether what is painted on the skin at a pixel is ever seen (Reach).
+bool Seen(const Spot &s, const std::vector<Lid> &lids, double thickness, int fine) {
+    const Lid &l = lids[s.lid];
+    return s.beyond > 0 || s.v <= std::max(s.lash, l.Pressed(s.u, l.LidBottom(s.u), thickness, fine) + 0.5);
+}
+
+// Paints a stroke, where `can` lets it, on what was painted before, which grows to hold it. `face` is the skin as it is with
+// that, its top left corner at X, Y of the picture.
+void Paint(const Stroke &stroke, const Colors &face, const Plane &can, int X, int Y, Repair *repair) {
     if (stroke.points.empty()) return;
     const int w = face.w, h = face.h;
     {
@@ -588,7 +638,7 @@ void Paint(const Stroke &stroke, const Colors &face, int X, int Y, Repair *repai
             }
             const double inside = stroke.radius * (1 - std::clamp(stroke.softness, 0.0, 1.0));
             const double part = stroke.strength * (stroke.softness > 0 ? Step(stroke.radius, std::min(inside, stroke.radius - 0.5), away) : std::clamp(stroke.radius - away + 0.5, 0.0, 1.0));
-            if (part <= 0) continue;
+            if (part <= 0 || can(x, y) <= 0) continue;
             const Color c = stroke.clone ? face.Between(px + dx - X, py + dy - Y) : one;
             uint8_t *to = &repair->paint.bytes[((size_t)(Y + y - repair->y) * repair->paint.width + X + x - repair->x) * 4];
             const double was = to[3] / 255.0, now = part + was * (1 - part);
@@ -645,6 +695,23 @@ std::vector<rig::Shape> Shapes(const rig::Mesh &mesh, const Pixels &picture, con
     return out;
 }
 
+Pixels Reach(const Pixels &picture, const std::vector<Eye> &eyes, const project::EyeStyle &style, RECT *area) {
+    std::vector<Lid> lids;
+    std::vector<Lines> lines;
+    if (!animelogon::scenedraft::Valid(picture) || picture.format != Format::Color || eyes.empty() || eyes.size() > project::kMostEyes || !LidsOf(picture, eyes, style, &lids, &lines)) return {};
+    *area = RoundOf(picture, lids, lines);
+    const int w = area->right - area->left, h = area->bottom - area->top, fine = FineOf(lids);
+    if (w < 8 || h < 8) return {};
+    for (Lid &l : lids) l.x -= area->left, l.y -= area->top;
+    Pixels reach{Format::Mask, w, h, std::vector<uint8_t>((size_t)w * h)};
+    const std::vector<Spot> spots = SpotsOf(lids, w, h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            if (Seen(spots[(size_t)y * w + x], lids, style.thickness, fine) && picture.bytes[((size_t)(y + area->top) * picture.width + x + area->left) * 4 + 3] > 0)
+                reach.bytes[(size_t)y * w + x] = 255;
+    return reach;
+}
+
 Pixels Round(const Pixels &picture, const std::vector<Eye> &eyes) {
     // A quarter of the picture's size says where well enough.
     const int w = std::max(1, picture.width / 4), h = std::max(1, picture.height / 4);
@@ -678,17 +745,11 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     std::vector<Lines> lines;
     std::vector<Lid> lids;
     if (!LidsOf(picture, eyes, style, &lids, &lines)) return fail(L"the eye's lines have no length or no height");
-    double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9, widest = 0;
-    for (size_t i = 0; i < lids.size(); ++i) {
-        for (const auto *line : {&lines[i].upper, &lines[i].lash, &lines[i].lower})
-            for (const Place &p : *line) left = std::min(left, p[0]), top = std::min(top, p[1]), right = std::max(right, p[0]), bottom = std::max(bottom, p[1]);
-        widest = std::max(widest, lids[i].width);
-    }
 
-    // Everything is worked out on the part of the picture round the eyes.
-    const double room = std::ceil(1.1 * widest) + 8;
-    const int X = std::max(0, (int)std::floor(left - room)), Y = std::max(0, (int)std::floor(top - room));
-    const int w = std::min(picture.width, (int)std::ceil(right + room)) - X, h = std::min(picture.height, (int)std::ceil(bottom + room)) - Y;
+    const RECT part = RoundOf(picture, lids, lines);
+    double widest = 0;
+    for (const Lid &l : lids) widest = std::max(widest, l.width);
+    const int X = part.left, Y = part.top, w = part.right - X, h = part.bottom - Y;
     if (w < 8 || h < 8) return fail(L"the eye is outside the picture");
     for (Lid &l : lids) l.x -= X, l.y -= Y;
     Colors seen(w, h);
@@ -700,24 +761,7 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
             solid(x, y) = from[3] / 255.0f;
         }
 
-    // What each pixel is to the eye nearest it.
-    struct Spot {
-        int lid = 0;
-        double u = 0, v = 0, beyond = 0, upper = 0, lash = 0, lower = 0;
-    };
-    std::vector<Spot> spots((size_t)w * h);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            double least = 1e9;
-            for (size_t i = 0; i < lids.size(); ++i) {
-                const Lid &l = lids[i];
-                const auto [u, v] = l.In(x + 0.5, y + 0.5);
-                const double away = std::hypot(l.Beyond(u), std::max({0.0, l.At(l.upper, u) - v, v - l.At(l.lower, u)}));
-                if (away >= least) continue;
-                least = away;
-                spots[(size_t)y * w + x] = {(int)i, u, v, l.Beyond(u), l.At(l.upper, u), l.At(l.lash, u), l.At(l.lower, u)};
-            }
-        }
+    const std::vector<Spot> spots = SpotsOf(lids, w, h);
     const auto spot = [&](int x, int y) -> const Spot & { return spots[(size_t)y * w + x]; };
 
     // The skin: what most of the pixels just below the eye are, and what is like it round the eye. Its colours flow in
@@ -917,7 +961,10 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
     const Colors plain = face;
     if (repair && repair->Any()) Over(*repair, X, Y, &face, &painted);
     if (repair && stroke) {
-        Paint(*stroke, face, X, Y, repair);
+        Plane can(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) can(x, y) = solid(x, y) > 0 && Seen(spot(x, y), lids, style.thickness, FineOf(lids));
+        Paint(*stroke, face, can, X, Y, repair);
         face = plain;
         Over(*repair, X, Y, &face, &painted);
     }
@@ -968,12 +1015,8 @@ bool Make(const Pixels &picture, const std::vector<Eye> &eyes, const project::Ey
         for (size_t i = 0; i < needed.at.size(); ++i) needed.at[i] = (needed.at[i] + a1.at[i] + a2.at[i] + a3.at[i]) / 4;
     }
 
-    // The skin's picture: the face, the pressed eyelid, and nothing where the eye is seen. The eyelid is drawn out many
-    // times over, so where the lashes are thin the picture is finer than the one it is made of.
-    double thin = 1e9;
-    for (const Lid &l : lids) thin = std::min(thin, l.band);
-    // A power of two, as a picture is made smaller for the screen by halves: at its own size it is then the very same.
-    const int fine = thin >= 8 ? 1 : thin >= 4 ? 2 : 4, fw = w * fine, fh = h * fine;
+    // The skin's picture: the face, the pressed eyelid, and nothing where the eye is seen.
+    const int fine = FineOf(lids), fw = w * fine, fh = h * fine;
     Colors base(w, h);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) for (int i = 0; i < 3; ++i) base(x, y)[i] = seen(x, y)[i] + (face(x, y)[i] - seen(x, y)[i]) * lashes(x, y);

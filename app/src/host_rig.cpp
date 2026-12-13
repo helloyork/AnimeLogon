@@ -33,7 +33,11 @@
 //                                        as shapes of the layer's own rig; `stroke` {points, radius, softness, strength,
 //                                        from, clone} painted on the skin over them, places in parts of the picture,
 //                                        the radius in parts of its width, or `clear`, with what was painted gone.
-//                                        Answered by projectAnswer
+//                                        Answered by projectAnswer; a stroke that changes nothing is refused
+//   projectEyesReach {layer, style, seq}   where that stroke can change anything, answered by
+//                                        projectEyesReach {seq, part, image}: the part of the picture it was worked out
+//                                        on, in parts of it, and a picture over that part, dark where the brush changes
+//                                        nothing, as a data URL; both empty where there are no eyes
 #include "host.h"
 
 #include <algorithm>
@@ -45,6 +49,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 
+#include "base64.h"
 #include "eyefinder.h"
 #include "eyemaker.h"
 #include "rigpaint.h"
@@ -120,6 +125,7 @@ struct Host::RigJob {
         sceneedit::EyesMade made;
         std::wstring why;
         bool rig = false;  // whether the layer's own rig is another for them
+        std::array<std::wstring, 3> now;  // the pixels of the eye, the skin and the lashes there are, by name
     };
     std::optional<Lids> lids;
     std::thread thread;
@@ -258,6 +264,11 @@ void Host::MakeEyes(RigJob &job, project::Folder &folder) {
         if (!put(std::move(made.eye), &lids.made.eye) || !put(std::move(made.skin), &lids.made.skin) || !put(std::move(made.lashes), &lids.made.lashes) ||
             !keep(made.skinRig, &lids.made.skinRig) || !keep(made.lashesRig, &lids.made.lashesRig))
             return;
+        // Painted only where nothing of it is seen (eyemaker::Reach): no step.
+        if (lids.stroke && lids.now == std::array<std::wstring, 3>{lids.made.eye, lids.made.skin, lids.made.lashes}) {
+            lids.why = i18n::Tr("eyes.repair.outside");
+            return;
+        }
         if (lids.stroke && repair.Any()) {
             if (!put(std::move(repair.paint), &lids.made.repair)) return;
             lids.made.repairX = repair.x, lids.made.repairY = repair.y;
@@ -289,6 +300,12 @@ void Host::ProjectEyesMake(const json::Value &m, int seq) {
         lids.made.style = was->second.style;
         lids.made.whole = was->second.whole();
         lids.made.repair = was->second.repair, lids.made.repairX = was->second.repairX, lids.made.repairY = was->second.repairY;
+        const std::array<std::wstring, 3> parts{was->second.eye, was->second.skin, was->second.lashes};
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const sg::Node *part = Find(d.nodes, parts[i]);
+            const std::wstring *source = part ? part->Find(L"source") : nullptr;
+            if (const auto pixels = source ? a.scene.pixels.find(*source) : a.scene.pixels.end(); pixels != a.scene.pixels.end()) lids.now[i] = pixels->second;
+        }
     }
     const json::Value &style = m[L"style"];
     const auto number = [&](const wchar_t *name, double *to) { if (style[name].IsNumber()) *to = std::round(style[name].Num() * 100) / 100; };
@@ -312,6 +329,34 @@ void Host::ProjectEyesMake(const json::Value &m, int seq) {
     job->seq = seq;
     if (const auto madeFor = rigFor_.find(job->needs.rig); madeFor != rigFor_.end()) job->was = madeFor->second;
     StartRig(std::move(job));
+}
+
+void Host::ProjectEyesReach(const json::Value &m, int seq) {
+    std::array<double, 4> part{};
+    std::wstring image;
+    const project::AnimationRef a = projects_.open() ? projects_.now().animation : nullptr;
+    std::wstring layer, picture;
+    if (const auto eyes = a ? a->eyes.find(m[L"layer"].Str()) : decltype(a->eyes.end()){}; a && eyes != a->eyes.end() &&
+        sceneedit::PictureUnder(*a, {m[L"layer"].Str()}, &layer, &picture) && layer == m[L"layer"].Str() && !picture.empty()) {
+        project::EyeStyle style;
+        if (const auto lids = a->lids.find(layer); lids != a->lids.end()) style = lids->second.style;
+        RECT area{};
+        const scenedraft::PixelsRef pixels = projects_.folder()->Get(picture);
+        const scenedraft::Pixels reach = pixels ? eyemaker::Reach(*pixels, eyes->second, style, &area) : scenedraft::Pixels{};
+        if (!reach.bytes.empty()) {
+            Picture dark;
+            dark.width = (UINT)reach.width, dark.height = (UINT)reach.height;
+            dark.bgra.resize(reach.bytes.size() * 4);
+            for (size_t i = 0; i < reach.bytes.size(); ++i) dark.bgra[i * 4 + 3] = 255 - reach.bytes[i];
+            image = L"data:image/png;base64," + ToBase64(Png(dark));
+            part = {(double)area.left / pixels->width, (double)area.top / pixels->height, (double)area.right / pixels->width, (double)area.bottom / pixels->height};
+        }
+    }
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectEyesReach").Member(L"seq", seq).Key(L"part").BeginArray();
+    for (const double p : part) w.Number(p);
+    w.EndArray().Member(L"image", image).EndObject();
+    Send(w);
 }
 
 void Host::ProjectRig(const json::Value &m, int seq) {
@@ -454,6 +499,7 @@ void Host::ProjectBones(const json::Value &m) {
     }
     rest_ = m[L"rest"].Bool() && !layer.empty();
     shapeOf_ = layer.empty() ? std::wstring() : m[L"shape"].Str();
+    alone_ = m[L"alone"].Bool() && !layer.empty();
     lidsAt_ = !layer.empty() && m[L"lids"].IsNumber() ? std::clamp(m[L"lids"].Num(), 0.0, 1.0) : -1;
     if (layer.empty()) rigPictures_ = {}, weighedRig_ = nullptr;
     if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
@@ -467,8 +513,23 @@ void Host::ProjectBones(const json::Value &m) {
     StartRig(std::move(job));
 }
 
+scenedraft::StateRef Host::Uncovered(const scenedraft::StateRef &scene) {
+    if (!alone_ || !scene || !projects_.now().animation) {
+        uncovered_ = {};
+        return scene;
+    }
+    const auto parts = projects_.now().animation->lids.find(bonesOf_);
+    const std::wstring lids = parts == projects_.now().animation->lids.end() ? std::wstring() : parts->second.group;
+    if (uncovered_.of != scene || uncovered_.layer != bonesOf_ || uncovered_.lids != lids) {
+        auto bare = std::make_shared<scenedraft::State>(*scene);
+        bare->document = rigedit::Uncovered(scene->document, bonesOf_, lids);
+        uncovered_ = {scene, bonesOf_, lids, std::move(bare)};
+    }
+    return uncovered_.scene;
+}
+
 scenedraft::StateRef Host::StageScene() {
-    const scenedraft::StateRef now = HeldForArea(HeardScene());
+    const scenedraft::StateRef now = Uncovered(HeldForArea(HeardScene()));
     const double at = Now(), step = std::clamp((at - heldAt_) / kRestMs, 0.0, 0.25);
     heldAt_ = at;
     heldPart_ = std::clamp(heldPart_ + (rest_ ? -step : step), 0.0, 1.0);
