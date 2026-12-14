@@ -36,8 +36,9 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
   component's, such as `time.size` or `shadow.opacity`). Otherwise `1`. AnimeLogon versions from before
   format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
-  any of these they call damaged. A theme with a `<layer>` says `3`, which AnimeLogon 1.2 and earlier do not
-  read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  any of these they call damaged. A theme with a `<layer>`, or with a component whose panel is tilted, fitted
+  by its corners or delayed (`p1.rotate-x`, `p1.rotate-y`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`,
+  `p1.delay`), says `3`: AnimeLogon 1.2 and earlier do not read it, and say that it needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
   wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its

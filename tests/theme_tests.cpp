@@ -378,6 +378,33 @@ TEST(ThemeEditedByOverrides) {
     CHECK(theme::Parse(text, theme::Form::Installed, &back, nullptr) && back.components.size() == 64);
 }
 
+// Versions before 1.3 call a theme with a panel key they do not know damaged, whatever the key: one with a key
+// 1.3 added says format 3, so that they say it needs a newer AnimeLogon instead.
+TEST(ThemeSaysFormat3WhereverAPanelHasWhat13Added) {
+    auto format = [](const std::wstring &key, const std::wstring &value) {
+        theme::Theme t;
+        t.name = L"tilted";
+        t.wallpaper = L"wallpaper.png";
+        t.components = {theme::Instance{L"one", L"components/new.alcomp", true, {{key, value}}}};
+        const std::string text = theme::Normalize(t);
+        theme::Theme back;
+        // Without a layer, too, it is read back as it was.
+        CHECK(theme::Parse(text, theme::Form::Package, &back, nullptr) && theme::Normalize(back) == text);
+        return text.find("format=\"3\"") != std::string::npos ? 3 : text.find("format=\"2\"") != std::string::npos ? 2 : 0;
+    };
+    CHECK(format(L"p1.rotate-x", L"15") == 3);
+    CHECK(format(L"p1.rotate-y", L"-40") == 3);
+    CHECK(format(L"p12.perspective", L"0.5") == 3);
+    CHECK(format(L"p1.plane", L"0") == 3);
+    CHECK(format(L"p1.reflection-plane", L"0") == 3);
+    CHECK(format(L"p2.delay", L"1.5") == 3);
+    // What 1.2 knows goes on saying 2, and so does a setting of the component's own that only looks like one.
+    CHECK(format(L"p1.rotate", L"15") == 2);
+    CHECK(format(L"p1.width", L"20") == 2);
+    CHECK(format(L"panel.delay", L"1.5") == 2);
+    CHECK(format(L"delay", L"1.5") == 2);
+}
+
 // AnimeLogon 1.0 reads format 1 alone, and calls anything else in theme.xml damaged: a theme it cannot
 // read says format 2, so that it says the theme needs a newer AnimeLogon instead.
 TEST(ThemeSaysFormat2WhereverOneDotZeroCannotReadIt) {

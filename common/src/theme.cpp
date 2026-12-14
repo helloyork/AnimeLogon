@@ -439,6 +439,7 @@ const wchar_t *const k10BuiltIns[] = {L"clock", L"battery", L"media", L"countdow
 // The attributes of each element of a format 1 component that 1.0 lets a theme or the person set,
 // as `<set key="p1.l1.t1.size">`: its skin.cpp's attribute tables, without those it does not let be
 // set (label, value, when, until).
+const wchar_t *const k13Panel[] = {L"rotate-x", L"rotate-y", L"perspective", L"plane", L"reflection-plane", L"delay"};
 const wchar_t *const k10Panel[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"align",
                                    L"enter", L"enter-delay", L"enter-duration", L"opacity"};
 const wchar_t *const k10Line[] = {L"gap", L"show"};
@@ -499,6 +500,14 @@ bool Is10SetKey(const std::wstring &key) {
 bool Is10Instance(const Instance &i) {
     if (IsBuiltInComponent(i.ref) ? !Among(k10BuiltIns, i.ref) : IsPackageFormat2Ref(i.ref)) return false;
     return std::all_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is10SetKey(set.first); });
+}
+
+// Whether it is a panel's key no version before 1.3 knows: its tilt, the planes its corners lie on, its
+// entrance's wait. Those versions call a format 1 or 2 theme with one damaged.
+bool Is13SetKey(const std::wstring &key) {
+    const size_t dot = key.find(L'.');
+    return dot != std::wstring::npos && key[0] == L'p' && key.find_first_not_of(L"0123456789", 1) == dot &&
+           Among(k13Panel, key.substr(dot + 1));
 }
 
 }  // namespace
@@ -934,8 +943,12 @@ std::string Normalize(const Theme &theme) {
     const bool credit = !theme.credit.Empty();
     const bool second = credit || music || greeting || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
                         theme.components.size() > kMaxFormat1Instances;
-    // Layers say format 3, which no version before them reads.
-    root.attributes = {{L"format", !theme.layers.empty() ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
+    // Layers, and what 1.3 added to a component's panel, say format 3, which the versions before 1.3 answer
+    // by asking for a newer AnimeLogon.
+    const bool third = !theme.layers.empty() || std::any_of(theme.components.begin(), theme.components.end(), [](const Instance &i) {
+        return std::any_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is13SetKey(set.first); });
+    });
+    root.attributes = {{L"format", third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;
