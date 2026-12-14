@@ -1800,17 +1800,36 @@ static ComPtr<ID2D1Image> Light(ID2D1Image *input, const skin::Glow &glow, float
     ComPtr<ID2D1Image> image = input;
     auto make = [&](REFCLSID id) { return chain->Make(id); };
     auto out = [](ID2D1Effect *e) { return GlowChain::Out(e); };
-    // One pass grows by at most 49 pixels on each side.
-    for (float grow = glow.spread * em; grow >= 0.5f; grow -= 49.0f) {
+    // One pass grows by at most 49 pixels on each side, and Direct2D takes seconds to minutes over a chain
+    // of ten of them, hundreds of milliseconds over blurs as wide as a large component's light, and blurs
+    // by no more than 250 pixels. So what reaches further is worked out on a picture `shrunk` times the
+    // size, where nothing reaches more than 49. The first pass is made before that: after it nothing in
+    // the picture is narrower than 99 pixels, and a thin line grows as dense as it does at full size.
+    constexpr float kPass = 49.0f;
+    const float grow = glow.spread * em, rest = std::max(0.0f, grow - kPass), widest = std::max(1.0f, glow.radius * em) / 3.0f;
+    const float shrunk = std::min(1.0f, kPass / std::max(rest, widest));
+    auto grown = [&](float by) {
         const ComPtr<ID2D1Effect> e = make(CLSID_D2D1Morphology);
-        if (!e) return nullptr;
-        const UINT32 window = (UINT32)std::round(2.0f * std::min(grow, 49.0f)) + 1;
+        if (!e) return false;
+        const UINT32 window = (UINT32)std::round(2.0f * by) + 1;
         e->SetInput(0, image.Get());
         e->SetValue(D2D1_MORPHOLOGY_PROP_MODE, D2D1_MORPHOLOGY_MODE_DILATE);
         e->SetValue(D2D1_MORPHOLOGY_PROP_WIDTH, window);
         e->SetValue(D2D1_MORPHOLOGY_PROP_HEIGHT, window);
         image = out(e.Get());
-    }
+        return true;
+    };
+    auto scaled = [&](const ComPtr<ID2D1Image> &from, float by) -> ComPtr<ID2D1Image> {
+        const ComPtr<ID2D1Effect> e = from ? make(CLSID_D2D1Scale) : nullptr;
+        if (!e) return nullptr;
+        e->SetInput(0, from.Get());
+        e->SetValue(D2D1_SCALE_PROP_SCALE, D2D1::Vector2F(by, by));
+        e->SetValue(D2D1_SCALE_PROP_INTERPOLATION_MODE, by < 1.0f ? D2D1_SCALE_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC : D2D1_SCALE_INTERPOLATION_MODE_CUBIC);
+        return out(e.Get());
+    };
+    if (grow >= 0.5f && !grown(std::min(grow, kPass))) return nullptr;
+    if (shrunk < 1.0f) image = scaled(image, shrunk);
+    if (!image || (rest * shrunk >= 0.5f && !grown(rest * shrunk))) return nullptr;
     if (!glow.own) {
         const ComPtr<ID2D1Effect> e = make(CLSID_D2D1ColorMatrix);
         if (!e) return nullptr;
@@ -1827,14 +1846,14 @@ static ComPtr<ID2D1Image> Light(ID2D1Image *input, const skin::Glow &glow, float
     float weights[kLayers], whole = 0.0f;
     for (int k = 0; k < kLayers; ++k) whole += weights[k] = std::pow(ratio, (float)k);
     whole *= faded;  // as if it were not faded: that comes last
-    const float widest = std::max(1.0f, glow.radius * em) / 3.0f;
+    const float narrowest = shrunk < 1.0f ? 1.0f : 0.3f;  // soft enough to show no pixels once it is enlarged
     ComPtr<ID2D1Image> light;
     for (int k = 0; k < kLayers; ++k) {
         const ComPtr<ID2D1Effect> blur = make(CLSID_D2D1GaussianBlur);
         if (!blur) return nullptr;
         blur->SetInput(0, image.Get());
         blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
-        blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.3f, widest * std::pow(2.0f, (float)(k + 1 - kLayers))));
+        blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(narrowest, widest * shrunk * std::pow(2.0f, (float)(k + 1 - kLayers))));
         if (!k) {
             light = out(blur.Get());
             continue;
@@ -1861,10 +1880,14 @@ static ComPtr<ID2D1Image> Light(ID2D1Image *input, const skin::Glow &glow, float
     table->SetValue(D2D1_TABLETRANSFER_PROP_ALPHA_TABLE, (const BYTE *)share.data(), (UINT32)(share.size() * sizeof(float)));
     light = chain->Masked(light.Get(), out(table.Get()).Get());
     auto times = [&](float g) { return chain->Through(light.Get(), D2D1::Matrix5x4F(g, 0, 0, 0, 0, g, 0, 0, 0, 0, g, 0, 0, 0, 0, g, 0, 0, 0, 0)); };
-    if (glow.whiten <= 0.0f) return times(gain * faded);
-    light = times(gain);
-    light = chain->Whitened(light.Get(), glow.whiten, true);
-    return faded < 1.0f ? times(faded) : light;
+    if (glow.whiten <= 0.0f) {
+        light = times(gain * faded);
+    } else {
+        light = times(gain);
+        light = chain->Whitened(light.Get(), glow.whiten, true);
+        if (faded < 1.0f) light = times(faded);
+    }
+    return shrunk < 1.0f ? scaled(light, 1.0f / shrunk) : light;
 }
 
 void parts::DrawGlows(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<skin::Glow> &glows, float em, float faded,

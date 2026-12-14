@@ -375,12 +375,15 @@ public:
     // The GPU memory its panels' own bitmaps take (Built::text, under), in every slot, in bytes
     // (tests, measurements).
     size_t PanelBytes() const;
+    // How many panels are left out, in every slot, as Direct2D could not draw them (tests).
+    size_t LeftOut() const;
 
 private:
     // A panel laid out for one display. One that is tilted (skin::Panel::Tilted) is laid out and painted flat
     // for a display `dense` times as large, so that what perspective enlarges stays sharp; everything here is
     // in that display's pixels, and `tilt` takes them to the target's, as it is seen.
     struct Built {
+        bool tooLarge = false;  // Direct2D could not draw it (Draw)
         bool tilted = false;
         float dense = 1.0f;
         tilt::Projection tilt;

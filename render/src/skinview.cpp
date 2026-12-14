@@ -4261,8 +4261,10 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
     // made at rest where that comes out as drawing it afresh would (Lands) -- unmoved, or moved by
     // whole steps of the grid it was made on; drawn afresh otherwise, and when it is scaled, so that
     // it stays sharp. A tilted panel's is always drawn once it is made, if it is only moved: put on the
-    // target's pixels by perspective, it is the same wherever it is put.
-    const bool kept = b.tilted ? b.composed.bitmap && move._11 == 1.0f && move._22 == 1.0f && !b.composed.cut : Lands(b.composed, move, targetSize);
+    // target's pixels by perspective, it is the same wherever it is put. One cut off at the target's edges
+    // is whole only where it was made.
+    const bool still = move._31 == 0.0f && move._32 == 0.0f;
+    const bool kept = b.tilted ? b.composed.bitmap && move._11 == 1.0f && move._22 == 1.0f && (still || !b.composed.cut) : Lands(b.composed, move, targetSize);
     auto paint = [&]() {
         if (kept) dc_->DrawImage(b.composed.bitmap.Get(), b.composed.at);
         else if (b.tilted) b.seen ? dc_->DrawImage(b.seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR) : void();
@@ -4618,6 +4620,12 @@ size_t SkinView::PanelBytes() const {
             for (ID2D1Bitmap1 *bitmap : {b.text.Get(), b.under.Get()})
                 if (bitmap) bytes += (size_t)bitmap->GetPixelSize().width * bitmap->GetPixelSize().height * 4;
     return bytes;
+}
+
+size_t SkinView::LeftOut() const {
+    size_t panels = 0;
+    for (const Slot &s : slots_) panels += (size_t)std::count_if(s.panels.begin(), s.panels.end(), [](const Built &b) { return b.tooLarge; });
+    return panels;
 }
 
 size_t SkinView::ApartBytes() const {
@@ -5045,11 +5053,29 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         const bool reflected = drawn_.panels[i].reflection.edge != skin::Edge::None;
         if (b.text && !b.live && (b.draws >= 2 || reflected)) Compose(b, drawn_.panels[i], target->GetPixelSize(), reflected);
     }
+    // A panel whose effects need a picture larger than the graphics card makes fails what is drawn with it,
+    // and Direct2D says which by its tag. That one is left out until it is built again, and the others are
+    // drawn: the ones after it go on from there.
     dc_->SetTarget(target);
-    dc_->BeginDraw();
-    for (size_t i = 0; i < s.panels.size(); ++i)
-        if (s.panels[i].text) Composite(target, s.panels[i], i, opacity);
-    const HRESULT hr = dc_->EndDraw();
+    HRESULT hr = S_OK;
+    for (size_t first = 0; first <= s.panels.size();) {
+        dc_->BeginDraw();
+        for (size_t i = first; i < s.panels.size(); ++i) {
+            if (!s.panels[i].text || s.panels[i].tooLarge) continue;
+            dc_->SetTags(i + 1, 0);
+            Composite(target, s.panels[i], i, opacity);
+            // One that may fail is not to take what was drawn before it along.
+            if (s.panels[i].draws < 2) dc_->Flush();
+        }
+        D2D1_TAG failed = 0;
+        hr = dc_->EndDraw(&failed);
+        dc_->SetTags(0, 0);
+        if (hr != D2DERR_INTERMEDIATE_TOO_LARGE || failed <= first || failed > s.panels.size()) break;
+        ALOG(L"skin: panel %zu takes a larger picture than the graphics card makes -- left out", (size_t)failed - 1);
+        s.panels[(size_t)failed - 1].tooLarge = true;
+        hr = S_OK;
+        first = (size_t)failed;
+    }
     dc_->SetTarget(nullptr);
     return SUCCEEDED(hr);
 }

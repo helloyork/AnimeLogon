@@ -2539,6 +2539,73 @@ TEST(alcmotion_a_reflection_is_laid_by_its_far_corners) {
     }
 }
 
+// A reflection laid far past the display and blurred takes a larger picture than Direct2D makes: the panel it is of is
+// left out, and the ones before and after it are drawn, the first time and from then on.
+TEST(alcmotion_a_panel_that_cannot_be_drawn_is_left_out_alone) {
+    const auto square = [](const char *place, const char *colour, const char *more) {
+        return std::string("<div ") + more + " anchor=\"" + place + "\" size=\"10\"><div style=\"width: 3em; height: 1.4em; background: " + colour + "\"></div></div>";
+    };
+    const std::wstring markup = FromUtf8("<settings><reflection edge=\"right\" opacity=\"1\" length=\"1\" blur=\"0.5\" angle=\"17\" perspective=\"2.8\" skew=\"48\"/></settings>" +
+                                         square("top-left", "#FF0000", "") + square("bottom-left", "#00FF00", "extend=\"reflection\"") +
+                                         square("top-right", "#0000FF", ""));
+    const std::map<std::wstring, std::wstring> beyond{{L"p2.plane", L"1.026589 -0.599111 -0.187639 2.370844 0.077876 -0.105283"},
+                                                   {L"p2.reflection-plane", L"75 2.8 0.35"}, {L"p2.size", L"40"}};
+    Canvas canvas;
+    CHECK(canvas.Show(markup, 50, nullptr, beyond));
+    for (int i = 0; i < 4; ++i) {
+        const std::vector<uint8_t> px = canvas.Draw();
+        CHECK(!px.empty() && Where(px, Red).count > 1000 && Where(px, Blue).count > 1000);
+    }
+    CHECK(canvas.view.LeftOut() == 1);
+    // Laid otherwise, it is there again.
+    CHECK(canvas.Show(markup));
+    const std::vector<uint8_t> px = canvas.Draw();
+    CHECK(canvas.view.LeftOut() == 0 && Where(px, Red).count > 1000 && Where(px, Green).count > 1000 && Where(px, Blue).count > 1000);
+}
+
+// Light that reaches far is worked out on a smaller picture (boxview.cpp Light): on a large display it is the light
+// of a small one, larger.
+TEST(alcmotion_a_glow_is_the_same_on_a_display_of_any_size) {
+    for (const auto &[radius, spread] : {std::pair{L"2", L"0"}, std::pair{L"0.6", L"0.5"}, std::pair{L"2", L"0.5"}}) {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<settings><glow strength=\"1\"/></settings><div extend=\"glow\" anchor=\"top-left\" margin=\"0\" size=\"10\">"
+                          L"<div style=\"width: 1em; height: 1em; background: #FF0000\"></div></div>", 50, nullptr,
+                          {{L"glow.radius", radius}, {L"glow.spread", spread}}));
+        const std::vector<uint8_t> little = canvas.Draw();
+        constexpr UINT kTimes = 4;
+        const std::vector<uint8_t> large = canvas.Draw(Canvas::kWidth * kTimes, Canvas::kHeight * kTimes);
+        CHECK(!little.empty() && !large.empty());
+        if (little.empty() || large.empty()) return;
+        int most = 0, apart = 0;
+        for (UINT y = 4; y < Canvas::kHeight / kTimes; y += 5)
+            for (UINT x = 4; x < Canvas::kWidth / kTimes; x += 5) {
+                const int a = little[((size_t)y * Canvas::kWidth + x) * 4 + 2];
+                const int b = large[((size_t)(y * kTimes + 2) * Canvas::kWidth + x * kTimes + 2) * 4 + 2];
+                if (x > 44 || y > 44) most = std::max(most, a);
+                apart = std::max(apart, std::abs(a - b));
+            }
+        std::printf("  radius %ls, spread %ls: up to %d beside it, %d apart\n", radius, spread, most, apart);
+        CHECK(most > 40 && apart <= 14);
+    }
+}
+
+// Tilted over the display's edge, with light round it, a panel that stands still is the same the first time and each
+// time after, when it is drawn from the picture kept of it.
+TEST(alcmotion_a_tilted_panel_cut_at_the_edge_stays_as_it_was_drawn) {
+    Canvas canvas;
+    CHECK(canvas.Show(L"<settings><glow strength=\"1\"/></settings><div extend=\"glow\" anchor=\"top-left\" margin=\"0\" offset-x=\"-4\" size=\"40\" rotate-y=\"30\">"
+                      L"<div style=\"width: 1em; height: 1em; background: #FF0000\"></div></div>"));
+    const std::vector<uint8_t> first = canvas.Draw();
+    CHECK(Where(first, Red).left == 0 && Where(first, Red).count > 1000);
+    for (int i = 0; i < 4; ++i) {
+        const std::vector<uint8_t> again = canvas.Draw();
+        int apart = again.size() == first.size() ? 0 : 255;
+        for (size_t at = 0; at < again.size() && at < first.size(); ++at) apart = std::max(apart, std::abs(again[at] - first[at]));
+        CHECK(apart <= 2);
+    }
+    CHECK(canvas.view.ComposedBytes() > 0);
+}
+
 TEST(alcmotion_a_panels_plane_is_none_or_six_numbers_that_can_be_seen) {
     const auto c = Compile(L"<div plane=\"0.8 0 0.1 0.9 0.02 0\">a</div>");
     CHECK(c != nullptr);

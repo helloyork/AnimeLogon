@@ -128,6 +128,7 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 - The line width settings of **Ring spectrum** and **Performance chart** now have an effect.
 - The background plate takes in the AM/PM of **Clock** and the icon of **Now playing**; a reflection begins at the plate's lower edge; the time of **Word clock** can be read on a light plate.
 - A picture that fills a frame with a border no longer leaves a thin line between them.
+- When the effects of a component are larger than the graphics card can draw, only that part is missing and the other components are still shown.
 - Putting a component's **Rotation** back keeps the component where it is.
 - Importing a font file that a theme was missing shows the theme in that font at once.
 - When a theme package is too large, the message says which file and how large it may be. When a theme package or a component was made for a later version, the message says that AnimeLogon needs to be updated.
