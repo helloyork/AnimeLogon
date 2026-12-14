@@ -2864,7 +2864,7 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     // does not, has none.
     const auto c = Compile(L"<settings><properties><reflection edge=\"bottom\" opacity=\"0.5\" angle=\"-30\"/></properties></settings>"
                            L"<div extend=\"reflection\">a</div><div>b</div>");
-    CHECK(c && c->groups.size() == 1 && c->settings.size() == 6);
+    CHECK(c && c->groups.size() == 1 && c->settings.size() == 7);
     if (!c) return;
     CHECK(c->groups[0].preset == alc::Preset::Reflection && c->groups[0].properties && c->settings[0].id == L"reflection.edge");
     const skin::Resolved r = alc::Instance(c, {{L"reflection.edge", L"left"}, {L"reflection.blur", L"0.1"}, {L"reflection.gap", L"9"}})
@@ -2876,9 +2876,9 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
           p.gap == 0.05f);  // a gap of 9 is out of range
     CHECK(r.panels[1].reflection == skin::Reflection{});
 
-    // The settings app offers its six settings, kept under reflection.<id>; the parts are the panels.
+    // The settings app offers its seven settings, kept under reflection.<id>; the parts are the panels.
     const skin::Skin s = skin::FromFormat2(c, L"");
-    CHECK(s.settings.size() == 6 && s.settings[0].group == L"reflection" && skin::Parts(s).size() == 2);
+    CHECK(s.settings.size() == 7 && s.settings[0].group == L"reflection" && skin::Parts(s).size() == 2);
     CHECK(s.settings[0].kind == skin::SettingKind::Choice && s.settings[0].options.size() == 5 && s.settings[0].fallback == L"bottom");
     CHECK(skin::Accepts(s, L"reflection.angle", L"-75") && !skin::Accepts(s, L"reflection.angle", L"76"));
     CHECK(skin::Accepts(s, L"reflection.edge", L"right") && !skin::Accepts(s, L"reflection.edge", L"middle"));
@@ -2955,6 +2955,108 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     const int y = (int)std::lround((box.top + box.bottom) / 2), x = (int)std::lround(box.left);
     CHECK(side.size() == px.size() && side[((size_t)y * Canvas::kWidth + x - 2) * 4 + 2] > 220 &&
           side[((size_t)y * Canvas::kWidth + x - 2 * height - 4) * 4 + 2] == 0);
+}
+
+TEST(alcmotion_a_reflection_turns_with_its_panel_or_stays_upright) {
+    CHECK(Fails(L"<settings><reflection turn=\"30\"/></settings><div>a</div>", L"\"30\" is not a value for turn"));
+    const auto c = Compile(L"<settings><reflection edge=\"bottom\" turn=\"true\"/></settings><div extend=\"reflection\">a</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    auto turns = [&](const std::map<std::wstring, std::wstring> &values) { return alc::Instance(c, values).Render(At()).panels[0].reflection.turn; };
+    CHECK(turns({}) && !turns({{L"reflection.turn", L"off"}}) && !skin::Reflection{}.turn);
+    CHECK(skin::Accepts(skin::FromFormat2(c, L""), L"reflection.turn", L"on") && theme::IsSetKey(L"reflection.turn"));
+
+    // A block 4 em by 1, red on its left and blue on its right, in a component of 36 pixels to the em.
+    const float em = Canvas::kHeight * 0.1f;
+    // Its anchor's point is moved far enough in for all of it to be on the display however it is turned.
+    auto block = [](const std::wstring &anchor, const wchar_t *extend) {
+        const std::wstring in = anchor == L"top-left" ? L" offset-x=\"40\" offset-y=\"35\"" : anchor == L"right" ? L" offset-x=\"-30\"" : L"";
+        return std::wstring(L"<settings><reflection/><backdrop id=\"plate\" shape=\"plate\" color=\"#00FF00\" opacity=\"1\" radius=\"0\""
+                            L" padding-x=\"0.5\" padding-y=\"0.5\"/></settings><div anchor=\"") +
+               anchor + L"\"" + in + L" margin=\"15\" size=\"10\" extend=\"" + extend +
+               L"\"><div style=\"display: flex; width: 4em; height: 1em\"><div style=\"width: 2em; height: 1em; background: #FF0000\"></div>"
+               L"<div style=\"width: 2em; height: 1em; background: #0000FF\"></div></div></div>";
+    };
+    struct Shown {
+        std::vector<uint8_t> px;
+        SkinView::Bound bound;
+        D2D1_RECT_F reach{};
+    };
+    auto show = [&](const std::wstring &markup, float degrees, const wchar_t *turn, const wchar_t *side, Shown *out) {
+        Canvas canvas;
+        if (!canvas.Show(markup, 50, nullptr,
+                         {{L"p1.rotate", std::to_wstring(degrees)}, {L"reflection.edge", side}, {L"reflection.turn", turn},
+                          {L"reflection.opacity", L"1"}, {L"reflection.length", L"1"}, {L"reflection.gap", L"0"}}))
+            return false;
+        out->px = canvas.Draw();
+        const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+        if (bounds.empty() || out->px.size() != (size_t)Canvas::kWidth * Canvas::kHeight * 4 || !canvas.view.Reach(0, &out->reach)) return false;
+        out->bound = bounds[0];
+        return true;
+    };
+    // The colour, red, green and blue, `x` and `y` em from the middle of the block, along it and across it as
+    // it is turned when `along`, along the display otherwise.
+    struct Colour {
+        int r, g, b;
+    };
+    auto at = [&](const Shown &s, float x, float y, bool along) {
+        const float a = along ? s.bound.rotate * 3.14159265f / 180.0f : 0.0f;
+        const int px = (int)std::floor((s.bound.frame.left + s.bound.frame.right) / 2.0f + (x * std::cos(a) - y * std::sin(a)) * em);
+        const int py = (int)std::floor((s.bound.frame.top + s.bound.frame.bottom) / 2.0f + (x * std::sin(a) + y * std::cos(a)) * em);
+        if (px < 0 || py < 0 || px >= (int)Canvas::kWidth || py >= (int)Canvas::kHeight) return Colour{-1, -1, -1};
+        const uint8_t *p = &s.px[((size_t)py * Canvas::kWidth + px) * 4];
+        return Colour{p[2], p[1], p[0]};
+    };
+    auto none = [](const Colour &c) { return c.r == 0 && c.g == 0 && c.b == 0; };
+
+    // With its panel, whatever the turn and whichever point the panel turns about: each end's reflection is
+    // beyond that end's own edge, as strong as the other's.
+    for (const wchar_t *anchor : {L"center", L"top-left", L"right"})
+        for (const float degrees : {0.0f, 30.0f, -12.5f, 90.0f, -90.0f, 137.0f, 180.0f}) {
+            Shown s;
+            const bool shown = show(block(anchor, L"reflection"), degrees, L"true", L"bottom", &s);
+            CHECK(shown);
+            if (!shown) continue;
+            const Colour red = at(s, -1.5f, 0.75f, true), blue = at(s, 1.5f, 0.75f, true);
+            const bool right = red.r > 140 && red.r < 180 && red.b == 0 && blue.b > 140 && blue.b < 180 && blue.r == 0 &&
+                               std::abs(red.r - blue.b) <= 8 && none(at(s, -1.5f, -0.7f, true)) && none(at(s, 1.5f, -0.7f, true)) &&
+                               none(at(s, 0.0f, 1.7f, true)) && none(at(s, -2.2f, 0.75f, true)) && none(at(s, 2.2f, 0.75f, true));
+            if (!right) std::printf("  %ls turned %.1f: red %d, blue %d\n", anchor, degrees, red.r, blue.b);
+            CHECK(right);
+            const Spot lit = Where(s.px, [](int b, int g, int r) { return b > 2 || g > 2 || r > 2; });
+            CHECK(lit.left >= s.reach.left - 1 && lit.right <= s.reach.right + 1 && lit.top >= s.reach.top - 1 && lit.bottom <= s.reach.bottom + 1);
+        }
+
+    // Beyond another of its own edges: the red end's, at the block's left.
+    Shown left;
+    CHECK(show(block(L"center", L"reflection"), 30.0f, L"true", L"left", &left));
+    if (!left.px.empty()) CHECK(at(left, -2.5f, 0.0f, true).r > 180 && none(at(left, 0.0f, 0.75f, true)) && none(at(left, 2.5f, 0.0f, true)));
+
+    // Upright: mirrored straight down beyond the lowest point of the block, the nearer end stronger, and so
+    // leaning the other way; nothing beyond the block's own edge.
+    Shown upright;
+    CHECK(show(block(L"center", L"reflection"), 30.0f, L"false", L"bottom", &upright));
+    if (!upright.px.empty()) {
+        const float lowest = 2.0f * 0.5f + 0.5f * 0.8660254f, down = 1.5f * 0.5f, across = 1.5f * 0.8660254f;
+        const Colour red = at(upright, -across, 2 * lowest + down, false), blue = at(upright, across, 2 * lowest - down, false);
+        CHECK(red.r > 10 && red.r < 60 && red.b == 0 && blue.b > 140 && blue.b < 190 && blue.r == 0);
+        CHECK(none(at(upright, -1.5f, 0.75f, true)));
+    }
+
+    // A panel that is not turned has the same reflection either way.
+    Shown on, off;
+    CHECK(show(block(L"center", L"reflection"), 0.0f, L"true", L"bottom", &on) && show(block(L"center", L"reflection"), 0.0f, L"false", L"bottom", &off) &&
+          on.px == off.px);
+
+    // Beyond the plate it is on, and none of it over that plate.
+    for (const float degrees : {30.0f, 90.0f}) {
+        Shown plated;
+        const bool shown = show(block(L"center", L"plate reflection"), degrees, L"true", L"bottom", &plated);
+        CHECK(shown);
+        if (!shown) continue;
+        const Colour plate = at(plated, -1.5f, 0.75f, true), beyond = at(plated, -1.5f, 1.2f, true), red = at(plated, -1.5f, 1.9f, true);
+        CHECK(plate.g == 255 && plate.r == 0 && beyond.g > 180 && beyond.g < 250 && beyond.r == 0 && red.r > 50 && red.g == 0);
+    }
 }
 
 TEST(alcmotion_text_effects_reach_every_text_of_a_panel) {

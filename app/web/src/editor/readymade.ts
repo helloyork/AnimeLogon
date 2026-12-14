@@ -18,6 +18,13 @@ export function presetViewKey(g: Group, st: Setting) {
   return undefined;
 }
 
+// Whether one of the component's reflections stays upright on the screen as the component turns, leaning the
+// other way, instead of turning with it: a picture of the component turned is then not how it looks turned.
+export const mirrorsUpright = (groups: Group[] = [], list: Setting[] = []) => groups.some(g => {
+  const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
+  return g.preset === 'reflection' && value('edge') !== 'none' && !['true', 'on'].includes(value('turn') ?? '');
+});
+
 // What shapes a plate; a glow has none of it.
 const PLATE = ['fill', 'radius', 'padding_x', 'padding_y', 'blur', 'saturation', 'outline', 'outline_color', 'outline_width', 'outline_glow', 'drop'];
 const GLASS = ['acrylic', 'clear', 'light'];
