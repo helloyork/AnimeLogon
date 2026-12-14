@@ -6,7 +6,7 @@
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
 
-[English](README.md) · [下载](https://github.com/helloyork/AnimeLogon/releases/latest) · [文档](documentation/README.zh-CN.md) · [更新日志](CHANGELOG.zh-CN.md)
+[English](README.md) · [下载](https://github.com/helloyork/AnimeLogon/releases/latest) · [网站](https://animelogon.com) · [文档](https://animelogon.com/docs/guide) · [更新日志](CHANGELOG.zh-CN.md)
 
 AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片、网页和动态场景壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
 
@@ -45,7 +45,7 @@ AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用
 2. 选择「导入… › 主题」并选择壁纸，导入的主题立即生效。
 3. 按 <kbd>Win</kbd>+<kbd>L</kbd> 显示锁屏。按任意键或单击鼠标，进入 Windows 登录界面。
 
-组件、轮播和 Editor 的用法见[使用说明](documentation/usage.zh-CN.md)。
+组件、轮播和设置的用法见[使用指南](https://animelogon.com/docs/guide)，制作动态主题见 [Editor 教程](https://animelogon.com/docs/create/editor#tutorials)。
 
 ## 对系统的更改
 
@@ -63,6 +63,8 @@ AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用
 在 Windows 中打开 **设置 > 应用 > 已安装的应用**，找到 AnimeLogon，选择 **卸载**。主题、壁纸和设置默认保留。
 
 ## 文档
+
+面向用户和创作者的完整文档位于 [animelogon.com](https://animelogon.com/docs/guide)。本仓库中的文档：
 
 | 文档 | 内容 |
 |---|---|

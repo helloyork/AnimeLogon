@@ -119,7 +119,7 @@ worked out reaches your plugin without an update of it.
 Each field is there only when `size` reaches it:
 
 - `soundLevel` and `voiceLevel` are in every AnimeLogon that runs plugins (1.2.0 and later).
-- `soundDevice` is new after AnimeLogon 1.2.1. Under 1.2.1 or older you may, in host mode, read
+- `soundDevice` is new in AnimeLogon 1.3. Under 1.2.1 or older you may, in host mode, read
   `audio_device` from `%ProgramData%\AnimeLogon\settings.ini` yourself, which is what the field would
   say: UTF-8 `key = value` lines, a line beginning with `#` or `;` is a comment, and `auto` or no such line means none is
   chosen. Your plugin then plays where the person chose under those versions too, and an update of it
@@ -173,7 +173,7 @@ An engine that takes one takes them all. Draw each, from the lowest up, into you
 layer k's channel of the cover of that moment, then `furniture` over everything. `Status::furniture` speaks
 for all of them. With `layerCount` 0, `furniture` carries every component.
 
-New after AnimeLogon 1.2.1, which refuses a plugin that has `<layers>`.
+New in AnimeLogon 1.3; earlier versions refuse a plugin that has `<layers>`.
 
 ## On the lock screen (host mode)
 
@@ -287,7 +287,7 @@ screen:
   picked as it looks now, and move `roomRevision` on if the picture changed: the still and the sign-in
   background are named by it, and one with the same revision is not baked again.
 
-From the version after 1.2.1, none of them is started while the display is off, nor until it has been
+From AnimeLogon 1.3, none of them is started while the display is off, nor until it has been
 back on for 20 seconds. A lock before then comes up on the still there is, which may be hours old, as it
 may be after the PC slept: if your picture follows the time of day, remember the light you drew the still
 in and start the first frame from it, so that the screen moves on to the present instead of jumping.

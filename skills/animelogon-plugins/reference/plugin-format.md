@@ -251,7 +251,7 @@ neither that layer nor one over it covers it; the engine says with each frame ho
 - A version that lists a layer more than the one before puts it directly over the layer before it in
   themes whose components have been moved among the layers.
 
-New after AnimeLogon 1.2.1, which refuses a plugin that has `<layers>`.
+New in AnimeLogon 1.3; earlier versions refuse a plugin that has `<layers>`.
 
 ### `<migrate>`
 

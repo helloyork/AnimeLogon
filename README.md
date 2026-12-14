@@ -6,7 +6,7 @@
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
 
-[简体中文](README.zh-CN.md) · [Download](https://github.com/helloyork/AnimeLogon/releases/latest) · [Documentation](documentation/README.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Download](https://github.com/helloyork/AnimeLogon/releases/latest) · [Website](https://animelogon.com/en) · [Documentation](https://animelogon.com/en/docs/guide) · [Changelog](CHANGELOG.md)
 
 AnimeLogon is a customizable replacement for the Windows 10 and Windows 11 lock screen. It supports
 video, picture, web page and animated scene wallpapers, with clocks, calendars, media controls, audio
@@ -54,7 +54,8 @@ To update, run the setup program of the new version. Themes and settings are kep
 3. Press <kbd>Win</kbd>+<kbd>L</kbd> to show the lock screen. Any key or a click opens the Windows
    sign-in screen.
 
-See [Using AnimeLogon](documentation/usage.md) for components, rotation and the Editor.
+See the [user guide](https://animelogon.com/en/docs/guide) for components, rotation and settings, and the
+[Editor tutorials](https://animelogon.com/en/docs/create/editor#tutorials) for making animated themes.
 
 ## Changes to Windows
 
@@ -74,6 +75,9 @@ In Windows, open **Settings > Apps > Installed apps**, find AnimeLogon and selec
 wallpapers and settings are kept by default.
 
 ## Documentation
+
+Guides for users and creators are on [animelogon.com](https://animelogon.com/en/docs/guide). The documents in this
+repository:
 
 | Document | Contents |
 |---|---|
