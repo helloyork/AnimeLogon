@@ -8,7 +8,7 @@
 // where it is not found, unavailable, saying why. While another import runs (the busy bar is up),
 // none is available. Plugins are left out: they are installed from the settings page, or by a double
 // click on the file.
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import {
   ArrowLeft16Regular,
@@ -38,6 +38,16 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
   const [step, setStep] = useState<'what' | 'theme' | 'web'>(asked ? 'theme' : 'what');
   const [interactive, setInteractive] = useState(false);
   const close = () => closeDialog(d.id);
+  // The button that changes the step goes away with the step it is on, and the focus would go with it: out of the dialog,
+  // where Esc no longer closes it. It goes on to the first choice of the step shown or, back from one, to the kind that led
+  // there.
+  const content = useRef<HTMLDivElement>(null), was = useRef(step);
+  useLayoutEffect(() => {
+    if (was.current === step) return;
+    const shown = content.current;
+    (shown?.querySelector<HTMLElement>(`[data-opens="${was.current}"]`) ?? shown?.querySelector<HTMLElement>('.kind, input'))?.focus();
+    was.current = step;
+  }, [step]);
   const choose = (kind: ImportKind | 'workshop') => {
     close();
     importKind(kind, d.from);
@@ -61,11 +71,11 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
               </span>
             ) : step === 'theme' ? tr('dialog.import.theme.title') : tr('dialog.import.title')}
           </DialogTitle>
-          <DialogContent>
+          <DialogContent ref={content}>
             {step === 'what' ? (
               <div className="kinds">
                 <Kind icon={<ImageMultiple20Regular />} name={tr('dialog.import.theme')} detail={tr('dialog.import.theme.detail')}
-                  unavailable={busy} more onChoose={() => setStep('theme')} />
+                  unavailable={busy} opens="theme" onChoose={() => setStep('theme')} />
                 {/* A file dialog follows, then the administrator's approval to install what is chosen. */}
                 <Kind icon={<PuzzlePiece20Regular />} name={tr('dialog.import.component')} shield detail={tr('dialog.import.component.detail')}
                   types={types(s.env.importable.component ?? [])} unavailable={busy}
@@ -95,7 +105,7 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                 {/* Whether it takes clicks is asked first; the folder dialog follows, then the approval. */}
                 {s.env.web && (
                   <Kind icon={<Globe20Regular />} name={tr('dialog.import.web')} detail={tr('dialog.import.web.detail')}
-                    types={tr('dialog.import.web.types')} unavailable={busy} more onChoose={() => setStep('web')} />
+                    types={tr('dialog.import.web.types')} unavailable={busy} opens="web" onChoose={() => setStep('web')} />
                 )}
               </div>
             )}
@@ -134,29 +144,29 @@ export function InteractiveSwitch({ value, onChange }: { value: boolean; onChang
 }
 
 // One kind: a button named by its name and described by what it makes and the types it takes; with
-// `more`, it opens further kinds to choose from, which a chevron shows. An unavailable one can still
+// `opens`, it leads to that step of the dialog, which a chevron shows. An unavailable one can still
 // be reached by the keyboard, so its reason is read out, but does nothing.
-function Kind({ icon, name, shield, detail, types, more, unavailable, onChoose }: {
+function Kind({ icon, name, shield, detail, types, opens, unavailable, onChoose }: {
   icon: ReactNode;
   name: string;
   shield?: boolean;
   detail: string;
   types?: string;
-  more?: boolean;
+  opens?: string;
   unavailable?: boolean;
   onChoose: () => void;
 }) {
   const id = useId();
   return (
     <button type="button" className={cx('kind', unavailable && 'off')} aria-labelledby={id + 'n'} aria-describedby={types ? `${id}d ${id}t` : id + 'd'}
-      aria-disabled={unavailable || undefined} onClick={() => !unavailable && onChoose()}>
+      aria-disabled={unavailable || undefined} data-opens={opens} onClick={() => !unavailable && onChoose()}>
       <span className="kind-icon" aria-hidden="true">{icon}</span>
       <span className="kind-text">
         <span className="kind-name" id={id + 'n'}>{shield && <UacShield />}{name}</span>
         <span className="t-cap" id={id + 'd'}>{detail}</span>
         {types && <span className="t-cap3" id={id + 't'}>{types}</span>}
       </span>
-      {more && <span className="kind-more" aria-hidden="true"><ChevronRight20Regular /></span>}
+      {opens && <span className="kind-more" aria-hidden="true"><ChevronRight20Regular /></span>}
     </button>
   );
 }

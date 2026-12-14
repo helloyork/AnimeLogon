@@ -130,6 +130,7 @@ Changes merged into the develop branch for the next release.
 
 ### Fixed
 
+- In **Import…**, **Esc** closes the dialog after choosing **Theme** or going back as well, and the keyboard goes on from the choice that was made.
 - In the Editor, the controls of every properties panel begin and end at the same two lines, and the numbers and sliders are of one width. The button that folds the timeline is no longer cut off in a narrow window.
 - Two colors of a gradient can be dragged to the same place anywhere on its bar, which gives a sharp edge between them. At about half of the places, 33% among them, the whole gradient went back to its default.
 - On a theme's page and in the Editor, zooming the stage with Ctrl and the wheel or a touchpad's pinch keeps the point under the pointer where it is, at any zoom and any display scaling; before, it slipped away, most of all when zooming out or near the stage's edges. Ctrl and + or − zoom about the pointer too while it is over the stage. The stage can be zoomed out to 20 %, where a component far larger than the screen shows whole, and moved until only a strip of it is left in view; Ctrl+0 shows it whole again.
