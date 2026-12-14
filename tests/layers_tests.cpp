@@ -39,6 +39,7 @@
 #include "exporter.h"
 #include "library.h"
 #include "offscreen.h"
+#include "oneminute.h"
 #include "pictures.h"
 #include "plan.h"
 #include "scenestills.h"
@@ -254,14 +255,6 @@ Picture DrawnAside(app::Pictures &pictures, const theme::Theme &t, UINT width, U
         if (SUCCEEDED(co)) CoUninitialize();
     }).join();
     return aside;
-}
-
-// The moon reads the time to the minute, so a stack with it drawn just before a minute turns and again just
-// after is two pictures. Waits, if less than a quarter of this minute is left, for the next one to begin.
-void InOneMinute() {
-    SYSTEMTIME t{};
-    GetLocalTime(&t);
-    if (t.wSecond >= 45) Sleep((DWORD)((60 - t.wSecond) * 1000 - t.wMilliseconds + 100));
 }
 
 // The same pictures, to the byte.

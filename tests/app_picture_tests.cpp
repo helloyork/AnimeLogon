@@ -43,6 +43,7 @@
 #include "json.h"
 #include "library.h"
 #include "livepanels.h"
+#include "oneminute.h"
 #include "parts.h"
 #include "pictures.h"
 #include "wall.h"
@@ -1548,6 +1549,7 @@ TEST(AppPicturesShowComponentsBetweenAPluginsLayers) {
         bool left = false, lowLeft = false, right = false;
     };
     const auto drawn = [&](float blur) {
+        InOneMinute();  // the theme has a clock
         app::Pictures pictures(library);
         theme::Theme t = library.Edited(kTheme), bare = t, over = t;
         t.blur = bare.blur = over.blur = blur;
