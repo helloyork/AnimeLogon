@@ -156,7 +156,7 @@ export const subscribe = (f: () => void) => {
   listeners.add(f);
   return () => { listeners.delete(f); };
 };
-export const useStore = () => useSyncExternalStore(subscribe, getState);
+export const useStore = () => useSyncExternalStore(subscribe, getState, getState);
 
 /* --- toasts: shown by the Toaster in App --- */
 // A toast's button: its label, and the message it sends the native side.

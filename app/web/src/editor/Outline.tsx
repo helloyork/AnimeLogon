@@ -108,13 +108,12 @@ function Rows({ r }: { r: Reorder }) {
   );
 }
 
-// Adding one: above the topmost layer, and where there are layers also under the lowest, over the
-// background. Without layers one place is enough, under the components.
-function AddRow({ under }: { under: boolean }) {
+// Adding one, always on top of everything there is: a layer, a plug-in's classroom say, could hide all of a component
+// added under it. From there it is dragged to where it should be.
+function AddRow() {
   const t = useStore().open!;
   return (
-    <button type="button" className="add-row" disabled={t.room <= 0} onClick={() => startAdding(under)}
-      aria-label={under ? tr('outline.add_under') : undefined} title={under ? tr('outline.add_under') : undefined}>
+    <button type="button" className="add-row" disabled={t.room <= 0} onClick={() => startAdding()}>
       <Add16Regular />{tr('inspector.add')}
     </button>
   );
@@ -126,9 +125,10 @@ export function Outline() {
   const r = useReorder(t.stack);
   return (
     <div className={cx('outline', layered && 'layered')}>
-      {layered && <AddRow under={false} />}
+      {/* Over the topmost layer, where the new one goes; without layers, under the components. */}
+      {layered && <AddRow />}
       <Rows r={r} />
-      <AddRow under={layered} />
+      {!layered && <AddRow />}
       <div className="item ground">
         <img className="pic" src={wallpaperUrl(wp.ref)} alt="" draggable={false} />
         <span className="tx" title={wp.name}>
