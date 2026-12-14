@@ -122,6 +122,7 @@ const FieldSpec kFields[] = {
     {L"Service", L"ready", Type::Switch, nullptr, nullptr},
     {L"Panel", L"width", Type::Number, nullptr, nullptr},
     {L"Panel", L"height", Type::Number, nullptr, nullptr},
+    {L"Panel", L"tilted", Type::Switch, nullptr, nullptr},
     {L"Pointer", L"x", Type::Number, nullptr, nullptr},
     {L"Pointer", L"y", Type::Number, nullptr, nullptr},
     {L"Notifications", L"count", Type::Number, nullptr, kNotLocked},

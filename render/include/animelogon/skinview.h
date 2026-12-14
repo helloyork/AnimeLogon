@@ -41,7 +41,8 @@ constexpr float kPanelStaysOn = 0.25f;
 // spectrum far larger than the screen behind a figure, cut off by the screen's edges. A larger one
 // is drawn smaller to fit. It is made that large by a theme or a person (skin::Panel::grown): at its
 // component's own size it is drawn smaller to fit between its margins, a spectrum within the display's
-// width, as it always has been, and so it is at any size across a display taller than wide.
+// width, as it always has been, and so it is at any size across a display taller than wide. One with a
+// spectrum that is tilted may be as large at any size.
 constexpr float kPanelLargest = 4.0f;
 
 // How far to move a panel whose box runs from `lo` to `hi` along one direction of a display
@@ -387,6 +388,7 @@ private:
         std::array<float, 3> tiltedAs{};
         std::optional<tilt::Plane> planeAs;
         float wanted = 0.0f;  // how dense it was to be drawn (Dense), `dense` being less where that is too large
+        D2D1_SIZE_F whole{};  // how large the bitmap of all it paints is, or would be where that is cut
         tilt::View view;  // the same for the panel drawn flat in the target's own pixels (Bound::tilt)
         // Everything it paints, flat, recorded; and that as it is seen, in the target's pixels: an effect
         // that draws it, and once it is at rest an image of it (`composed`).
@@ -628,6 +630,9 @@ private:
     bool BuildTilted(Built &built, size_t panel, UINT width, UINT height);
     // How dense a tilted panel built as `b` is to be drawn for how it is tilted in `panel`.
     static float Dense(const Built &b, const skin::Panel &panel);
+    // How many times as large a tilted panel's bitmap may at most be as `whole` (Built::whole): less than 1 for
+    // one larger than a bitmap can be.
+    float Thinned(const D2D1_SIZE_F &whole) const;
     // The same, with the elements whose keys `apart` holds drawn apart (Built::Apart); false with
     // `refused` set, and `built` left half made, when one of them cannot be.
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused);

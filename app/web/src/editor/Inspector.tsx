@@ -18,6 +18,7 @@ import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
 import { adjustment, centreOf, clamp, cornersTo, geometry, isLaid, isReflectionLaid, laidAt, offsetsTiltedTo, offsetsTurnedTo, placeCentre, planeCorners, planeHeldAt, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
+import { widthKept } from './keepon';
 import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
 import { areaRef, useAreaTool } from './areatool';
@@ -492,14 +493,21 @@ function TiltView({ inst, pk }: { inst: Instance; pk: string }) {
   const tilts = tiltsOf(inst.id, pk), panel = inst.parts?.find(p => p.key === pk), name = tr('inspector.transform3d');
   const at = (attr: string) => +(draft?.[`${pk}.${attr}`] ?? valueOf(inst.id, `${pk}.${attr}`)) || 0;
   const tilted = !!at('rotate-x') || !!at('rotate-y');
+  // What else is set as it is first tilted, so that it stays as wide as it is drawn: a spectrum's width.
+  const setting = (id: string) => +(inst.settings?.find(s => s.id === id)?.value ?? 0) || 1;
+  const asDrawn = (): Record<string, string> => {
+    const width = g && !g.tilt && inst.ref === 'spectrum' ? widthKept(setting('width'), setting('spectrum.height'), g.fr.width, g.em) : null;
+    return width ? { width } : {};
+  };
   const write = (values: Record<string, string>, gesture?: number) => {
     const to = (attr: string) => +(values[`${pk}.${attr}`] ?? valueOf(inst.id, `${pk}.${attr}`)) || 0;
     const size = +valueOf(inst.id, pk + '.size') || 10;
+    if (to('rotate-x') || to('rotate-y')) values = { ...values, ...asDrawn() };
     keeping(values, g => offsetsTiltedTo(g, size, to('rotate-x'), to('rotate-y'), to('perspective')), gesture);
   };
   const byAngles = { [pk + '.plane']: 'none', [pk + '.reflection-plane']: 'none' };
   // From how it is seen now, whichever way.
-  const lay = () => setValue(inst.id, pk + '.plane', g ? laidAt(g).plane : '1 0 0 1 0 0');
+  const lay = () => setValues(inst.id, { [pk + '.plane']: g ? laidAt(g).plane : '1 0 0 1 0 0', ...asDrawn() });
   const corner = (i: number, across: boolean, v: number, gesture?: number) => keeping({}, g => cornersTo(g, planeCorners(g).map((p, j) =>
     (j !== i ? p : across ? { x: g.f.left + (v / 100) * g.W, y: p.y } : { x: p.x, y: g.f.top + (v / 100) * g.H }))), gesture);
   const quad = laid && g ? planeCorners(g) : null;

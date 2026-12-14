@@ -4938,8 +4938,9 @@ private:
                                                              [](const Directive &d) { return d.kind == Directive::Kind::Extend; })) &&
                         !CheckExtend(node, panel))
                         return false;
-                    // What a panel holds reads its box as Panel.width and Panel.height, and where the
-                    // pointer is over it as Pointer.x and Pointer.y (nil while it is elsewhere).
+                    // What a panel holds reads its box as Panel.width and Panel.height, whether it is tilted as
+                    // Panel.tilted, and where the pointer is over it as Pointer.x and Pointer.y (nil while it
+                    // is elsewhere).
                     if (panel) locals->push_back(L"Panel"), locals->push_back(L"Pointer");
                     ++elementDepth_;
                     const bool checked = Check(node.children, locals);

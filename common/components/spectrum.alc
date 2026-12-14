@@ -9,7 +9,7 @@
      offers; everything else is a setting. -->
 
 <settings>
-  <number id="width" label="宽度" detail="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。" default="13" min="1" max="80" step="0.1"/>
+  <number id="width" label="宽度" detail="以频谱高度的倍数计；未进行 3D 变换时，宽度不超过屏幕。" default="13" min="1" max="80" step="0.1"/>
   <choice id="mode" label="样式" default="bars">
     <option value="bars" label="柱形"/>
     <option value="blocks" label="分段">
@@ -99,7 +99,7 @@
             peak={Settings.spectrum.peak}
             low={Settings.spectrum.low}
             high={Settings.spectrum.high}
-            style="width: min({Settings.width * Settings.spectrum.height}rem, 100vw); height: {Settings.spectrum.height}rem; opacity: {Settings.spectrum.opacity}"/>
+            style="width: min({Settings.width * Settings.spectrum.height}rem, {Panel.tilted and 400 or 100}vw); height: {Settings.spectrum.height}rem; opacity: {Settings.spectrum.opacity}"/>
     </div>
   {/if}
 </div>
@@ -114,7 +114,7 @@
 <strings lang="en">
   <string key="音频频谱">Audio spectrum</string>
   <string key="宽度">Width</string>
-  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">As a multiple of the spectrum's height. Wider than the screen, it spans the screen's full width.</string>
+  <string key="以频谱高度的倍数计；未进行 3D 变换时，宽度不超过屏幕。">As a multiple of the spectrum's height. Without a 3D transform, it is no wider than the screen.</string>
   <string key="样式">Style</string>
   <string key="柱形">Bars</string>
   <string key="曲线">Line</string>
@@ -180,7 +180,7 @@
 <strings lang="ja">
   <string key="音频频谱">オーディオ スペクトラム</string>
   <string key="宽度">幅</string>
-  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">スペクトラムの高さに対する倍率です。画面の幅を超える場合は、画面の幅いっぱいに表示されます。</string>
+  <string key="以频谱高度的倍数计；未进行 3D 变换时，宽度不超过屏幕。">スペクトラムの高さに対する倍率です。3D 変形をしていない場合は、画面の幅を超えません。</string>
   <string key="样式">スタイル</string>
   <string key="柱形">バー</string>
   <string key="曲线">曲線</string>
@@ -246,7 +246,7 @@
 <strings lang="zh-Hant">
   <string key="音频频谱">音訊頻譜</string>
   <string key="宽度">寬度</string>
-  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">以頻譜高度的倍數計算；超出螢幕寬度時，與螢幕同寬。</string>
+  <string key="以频谱高度的倍数计；未进行 3D 变换时，宽度不超过屏幕。">以頻譜高度的倍數計算；未進行 3D 變換時，寬度不超過螢幕。</string>
   <string key="样式">樣式</string>
   <string key="柱形">柱形</string>
   <string key="曲线">曲線</string>

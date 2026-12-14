@@ -1635,6 +1635,7 @@ private:
         expr::Table box;
         Put(box, L"width", Value::Number(width));
         Put(box, L"height", Value::Number(height));
+        Put(box, L"tilted", Value::Boolean(panel.Tilted()));
         inside.Set(L"Panel", TableOf(std::move(box)));
         inside.Set(L"Pointer", PointerHere());
 

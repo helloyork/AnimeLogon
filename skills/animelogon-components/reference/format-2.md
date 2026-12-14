@@ -553,7 +553,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
 - Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is mirrored straight down, beyond the lowest point of the turned panel, unless its `turn` is on ([Reflection](#settings-reflection)). `Pointer` is measured on the panel's box as if it were not turned.
 - Any panel can be tilted (`rotate-y`, `rotate-x`, `perspective`), as it can be rotated; see [Tilt](#markup-tilt). The person can also lay it on a flat surface in the wallpaper by its corners; see [Fitting the corners](#markup-plane).
-- At the size your component gives it, a panel wider than the space between its margins (one with a spectrum: wider than the screen) is drawn smaller to fit, such as one with a long title, or a frame on a narrower screen. The person can make it larger than that and larger than the screen, up to four times the screen each way, and place it partly past the screen's edges, which cut it off: a quarter of it stays on the screen in each direction, or a quarter of the screen where the panel is longer than the screen. Larger than that, it is drawn smaller to fit. A panel as long as the screen (`width: 100vw`) is centred on it. On a screen taller than wide, a panel stays within its margins across it (one with a spectrum within the screen's width), and is drawn smaller to fit.
+- At the size your component gives it, a panel wider than the space between its margins (one with a spectrum: wider than the screen) is drawn smaller to fit, such as one with a long title, or a frame on a narrower screen. The person can make it larger than that and larger than the screen, up to four times the screen each way, and place it partly past the screen's edges, which cut it off: a quarter of it stays on the screen in each direction, or a quarter of the screen where the panel is longer than the screen. Larger than that, it is drawn smaller to fit. A tilted panel with a spectrum may be up to four times as wide as the screen at any size, as it is seen narrower than it is. A panel as long as the screen (`width: 100vw`) is centred on it. On a screen taller than wide, a panel stays within its margins across it (one with a spectrum within the screen's width), and is drawn smaller to fit.
 - Any panel's entrance can be delayed (`delay`); a component cannot prevent it. During the delay nothing of the panel shows; then it comes in by its `enter-delay`, `enter` and `enter-duration`, and its CSS animations (`animation`) start, as if the panel were drawn for the first time then. The theme page's previews and stills show the panel as it is once it has come in.
 
 `resize` says how the person may resize a panel:
@@ -564,7 +564,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 | `none` | It can only be moved; its size stays as the markup writes it. |
 | `free` | As `scale`, and dragging an edge changes the box's width or height. The panel's `width` and `height` attributes are the box's size to begin with (em). |
 
-A panel whose box may change should place what it holds by the box rather than stretch it. What a panel holds can read its box in em as `Panel.width` and `Panel.height`, 0 for a panel without a box to resize.
+A panel whose box may change should place what it holds by the box rather than stretch it. What a panel holds can read its box in em as `Panel.width` and `Panel.height`, 0 for a panel without a box to resize. Whether the panel is tilted is `Panel.tilted`.
 
 ```svelte
 <div anchor="bottom" size="4" resize="free" width="8" height="1" class="bar">
@@ -593,6 +593,7 @@ A panel whose box may change should place what it holds by the box rather than s
 - Each panel is seen from straight in front of its own middle, so it looks the same wherever it is placed. At a `perspective` of `1` the eye is 12 em away, at `2` half as far; it never comes so near that a part of the panel is enlarged more than three times.
 - Panels are drawn in their order, each whole: however two of them are tilted, one never cuts into the other.
 - Everything in the panel is tilted with it: shadows, glass, backdrop, spectra and its reflection, which lies in the panel's own plane. Buttons and sliders are pressed and dragged where they are seen.
+- A tilted panel is seen narrower or lower than it is, so what keeps to the screen while it is flat can go further once it is tilted: `width: min(60rem, {Panel.tilted and 400 or 100}vw)`.
 - Only a whole panel is tilted. `rotateX()`, `rotateY()` and `perspective` in the CSS of an element inside it are not supported.
 
 <a id="markup-plane"></a>
@@ -816,7 +817,7 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 ### spectrum
 
-`<spectrum>` shows the spectrum of the sound playing. Its box is sized by CSS's `width` and `height`: its height is the bands' greatest height, and one wider than the screen is drawn as wide as the screen. Without a gradient it is drawn in CSS's `color`.
+`<spectrum>` shows the spectrum of the sound playing. Its box is sized by CSS's `width` and `height`: its height is the bands' greatest height, and one wider than the screen is drawn as wide as the screen, or on a tilted panel up to four times as wide. Without a gradient it is drawn in CSS's `color`.
 
 ```svelte
 <spectrum bands="48" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 12em; height: 1em"/>
@@ -2164,6 +2165,7 @@ What plays, from Windows' media controls in the session of the person who locked
 | `Wallpaper.volume`, `Wallpaper.mute` | The theme's background music's volume (0 to 1, of what the theme and the settings give it) and whether it is muted, while the theme has background music. |
 | `Component.page`, `Component.pages` | This placement's page and how many there are; see [Buttons, sliders and keys](#interaction-pages). |
 | `Panel.width`, `Panel.height` | The width and height of the box of the panel it is in, in em; 0 where the panel is as large as what it holds. Read only inside a panel. |
+| `Panel.tilted` | Whether the panel it is in is tilted, by angles or by its corners ([Tilt](#markup-tilt)). Read only inside a panel. |
 | `Pointer.x`, `Pointer.y` | Where the pointer is on the box of the panel it is in, 0 to 1 with 0, 0 at the top left. `Pointer` is `nil` while the pointer is not over the panel; see [Pointer events](#interaction-pointer). Read only inside a panel. |
 
 <a id="runtime-data-private-data"></a>

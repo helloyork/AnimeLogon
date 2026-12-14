@@ -45,6 +45,15 @@ export function largestAlong(kind: Kind, across: boolean, width: number, height:
   return across && width < height ? 1 : LARGEST;
 }
 
+// A spectrum is no wider than its display while it is flat, however wide it is set, and once tilted as wide as
+// that (common/components/spectrum.alc). The width to set as it is tilted for it not to leap there but stay as
+// wide as it is drawn, `drawn` pixels of `em` pixels each, its bands `height` em high; null where that is as wide
+// as it is set.
+export function widthKept(set: number, height: number, drawn: number, em: number): string | null {
+  const is = Math.ceil((drawn / em / height) * 10 - 1e-6) / 10;
+  return Number.isFinite(is) && is < set - 1e-6 ? String(Math.max(1, is)) : null;
+}
+
 // A box along one direction, scaled by s about a point: its near edge at `lo`, `n` long at s = 1, scaled
 // about `at`; its display from `start`, `length` long; and how many times the display it may be (`most`).
 export interface Along {

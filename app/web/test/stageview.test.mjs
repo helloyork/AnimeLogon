@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FIT, KEEP_IN, keptView, pannedBy, shownStage, stageAt, zoomedAbout, zoomStep, ZOOM_MAX, ZOOM_MIN } from '../src/editor/stageview.ts';
-import { edgeRange, largestAlong, LARGEST, scaledFits, scaleLimits } from '../src/editor/keepon.ts';
+import { edgeRange, largestAlong, LARGEST, scaledFits, scaleLimits, widthKept } from '../src/editor/keepon.ts';
 
 // A well 1000 by 700 with room for a 16:9 stage 896 by 504, its middle at (500, 342).
 const room = { width: 896, height: 504, cx: 500, cy: 342, wellW: 1000, wellH: 700 };
@@ -146,4 +146,16 @@ test('a corner dragged scales a format 2 panel up to four displays, and down unt
   // A format 1 panel stops at the display's size, as it did.
   const [, m1] = scaleLimits(box.map(a => ({ ...a, most: 1 })), 'panel');
   assert.ok(near(m1, 5, 1e-6), String(m1));
+});
+
+test('a spectrum cut to its display is set as wide as it is drawn when it is tilted', () => {
+  // 20.2 percent of 1440 pixels an em: the display is 8.8 em wide.
+  const em = 0.202 * 1440;
+  assert.equal(widthKept(27.4, 1, 2560, em), '8.9');
+  assert.equal(widthKept(80, 0.5, 2560, em), '17.7');
+  // One drawn as wide as it is set stays so, also where its pixels round it.
+  assert.equal(widthKept(13, 1, 13 * 43.2, 43.2), null);
+  assert.equal(widthKept(13, 1, 561, 43.2), null);
+  assert.equal(widthKept(13, 1, 562, 43.2), null);
+  assert.equal(widthKept(13, 0, 562, 43.2), null);
 });

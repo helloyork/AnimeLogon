@@ -2430,6 +2430,71 @@ TEST(alcmotion_a_panel_on_a_plane_grows_along_it) {
           close.view.Bounds(0)[0].tilt->On().At(Canvas::kWidth * 0.1 + 3 * Canvas::kHeight * 0.2, Canvas::kHeight / 2.0).x > whole.left);
 }
 
+TEST(alcmotion_a_tilted_spectrum_is_as_wide_as_it_is_set) {
+    // Flat, the built-in spectrum is no wider than the display; tilted, it is seen narrower than it is, so it is
+    // as wide as it is set, at its own size and at a larger one, and no less high for it.
+    skin::Skin s;
+    CHECK(BuiltInComponent(L"spectrum", &s) && s.format2);
+    if (!s.format2) return;
+    const float W = (float)Canvas::kWidth, H = (float)Canvas::kHeight;
+    const auto drawn = [&](std::map<std::wstring, std::wstring> values, const wchar_t *size, const wchar_t *width) {
+        values[L"p1.size"] = size, values[L"width"] = width;
+        Canvas canvas;
+        SkinView::Bound none;
+        if (!canvas.Ready()) return none;
+        canvas.view.Set(std::make_shared<alc::Instance>(s.format2, values), ClockStyle{}, kUs);
+        canvas.view.Tick(Friday(), 1);
+        canvas.Draw();
+        const auto bounds = canvas.view.Bounds(0);
+        return bounds.empty() ? none : bounds.front();
+    };
+    const std::map<std::wstring, std::wstring> angles{{L"p1.rotate-y", L"-51"}, {L"p1.perspective", L"0.15"}}, plane{{L"p1.plane", L"0.6 0 0 1 0.01 0"}};
+    for (const auto &[size, width] : {std::pair{L"6", L"60"}, std::pair{L"20", L"27"}, std::pair{L"20", L"30"}}) {
+        const float em = H * std::wcstof(size, nullptr) / 100.0f, set = em * std::wcstof(width, nullptr);
+        const SkinView::Bound flat = drawn({}, size, width);
+        CHECK(Near(flat.rect.right - flat.rect.left, W, 1.5f) && Near(flat.rect.bottom - flat.rect.top, em, 1.5f));
+        for (const auto &tilted : {angles, plane}) {
+            const SkinView::Bound b = drawn(tilted, size, width);
+            CHECK(b.tilt && Near(b.frame.right - b.frame.left, set, 2.0f) && Near(b.frame.bottom - b.frame.top, em, 1.5f));
+            CHECK(b.rect.right - b.rect.left > 0.5f * set && b.rect.right - b.rect.left < 0.75f * set);
+        }
+    }
+    // Up to four times the display, which it is not made less high for either.
+    const SkinView::Bound most = drawn(angles, L"20", L"80");
+    CHECK(Near(most.frame.right - most.frame.left, 4.0f * W, 2.0f) && Near(most.frame.bottom - most.frame.top, 0.2f * H, 1.5f));
+}
+
+TEST(alcmotion_a_tilted_panel_is_drawn_from_end_to_end) {
+    // Four times as long as the display and tilted so far that it is seen about as long: both ends are there,
+    // which lie far past the display flat.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<div anchor=\"center\" margin=\"0\" size=\"5\" style=\"width: 14.2em; height: 1em; background: #FF0000\"></div>", 50,
+                          nullptr, {{L"p1.size", L"50"}, {L"p1.rotate-y", L"75"}, {L"p1.perspective", L"0"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        CHECK(red.left == 0 && red.right == (int)Canvas::kWidth - 1);
+    }
+    // Enlarged by its plane on a display so wide that one as many times as wide is past what a bitmap can be: what
+    // lies flat past the display's left end is seen on it.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<div anchor=\"left\" margin=\"0\" offset-x=\"-5\" size=\"10\" style=\"width: 160em; height: 1em; background: #FF0000\"></div>",
+                          50, nullptr, {{L"p1.plane", L"4 0 0 4 0 0"}}));
+        const std::vector<uint8_t> px = canvas.Draw(4000, 60);
+        const Spot red = Where(px, Red);
+        CHECK(red.left == 0 && red.right == (int)Canvas::kWidth - 1 && Near((float)red.Height(), 24.0f, 1.5f));
+    }
+    // One longer than a bitmap can be is drawn whole, less finely: seen half as long as its 24000 pixels, held at
+    // 12100, its left end is at 100.
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<div anchor=\"right\" margin=\"0\" offset-x=\"101.6667\" size=\"10\" style=\"width: 450em; height: 0.5em; background: #FF0000\"></div>",
+                          50, nullptr, {{L"p1.size", L"100"}, {L"p1.rotate-y", L"60"}, {L"p1.perspective", L"0"}}));
+        const Spot red = Where(canvas.Draw(6000, 60), Red);
+        CHECK(Near((float)red.left, 100.0f, 3.0f) && red.right == (int)Canvas::kWidth - 1);
+    }
+}
+
 TEST(alcmotion_a_panel_enlarged_by_its_plane_is_drawn_as_finely) {
     const std::wstring bar = L"<div anchor=\"center\" size=\"5\"><div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
     Canvas plain, large;

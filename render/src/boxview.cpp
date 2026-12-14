@@ -3183,8 +3183,19 @@ namespace {
 // plane enlarges it more.
 constexpr float kDense = 2.0f;
 constexpr float kDenser[] = {3.0f, 4.0f, 6.0f, 8.0f};
+// And how much smaller one is drawn that is too large for a bitmap at its own size: several times as long
+// as an 8K display, or as large as many of them.
+constexpr float kSparse = 0.5f;
+// The most pixels a tilted panel's bitmap may have at all.
+constexpr float kMostWhole = 64u << 20;
 
 }  // namespace
+
+float SkinView::Thinned(const D2D1_SIZE_F &whole) const {
+    const float most = (float)dc_->GetMaximumBitmapSize() - 2.0f;
+    return std::min({most / std::max(1.0f, whole.width), most / std::max(1.0f, whole.height),
+                     std::sqrt(kMostWhole / std::max(1.0f, whole.width * whole.height))});
+}
 
 bool SkinView::BuildTilted(Built &built, size_t index, UINT width, UINT height) {
     // The most pixels its bitmap may have then: one larger is so large on the display that it looks the
@@ -3201,18 +3212,16 @@ bool SkinView::BuildTilted(Built &built, size_t index, UINT width, UINT height) 
         built.dense = dense;
         return true;
     };
-    const auto pixels = [&] {
-        const D2D1_SIZE_U size = built.text->GetPixelSize();
-        return (double)size.width * size.height;
-    };
     if (!draw(kDense)) return false;
     // Laid on a plane by its corners, it may be seen many times as large as it is: as dense as that takes, or as
     // its bitmap may be.
     const float wanted = Dense(built, drawn_.panels[index]);
+    const double pixels = (double)built.whole.width * built.whole.height;
+    const float fits = kDense * Thinned(built.whole);  // the densest its bitmap can be made
     float dense = kDense;
     for (const float more : kDenser)
-        if (more <= wanted && pixels() / (kDense * kDense) * more * more <= kMostDense) dense = more;
-    if (pixels() > kMostDense) dense = 1.0f;
+        if (more <= wanted && more <= fits && pixels / (kDense * kDense) * more * more <= kMostDense) dense = more;
+    if (pixels > kMostDense || fits < kDense) dense = fits < 1.0f ? kSparse : 1.0f;
     if (dense != kDense && !draw(dense)) return false;
     built.wanted = wanted;
     return true;
@@ -3318,8 +3327,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // 1's are -- one that holds a spectrum within the display's width: a frame made for a wide display on
     // a narrower one, a title longer than the screen. One a theme or a person made larger than that
     // (Panel::grown) is drawn that many times as large as it would be then, so that it may run past the
-    // display, up to kPanelLargest times it each way. Across a display taller than wide every panel keeps
-    // within its margins, so that a theme made on a landscape display is brought in on a portrait one.
+    // display, up to kPanelLargest times it each way; and so may one with a spectrum once it is tilted, as
+    // it is then seen shorter than it is. Across a display taller than wide every panel keeps within its
+    // margins, so that a theme made on a landscape display is brought in on a portrait one.
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
     auto lay = [&] {
@@ -3333,7 +3343,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         if (!lay()) return false;
         const float wide = laid->rect.right - laid->rect.left, tall = laid->rect.bottom - laid->rect.top;
         const float room = spectral ? w : w - 2.0f * margin;
-        const float between = w >= h ? std::min(kPanelLargest * w, room * panel.grown) : room;
+        const float between = w < h ? room : spectral && panel.Tilted() ? kPanelLargest * w : std::min(kPanelLargest * w, room * panel.grown);
         float fit = 1.0f;
         if (wide > between + 0.5f && between > 0) fit = between / wide;
         if (tall > kPanelLargest * h + 0.5f) fit = std::min(fit, kPanelLargest * h / tall);
@@ -3468,13 +3478,16 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // A panel larger than its display, or far past its edges, has its bitmap cut to what can come onto
     // the display: the display and around it as far as half its longer side and the panel's shadows,
     // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
-    // apart move on their own, or a tilt brings what lies there nearer. What it holds past that is never
-    // seen, and a ring many times the display does not take as many times its memory. On a display so
-    // large that this is more than a bitmap can be (a little over half of it on an 8K one), it is cut as
-    // much nearer the display as it has to be: a bitmap that cannot be made is a panel not drawn. A panel
-    // within all that is drawn as it always was.
+    // apart move on their own. What it holds past that is never seen, and a ring many times the display does
+    // not take as many times its memory. On a display so large that this is more than a bitmap can be (a
+    // little over half of it on an 8K one), it is cut as much nearer the display as it has to be: a bitmap
+    // that cannot be made is a panel not drawn. A panel within all that is drawn as it always was.
+    // What of a tilted one comes onto the display is not told by where it lies flat -- one tilted far is seen
+    // a fraction as long, and perspective brings in what is far off -- so it is whole, unless it is more than
+    // BuildTilted could make fit.
     float border = pad;
-    {
+    built.whole = D2D1::SizeF(ink.right - ink.left + 2 * pad, ink.bottom - ink.top + 2 * pad);
+    if (!panel.Tilted() || Thinned(built.whole) < 1.0f) {
         const float around = (apart.empty() && !panel.Tilted() ? 0.5f : 1.0f) * std::max(w, h) + pad;
         const float rise = 0.35f * u.em;
         const float most = (float)dc_->GetMaximumBitmapSize();
