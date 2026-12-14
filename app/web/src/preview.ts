@@ -32,6 +32,7 @@ export const pv = {
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
   animated: false,  // the scene under it is the open project's, as it is edited
   moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
+  leaving: [] as string[],  // those the picture still on the stage was drawn without, which the newest has: drawn from frames until it is shown
   blends: {} as Record<string, Blend>,  // what the components that blend with what is under them do it by (blend.ts)
   covers: {} as Covers,     // what covers the components the page draws itself that have a layer over them (covers.tsx)
   pieces: 0,        // how many pieces of the wallpaper lie over the lowest part of it, the components between them (media.tsx ScenePiece)
@@ -97,7 +98,7 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   revoke(pv.urls);
-  Object.assign(pv, { urls: [''], pieces: 0, shownPieces: 0, shownLevels: {}, framed: false, asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], blends: {}, covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { urls: [''], pieces: 0, shownPieces: 0, shownLevels: {}, framed: false, asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], leaving: [], blends: {}, covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
@@ -108,7 +109,8 @@ export function onPreview(m: { rev: number; seq: number; width: number; height: 
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
   if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], blends: m.blends || {}, covers: m.covers || {}, pieces: m.pieces || 0, waiting: false });
+  const leaving = [...new Set([...pv.leaving, ...pv.moving])].filter(p => !m.moving?.includes(p));
+  Object.assign(pv, { leaving, rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], blends: m.blends || {}, covers: m.covers || {}, pieces: m.pieces || 0, waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] }, m.pieces || 0, m.levels || {});
   if (pv.pending) pump();
@@ -162,7 +164,7 @@ function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGl
     const changed = !!old && !!pv.wallpaper && wallpaper !== pv.wallpaper;
     if (pv.previous && pv.previous !== old) URL.revokeObjectURL(pv.previous);
     pv.previous = changed ? old : '';
-    Object.assign(pv, { url, urls, shownPieces: pieces, shownLevels: levels, shown: rev, shownSeq: seq, shownLayer: layer, shownGlass: glass, wallpaper });
+    Object.assign(pv, { url, urls, shownPieces: pieces, shownLevels: levels, shown: rev, shownSeq: seq, shownLayer: layer, shownGlass: glass, wallpaper, ...(rev === pv.rev ? { leaving: [] } : {}) });
     notify();
     if (old && !changed) URL.revokeObjectURL(old);
   });

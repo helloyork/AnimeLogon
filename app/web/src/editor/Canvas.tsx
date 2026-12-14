@@ -1221,20 +1221,20 @@ export function Canvas() {
   // What only the lock screen has: the components, the wallpaper's own picture. While an area is made nothing lies
   // over the picture.
   const lockShown = !signIn && !area;
-  // The panels drawn from frames, from the bottom up, all of them over the picture of the others. The lifted
-  // component is where its own are, or under them all; those of the picture that are over it stay over it,
-  // unless it is over the picture itself.
+  // The panels drawn from frames, from the bottom up, all of them over the picture of the others: those that move
+  // and whatever lies over one (livepanels.h). The lifted component is where its own are, or under them all; those
+  // of the picture that are over it stay over it, unless it is over the picture itself.
   // Where the wallpaper is in pieces, each of its levels has its own: a picture, those drawn from frames, and
   // the lifted component if it is there, under the piece that comes next (media.tsx ScenePiece).
   const levelOf = (inst: string) => Math.min(pv.shownPieces, pv.shownLevels[inst] ?? 0);
-  const framedAt = (level: number) => (lockShown && pv.url && !s.lock ? pv.moving.filter(p => levelOf(p.slice(0, p.lastIndexOf('.'))) === level) : []);
+  const framedAt = (level: number) => (lockShown && pv.url && !s.lock ? [...pv.leaving, ...pv.moving].filter(p => levelOf(p.slice(0, p.lastIndexOf('.'))) === level) : []);
   const liftedLevel = moving ? levelOf(moving.inst) : 0;
   const ownFrames = moving ? framedAt(liftedLevel).findIndex(p => p.startsWith(moving.inst + '.')) : -1;
   const liftedOver = ownFrames >= 0, liftedAt = Math.max(0, ownFrames);
   const aboveLifted = lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />;
   const frames = (p: string) => (
     <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')}
-      rev={drag?.lift && ofDrag(p) ? pv.rev : undefined} onFrame={onFrame} onGlass={onGlass}
+      rev={pv.rev} onFrame={onFrame} onGlass={onGlass}
       cover={pv.covers[p.slice(0, p.lastIndexOf('.'))]} />
   );
 
@@ -1272,9 +1272,9 @@ export function Canvas() {
           <Ghost key={s.addHover} id={s.addHover} under={s.addUnder && !!s.project} width={pv.width} height={pv.height} tick={s.tick} />
         )}
         {(framed.length > 0 || here) && (
-          // The panels that move -- with the sound, or on their own -- and those that blend with a
-          // wallpaper playing here, left out of the picture and drawn from frames over it, not while
-          // the lock-screen preview covers the page; and the component being dragged with a lift, at
+          // The panels that move -- with the sound, or on their own -- those that blend with a
+          // wallpaper playing here, and those over any of them, left out of the picture and drawn from
+          // frames over it, not while the lock-screen preview covers the page; and the component being dragged with a lift, at
           // the place among them where it lies once drawn again. Its own frames are hidden meanwhile
           // rather than taken away, so that they are there again, with one of where it went, in the
           // frame the lift goes.

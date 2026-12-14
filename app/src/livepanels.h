@@ -32,6 +32,7 @@
 namespace app {
 
 class Library;
+struct Division;
 struct LockMoment;
 
 // How long after a frame of a panel in which nothing moves the page asks again, in milliseconds: soon
@@ -59,7 +60,11 @@ public:
     // those that blend with the wallpaper too (skin::Panel::blend): in that picture they would have
     // nothing to blend with, so the page blends each from frames of its own. Without `moving`, where
     // nothing is to move, only those of them that are still.
-    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme, bool moving = true, bool blending = false) const;
+    // With each of them every panel higher in the theme's order, whatever it holds: left in the picture, it
+    // would be seen under the frames laid over that. `division`: how the wallpaper is divided for the
+    // components to lie in it, if it is -- each level has a picture of its own, so only those on the same one.
+    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme, bool moving = true, bool blending = false,
+                                     const Division *division = nullptr) const;
 
     // Panel `panel` (from 1) of instance `instance` of `theme`, as a display of `width` x `height`
     // shows it: the part of the picture it can touch, premultiplied, and where that is (`where`; an

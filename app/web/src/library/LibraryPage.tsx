@@ -165,7 +165,7 @@ function WithWorkshop() {
 
 // The panels of a theme `asked` names (moving/<theme>.json), once known, and what covers them (covers.tsx):
 // `&moving=1` those that move -- a spectrum, or a CSS animation and the like -- and `&blending=1` those that
-// blend with the wallpaper (blend.ts); none where it names none. `asked` comes back with them, for the
+// blend with the wallpaper (blend.ts), each with those that lie over them; none where it names none. `asked` comes back with them, for the
 // pictures that leave them out. Asked again as the theme or the minute changes.
 interface MovingPanels { panels: string[]; covers?: Covers; pieces?: number; levels?: Levels; asked: string }
 const NO_PANELS: MovingPanels = { panels: [], asked: '' };

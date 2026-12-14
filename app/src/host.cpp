@@ -1638,9 +1638,9 @@ void Host::RenderPreview(bool live) {
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
     // out of the picture and the page draws them from frames, as the logon screen draws them
-    // (livepanels.h); and over a wallpaper the page plays, those that blend with it. Not on a wall of
-    // displays, where one component can be drawn on several of them.
-    if (screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t, previewMotion_, previewLayer_);
+    // (livepanels.h); and over a wallpaper the page plays, those that blend with it; and whatever lies
+    // over any of them. Not on a wall of displays, where one component can be drawn on several of them.
+    if (screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t, previewMotion_, previewLayer_, &previewDivision_);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
     for (size_t level = 0; level <= previewDivision_.cuts.size(); ++level) {
@@ -1658,9 +1658,11 @@ void Host::RenderPreview(bool live) {
     ++previewRev_;
 }
 
-std::vector<std::wstring> Host::LivePanelsAsked(const theme::Theme &t, const std::wstring &query) const {
+std::vector<std::wstring> Host::LivePanelsAsked(const std::wstring &id, const theme::Theme &t, const std::wstring &query) const {
     const bool moving = Param(query, L"moving") == L"1", blending = Param(query, L"blending") == L"1";
-    return moving || blending ? live_.Panels(t, moving, blending) : std::vector<std::wstring>();
+    if (!moving && !blending) return {};
+    const Division division = Divided(id, t);
+    return live_.Panels(t, moving, blending, &division);
 }
 
 Division Host::Divided(const std::wstring &id, const theme::Theme &t) const {
@@ -2667,7 +2669,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // With moving=1 or blending=1, without the panels the page draws from frames over it
             // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
-            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
+            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(id, t, query);
             const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
             // Drawn on a thread of its own (DrawLater); the same picture asked for again meanwhile, as it is at each new
             // minute, or with the theme changed again, is drawn once, as it is then.
@@ -2694,7 +2696,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const theme::Theme t = library_.Edited(id);
             // With moving=1 or blending=1, as thumb/ leaves them out.
             std::vector<std::wstring> unseen;
-            if (wall.empty()) unseen = LivePanelsAsked(t, query);
+            if (wall.empty()) unseen = LivePanelsAsked(id, t, query);
             std::vector<Glass> glasses;
             // With level=, those alone with so many of a divided wallpaper's pieces under them.
             const std::wstring said = Param(query, L"level");
@@ -2975,7 +2977,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
         // The panels of a theme the page draws from frames over a picture that leaves them out: with
         // moving=1 those that move, with blending=1 those that blend with the wallpaper, for one the page
-        // plays (moving/<theme>.json, the pictures asked for with the same): {"panels": ["<instance>.p<n>"]}.
+        // plays (moving/<theme>.json, the pictures asked for with the same), and with either those over
+        // them: {"panels": ["<instance>.p<n>"]}, from the bottom up.
         // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
         // have a layer over them (Covers); `pieces` and `levels`: where they lie in a divided wallpaper (WriteLevels).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
@@ -2991,7 +2994,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             t = library_.Edited(id);
             division = Divided(id, t);
             if (Wall(width, height).empty()) {
-                const std::vector<std::wstring> panels = LivePanelsAsked(t, query);
+                const std::vector<std::wstring> panels = LivePanelsAsked(id, t, query);
                 for (const std::wstring &part : panels) w.String(part);
                 if (!panels.empty()) covers = Covers(id, t, width, height, false);
             }

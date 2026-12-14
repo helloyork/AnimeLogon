@@ -29,6 +29,7 @@
 #include "livepanels.h"
 #include "pictures.h"
 #include "lockcontest.h"
+#include "parts.h"
 #include "restarts.h"
 #include "staging.h"
 #include "traymenu.h"
@@ -249,15 +250,15 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
         "<component format=\"1\" name=\"Two\"><panel><line><text value=\"{time}\"/></line></panel>"
         "<panel anchor=\"bottom-left\"><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
-                                   "<component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
+                                   "<component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
                                    "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/>"
                                    "<component id=\"glass\" ref=\"0a7a0a7a0a7a0a7a\"/></theme>";
     app::Library library(stores);
     const app::LivePanels spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
     const std::vector<std::wstring> moving = spectra.Panels(t);
-    CHECK(moving == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
+    CHECK(moving == (std::vector<std::wstring>{L"two.p2", L"bars.p1", L"glass.p1"}));
     // The picture leaves them unseen, format 1 and 2 alike, but they keep their bounds, by which the
     // page picks and drags them; the clock and the time of the second are drawn.
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -290,6 +291,68 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// The page lays the frames of the panels that move over the picture of the others. A component over one that
+// moves is therefore drawn from frames as well, whatever it holds, and is seen over it, as on the logon
+// screen; one under it stays in the picture. Where the wallpaper is divided for components to lie in it, each
+// level has a picture of its own, and only those on the same level are.
+TEST(AppKeepsComponentsInTheirOrderRoundOneThatMoves) {
+    auto stores = Stores();
+    // A red box with an animation that changes nothing, so that each of its frames is the same, and a smaller
+    // blue one in the middle of it.
+    stores.store.components[L"0c8c0c8c0c8c0c8c"] =
+        "<meta format=\"2\" name=\"Moves\"/><div class=\"box\" anchor=\"center\" size=\"10\"></div>"
+        "<style>.box { width: 4rem; height: 2rem; background: #FF0000; animation: hold 2s linear infinite; }"
+        " @keyframes hold { from { opacity: 1 } to { opacity: 1 } }</style>";
+    stores.store.components[L"0d8d0d8d0d8d0d8d"] =
+        "<meta format=\"2\" name=\"Still\"/>"
+        "<div anchor=\"center\" size=\"10\" style=\"width: 2rem; height: 1rem; background: #0000FF\"></div>";
+    const std::string moves = "<component id=\"moves\" ref=\"0c8c0c8c0c8c0c8c\"/>", still = "<component id=\"still\" ref=\"0d8d0d8d0d8d0d8d\"/>";
+    const std::string head = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>";
+    using Parts = std::vector<std::wstring>;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (const bool over : {true, false}) {
+        stores.store.themes[kThemeU] = head + (over ? moves + still : still + moves) + "</theme>";
+        app::Library library(stores);
+        app::LivePanels live(library);
+        app::Pictures pictures(library);
+        const theme::Theme t = library.Edited(kThemeU);
+        const Parts panels = live.Panels(t);
+        CHECK(panels == (over ? Parts{L"moves.p1", L"still.p1"} : Parts{L"moves.p1"}));
+        // Where nothing is to move all of them are in the picture, in their order there.
+        CHECK(live.Panels(t, false, true).empty());
+        app::Division division;
+        division.cuts.resize(1);
+        division.cuts[0].over = 1;  // a piece of the wallpaper between the two
+        CHECK(live.Panels(t, true, false, &division) == Parts{L"moves.p1"});
+        division.cuts[0].over = 2;  // one over both
+        CHECK(live.Panels(t, true, false, &division) == panels);
+
+        // As the page puts them together, the picture is the one drawn of all of them at once.
+        constexpr UINT W = 960, H = 540;
+        Picture whole, laid;
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &whole));
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &laid, nullptr, nullptr, L"", nullptr, L"", &panels));
+        for (const std::wstring &part : panels) {
+            Picture frame;
+            RECT where{};
+            int next = 0;
+            CHECK(live.Frame(L"stage", t, part.substr(0, part.find(L'.')), 1, W, H, nullptr, true, &frame, &where, nullptr, &next));
+            for (UINT y = 0; y < frame.height; ++y)
+                for (UINT x = 0; x < frame.width; ++x) {
+                    const uint8_t *s = &frame.bgra[((size_t)y * frame.width + x) * 4];
+                    uint8_t *d = &laid.bgra[((size_t)(where.top + y) * W + where.left + x) * 4];
+                    for (int c = 0; c < 4; ++c) d[c] = (uint8_t)std::min(255, s[c] + d[c] * (255 - s[3]) / 255);
+                }
+        }
+        const uint8_t *middle = &laid.bgra[((size_t)(H / 2) * W + W / 2) * 4];
+        CHECK(middle[3] == 255 && middle[over ? 0 : 2] == 255 && middle[over ? 2 : 0] == 0);
+        int most = 0;
+        for (size_t i = 0; i < whole.bgra.size() && i < laid.bgra.size(); ++i) most = std::max(most, std::abs(whole.bgra[i] - laid.bgra[i]));
+        CHECK(whole.bgra.size() == laid.bgra.size() && most <= 2);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The panels that move on their own -- a CSS animation (the record's label, a recording dot), words
 // scrolling round -- are left out of the stage's picture and drawn from frames, as the spectra are.
 // While one moves, its next frame is worth asking for a step of the components' frame rate cap later,
@@ -308,10 +371,9 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
         "<style>.turn { display: inline-block; animation: turn 2s linear infinite; }"
         " @keyframes turn { from { rotate: 0deg } to { rotate: 360deg } }</style>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"vinyl\" ref=\"vinyl\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"frame\" ref=\"hud\"/>"
+                                   "<component id=\"two\" ref=\"0d7d0d7d0d7d0d7d\"/><component id=\"vinyl\" ref=\"vinyl\"/>"
                                    "<component id=\"hud\" ref=\"hud\"><set key=\"content.dot\" value=\"true\"/></component>"
-                                   "<component id=\"frame\" ref=\"hud\"/>"
-                                   "<component id=\"two\" ref=\"0d7d0d7d0d7d0d7d\"/>"
                                    "<component id=\"glassy\" ref=\"vinyl\"><set key=\"plate\" value=\"true\"/></component>"
                                    "<component id=\"words\" ref=\"text\"><set key=\"content.title\" value=\"A title much too long "
                                    "to stand in the room it is given, so it goes round\"/><set key=\"layout.overflow\" value=\"marquee\"/></component>"
@@ -323,7 +385,9 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     const std::vector<std::wstring> moving = live.Panels(t);
     auto listed = [&](const std::wstring &part) { return std::find(moving.begin(), moving.end(), part) != moving.end(); };
     CHECK(listed(L"vinyl.p1") && listed(L"hud.p1") && listed(L"words.p1") && listed(L"two.p2"));
-    CHECK(!listed(L"clock.p1") && !listed(L"plain.p1") && !listed(L"frame.p1") && !listed(L"two.p1"));
+    CHECK(!listed(L"clock.p1") && !listed(L"frame.p1") && !listed(L"two.p1"));
+    // What lies over one that moves is drawn from frames too, though nothing in it moves.
+    CHECK(listed(L"plain.p1"));
 
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Picture first, later;

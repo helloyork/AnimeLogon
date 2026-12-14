@@ -673,12 +673,13 @@ TEST(AppSaysHowThePageBlendsAComponentWithAWallpaperItPlays) {
     for (const auto &[mode, lay] : modes) {
         BuiltInThemeStores stores(kTheme, std::string("<theme format=\"1\" name=\"W\"><wallpaper ref=\"default\" fit=\"fill\"/>"
                                                       "<component id=\"date\" ref=\"date_card\"><set key=\"p1.anchor\" value=\"center\"/><set key=\"card.blur\" value=\"0\"/><set key=\"reflection.edge\" value=\"left\"/><set key=\"reflection.opacity\" value=\"0.8\"/><set key=\"blend.mode\" value=\"") +
-                                              mode + "\"/></component><component id=\"plain\" ref=\"text\"/></theme>");
+                                              mode + "\"/></component><component id=\"plain\" ref=\"text\"><set key=\"content.title\" value=\"Words\"/></component></theme>");
         app::Library library(stores);
         app::LivePanels live(library);
         app::Pictures pictures(library);
         const theme::Theme t = library.Edited(kTheme);
-        CHECK(live.Panels(t).empty() && live.Panels(t, false, true) == std::vector<std::wstring>{L"date.p1"});
+        // The words over it, which blend with nothing, are drawn from frames with it.
+        CHECK(live.Panels(t).empty() && live.Panels(t, false, true) == (std::vector<std::wstring>{L"date.p1", L"plain.p1"}));
         theme::Theme alone = t;
         alone.components.resize(1);
         Picture whole, wallpaper, frame;

@@ -1,12 +1,14 @@
 #include "livepanels.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 #include "animelogon/alc.h"
 #include "animelogon/settings.h"
 
 #include "library.h"
+#include "parts.h"
 #include "pictures.h"
 
 namespace app {
@@ -44,9 +46,12 @@ uint64_t NowTicks() {
 
 }  // namespace
 
-std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme, bool moving, bool blending) const {
+std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme, bool moving, bool blending, const Division *division) const {
     std::vector<std::wstring> out;
-    for (const theme::Instance &i : theme.components) {
+    // The levels the page already draws a panel of from frames: whatever lies higher there it draws too.
+    std::set<size_t> begun;
+    for (size_t n = 0; n < theme.components.size(); ++n) {
+        const theme::Instance &i = theme.components[n];
         skin::Skin skin;
         skin::Values values;
         if (!i.visible || !LoadInstance(library_, i, &skin, &values)) continue;
@@ -54,8 +59,12 @@ std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme, bool mov
         // write them, where a <picture> with none chosen shows the sample (the theme page's stage).
         skin.samples = true;
         const skin::Resolved r = skin::Resolve(skin, values, library_.settings().clock, UserFormat());
-        for (size_t k = 0; k < r.panels.size(); ++k)
-            if (Moves(r.panels[k]) ? moving : blending && r.panels[k].blend != skin::Blend::Normal) out.push_back(i.id + L".p" + std::to_wstring(PanelNumber(r, k)));
+        const size_t level = division ? division->LevelOf(n) : 0;
+        for (size_t k = 0; k < r.panels.size(); ++k) {
+            const bool own = Moves(r.panels[k]) ? moving : blending && r.panels[k].blend != skin::Blend::Normal;
+            if (own) begun.insert(level);
+            if (begun.count(level)) out.push_back(i.id + L".p" + std::to_wstring(PanelNumber(r, k)));
+        }
     }
     return out;
 }

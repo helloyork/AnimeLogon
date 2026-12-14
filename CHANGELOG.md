@@ -122,6 +122,7 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 - Opening AnimeLogon again right after closing it no longer does nothing. When the WebView2 that shows its windows ends unexpectedly, the window loads again instead of staying empty.
 - Resizing the window no longer restarts a plug-in or a web wallpaper in the preview.
 - Large components that move, such as a spectrum, no longer drop frames in the preview or slow the wallpaper down. Blurred web and plug-in wallpapers move more smoothly. The window no longer stops responding for a moment each minute while the theme library updates its pictures.
+- In the previews on the theme page and in the library, a component placed in front of a spectrum or another moving component is no longer hidden behind it. The lock screen has always drawn them in the right order.
 - Zooming the preview keeps the point under the pointer in place. Pressing Esc while you drag, resize or rotate a component puts it back where it was.
 - The keys for undo, redo and zooming work right after a list, a slider, a switch or the color picker was used.
 - Two colors of a gradient can be dragged to the same place. Before, at some places, the whole gradient went back to its default.
