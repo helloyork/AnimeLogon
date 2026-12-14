@@ -11,6 +11,7 @@
 // component cover it so (covers.tsx).
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useCover, type Covers } from './covers';
+import { cssTilt, seen } from './tilt';
 import type { Glass } from './types';
 
 // A length in the picture's pixels as one of the layer's: the layer is a size container as tall as
@@ -20,6 +21,15 @@ const unit = (px: number, height: number) => `${((px / height) * 100).toFixed(4)
 // The glass's filter with its lengths, written in the picture's pixels, in the layer's.
 function filterIn(filter: string, height: number) {
   return filter.replace(/(-?\d+(?:\.\d+)?)px/g, (_, n: string) => unit(Number(n), height));
+}
+
+// How a piece is turned and, in a tilted panel, seen: about its own middle, with lengths of the layer's.
+function placeOf(g: Glass, height: number) {
+  const turn = g.rotate ? `rotate(${g.rotate}deg)` : '';
+  if (!g.tilt) return turn || undefined;
+  const [x, y, eye, mx, my, sx, sy] = g.tilt, px = (g.left + g.right) / 2, py = (g.top + g.bottom) / 2;
+  const move = (dx: number, dy: number) => `translate(${unit(dx, height)}, ${unit(dy, height)})`;
+  return `${move(mx + sx - px, my + sy - py)} ${cssTilt({ x, y, eye }, v => unit(v, height))} ${move(px - mx, py - my)} ${turn}`;
 }
 
 // Each piece of `glass` over a picture `width` x `height` pixels that fills the layer. `fade` gives
@@ -44,7 +54,7 @@ export function GlassLayer({ glass, width, height, fade, style, covers, back }: 
           width: `${(((g.right - g.left) / width) * 100).toFixed(4)}%`,
           height: `${(((g.bottom - g.top) / height) * 100).toFixed(4)}%`,
           borderRadius: `${unit(g.rx, height)} / ${unit(g.ry, height)}`,
-          transform: g.rotate ? `rotate(${g.rotate}deg)` : undefined,
+          transform: placeOf(g, height),
           backdropFilter: filterIn(g.filter, height),
           opacity: g.opacity * (fade ? fade.shown : 1),
           transition: fade?.transition,
@@ -65,7 +75,7 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
   const w = g.right - g.left, h = g.bottom - g.top;
   if (w <= 0 || h <= 0) return null;
   if (!cover) return <div className="glass-piece" style={cover === null ? { ...style, visibility: 'hidden' } : style} />;
-  const box = new DOMMatrix().translate(g.left + w / 2, g.top + h / 2).rotate(g.rotate ?? 0).translate(-w / 2, -h / 2).scale(w, h).inverse();
+  const box = seenPlane(g).translate(g.left + w / 2, g.top + h / 2).rotate(g.rotate ?? 0).translate(-w / 2, -h / 2).scale(w, h).inverse();
   return (
     <>
       <div className="glass-piece" style={{ ...style, mask: `url(#${id})` }} />
@@ -80,6 +90,17 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
       </svg>
     </>
   );
+}
+
+// The plane a tilted piece is seen on, in the picture's pixels, as near as a transform without perspective
+// comes, which is all a mask takes: right at the piece's middle, so that what covers a steeply tilted piece is a
+// little off towards its sides. The logon screen draws it exactly.
+function seenPlane(g: Glass) {
+  if (!g.tilt) return new DOMMatrix();
+  const [x, y, eye, mx, my, sx, sy] = g.tilt, t = { x, y, eye }, cx = (g.left + g.right) / 2 - mx, cy = (g.top + g.bottom) / 2 - my;
+  const at = seen(t, { x: cx, y: cy }), right = seen(t, { x: cx + 1, y: cy }), down = seen(t, { x: cx, y: cy + 1 });
+  const a = right.x - at.x, b = right.y - at.y, c = down.x - at.x, d = down.y - at.y;
+  return new DOMMatrix([a, b, c, d, mx + sx + at.x - a * (cx + mx) - c * (cy + my), my + sy + at.y - b * (cx + mx) - d * (cy + my)]);
 }
 
 // The glass a picture's response says it has (host.cpp X-Part-Glass): its size and the pieces, and what

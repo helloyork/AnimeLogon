@@ -644,6 +644,12 @@ struct Panel {
     // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
     // not turned, so turning it never moves it.
     float rotate = 0.0f;
+    // Format 2: how the whole panel, its reflection too, is tilted once it is turned, which a person can
+    // always set (alc::IsPlacement): degrees about a level line, its top going away from the viewer when
+    // positive, and about an upright one, its right going away; and how strongly that shows perspective, 1
+    // as from an eye 12 em away, 0 none. It is drawn flat and seen from an eye of its own (tilt.h).
+    float rotateX = 0.0f, rotateY = 0.0f, perspective = 1.0f;
+    bool Tilted() const { return rotateX != 0.0f || rotateY != 0.0f; }
     // Format 2: seconds the panel waits, from the moment the wallpaper is up, before anything of its
     // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
     // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.

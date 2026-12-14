@@ -16,7 +16,7 @@ import type { Group, Instance, Part, SceneControls, Setting, ThemeLayer } from '
 import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
-import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
+import { adjustment, centreOf, clamp, geometry, offsetsTiltedTo, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
 import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
 import { areaRef, useAreaTool } from './areatool';
@@ -634,7 +634,8 @@ const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () 
 // Where a panel is: where the middle of its box is, in percent of its display, and for a component's
 // panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage; it turns
 // about the point its anchor holds, so its offsets follow as the knob's do: offsetsTurnedTo). The
-// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// same goes for how far it is tilted and how strongly that shows perspective (p1.rotate-y, .rotate-x,
+// .perspective), the last offered once it is. The anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
 // display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
 // the fields show where it is going. A position may carry it partly past the display's edges, as long
@@ -661,15 +662,29 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
   const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
-  const turnTo = (v: number, gesture?: number) => {
-    if (!turn) return;
-    const values: Record<string, string> = { [turn.key]: String(v) };
-    if (g) {
-      const o = offsetsTurnedTo(g, v), was = shownOffset(g);
-      if (o.ox !== was.ox || o.oy !== was.oy) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+  // Sets `values` with the offsets `keep` says hold the panel's middle where it is. A slider held keeps it
+  // where it was when it was taken hold of: each step reckoned from the one before, whose picture may not have
+  // come yet, it would wander. Once one of its steps has moved the offsets, the ones after it say them too.
+  const held = useRef<{ gesture: number; g: Geometry | null; moved: boolean }>({ gesture: 0, g: null, moved: false });
+  const keeping = (values: Record<string, string>, keep: (g: Geometry) => { ox: number; oy: number }, gesture = 0) => {
+    if (!gesture || held.current.gesture !== gesture) held.current = { gesture, g, moved: false };
+    const h = held.current;
+    if (h.g) {
+      const o = keep(h.g), was = shownOffset(h.g);
+      if (o.ox !== was.ox || o.oy !== was.oy) h.moved = true;
+      if (h.moved) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
     }
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
+  };
+  const turnTo = (v: number, gesture?: number) => turn && keeping({ [turn.key]: String(v) }, g => offsetsTurnedTo(g, v), gesture);
+  const tilts = instId !== 'wallpaper' ? ['rotate-y', 'rotate-x', 'perspective'].map(k => adjustment(instId, `${pk}.${k}`)).filter(a => !!a) : [];
+  const tiltAt = (attr: string) => +(draft?.[`${pk}.${attr}`] ?? valueOf(instId, `${pk}.${attr}`)) || 0;
+  const tilted = !!tiltAt('rotate-x') || !!tiltAt('rotate-y');
+  const tiltTo = (key: string, v: number, gesture?: number) => {
+    const to = (attr: string) => (key === `${pk}.${attr}` ? v : +valueOf(instId, `${pk}.${attr}`) || 0);
+    const size = +valueOf(instId, pk + '.size') || 10;
+    keeping({ [key]: String(v) }, g => offsetsTiltedTo(g, size, to('rotate-x'), to('rotate-y'), to('perspective')), gesture);
   };
   return (
     <div className="props">
@@ -692,6 +707,11 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
           step={turn.step} value={draft?.[turn.key] ?? turn.value} modified={turn.modified} view={viewFor(turn.key, turn.step)} write={turnTo}
           onReset={() => clearValues(instId, [turn.key])} />
       )}
+      {tilts.filter(a => tilted || a.modified || !a.key.endsWith('.perspective')).map(a => (
+        <NumberField key={a.key} id={`adj-${instId}-${a.key}`.replace(/\./g, '_')} label={a.label} detail={a.detail || undefined} min={a.min} max={a.max}
+          step={a.step} value={draft?.[a.key] ?? a.value} modified={a.modified} view={viewFor(a.key, a.step)} write={(v, gesture) => tiltTo(a.key, v, gesture)}
+          onReset={() => clearValues(instId, [a.key])} />
+      ))}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

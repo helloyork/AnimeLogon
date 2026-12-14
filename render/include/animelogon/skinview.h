@@ -13,6 +13,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -26,6 +27,7 @@
 #include "animelogon/clock.h"
 #include "animelogon/skin.h"
 #include "animelogon/spectrum.h"
+#include "animelogon/tilt.h"
 
 namespace animelogon {
 
@@ -293,6 +295,9 @@ public:
         // middle goes. Otherwise `rect`, and 0.
         D2D1_RECT_F frame{};
         float rotate = 0.0f;
+        // A format 2 panel tilted (skin::Panel::Tilted): how it is seen. `frame`, `holdX` and `holdY` are
+        // then those of the panel drawn flat, and this takes them to where they are on the target.
+        std::optional<tilt::View> tilt;
         // A panel's point that is held at its anchor: at a left, centre or right anchor (x) and at
         // a top, middle or bottom one (y). Texts that hang and the last line's baseline mean this
         // is not the rectangle's edge or middle. Another column can line the lines up differently,
@@ -311,6 +316,8 @@ public:
         skin::Button button;
         D2D1_RECT_F rect{};
         D2D1_POINT_2F from{}, to{};
+        // In a tilted panel, all of it is as the panel is drawn flat, and this is how it is seen.
+        std::optional<tilt::View> tilt;
     };
     static constexpr float kGrip = 0.6f;
     // Where a slider was drawn in its panel's bitmap, once it has been: its track's ends and the
@@ -341,6 +348,7 @@ public:
         float rotate = 0.0f;  // degrees clockwise about the middle of `area`
         float opacity = 1.0f;
         std::wstring filter;
+        std::optional<tilt::View> tilt;  // as Bound's
     };
     std::vector<Glass> Glasses(size_t slot) const;
     // The GPU memory the images kept of its panels at rest take (Built::composed, reflected), in
@@ -354,8 +362,19 @@ public:
     size_t PanelBytes() const;
 
 private:
-    // A panel laid out for one display.
+    // A panel laid out for one display. One that is tilted (skin::Panel::Tilted) is laid out and painted flat
+    // for a display `dense` times as large, so that what perspective enlarges stays sharp; everything here is
+    // in that display's pixels, and `tilt` takes them to the target's, as it is seen.
     struct Built {
+        bool tilted = false;
+        float dense = 1.0f;
+        tilt::Projection tilt;
+        std::array<float, 3> tiltedAs{};  // how it was tilted when that was worked out: rotateX, rotateY, perspective
+        tilt::View view;  // the same for the panel drawn flat in the target's own pixels (Bound::tilt)
+        // Everything it paints, flat, recorded; and that as it is seen, in the target's pixels: an effect
+        // that draws it, and once it is at rest an image of it (`composed`).
+        Microsoft::WRL::ComPtr<ID2D1CommandList> flat;
+        Microsoft::WRL::ComPtr<ID2D1Image> seen;
         std::vector<Bound> bounds;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> text;
         D2D1_POINT_2F at{};
@@ -588,6 +607,8 @@ private:
     bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
     // A panel of format 2 written with HTML elements: its boxes laid out and painted (boxview.cpp).
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height);
+    // A tilted one, for a display several times as large (Built::dense).
+    bool BuildTilted(Built &built, size_t panel, UINT width, UINT height);
     // The same, with the elements whose keys `apart` holds drawn apart (Built::Apart); false with
     // `refused` set, and `built` left half made, when one of them cannot be.
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused);
@@ -661,6 +682,7 @@ private:
         D2D1_ROUNDED_RECT area{};
         Microsoft::WRL::ComPtr<ID2D1Image> made;
         D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();  // how `area` is turned into the target's pixels
+        const tilt::Projection *tilt = nullptr;  // and then seen, in a tilted panel (Built::tilt)
     };
     // Puts glass into `target`: within each pane's corners, once moved by `move`, what was under it
     // (`behind`, copied from `region`) gives way to what the pane makes of it, as much as `shown`. The
@@ -694,6 +716,16 @@ private:
     // b.reflected, made first if it is not made for the reflection as it is.
     void Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
                  const std::function<void()> &paint, const Over &lay);
+    // `bound` of a built panel in the target's pixels, seen as the panel is (Bound::tilt).
+    static Bound BoundIn(const Built &b, Bound bound);
+    // Reflect for a tilted panel: its reflection drawn flat, then seen as the panel is.
+    void ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, const Over &lay);
+    // Works out b.tilt for a target `width` by `height` pixels large, from the panel as it is tilted now.
+    void Tilt(Built &b, const skin::Panel &panel, float width, float height) const;
+    // Makes b.flat and b.seen of a tilted panel, and once it is at rest b.composed. Outside a BeginDraw.
+    void See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target);
+    // `flat` as it is seen through `p`, drawn by an effect; null when it cannot be.
+    Microsoft::WRL::ComPtr<ID2D1Image> Seen(ID2D1Image *flat, const tilt::Projection &p) const;
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own

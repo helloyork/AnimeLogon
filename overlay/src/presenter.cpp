@@ -772,10 +772,7 @@ std::optional<press::Hit> Presenter::PressableAt(POINT at, RECT *display) const 
         if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
         if (display) *display = t.rect;
         std::optional<press::Hit> hit = components_->HitTest(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
-        if (hit) {  // a slider's track and the box where the screen's points are
-            hit->fromX += (float)t.rect.left, hit->toX += (float)t.rect.left, hit->left += (float)t.rect.left, hit->right += (float)t.rect.left;
-            hit->fromY += (float)t.rect.top, hit->toY += (float)t.rect.top, hit->top += (float)t.rect.top, hit->bottom += (float)t.rect.top;
-        }
+        if (hit) hit->Shift((float)t.rect.left, (float)t.rect.top);  // a slider's track and the box where the screen's points are
         return hit;
     }
     return std::nullopt;
@@ -787,10 +784,7 @@ std::vector<press::Hit> Presenter::HoversAt(POINT at) const {
         const Target &t = targets_[i];
         if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
         std::vector<press::Hit> hits = components_->HoversAt(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
-        for (press::Hit &h : hits) {  // in the screen's pixels, as the points are
-            h.fromX += (float)t.rect.left, h.toX += (float)t.rect.left, h.left += (float)t.rect.left, h.right += (float)t.rect.left;
-            h.fromY += (float)t.rect.top, h.toY += (float)t.rect.top, h.top += (float)t.rect.top, h.bottom += (float)t.rect.top;
-        }
+        for (press::Hit &h : hits) h.Shift((float)t.rect.left, (float)t.rect.top);  // in the screen's pixels, as the points are
         return hits;
     }
     return {};

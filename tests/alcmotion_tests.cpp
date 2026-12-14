@@ -27,6 +27,7 @@
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "animelogon/tilt.h"
 #include "boxes.h"
 #include "check.h"
 
@@ -1894,10 +1895,10 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
         return out;
     };
     CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
-    // Every panel can be turned, and its entrance delayed, as it can be moved, whatever it says about its size.
-    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate delay ");
-    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate delay ");
-    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate delay ");
+    // Every panel can be turned and tilted, and its entrance delayed, as it can be moved, whatever it says about its size.
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate rotate-y rotate-x perspective delay ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate rotate-y rotate-x perspective delay ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate rotate-y rotate-x perspective delay ");
     CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
     CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
     CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
@@ -2193,6 +2194,172 @@ TEST(alcmotion_a_turned_panel_turns_about_the_point_its_anchor_holds) {
         const float hx = mx - (b.holdY[1] - my), hy = my + (b.holdX[0] - mx);
         CHECK(Near(hx, 0.0f, 1.5f) && Near(hy, Canvas::kHeight / 2.0f, 1.5f));
     }
+}
+
+namespace {
+
+// A red box 3 em by 1 in the middle of the display, an em being 40 percent of its height.
+const wchar_t *const kTilted = L"<div anchor=\"center\" size=\"40\"><div style=\"width: 3em; height: 1em; background: #FF0000\"></div></div>";
+
+// How many red pixels a column, or a row, of a picture has.
+int RedIn(const std::vector<uint8_t> &px, int at, bool column) {
+    int n = 0;
+    for (int i = 0; i < (int)(column ? Canvas::kHeight : Canvas::kWidth); ++i) {
+        const size_t p = ((size_t)(column ? i : at) * Canvas::kWidth + (column ? at : i)) * 4;
+        if (p + 2 < px.size() && Red(px[p], px[p + 1], px[p + 2])) ++n;
+    }
+    return n;
+}
+
+bool RedAt(const std::vector<uint8_t> &px, double x, double y) {
+    const int c = (int)std::floor(x), r = (int)std::floor(y);
+    if (c < 0 || r < 0 || c >= (int)Canvas::kWidth || r >= (int)Canvas::kHeight || px.empty()) return false;
+    const size_t p = ((size_t)r * Canvas::kWidth + c) * 4;
+    return Red(px[p], px[p + 1], px[p + 2]);
+}
+
+}  // namespace
+
+TEST(alcmotion_a_tilted_panel_is_seen_in_perspective) {
+    const float em = Canvas::kHeight * 0.4f;
+    // Its right goes away: smaller there, larger on the left, and narrower than it is flat.
+    Canvas right;
+    CHECK(right.Show(kTilted, 50, nullptr, {{L"p1.rotate-y", L"45"}}));
+    const std::vector<uint8_t> away = right.Draw();
+    const Spot spot = Where(away, Red);
+    CHECK(spot.count > 0 && spot.Width() < 3 * em * 0.8f);
+    const int tall = RedIn(away, spot.left + 3, true), low = RedIn(away, spot.right - 3, true);
+    CHECK(tall > (int)em + 8 && low < (int)em - 8 && low > 40);
+    // Its top goes away: the same of its rows.
+    Canvas top;
+    CHECK(top.Show(kTilted, 50, nullptr, {{L"p1.rotate-x", L"45"}}));
+    const std::vector<uint8_t> back = top.Draw();
+    const Spot lying = Where(back, Red);
+    CHECK(lying.count > 0 && lying.Height() < em * 0.8f);
+    CHECK(RedIn(back, lying.top + 3, false) + 8 < RedIn(back, lying.bottom - 3, false));
+    // Without perspective both ends are as large as it is flat, and it is as narrow as its angle makes it.
+    Canvas flat;
+    CHECK(flat.Show(kTilted, 50, nullptr, {{L"p1.rotate-y", L"60"}, {L"p1.perspective", L"0"}}));
+    const std::vector<uint8_t> even = flat.Draw();
+    const Spot box = Where(even, Red);
+    CHECK(Near((float)box.Width(), 1.5f * em, 3.0f) && Near((float)box.Height(), em, 3.0f));
+    CHECK(std::abs(RedIn(even, box.left + 3, true) - RedIn(even, box.right - 3, true)) <= 2);
+}
+
+TEST(alcmotion_a_tilted_panels_bounds_say_where_it_is_seen) {
+    // Turned in its own plane first, then tilted: its box drawn flat, its turn about that box's middle and how
+    // it is seen say where each corner is, as the settings app and the pointer take them.
+    Canvas canvas;
+    CHECK(canvas.Show(kTilted, 50, nullptr, {{L"p1.rotate", L"20"}, {L"p1.rotate-x", L"30"}, {L"p1.rotate-y", L"-40"}, {L"p1.perspective", L"1.5"}}));
+    const std::vector<uint8_t> px = canvas.Draw();
+    const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+    CHECK(bounds.size() == 1 && bounds[0].tilt);
+    if (bounds.size() != 1 || !bounds[0].tilt) return;
+    const SkinView::Bound &b = bounds[0];
+    const Spot red = Where(px, Red);
+    CHECK(Near(b.rect.left, (float)red.left, 2.5f) && Near(b.rect.right, (float)red.right + 1, 2.5f) &&
+          Near(b.rect.top, (float)red.top, 2.5f) && Near(b.rect.bottom, (float)red.bottom + 1, 2.5f));
+    const tilt::Projection seen = b.tilt->On();
+    const double mx = (b.frame.left + b.frame.right) / 2.0, my = (b.frame.top + b.frame.bottom) / 2.0;
+    const double a = b.rotate * 3.14159265358979 / 180.0, c = std::cos(a), s = std::sin(a);
+    const double w = (b.frame.right - b.frame.left) / 2.0, h = (b.frame.bottom - b.frame.top) / 2.0;
+    for (const double x : {-1.0, 1.0})
+        for (const double y : {-1.0, 1.0}) {
+            const auto at = [&](double share) {
+                const double dx = x * w * share, dy = y * h * share;
+                return seen.At(mx + dx * c - dy * s, my + dx * s + dy * c);
+            };
+            const tilt::Point in = at(0.95), out = at(1.05);
+            CHECK(RedAt(px, in.x, in.y) && !RedAt(px, out.x, out.y));
+            // And back to the panel drawn flat.
+            const tilt::Point flat = b.tilt->Flat(in.x, in.y);
+            CHECK(Near((float)flat.x, (float)(mx + x * w * 0.95 * c - y * h * 0.95 * s), 0.01f));
+            CHECK(Near((float)flat.y, (float)(my + x * w * 0.95 * s + y * h * 0.95 * c), 0.01f));
+        }
+    // One not tilted says nothing of it, and is drawn as it always was whatever its perspective is.
+    Canvas plain, set;
+    CHECK(plain.Show(kTilted) && set.Show(kTilted, 50, nullptr, {{L"p1.rotate-x", L"0"}, {L"p1.perspective", L"2.5"}}));
+    CHECK(plain.Draw() == set.Draw() && set.view.Bounds(0).size() == 1 && !set.view.Bounds(0)[0].tilt);
+}
+
+TEST(alcmotion_a_tilted_panel_keeps_the_point_its_anchor_holds) {
+    // Held by the middle of its left side, at the display's edge: that point stays there however long the bar
+    // is and however far it is tilted.
+    for (const int length : {1, 2})
+        for (const wchar_t *turn : {L"-60", L"30", L"60"}) {
+            Canvas canvas;
+            const std::wstring bar = L"<div anchor=\"left\" margin=\"0\" offset-x=\"10\" size=\"20\"><div style=\"width: " + std::to_wstring(length) +
+                                     L"em; height: 1em; background: #FF0000\"></div></div>";
+            CHECK(canvas.Show(bar, 50, nullptr, {{L"p1.rotate-y", turn}}));
+            const Spot red = Where(canvas.Draw(), Red);
+            CHECK(Near((float)red.left, Canvas::kWidth * 0.1f, 2.0f) && Near((red.top + red.bottom) / 2.0f, Canvas::kHeight / 2.0f, 2.0f));
+        }
+    // Seen so close by that its near end would pass the viewer, it is seen from as far as keeps that end no
+    // more than three times as large.
+    Canvas close;
+    CHECK(close.Show(L"<div anchor=\"center\" size=\"5\"><div style=\"width: 20em; height: 1em; background: #FF0000\"></div></div>", 50, nullptr,
+                     {{L"p1.rotate-y", L"75"}, {L"p1.perspective", L"3"}}));
+    const std::vector<uint8_t> px = close.Draw();
+    const Spot red = Where(px, Red);
+    const float em = Canvas::kHeight * 0.05f;
+    CHECK(red.count > 0 && red.Height() > 2.5f * em && red.Height() <= 3.0f * em + 2.0f);
+}
+
+TEST(alcmotion_a_tilted_panel_seen_from_close_by_is_whole) {
+    // So close that the room its shadow has reaches past the viewer: the image kept of it once it is at rest has
+    // all of it, and what it reaches is said so.
+    const std::wstring wide = L"<settings><shadow blur=\"0.2\" opacity=\"0.5\"/></settings><div extend=\"shadow\" anchor=\"center\" size=\"8\">"
+                              L"<div style=\"width: 14em; height: 1em; background: #FF0000\"></div></div>";
+    for (const auto &[across, down] : {std::pair{L"75", L"0"}, std::pair{L"-60", L"-40"}, std::pair{L"-70", L"60"}}) {
+        Canvas canvas;
+        CHECK(canvas.Show(wide, 50, nullptr, {{L"p1.rotate-y", across}, {L"p1.rotate-x", down}, {L"p1.perspective", L"3"}}));
+        const Spot first = Where(canvas.Draw(), Red);
+        for (int i = 0; i < 3; ++i) canvas.Draw();
+        const Spot kept = Where(canvas.Draw(), Red);
+        CHECK(canvas.view.ComposedBytes() > 0 && first.count > 500 && std::abs(kept.count - first.count) < first.count / 50 + 20);
+        CHECK(std::abs(kept.left - first.left) <= 1 && std::abs(kept.right - first.right) <= 1 && std::abs(kept.top - first.top) <= 1 &&
+              std::abs(kept.bottom - first.bottom) <= 1);
+        D2D1_RECT_F reach{};
+        CHECK(canvas.view.Reach(0, &reach) && reach.left <= first.left && reach.right >= first.right && reach.top <= first.top && reach.bottom >= first.bottom);
+    }
+}
+
+TEST(alcmotion_a_tilted_panels_glass_and_reflection_are_tilted_with_it) {
+    Canvas canvas;
+    const std::wstring glass = L"<settings><reflection edge=\"bottom\" opacity=\"1\" gap=\"0\"/></settings><div extend=\"reflection\" anchor=\"center\" size=\"20\">"
+                               L"<div style=\"width: 4em; height: 1em; backdrop-filter: blur(0.2em); background: #FF0000\"></div></div>";
+    CHECK(canvas.Show(glass, 50, nullptr, {{L"p1.rotate-y", L"50"}}));
+    const std::vector<uint8_t> px = canvas.Draw();
+    const std::vector<SkinView::Glass> told = canvas.view.Glasses(0);
+    const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+    CHECK(told.size() == 1 && told[0].tilt && bounds.size() == 1 && bounds[0].tilt);
+    if (bounds.size() != 1 || !bounds[0].tilt) return;
+    // Just under the box, on the panel's own plane, its reflection; as far past its sides there, nothing.
+    const D2D1_RECT_F &f = bounds[0].frame;
+    const tilt::Projection seen = bounds[0].tilt->On();
+    const double w = f.right - f.left, h = f.bottom - f.top;
+    const auto red = [&](double x, double y) {
+        const tilt::Point p = seen.At(f.left + x * w, f.top + y * h);
+        const size_t i = ((size_t)p.y * Canvas::kWidth + (size_t)p.x) * 4;
+        return i + 2 < px.size() ? (int)px[i + 2] : -1;
+    };
+    for (const double x : {0.05, 0.5, 0.95}) CHECK(red(x, 0.5) > 200 && red(x, 1.08) > 60);
+    CHECK(red(-0.03, 1.08) < 20 && red(1.03, 1.08) < 20);
+}
+
+TEST(alcmotion_a_panels_tilt_is_set_within_its_limits) {
+    const auto c = Compile(L"<div rotate-x=\"10\" rotate-y=\"-20\" perspective=\"0.5\">a</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    CHECK(skin::Accepts(s, L"p1.rotate-x", L"-75") && skin::Accepts(s, L"p1.rotate-y", L"75") && !skin::Accepts(s, L"p1.rotate-y", L"76"));
+    CHECK(skin::Accepts(s, L"p1.perspective", L"3") && !skin::Accepts(s, L"p1.perspective", L"3.1") && !skin::Accepts(s, L"p1.perspective", L"-1"));
+    // As the markup gives them, offered to the person.
+    std::map<std::wstring, std::wstring> offered;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) offered[a.key] = skin::Effective(s, {}, a);
+    CHECK(offered[L"p1.rotate-x"] == L"10" && offered[L"p1.rotate-y"] == L"-20" && offered[L"p1.perspective"] == L"0.5");
+    CHECK(Fails(L"<div rotate-x=\"80\">a</div>", L"is not a value for rotate-x on a panel"));
 }
 
 TEST(alcmotion_panels_may_be_far_larger_than_the_display) {

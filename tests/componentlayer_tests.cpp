@@ -15,6 +15,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/text.h"
+#include "animelogon/tilt.h"
 #include "check.h"
 #include "componentlayer.h"
 
@@ -188,6 +189,27 @@ struct PhotoLayer {
 };
 
 }  // namespace
+
+// A button of a tilted panel is pressed where it is seen: at the ends of its wide plate, which its tilt brings
+// nearer on the left and takes away on the right, and not past them.
+TEST(ComponentLayerFindsATiltedPanelsButtonWhereItIsSeen) {
+    Layer l;
+    CHECK(l.Open(L"<div anchor=\"center\" size=\"20\" rotate-y=\"60\" perspective=\"2\"><button on:click={Screen.wake()}>"
+                 L"<div style=\"width: 6em; height: 1em; background: #FF0000\"></div></button></div>"));
+    l.layer.Tick();
+    Window window;
+    CHECK(window.Open(l.device.Get(), 1280, 720) && l.layer.Draw(window.surface.Get(), 1280, 720, 0, {0}));
+    // As tilt.h says it: an em of 144 pixels, the eye 12 em away, twice as near for its perspective.
+    const animelogon::tilt::Projection seen =
+        animelogon::tilt::Of(0, 60, 2, 144, {640, 360}, {640, 360}, {640 - 432, 360 - 72, 640 + 432, 360 + 72}).On();
+    const auto at = [&](double x, double y) {
+        const animelogon::tilt::Point p = seen.At(640 + x * 432, 360 + y * 72);
+        return l.layer.HitTest(0, (float)p.x, (float)p.y, {0});
+    };
+    for (const double x : {-0.97, 0.0, 0.97})
+        for (const double y : {-0.9, 0.9}) CHECK(at(x, y) && at(x, y)->button.action == L"wake");
+    CHECK(!at(-1.05, 0) && !at(1.05, 0) && !at(-0.97, 1.2) && !at(0.97, -1.2));
+}
 
 // A photo on the logon screen costs about the bitmap it is drawn from: one bitmap for every frame
 // showing it, with the pixels it is drawn with rather than all of the photo's, and none of the

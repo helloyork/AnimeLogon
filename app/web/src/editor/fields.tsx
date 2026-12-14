@@ -156,6 +156,9 @@ export function viewFor(key: string, step: number): View {
     case 'width': case 'height': if (panel) return plain('em', 1); break;
     // A format 2 panel's turn about its middle.
     case 'rotate': if (panel) return plain('°', 0); break;
+    // And its tilt, and how strongly that shows perspective.
+    case 'rotate-x': case 'rotate-y': if (panel) return plain('°', 0); break;
+    case 'perspective': if (panel) return { factor: 100, digits: 0, unit: v => (v ? '%' : t('unit.none')) }; break;
     // How long a format 2 panel's entrance waits, to a hundredth of a second.
     case 'delay': if (panel) return plain(t('unit.seconds'), 2); break;
     case 'tracking': case 'x': case 'y': case 'blur': case 'rise': return plain('em', 3);

@@ -2839,7 +2839,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     built.source = panel;
     built.words = words_[index];
     if (panel.free) return BuildFree(built, index, width, height);
-    if (panel.root) return BuildBoxes(built, index, width, height);
+    if (panel.root) return panel.Tilted() ? BuildTilted(built, index, width, height) : BuildBoxes(built, index, width, height);
     const auto &words = words_[index];
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const int alignColumn = panel.align == skin::Align::Auto     ? column
@@ -3756,30 +3756,70 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
+namespace {
+
+D2D1_RECT_F Scaled(const D2D1_RECT_F &r, float by) { return D2D1::RectF(r.left * by, r.top * by, r.right * by, r.bottom * by); }
+
+// All of `r` as it is seen through `p`.
+D2D1_RECT_F SeenBox(const D2D1_RECT_F &r, const tilt::Projection &p) {
+    const tilt::Box b = p.Covers({r.left, r.top, r.right, r.bottom});
+    return D2D1::RectF((float)b.left, (float)b.top, (float)b.right, (float)b.bottom);
+}
+
+// All of a panel's own box, turned as it is, as it is seen through `p`.
+D2D1_RECT_F SeenBox(const SkinView::Bound &own, const tilt::Projection &p) {
+    const D2D1_RECT_F f = own.rotate == 0.0f ? own.rect : own.frame;
+    const double cx = (f.left + f.right) / 2.0, cy = (f.top + f.bottom) / 2.0, a = own.rotate * 3.14159265358979323846 / 180.0;
+    D2D1_RECT_F out = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+    for (const D2D1_POINT_2F &q : {D2D1::Point2F(f.left, f.top), D2D1::Point2F(f.right, f.top), D2D1::Point2F(f.left, f.bottom), D2D1::Point2F(f.right, f.bottom)}) {
+        const double x = q.x - cx, y = q.y - cy;
+        const tilt::Point at = p.At(cx + x * std::cos(a) - y * std::sin(a), cy + x * std::sin(a) + y * std::cos(a));
+        out = D2D1::RectF(std::min(out.left, (float)at.x), std::min(out.top, (float)at.y), std::max(out.right, (float)at.x), std::max(out.bottom, (float)at.y));
+    }
+    return out;
+}
+
+}  // namespace
+
+SkinView::Bound SkinView::BoundIn(const Built &b, Bound bound) {
+    // What is not turned is its own frame.
+    if (bound.rotate == 0.0f) bound.frame = bound.rect;
+    if (!b.tilted) return bound;
+    bound.rect = SeenBox(bound, b.tilt);
+    bound.frame = Scaled(bound.frame, 1.0f / b.dense);
+    for (int i = 0; i < 3; ++i) bound.holdX[i] /= b.dense, bound.holdY[i] /= b.dense;
+    bound.tilt = b.view;
+    return bound;
+}
+
 std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
-    // What is not turned is its own frame.
-    for (Bound &b : out)
-        if (b.rotate == 0.0f) b.frame = b.rect;
+        for (const Built &b : slots_[slot].panels)
+            for (const Bound &bound : b.bounds) out.push_back(BoundIn(b, bound));
     return out;
 }
 
 std::vector<SkinView::Bound> SkinView::PanelBoxes(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) {
-            out.push_back(b.bounds.empty() ? Bound{} : b.bounds.front());
-            if (out.back().rotate == 0.0f) out.back().frame = out.back().rect;
-        }
+        for (const Built &b : slots_[slot].panels) out.push_back(b.bounds.empty() ? Bound{} : BoundIn(b, b.bounds.front()));
     return out;
 }
 
 std::vector<SkinView::Region> SkinView::Regions(size_t slot) const {
     std::vector<Region> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.regions.begin(), b.regions.end());
+        for (const Built &b : slots_[slot].panels)
+            for (Region r : b.regions) {
+                if (b.tilted) {
+                    const float by = 1.0f / b.dense;
+                    r.rect = Scaled(r.rect, by);
+                    r.from = D2D1::Point2F(r.from.x * by, r.from.y * by), r.to = D2D1::Point2F(r.to.x * by, r.to.y * by);
+                    r.tilt = b.view;
+                }
+                out.push_back(std::move(r));
+            }
     return out;
 }
 
@@ -3998,6 +4038,7 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
             const D2D1_RECT_F r = MirrorArea(drawn_.panels[i].reflection, m);
             a = D2D1::RectF(std::min(a.left, r.left), std::min(a.top, r.top), std::max(a.right, r.right), std::max(a.bottom, r.bottom));
         }
+        if (b.tilted) a = SeenBox(a, b.tilt);
         *area = any ? D2D1::RectF(std::min(area->left, a.left), std::min(area->top, a.top), std::max(area->right, a.right),
                                   std::max(area->bottom, a.bottom))
                     : a;
@@ -4053,18 +4094,22 @@ std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
         if (!b.text) continue;
         const float shown = std::clamp(panel.opacity * panel.live.fade, 0.0f, 1.0f);
         if (shown <= 0.0f) continue;
-        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)s.width, (float)s.height); };
+        const float own = 1.0f / b.dense;
+        const auto px = [&](const css::Length &l) { return l.Px(b.px * own, 0.0f, (float)s.width, (float)s.height); };
+        auto add = [&](const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &turn, const std::wstring &filter) {
+            const parts::TurnedArea at = parts::Turned(area, b.tilted ? turn * D2D1::Matrix3x2F::Scale(own, own) : turn);
+            out.push_back({i, at.area, at.degrees, shown, filter});
+            if (b.tilted) out.back().tilt = b.view;
+        };
         // As Composite draws them: the boxes' glass, then the ready-made backdrop's.
         for (const Built::Glass &g : b.glasses) {
             const std::wstring filter = FilterText(g.filters, px);
-            const parts::TurnedArea at = parts::Turned(g.area, g.turn);
-            if (!filter.empty()) out.push_back({i, at.area, at.degrees, shown, filter});
+            if (!filter.empty()) add(g.area, g.turn, filter);
         }
         if (b.glass && b.plate && panel.glass > 0.0f) {
             wchar_t blur[48];
-            swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px / 2.0f));
-            const parts::TurnedArea at = parts::Turned(b.plateArea, b.turn);
-            out.push_back({i, at.area, at.degrees, shown, blur});
+            swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px * own / 2.0f));
+            add(b.plateArea, b.turn, blur);
         }
     }
     return out;
@@ -4081,6 +4126,8 @@ bool SkinView::Stale(const Built &b, size_t i) const {
         p->live.dy = 0.0f;
         p->live.scale = 1.0f;
         p->live.leaving = -1.0;
+        // Nor how it is tilted, once it is: it is painted flat (Built::tilt).
+        if (p->Tilted()) p->rotateX = p->rotateY = p->perspective = 1.0f;
     }
     if (!b.apart.empty()) {
         // Elements drawn apart are put in where they are now as the panel is put together; once
@@ -4101,18 +4148,21 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
                         (panel.enter == skin::Enter::None ? k : k * k * (3.0f - 2.0f * k));
     if (shown <= 0.0f) return;
     const float eased = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
-    const D2D1_RECT_F area = AreaOf(b, panel);
+    // Of a tilted panel, all it covers as it is seen; and an em as it would be seen if it were not tilted.
+    const D2D1_RECT_F flat = AreaOf(b, panel);
+    const D2D1_RECT_F area = b.tilted ? SeenBox(flat, b.tilt) : flat;
+    const float em = b.px / b.dense;
     const D2D1_POINT_2F middle = D2D1::Point2F((area.left + area.right) / 2.0f, (area.top + area.bottom) / 2.0f);
     D2D1_MATRIX_3X2_F move = D2D1::IdentityMatrix();
     if (k < 1.0f && panel.enter == skin::Enter::Rise) {
-        move = D2D1::Matrix3x2F::Translation(0.0f, std::round((1.0f - eased) * 0.35f * b.px));
+        move = D2D1::Matrix3x2F::Translation(0.0f, std::round((1.0f - eased) * 0.35f * em));
     } else if (k < 1.0f && panel.enter == skin::Enter::Zoom) {
         const float scale = 0.9f + 0.1f * eased;
         move = D2D1::Matrix3x2F::Scale(scale, scale, middle);
     }
     // Coming in or going out as a block shows or hides it (format 2).
     if (panel.live.scale != 1.0f) move = move * D2D1::Matrix3x2F::Scale(panel.live.scale, panel.live.scale, middle);
-    if (panel.live.dy != 0.0f) move = move * D2D1::Matrix3x2F::Translation(0.0f, std::round(panel.live.dy * b.px));
+    if (panel.live.dy != 0.0f) move = move * D2D1::Matrix3x2F::Translation(0.0f, std::round(panel.live.dy * em));
     const D2D1_RECT_F moved = Moved(area, move);
     const D2D1_SIZE_U targetSize = target->GetPixelSize();
     // The part of the target under it, inside the target, for glass and blending.
@@ -4148,13 +4198,21 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
                            (UINT)std::clamp(std::ceil(all.right + pad), 0.0f, (float)targetSize.width),
                            (UINT)std::clamp(std::ceil(all.bottom + pad), 0.0f, (float)targetSize.height));
     };
+    // Where a pane of glass is on the target, before it is moved.
+    const tilt::Projection *seenBy = b.tilted ? &b.tilt : nullptr;
+    auto glassArea = [&](const D2D1_ROUNDED_RECT &pane, const D2D1_MATRIX_3X2_F &turn) {
+        const D2D1_RECT_F r = parts::Covered(pane.rect, turn);
+        return seenBy ? SeenBox(r, *seenBy) : r;
+    };
     // Everything the panel draws, in the target's pixels before it is moved: from the image of it
     // made at rest where that comes out as drawing it afresh would (Lands) -- unmoved, or moved by
     // whole steps of the grid it was made on; drawn afresh otherwise, and when it is scaled, so that
-    // it stays sharp.
-    const bool kept = Lands(b.composed, move, targetSize);
+    // it stays sharp. A tilted panel's is always drawn once it is made, if it is only moved: put on the
+    // target's pixels by perspective, it is the same wherever it is put.
+    const bool kept = b.tilted ? b.composed.bitmap && move._11 == 1.0f && move._22 == 1.0f && !b.composed.cut : Lands(b.composed, move, targetSize);
     auto paint = [&]() {
         if (kept) dc_->DrawImage(b.composed.bitmap.Get(), b.composed.at);
+        else if (b.tilted) b.seen ? dc_->DrawImage(b.seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR) : void();
         else PaintPanel(b, panel);
     };
 
@@ -4197,11 +4255,12 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
 
     // Its reflection, under it and under its glass, laid over what is there as the panel is. How visible it
     // is, is in its own fading.
-    if (panel.reflection.edge != skin::Edge::None)
-        Reflect(target, b, panel, move, shown, kept, paint, [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+    if (panel.reflection.edge != skin::Edge::None) {
+        const auto over = [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
             Mirror m;
-            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, area, b.px, &m)) {
-                const D2D1_RECT_F r = Moved(MirrorArea(panel.reflection, m), move);
+            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, flat, b.px, &m)) {
+                const D2D1_RECT_F mirrored = MirrorArea(panel.reflection, m);
+                const D2D1_RECT_F r = Moved(b.tilted ? SeenBox(mirrored, b.tilt) : mirrored, move);
                 const D2D1_RECT_U region = D2D1::RectU((UINT32)std::clamp(std::floor(r.left), 0.0f, (float)targetSize.width),
                                                        (UINT32)std::clamp(std::floor(r.top), 0.0f, (float)targetSize.height),
                                                        (UINT32)std::clamp(std::ceil(r.right), 0.0f, (float)targetSize.width),
@@ -4210,18 +4269,21 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
             }
             draw(D2D1::IdentityMatrix());
             dc_->SetTransform(D2D1::IdentityMatrix());
-        });
+        };
+        if (b.tilted) ReflectTilted(target, b, panel, move, shown, over);
+        else Reflect(target, b, panel, move, shown, kept, paint, over);
+    }
 
     // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
     // corners, under the panel's ink.
     if (!b.glasses.empty()) {
-        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)targetSize.width, (float)targetSize.height); };
+        const auto px = [&](const css::Length &l) { return l.Px(em, 0.0f, (float)targetSize.width, (float)targetSize.height); };
         // How far the filters gather from: three of a blur's standard deviations, and a drop
         // shadow's offset and blur.
         float reach = 0.0f;
         std::vector<D2D1_RECT_F> areas;
         for (const Built::Glass &g : b.glasses) {
-            areas.push_back(parts::Covered(g.area.rect, g.turn));
+            areas.push_back(glassArea(g.area, g.turn));
             for (const css::Filter &f : g.filters) {
                 if (f.kind == css::Filter::Kind::Blur) reach = std::max(reach, 3.0f * px(f.radius));
                 else if (f.kind == css::Filter::Kind::DropShadow)
@@ -4233,22 +4295,22 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
             std::vector<ComPtr<ID2D1Effect>> chain;
             std::vector<Pane> panes;
             for (const Built::Glass &g : b.glasses)
-                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn});
+                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn, seenBy});
             Glaze(target, behind.Get(), region, panes, move, shown);
         }
     }
 
     // Glass: what is under the plate, blurred, cut to the plate, under its tint.
     if (b.glass && b.plate && panel.glass > 0.0f) {
-        const D2D1_RECT_U region = glassRegion({parts::Covered(b.plateArea.rect, b.turn)}, 3.0f * std::max(0.5f, panel.glass * b.px / 2.0f));
+        const D2D1_RECT_U region = glassRegion({glassArea(b.plateArea, b.turn)}, 3.0f * std::max(0.5f, panel.glass * em / 2.0f));
         ComPtr<ID2D1Effect> blur;
         if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region); behind && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
             blur->SetInput(0, behind.Get());
-            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * b.px / 2.0f));
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * em / 2.0f));
             blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
             ComPtr<ID2D1Image> made;
             blur->GetOutput(&made);
-            Glaze(target, behind.Get(), region, {{b.plateArea, made, b.turn}}, move, shown);
+            Glaze(target, behind.Get(), region, {{b.plateArea, made, b.turn, seenBy}}, move, shown);
         }
     }
 
@@ -4274,7 +4336,7 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
     if (panes.empty() || region.right <= region.left || region.bottom <= region.top) return;
     // Each pane's corners where they are now, in the region's pixels: masks, drawn apart from the
     // target, which is given back after.
-    std::vector<ComPtr<ID2D1CommandList>> masks;
+    std::vector<ComPtr<ID2D1Image>> masks;
     ComPtr<ID2D1SolidColorBrush> white;
     dc_->EndDraw();
     if (SUCCEEDED(dc_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &white)))
@@ -4283,11 +4345,19 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
             if (FAILED(dc_->CreateCommandList(&mask))) break;
             dc_->SetTarget(mask.Get());
             dc_->BeginDraw();
-            dc_->SetTransform(p.turn * move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+            const D2D1_MATRIX_3X2_F there = move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top);
+            dc_->SetTransform(p.tilt ? p.turn : p.turn * there);
             dc_->FillRoundedRectangle(p.area, white.Get());
             dc_->EndDraw();
             if (FAILED(mask->Close())) break;
-            masks.push_back(mask);
+            if (!p.tilt) {
+                masks.push_back(mask);
+                continue;
+            }
+            const tilt::Projection placed{there._11, there._21, there._31, there._12, there._22, there._32, 0, 0, 1};
+            const ComPtr<ID2D1Image> seen = Seen(mask.Get(), p.tilt->Then(placed));
+            if (!seen) break;
+            masks.push_back(seen);
         }
     dc_->SetTarget(target);
     dc_->BeginDraw();
@@ -4683,6 +4753,108 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     });
 }
 
+void SkinView::Tilt(Built &b, const skin::Panel &panel, float width, float height) const {
+    if (b.bounds.empty()) return;
+    const Bound &own = b.bounds.front();
+    const D2D1_RECT_F &f = own.frame;
+    const tilt::Point middle{(f.left + f.right) / 2.0, (f.top + f.bottom) / 2.0};
+    // The point its anchor holds, turned with the panel about its middle.
+    const double turn = own.rotate * 3.14159265358979323846 / 180.0;
+    const double x = own.holdX[panel.anchor % 3] - middle.x, y = own.holdY[panel.anchor / 3] - middle.y;
+    const tilt::Point held{middle.x + x * std::cos(turn) - y * std::sin(turn), middle.y + x * std::sin(turn) + y * std::cos(turn)};
+    // Its box, and as far as its reflection goes.
+    D2D1_RECT_F reaches = own.rect;
+    Mirror m;
+    if (MirrorOf(panel.reflection, own, b.mirrored, b.turn, reaches, b.px, &m)) {
+        const D2D1_RECT_F r = MirrorArea(panel.reflection, m);
+        reaches = D2D1::RectF(std::min(reaches.left, r.left), std::min(reaches.top, r.top), std::max(reaches.right, r.right), std::max(reaches.bottom, r.bottom));
+    }
+    b.view = tilt::Of(panel.rotateX, panel.rotateY, panel.perspective, b.px, middle, held, {reaches.left, reaches.top, reaches.right, reaches.bottom})
+                 .Scaled(1.0 / b.dense);
+    // Kept on the display, by all it covers as it is seen, as one that is not tilted is.
+    const tilt::Projection shrunk = tilt::Projection::Scale(1.0 / b.dense);
+    const D2D1_RECT_F covers = SeenBox(own, shrunk.Then(b.view.On()));
+    b.view.shift.x += PanelShift(covers.left, covers.right, width, true);
+    b.view.shift.y += PanelShift(covers.top, covers.bottom, height, true);
+    b.tilt = shrunk.Then(b.view.On());
+}
+
+ComPtr<ID2D1Image> SkinView::Seen(ID2D1Image *flat, const tilt::Projection &p) const {
+    ComPtr<ID2D1Effect> effect;
+    if (!flat || FAILED(dc_->CreateEffect(CLSID_D2D13DTransform, &effect))) return nullptr;
+    effect->SetInput(0, flat);
+    // Of the modes there are, the one whose words come closest to the same drawn far larger.
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_3DTRANSFORM_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR);
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX,
+                     D2D1::Matrix4x4F((float)p.a, (float)p.d, 0, (float)p.g, (float)p.b, (float)p.e, 0, (float)p.h, 0, 0, 1, 0, (float)p.c, (float)p.f, 0, (float)p.i));
+    ComPtr<ID2D1Image> out;
+    effect->GetOutput(&out);
+    return out;
+}
+
+void SkinView::See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target) {
+    const std::array<float, 3> as{panel.rotateX, panel.rotateY, panel.perspective};
+    const bool still = b.seen && b.tiltedAs == as && !b.live && b.apart.empty() && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows;
+    if (!still) {
+        b.seen.Reset(), b.flat.Reset();
+        b.composed = b.reflected = Built::Kept{};
+        b.draws = std::min(b.draws, 1u);
+        Tilt(b, panel, (float)target.width, (float)target.height);
+        ComPtr<ID2D1CommandList> list;
+        if (FAILED(dc_->CreateCommandList(&list))) return;
+        dc_->SetTarget(list.Get());
+        dc_->BeginDraw();
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        PaintPanel(b, panel);
+        const bool recorded = SUCCEEDED(dc_->EndDraw());
+        dc_->SetTarget(nullptr);
+        if (!recorded || FAILED(list->Close())) return;
+        b.flat = list;
+        b.seen = Seen(list.Get(), b.tilt);
+        b.tiltedAs = as;
+        b.composedShadows = panel.shadows;
+        b.composedGlows = panel.glows;
+    }
+    // Once it has stayed as it is for two frames, an image of it, as of one that is not tilted.
+    if (b.draws < 2 || b.live || !b.apart.empty() || b.composed.bitmap || !b.seen) return;
+    KeepImage(&b.composed, SeenBox(AreaOf(b, panel), b.tilt), target, true, [&] { dc_->DrawImage(b.seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR); });
+}
+
+void SkinView::ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, const Over &lay) {
+    if (!b.flat) return;
+    const bool keep = b.composed.bitmap && shown == b.lastShown;
+    b.lastShown = shown;
+    auto image = [&](ID2D1Image *drawn, D2D1_POINT_2F at) {
+        lay([&, drawn, at](const D2D1_MATRIX_3X2_F &base) {
+            dc_->SetTransform(move * base);
+            dc_->DrawImage(drawn, at, D2D1_INTERPOLATION_MODE_LINEAR);
+        });
+    };
+    if (b.reflected.bitmap && b.reflectedAs == panel.reflection && b.reflectedShown == shown) return image(b.reflected.bitmap.Get(), b.reflected.at);
+    // Drawn flat as any panel's, from the panel painted flat, then seen as the panel is.
+    Reflect(target, b, panel, D2D1::IdentityMatrix(), shown, false, [&] { dc_->DrawImage(b.flat.Get()); },
+            [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+                ComPtr<ID2D1CommandList> list;
+                if (FAILED(dc_->CreateCommandList(&list))) return;
+                dc_->EndDraw();
+                dc_->SetTarget(list.Get());
+                dc_->BeginDraw();
+                draw(D2D1::IdentityMatrix());
+                dc_->SetTransform(D2D1::IdentityMatrix());
+                dc_->EndDraw();
+                const ComPtr<ID2D1Image> seen = SUCCEEDED(list->Close()) ? Seen(list.Get(), b.tilt) : nullptr;
+                Mirror m;
+                if (seen && keep && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, AreaOf(b, panel), b.px, &m) &&
+                    KeepImage(&b.reflected, SeenBox(MirrorArea(panel.reflection, m), b.tilt), target->GetPixelSize(), true,
+                              [&] { dc_->DrawImage(seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR); }))
+                    b.reflectedAs = panel.reflection, b.reflectedShown = shown;
+                dc_->SetTarget(target);
+                dc_->BeginDraw();
+                if (seen) image(seen.Get(), D2D1::Point2F());
+            });
+}
+
 bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity) {
     if (!dc_) return false;
     const double now = Now();
@@ -4801,6 +4973,10 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
     for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
         Built &b = s.panels[i];
         if (b.draws < 2) ++b.draws;
+        if (b.tilted) {
+            if (b.text) See(b, drawn_.panels[i], target->GetPixelSize());
+            continue;
+        }
         const bool reflected = drawn_.panels[i].reflection.edge != skin::Edge::None;
         if (b.text && !b.live && (b.draws >= 2 || reflected)) Compose(b, drawn_.panels[i], target->GetPixelSize(), reflected);
     }

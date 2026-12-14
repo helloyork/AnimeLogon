@@ -431,6 +431,15 @@ std::vector<MonitorInfo> SandboxDisplays() {
     return list;
 }
 
+// How a tilted panel is seen (tilt.h View), in the picture's pixels: its two angles, how far away the eye is,
+// the middle it is tilted about, how far it is moved.
+void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
+    if (!tilt) return;
+    w.Key(L"tilt").BeginArray();
+    for (const double v : {tilt->x, tilt->y, tilt->eye, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
+    w.EndArray();
+}
+
 // One piece of a component's glass for the page (pictures.h Glass), in the picture's pixels: its
 // instance, its box and corners, how visible it is, its filter as CSS.
 void WriteGlass(json::Writer &w, const Glass &g) {
@@ -439,6 +448,7 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
     if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
+    WriteTilt(w, g.tilt);
     w.Member(L"filter", g.filter).EndObject();
 }
 
@@ -1483,9 +1493,11 @@ void Host::SendPreview(int seq) {
         }
         // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
         // left, top, right and bottom are then all it covers.
-        if (b.rotate != 0.0f) {
+        // A tilted one, the same of it drawn flat, and how that is seen.
+        if (b.rotate != 0.0f || b.tilt) {
             w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
             w.Member(L"rotate", (double)b.rotate);
+            WriteTilt(w, b.tilt);
         }
         w.EndObject();
     }
@@ -2940,7 +2952,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
@@ -3300,7 +3312,7 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
                                    (double)d.where.right / width, (double)d.where.bottom / height);
             std::vector<Glass> glasses;
             for (const SkinView::Glass &g : d.glasses)
-                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
             if (const std::wstring glass = GlassHeader(glasses, width, height); !glass.empty()) heading.more += L"\r\nX-Part-Glass: " + glass;
             SharedBody in = memory;
             if (shared && !made->written && !made->pixels.empty()) {

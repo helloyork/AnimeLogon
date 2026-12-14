@@ -769,6 +769,10 @@ const Offer kBoxOffers[] = {
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     // Every format 2 panel can be turned, as it can be moved (alc::IsPlacement).
     {L"panel", L"rotate", L"旋转", L"绕组件中心旋转的角度，正值为顺时针。", Control::Slider, -180, 180, 1, L"0"},
+    // And tilted, seen in perspective (tilt.h).
+    {L"panel", L"rotate-y", L"左右倾斜", L"组件绕竖直方向倾斜的角度：正值时右侧远离观看者，负值时左侧远离。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"rotate-x", L"上下倾斜", L"组件绕水平方向倾斜的角度：正值时上侧远离观看者，负值时下侧远离。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"perspective", L"透视", L"倾斜的组件近大远小的程度；为 0 时，远端与近端同样大小。", Control::Slider, 0, 3, 0.01, L"1"},
     // And its entrance can wait, in hundredths of a second; the words are those of format 1's
     // enter-delay, which the interface languages already have.
     {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
@@ -1145,6 +1149,9 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->width = a.Number(L"width", 0.0f);
     panel->height = a.Number(L"height", 0.0f);
     panel->rotate = a.Number(L"rotate", 0.0f);
+    panel->rotateX = a.Number(L"rotate-x", 0.0f);
+    panel->rotateY = a.Number(L"rotate-y", 0.0f);
+    panel->perspective = a.Number(L"perspective", 1.0f);
     panel->delay = a.Number(L"delay", 0.0f);
     const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
     panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
@@ -1330,6 +1337,9 @@ const AttributeSpec kPanel2[] = {{L"size", Type::Number, 1, 200},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
                                  {L"rotate", Type::Number, -180, 180},
+                                 {L"rotate-x", Type::Number, -75, 75},
+                                 {L"rotate-y", Type::Number, -75, 75},
+                                 {L"perspective", Type::Number, 0, 3},
                                  {L"delay", Type::Number, 0, 60},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
@@ -2711,7 +2721,8 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.delay == b.delay && a.glass == b.glass &&
+           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.rotateX == b.rotateX && a.rotateY == b.rotateY &&
+           a.perspective == b.perspective && a.delay == b.delay && a.glass == b.glass &&
            a.blend == b.blend && Same(a.live, b.live) &&
            a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
 }

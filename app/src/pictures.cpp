@@ -1307,7 +1307,8 @@ bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, st
                         for (const SkinView::Glass &g : preview.Glasses()) {
                             const D2D1_RECT_F &a = g.area.rect;
                             glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
-                                                g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate});
+                                                g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate, g.tilt});
+                            if (g.tilt) glasses->back().tilt = g.tilt->Moved(r.left, r.top);
                         }
                     if (bounds)
                         for (const SkinView::Bound &b : placed) {
@@ -1320,6 +1321,7 @@ bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, st
                             }
                             placedAt.frame = D2D1::RectF(b.frame.left + r.left, b.frame.top + r.top, b.frame.right + r.left, b.frame.bottom + r.top);
                             placedAt.rotate = b.rotate;
+                            if (b.tilt) placedAt.tilt = b.tilt->Moved(r.left, r.top);
                             placedAt.blend = skin::BlendOf(resolved);
                             bounds->push_back(placedAt);
                         }

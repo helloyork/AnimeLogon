@@ -789,8 +789,11 @@ export interface Bound {
   // the degrees it is turned clockwise about the middle of that box, which is the panel as drawn (it
   // turns about the point its anchor holds; the box is said moved to where its middle goes). Left,
   // top, right and bottom are then all it covers.
+  // A tilted one (p1.rotate-x, p1.rotate-y) has its frame too, and its points, as if it were drawn flat, and
+  // `tilt` says how that is seen (Glass).
   frame?: number[];
   rotate?: number;
+  tilt?: number[];
 }
 
 // Where a layer of the open project's scene is in the frame shown (media.tsx SceneFrames onLayers): x and y
@@ -833,6 +836,9 @@ export interface Glass {
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
   rotate?: number;  // degrees clockwise about its middle
+  // Of a tilted panel: all of it is as the panel is drawn flat, and this is how that is seen (tilt.ts): the
+  // two angles, how far away the eye is, the middle it is tilted about (x, y), how far it is moved then (x, y).
+  tilt?: number[];
 }
 
 export type FromNative =

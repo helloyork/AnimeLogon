@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "animelogon/skin.h"
+#include "animelogon/tilt.h"
 
 namespace press {
 
@@ -45,6 +46,19 @@ struct Hit {
     // Where it was drawn, in the same pixels: where on it a pointer event happens is told in shares
     // of this box.
     float left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;
+    // In a tilted panel the track and the box are as the panel is drawn flat, and this is how that is seen.
+    std::optional<animelogon::tilt::View> tilt;
+
+    // Where `at` is among them.
+    animelogon::tilt::Point On(POINT at) const {
+        return tilt ? tilt->Flat(at.x, at.y) : animelogon::tilt::Point{(double)at.x, (double)at.y};
+    }
+    // Moved by so many pixels, from a display's to the screen's, as the points are.
+    void Shift(float x, float y) {
+        fromX += x, toX += x, left += x, right += x;
+        fromY += y, toY += y, top += y, bottom += y;
+        if (tilt) tilt = tilt->Moved(x, y);
+    }
 };
 
 // Where a raw mouse packet that carries its own position (MOUSE_MOVE_ABSOLUTE: a tablet, a remote
@@ -91,9 +105,10 @@ inline Outcome PointerEvent(const Hit &hit, const std::wstring &action, const an
     if (call.function.empty()) return {};
     Outcome o{false, {}, hit.instance, {}, call, hit.button.key};
     const float w = hit.right - hit.left, h = hit.bottom - hit.top;
+    const animelogon::tilt::Point p = hit.On(at);
     animelogon::expr::Table where;
-    where.fields[L"x"] = animelogon::expr::Value::Number(w > 0.0f ? ((double)at.x - hit.left) / w : 0.0);
-    where.fields[L"y"] = animelogon::expr::Value::Number(h > 0.0f ? ((double)at.y - hit.top) / h : 0.0);
+    where.fields[L"x"] = animelogon::expr::Value::Number(w > 0.0f ? (p.x - hit.left) / w : 0.0);
+    where.fields[L"y"] = animelogon::expr::Value::Number(h > 0.0f ? (p.y - hit.top) / h : 0.0);
     o.call.args.push_back(animelogon::expr::Value::Of(std::make_shared<const animelogon::expr::Table>(std::move(where))));
     return o;
 }
@@ -232,7 +247,8 @@ private:
     Outcome Slide(POINT at) {
         const Hit &k = held_->hit;
         const double dx = (double)k.toX - k.fromX, dy = (double)k.toY - k.fromY, length = dx * dx + dy * dy;
-        const double along = length > 0.0 ? ((at.x - k.fromX) * dx + (at.y - k.fromY) * dy) / length : 0.0;
+        const animelogon::tilt::Point p = k.On(at);
+        const double along = length > 0.0 ? ((p.x - k.fromX) * dx + (p.y - k.fromY) * dy) / length : 0.0;
         const int n = (int)std::lround(std::clamp(along, 0.0, 1.0) * 100.0);
         if (n == held_->level) return {};
         held_->level = n;

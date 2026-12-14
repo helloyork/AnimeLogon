@@ -399,6 +399,9 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `offset-x` | -500 to 500 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
 | `offset-y` | -500 to 500 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
 | `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the point of its box its anchor holds, or counterclockwise when negative. |
+| `rotate-y` | -75 to 75 | `0` | Degrees the panel is tilted about a vertical axis, seen in perspective: its right side goes away from the viewer, or its left side when negative. See [Tilt](#markup-tilt). |
+| `rotate-x` | -75 to 75 | `0` | Degrees the panel is tilted about a horizontal axis, seen in perspective: its top goes away from the viewer, or its bottom when negative. |
+| `perspective` | 0 to 3 | `1` | How much larger the nearer parts of a tilted panel look. At `0` its far side is as large as its near side. |
 | `delay` | 0 to 60 | `0` | Seconds after the wallpaper appears before anything of the panel's entrance begins: its `enter-delay` counts from then, and its CSS animations start then. See [Where the person puts it](#markup-placement). |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
@@ -547,6 +550,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
 - Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is mirrored straight down, beyond the lowest point of the turned panel, unless its `turn` is on ([Reflection](#settings-reflection)). `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel can be tilted (`rotate-y`, `rotate-x`, `perspective`), as it can be rotated; see [Tilt](#markup-tilt).
 - At the size your component gives it, a panel wider than the space between its margins (one with a spectrum: wider than the screen) is drawn smaller to fit, such as one with a long title, or a frame on a narrower screen. The person can make it larger than that and larger than the screen, up to four times the screen each way, and place it partly past the screen's edges, which cut it off: a quarter of it stays on the screen in each direction, or a quarter of the screen where the panel is longer than the screen. Larger than that, it is drawn smaller to fit. A panel as long as the screen (`width: 100vw`) is centred on it. On a screen taller than wide, a panel stays within its margins across it (one with a spectrum within the screen's width), and is drawn smaller to fit.
 - Any panel's entrance can be delayed (`delay`); a component cannot prevent it. During the delay nothing of the panel shows; then it comes in by its `enter-delay`, `enter` and `enter-duration`, and its CSS animations (`animation`) start, as if the panel were drawn for the first time then. The theme page's previews and stills show the panel as it is once it has come in.
 
@@ -570,6 +574,24 @@ A panel whose box may change should place what it holds by the box rather than s
   .fill { height: 0.12em; border-radius: 0.06em; background: #FFFFFF; }
 </style>
 ```
+
+<a id="markup-tilt"></a>
+
+#### Tilt
+
+`rotate-y` and `rotate-x` tilt the whole panel, which is then seen in perspective. The person can tilt any panel under **Coordinates** on the theme page; what the markup writes is where it starts:
+
+```html
+<div anchor="left" size="8" rotate-y="25">
+  <p>{Time.format("H:mm")}</p>
+</div>
+```
+
+- The panel is turned by `rotate` first, in its own plane, and then tilted, as CSS's `perspective() rotateX() rotateY()` would about the middle of its box. The point its anchor holds stays where it is.
+- Each panel is seen from straight in front of its own middle, so it looks the same wherever it is placed. At a `perspective` of `1` the eye is 12 em away, at `2` half as far; it never comes so near that a part of the panel is enlarged more than three times.
+- Panels are drawn in their order, each whole: however two of them are tilted, one never cuts into the other.
+- Everything in the panel is tilted with it: shadows, glass, backdrop, spectra and its reflection, which lies in the panel's own plane. Buttons and sliders are pressed and dragged where they are seen.
+- Only a whole panel is tilted. `rotateX()`, `rotateY()` and `perspective` in the CSS of an element inside it are not supported.
 
 <a id="markup-glass"></a>
 
@@ -1170,7 +1192,7 @@ Not only buttons: as on a web page, any element drawn as a box of its own answer
 - There is no pointer move event and no double click. Only the main pointer counts (the left mouse button, a pen, a finger); the right and middle buttons wake the lock screen as before.
 - When the person turns off Interactive lock screen content, pointer events do not fire and `Pointer` is always `nil`.
 
-**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above; on a panel the person has rotated, on its box as if it were not turned. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
+**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above; on a panel the person has rotated, on its box as if it were not turned, and on a tilted one, at the point of the box seen under the pointer. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
 
 ```svelte
 <meta format="2" name="Glow"/>
@@ -3312,7 +3334,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
-  - a panel's place, size, rotation and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+  - a panel's place, size, rotation, tilt and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.rotate-y`, `p1.rotate-x`, `p1.perspective`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.

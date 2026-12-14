@@ -552,12 +552,14 @@ bool IsInstanceId(const std::wstring &id) {
 bool IsSetKey(const std::wstring &key) {
     // theme.<id>.<instance>.ref and .visible in settings.ini are the instance's own.
     if (key == L"ref" || key == L"visible") return false;
-    // A format 2 panel's free box, its turn and its entrance's wait: p, a number from 1 without
+    // A format 2 panel's free box, its turn, its tilt and its entrance's wait: p, a number from 1 without
     // leading zeros, the name.
     const size_t dot = key.find(L'.');
     if (dot >= 2 && dot <= 3 && key[0] == L'p' && key[1] >= L'1' && key[1] <= L'9' && (dot == 2 || (key[2] >= L'0' && key[2] <= L'9'))) {
         const std::wstring name = key.substr(dot + 1);
-        if (name == L"width" || name == L"height" || name == L"rotate" || name == L"delay") return true;
+        if (name == L"width" || name == L"height" || name == L"rotate" || name == L"rotate-x" || name == L"rotate-y" ||
+            name == L"perspective" || name == L"delay")
+            return true;
     }
     // Format 2 setting keys may have _ in them, and a group and a dot before them (alc.h).
     return skin::IsSettingId(key) || alc::IsSettingKey(key) || skin::IsAdjustmentKey(key);

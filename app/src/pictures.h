@@ -40,6 +40,8 @@ struct Bound {
     // middle (SkinView::Bound); `rect` is then all it covers.
     D2D1_RECT_F frame{};
     float rotate = 0.0f;
+    // How a tilted panel is seen: its frame and its points are then those of the panel drawn flat.
+    std::optional<animelogon::tilt::View> tilt;
     // What its instance is laid over what is under it with (skin::BlendOf).
     animelogon::skin::Blend blend = animelogon::skin::Blend::Normal;
 };
@@ -56,6 +58,7 @@ struct Glass {
     size_t screen = 0;
     std::wstring filter;
     float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
+    std::optional<animelogon::tilt::View> tilt;  // how a tilted panel is seen
 };
 
 // What the lock-screen preview shows its components besides the clock, as this person's own lock

@@ -88,30 +88,37 @@ import { inputAsks } from './heldinput';
 import { typedInto } from './keyplace';
 import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
+import { flatAbout, scaled, type Tilt } from '../tilt';
+import { TiltedBox } from './TiltedBox';
 import {
   adjustment,
   boundOf,
+  boxOf,
   clamp,
   copiesOf,
   cornerOf,
   fixedCorner,
+  flatOn,
   geometry,
   hangsOff,
   hitsAt,
   hitTest,
-  KEEP_STEP,
   middleMoved,
-  offsetLimit,
+  middleOf,
   offsetsScaledAbout,
   panelBounds,
   placeDragged,
   placedByProgram,
+  quadOf,
   rectOf,
   offsetsTurnedTo,
   roundTo,
   scaleRange,
+  sideGrown,
+  sideMoved,
   stepFor,
   shownOffset,
+  tiltIn,
   turnPoint,
   unionOf,
   valueOf,
@@ -139,7 +146,8 @@ const SIDES: [string, CSSProperties][] = [
 // handle points once turned (e at 0 degrees, s at 90, clockwise).
 const POINTS: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
 const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
-const cursorAt = (name: string, turn: number) => CURSORS[((Math.round((POINTS[name] + turn) / 45) % 4) + 4) % 4];
+const cursorAlong = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 4) % 4];
+const cursorAt = (name: string, turn: number) => cursorAlong(POINTS[name] + turn);
 // Degrees from -180 to 180.
 const wrapTurn = (d: number) => {
   const w = d - 360 * Math.round(d / 360);
@@ -166,8 +174,9 @@ interface Drag {
   // A resize: how much larger the panel is drawn than it was, about which point.
   scale?: number;
   origin?: { x: number; y: number };
-  // A side moved: the box it makes, as if not turned (the panel's turn is g.turn).
+  // A side moved: the box it makes, as if not turned (the panel's turn is g.turn), and how that is seen.
   box?: Rect;
+  tilt?: Tilt | null;
   // A turn: the degrees the panel is turned to, about the middle of its box.
   turn?: number;
   about?: { x: number; y: number };
@@ -186,13 +195,10 @@ const pad = (r: Rect, p: number, turn = 0): CSSProperties => ({
   left: r.left - p, top: r.top - p, width: r.width + p * 2, height: r.height + p * 2,
   ...(turn ? { transform: `rotate(${turn}deg)` } : {}),
 });
-// A bound's box as if it were not turned: its frame where it is turned (types.ts Bound).
-const frameBox = (b: Bound) => (b.rotate && b.frame ? { left: b.frame[0], top: b.frame[1], right: b.frame[2], bottom: b.frame[3] } : b);
-// All a box turned `turn` degrees about its middle covers.
-function covered(r: Rect, turn: number): Rect {
-  if (!turn) return r;
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  const ps = [[r.left, r.top], [r.left + r.width, r.top], [r.left, r.top + r.height], [r.left + r.width, r.top + r.height]].map(([x, y]) => turnPoint(x, y, cx, cy, turn));
+// All a box turned `turn` degrees about its middle, and seen at `tilt`, covers.
+function covered(r: Rect, turn: number, tilt: Tilt | null): Rect {
+  if (!turn && !tilt) return r;
+  const ps = quadOf(r, turn, tilt);
   const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
   return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
 }
@@ -648,7 +654,7 @@ export function Canvas() {
   const droppedHas = (d: Drag, x: number, y: number) => {
     if (d.box || d.turn != null || d.scale != null) return false;
     const fr = d.g.fr, cx = fr.left + d.left - d.g.r.left + fr.width / 2, cy = fr.top + d.top - d.g.r.top + fr.height / 2;
-    const q = d.g.turn ? turnPoint(x, y, cx, cy, -d.g.turn) : { x, y };
+    const on = flatAbout(d.g.tilt, { x: cx, y: cy }, { x, y }), q = turnPoint(on.x, on.y, cx, cy, -d.g.turn);
     return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
   };
   const onDown = (e: ReactPointerEvent) => {
@@ -967,8 +973,8 @@ export function Canvas() {
   // A side of a box moved: the panel's width or height changes, the side across from it stays
   // where it is, and what the panel holds is laid out again in the new box. Not lifted, as the
   // picture changes rather than moves: the logon screen's drawing follows the pointer. On a turned
-  // panel the side moves along the way it faces once turned. The width and height go by hundredths
-  // of an em.
+  // panel the side moves along the way it faces once turned, and on a tilted one it is seen under the
+  // pointer. The width and height go by hundredths of an em.
   function startSide(e: ReactPointerEvent, handle: string) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
@@ -978,36 +984,23 @@ export function Canvas() {
     const a = adjustment(inst, pk + '.' + attr);
     if (!a) return;
     // 1 em on the stage: the panel's size is in percent of its display's height.
-    const em = ((+valueOf(inst, pk + '.size') || 10) / 100) * g.H;
+    const size = +valueOf(inst, pk + '.size') || 10, em = (size / 100) * g.H;
     const length = across ? g.fr.width : g.fr.height;
     // A box as large as what it holds (0) starts from how large that is drawn.
     const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.01) : 1;
-    // Where the point the panel is held by sits along the box: its start, middle or end.
-    const share = (across ? g.col : g.row) / 2;
     const near = handle === 'e' || handle === 's';  // the left or top edge stays
-    const shown = shownOffset(g);
-    // The way the box's width runs once turned (cos, sin); its height runs a quarter turn on.
-    const c = Math.cos((g.turn * Math.PI) / 180), sn = Math.sin((g.turn * Math.PI) / 180);
-    const ax = across ? c : -sn, ay = across ? sn : c;
+    const perspective = +valueOf(inst, pk + '.perspective') || 0, least = Math.max(a.min, 0.1);
     const gesture = newGesture();
     let last: Record<string, string> | null = null;
-    track((dx, dy) => {
-      const along = across ? dx * c + dy * sn : -dx * sn + dy * c;
-      const d = near ? along : -along;
-      const v = clamp(roundTo(v0 + d / (em || 1), 0.01), Math.max(a.min, 0.1), a.max);
-      const grown = (v - v0) * em;
-      // The side across stays: the middle moves half the growth the way the side faces. The native
-      // side grows the box from the point it is held by, which it also turns about, so the offsets
-      // move that point the rest of the way, along the way the box runs once turned.
-      const half = ((near ? 1 : -1) * grown) / 2, own = (0.5 - share) * grown;
-      const mx = half * ax, my = half * ay;
-      const sx = mx - own * ax, sy = my - own * ay;
+    track((x, y) => {
+      const grown = sideGrown(g, across, near, { x, y }, size, perspective, least * em, a.max * em);
+      const v = clamp(roundTo(v0 + grown / (em || 1), 0.01), least, a.max);
+      // The side across stays.
+      const { box, tilt, ox, oy } = sideMoved(g, across, near, (v - v0) * em, size, perspective);
       last = { [pk + '.' + attr]: String(v) };
-      if (across || g.turn) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (sx / g.W) * 100, KEEP_STEP), -offsetLimit(g), offsetLimit(g)));
-      if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, KEEP_STEP), -offsetLimit(g), offsetLimit(g)));
-      const r = g.fr, w = Math.max(1, r.width + (across ? grown : 0)), h = Math.max(1, r.height + (across ? 0 : grown));
-      const box = { left: r.left + r.width / 2 + mx - w / 2, top: r.top + r.height / 2 + my - h / 2, width: w, height: h };
-      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
+      if (across || g.turn || g.tilt) last[pk + '.offset-x'] = String(ox);
+      if (!across || g.turn || g.tilt) last[pk + '.offset-y'] = String(oy);
+      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, tilt, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
     }, (moved, cancelled) => {
@@ -1022,17 +1015,22 @@ export function Canvas() {
   // offsets carry that point round the middle with it (offsetsTurnedTo). Lifted where it can be, as a
   // move is: the stage turns the component's own layer at once, and the native side draws it turned
   // exactly when the turn ends. Not with a reflection that stays upright: it would turn with the layer,
-  // and lean the other way once let go.
+  // and lean the other way once let go. Nor when it is tilted: it turns in its own plane, which the pointer
+  // is followed on, and not in the stage's as its layer would.
   function startTurn(e: ReactPointerEvent) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
     const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen, step);
     if (!g || !adjustment(inst, pk + '.rotate')) return;
     const rs = stageRef.current!.getBoundingClientRect();
-    const about = { x: g.fr.left + g.fr.width / 2, y: g.fr.top + g.fr.height / 2 };
-    const angle = (ev: { clientX: number; clientY: number }) => (Math.atan2(ev.clientY - rs.top - about.y, ev.clientX - rs.left - about.x) * 180) / Math.PI;
+    const about = middleOf(g.fr);
+    const angle = (ev: { clientX: number; clientY: number }) => {
+      const p = flatOn(g, { x: ev.clientX - rs.left, y: ev.clientY - rs.top });
+      return (Math.atan2(p.y - about.y, p.x - about.x) * 180) / Math.PI;
+    };
     const a0 = angle(e), t0 = g.turn;
     const gesture = newGesture();
+    let shifted = false;  // a step has moved the offsets: the ones after it, back at the turn it had too, say them
     let last: Record<string, string> | null = null, latest: [number, number, PointerEvent] | null = null;
     const show = (x: number, y: number, ev: PointerEvent) => {
       latest = [x, y, ev];
@@ -1046,13 +1044,14 @@ export function Canvas() {
       turn = wrapTurn(turn);
       last = { [pk + '.rotate']: String(turn) };
       const o = offsetsTurnedTo(g, turn), was = shownOffset(g);
-      if (o.ox !== was.ox || o.oy !== was.oy) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+      if (o.ox !== was.ox || o.oy !== was.oy) shifted = true;
+      if (shifted) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
       setDrag({ inst, pk, g, lift: lf.lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }), view: viewKey });
       setDraft({ inst, values: last });
       lf.step(last);
     };
     const of = instOf(inst), upright = !!of && 'groups' in of && mirrorsUpright(of.groups, of.settings);
-    const lf = lifting(inst, !upright && canLift(inst, pk, g), gesture, () => latest && show(...latest));
+    const lf = lifting(inst, !upright && !g.tilt && canLift(inst, pk, g), gesture, () => latest && show(...latest));
     track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), (moved, cancelled) => {
       if (!moved) {
         lf.end();
@@ -1066,8 +1065,8 @@ export function Canvas() {
   const sel = s.sel;
   const whole = !!sel.inst && multiPanel(sel.inst) && !panelOf(sel);
   const pk = panelKey(sel);
-  // The selected panel's box as if not turned, and how far it is turned about its middle.
-  let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0;
+  // The selected panel's box as if not turned, how far it is turned about its middle, and how it is tilted.
+  let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0, selTilt: Tilt | null = null;
   if (sel.inst && k) {
     if (whole) {
       const all = panelBounds(sel.inst);
@@ -1075,8 +1074,9 @@ export function Canvas() {
     } else {
       const b = boundOf(sel.inst, pk, s.screen);
       if (b) {
-        selRect = rectOf(frameBox(b), k);
+        selRect = rectOf(boxOf(b), k);
         selTurn = b.rotate ?? 0;
+        selTilt = tiltIn(b, k);
         const pb = sel.part && sel.part.includes('.') ? boundOf(sel.inst, sel.part, s.screen) : undefined;
         if (pb) partRect = rectOf(pb, k);
       }
@@ -1086,8 +1086,11 @@ export function Canvas() {
   if (drag && selRect && drag.inst === sel.inst) {
     const fr = drag.g.fr;
     selTurn = drag.g.turn;
-    if (drag.box) selRect = drag.box;
-    else if (drag.turn != null) {
+    selTilt = drag.g.tilt;
+    if (drag.box) {
+      selRect = drag.box;
+      selTilt = drag.tilt ?? null;
+    } else if (drag.turn != null) {
       selRect = fr;
       selTurn = drag.turn;
     } else if (drag.scale != null) {
@@ -1095,6 +1098,7 @@ export function Canvas() {
       const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry };
       const cx = o.x + (fr.left + fr.width / 2 - o.x) * sc, cy = o.y + (fr.top + fr.height / 2 - o.y) * sc;
       selRect = { left: cx - (fr.width * sc) / 2, top: cy - (fr.height * sc) / 2, width: fr.width * sc, height: fr.height * sc };
+      selTilt = scaled(selTilt, sc);
     } else selRect = { ...fr, left: fr.left + drag.left - drag.g.r.left, top: fr.top + drag.top - drag.g.r.top };
     partRect = null;
   }
@@ -1105,12 +1109,12 @@ export function Canvas() {
   // A component's panel can be turned (p1.rotate): a knob above its box.
   const turns = !!sel.inst && sel.inst !== 'wallpaper' && !!adjustment(sel.inst, pk + '.rotate');
   const hover = s.hover;
-  const hoverRects: { r: Rect; turn: number }[] = [];
+  const hoverRects: { r: Rect; turn: number; tilt: Tilt | null }[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
     for (const b of panelBounds(hover.inst)) {
       if (!onPage(b) || (hover.pk && b.key !== hover.pk)) continue;
       if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !panelOf(sel) || panelKey(sel) === b.key)) continue;
-      hoverRects.push({ r: rectOf(frameBox(b), k), turn: b.rotate ?? 0 });
+      hoverRects.push({ r: rectOf(boxOf(b), k), turn: b.rotate ?? 0, tilt: tiltIn(b, k) });
     }
   }
   // Above the box, or below it near the top; from its left edge, or from its right edge on the
@@ -1341,9 +1345,14 @@ export function Canvas() {
             {!picking && area && <AreaMarks width={stage.width} height={stage.height} />}
             {!picking && layered && !bones && !area && <SceneMarks width={stage.width} height={stage.height} />}
             {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
-            {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
+            {!picking && hoverRects.map((h, i) => (h.tilt ? <TiltedBox key={i} r={h.r} turn={h.turn} tilt={h.tilt} pad={4} kind="hov" /> : <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />))}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
-            {!picking && selRect && (
+            {!picking && selRect && selTilt && (
+              <TiltedBox r={selRect} turn={selTurn} tilt={selTilt} pad={6} kind="sel" cursor={cursorAlong}
+                names={drag?.settling ? [] : [...(scales ? HANDLES : []), ...(sides ? SIDES : [])].map(([name]) => name)}
+                knob={turns && !drag?.settling ? tr('canvas.rotate_hint') : undefined} />
+            )}
+            {!picking && selRect && !selTilt && (
               <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6, selTurn)}>
                 {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
                 {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
@@ -1355,7 +1364,7 @@ export function Canvas() {
                 )}
               </div>
             )}
-            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(covered(selRect, selTurn))}>{drag.readout}</div>}
+            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(covered(selRect, selTurn, selTilt))}>{drag.readout}</div>}
             {!picking && lockShown && <FocusMark width={stage.width} height={stage.height} />}
             {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>

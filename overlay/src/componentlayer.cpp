@@ -237,13 +237,28 @@ int ComponentLayer::MotionRate() const {
     return fastest;
 }
 
+namespace {
+
+// What a region of `instance` is as something under the pointer, when (x, y) is on it: in a tilted panel,
+// where the pointer is on the panel drawn flat.
+std::optional<press::Hit> HitOn(const animelogon::SkinView::Region &r, size_t instance, float x, float y) {
+    if (r.tilt) {
+        const animelogon::tilt::Point p = r.tilt->Flat(x, y);
+        x = (float)p.x, y = (float)p.y;
+    }
+    if (!(x >= r.rect.left && x < r.rect.right && y >= r.rect.top && y < r.rect.bottom)) return std::nullopt;
+    return press::Hit{instance, r.button, r.from.x, r.from.y, r.to.x, r.to.y, r.rect.left, r.rect.top, r.rect.right, r.rect.bottom, r.tilt};
+}
+
+}  // namespace
+
 std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const {
     for (auto it = which.rbegin(); it != which.rend(); ++it) {
         if (*it >= views_.size() || !views_[*it]) continue;
         const std::vector<animelogon::SkinView::Region> regions = views_[*it]->Regions(slot);
         for (auto r = regions.rbegin(); r != regions.rend(); ++r)
-            if (r->button.presses && x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
-                return press::Hit{*it, r->button, r->from.x, r->from.y, r->to.x, r->to.y, r->rect.left, r->rect.top, r->rect.right, r->rect.bottom};
+            if (r->button.presses)
+                if (const std::optional<press::Hit> hit = HitOn(*r, *it, x, y)) return hit;
     }
     return std::nullopt;
 }
@@ -253,11 +268,12 @@ std::vector<press::Hit> ComponentLayer::HoversAt(size_t slot, float x, float y, 
     for (const size_t i : which) {
         if (i >= views_.size() || !views_[i]) continue;
         for (const animelogon::SkinView::Region &r : views_[i]->Regions(slot)) {
-            if (!(x >= r.rect.left && x < r.rect.right && y >= r.rect.top && y < r.rect.bottom)) continue;
+            const std::optional<press::Hit> hit = HitOn(r, i, x, y);
+            if (!hit) continue;
             // A button drawn in two panels is one button: it is over it once.
             if (std::any_of(out.begin(), out.end(), [&](const press::Hit &h) { return h.instance == i && h.button.key == r.button.key; }))
                 continue;
-            out.push_back(press::Hit{i, r.button, r.from.x, r.from.y, r.to.x, r.to.y, r.rect.left, r.rect.top, r.rect.right, r.rect.bottom});
+            out.push_back(*hit);
         }
     }
     return out;
@@ -269,16 +285,21 @@ void ComponentLayer::SetPointerAt(std::optional<size_t> slot, float x, float y, 
     if (!slot) return;
     for (const size_t i : which) {
         if (i >= views_.size() || !views_[i]) continue;
-        // The pointer in each panel's own box: in a turned one, turned back about its middle first.
+        // The pointer in each panel's own box: in a tilted one, where it is on the panel drawn flat; in a
+        // turned one, turned back about its middle then.
         const std::vector<animelogon::SkinView::Bound> boxes = views_[i]->PanelBoxes(*slot);
         std::vector<D2D1_POINT_2F> own;
         for (const animelogon::SkinView::Bound &b : boxes) {
             const D2D1_RECT_F &f = b.frame;
             D2D1_POINT_2F p = D2D1::Point2F(x, y);
+            if (b.tilt) {
+                const animelogon::tilt::Point flat = b.tilt->Flat(x, y);
+                p = D2D1::Point2F((float)flat.x, (float)flat.y);
+            }
             if (b.rotate != 0.0f) {
                 const float cx = (f.left + f.right) / 2.0f, cy = (f.top + f.bottom) / 2.0f;
                 const float a = -b.rotate * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
-                p = D2D1::Point2F(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c);
+                p = D2D1::Point2F(cx + (p.x - cx) * c - (p.y - cy) * s, cy + (p.x - cx) * s + (p.y - cy) * c);
             }
             own.push_back(p);
         }

@@ -3176,6 +3176,28 @@ float Spread(const css::Style &s, const Units &u) {
 
 }  // namespace
 
+bool SkinView::BuildTilted(Built &built, size_t index, UINT width, UINT height) {
+    // How much larger than it is seen a tilted panel is drawn, so that its words stay sharp where
+    // perspective enlarges them and are not softened by being drawn once more; and the most pixels its
+    // bitmap may have then: one larger is so large on the display that it looks the same without, and is
+    // drawn at its own size.
+    constexpr float kDense = 2.0f;
+    constexpr size_t kMostDense = 8u << 20;
+    const skin::Panel source = built.source;
+    const auto words = built.words;
+    for (const float dense : {kDense, 1.0f}) {
+        built = Built{};
+        built.source = source;
+        built.words = words;
+        if (!BuildBoxes(built, index, (UINT)std::lround(width * dense), (UINT)std::lround(height * dense))) return false;
+        built.tilted = true;
+        built.dense = dense;
+        const D2D1_SIZE_U size = built.text->GetPixelSize();
+        if ((size_t)size.width * size.height <= kMostDense) break;
+    }
+    return true;
+}
+
 bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
     // While what moves in the panel moves only by its transform and opacity, the elements in motion
     // are drawn apart, so that the panel is not built again for each frame of it; anything else
@@ -3403,19 +3425,21 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         const float ox = std::round(pad - ink.left), oy = std::round(pad - ink.top);
         placed = D2D1::Point2F(std::floor(anchorX - (ox + holdX)) + ox, std::floor(anchorY - (oy + holdY)) + oy);
     }
-    placed.x += PanelShift(placed.x + covers.left, placed.x + covers.right, w, true);
-    placed.y += PanelShift(placed.y + covers.top, placed.y + covers.bottom, h, true);
+    if (!panel.Tilted()) {  // one that is tilted, by what it covers as it is seen (Tilt)
+        placed.x += PanelShift(placed.x + covers.left, placed.x + covers.right, w, true);
+        placed.y += PanelShift(placed.y + covers.top, placed.y + covers.bottom, h, true);
+    }
     // A panel larger than its display, or far past its edges, has its bitmap cut to what can come onto
     // the display: the display and around it as far as half its longer side and the panel's shadows,
     // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
-    // apart move on their own. What it holds past that is never seen, and a ring many times the
-    // display does not take as many times its memory. On a display so large that this is more than a
-    // bitmap can be (a little over half of it on an 8K one), it is cut as much nearer the display as it
-    // has to be: a bitmap that cannot be made is a panel not drawn. A panel within all that is drawn as
-    // it always was.
+    // apart move on their own, or a tilt brings what lies there nearer. What it holds past that is never
+    // seen, and a ring many times the display does not take as many times its memory. On a display so
+    // large that this is more than a bitmap can be (a little over half of it on an 8K one), it is cut as
+    // much nearer the display as it has to be: a bitmap that cannot be made is a panel not drawn. A panel
+    // within all that is drawn as it always was.
     float border = pad;
     {
-        const float around = (apart.empty() ? 0.5f : 1.0f) * std::max(w, h) + pad;
+        const float around = (apart.empty() && !panel.Tilted() ? 0.5f : 1.0f) * std::max(w, h) + pad;
         const float rise = 0.35f * u.em;
         const float most = (float)dc_->GetMaximumBitmapSize();
         auto room = [&](float side) { return std::max(0.0f, std::floor((most - side) / 2.0f) - 2.0f); };  // on each side of it

@@ -337,6 +337,13 @@ void AddTop(std::vector<ElementWord> *out) {
         W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -500 to 500.", L"0"),
         W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -500 to 500.", L"0"),
         W(L"rotate", L"Degrees the panel is turned clockwise about the point its anchor holds: -180 to 180.", L"-3"),
+        W(L"rotate-y", L"Degrees the panel is tilted about an upright line, seen in perspective: its right side goes away from the viewer, or its left "
+                       L"side when negative: -75 to 75. It is turned by rotate first.",
+          L"20"),
+        W(L"rotate-x", L"Degrees the panel is tilted about a level line, seen in perspective: its top goes away from the viewer, or its bottom when "
+                       L"negative: -75 to 75.",
+          L"10"),
+        W(L"perspective", L"How much larger the nearer parts of a tilted panel look: 0 to 3; at 0 its far side is as large as its near side.", L"1"),
         W(L"delay", L"Seconds after the wallpaper appears before anything of the panel's entrance begins, its enter-delay and its "
                     L"CSS animations included: 0 to 60. The person may change it in the theme editor.",
           L"1.5"),

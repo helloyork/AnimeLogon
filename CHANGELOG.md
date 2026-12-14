@@ -98,6 +98,7 @@ Changes merged into the develop branch for the next release.
 - A component's reflection can turn with the component: switch on **Rotate with component** under **Properties › Reflection** on the component's page. Off, as before, a turned component is mirrored straight down, up or to a side of the screen. For component authors, `<reflection/>` takes `turn="true"`.
 - How strongly a folded reflection shows perspective can be set: **Perspective**, under **Properties › Reflection** on the component's page once **Fold angle** is not 0. 100% is as before; at 0 the far end is as wide as the near end, however far it is folded. For component authors, `<reflection/>` takes `perspective`.
 - A component's reflection can slant to a side, as with light from the side: set **Slant**, from -60° to 60°, under **Properties › Reflection** on the component's page. It stays joined to the component's edge. For component authors, `<reflection/>` takes `skew`.
+- A component can be tilted and is then seen in perspective, with its shadow, glass and reflection: set **Horizontal tilt** and **Vertical tilt**, up to 75° each way, under **Coordinates** on the component's page, and **Perspective** there for how strongly it shows. Its border in the preview tilts with it, and buttons and sliders work where they are seen. For component authors, a panel's `<div>` takes `rotate-y`, `rotate-x` and `perspective`. A theme with a tilted component needs this version to be imported.
 
 ### Changed
 
