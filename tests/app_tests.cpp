@@ -828,9 +828,10 @@ TEST(AppJsonWritesWhatItReads) {
 
 TEST(AppImportOpensTheFileDialogOnTheKindChosen) {
     using namespace app::importable;
-    CHECK(KindNamed(L"video") == Kind::Video && KindNamed(L"picture") == Kind::Picture && KindNamed(L"package") == Kind::Package);
+    CHECK(KindNamed(L"video") == Kind::Video && KindNamed(L"picture") == Kind::Picture);
+    CHECK(KindNamed(L"scene") == Kind::Scene && KindNamed(L"package") == Kind::Package);
     // A message without a kind, or with one this version does not know, gets every kind.
-    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"scene") == Kind::Any && KindNamed(L"Video") == Kind::Any);
+    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"hologram") == Kind::Any && KindNamed(L"Video") == Kind::Any);
     CHECK(Patterns(kPackages) == L"*.altheme");
     CHECK(Patterns(kVideos) == L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv");
 
