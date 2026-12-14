@@ -1904,6 +1904,7 @@ TEST(AppLibraryFoldsAStrengthIntoItsSwitch) {
     v = Opened(l);
     const json::Value &moved = (*ById(v[L"instances"][0][L"settings"], L"id", L"shade"))[L"strength"];
     CHECK(app::SameValue(moved[L"value"].Str(), L"0.5") && moved[L"modified"].Bool());
+    CHECK(app::SameValue(moved[L"own"].Str(), L"0.22"));
     CHECK(!Offered(v[L"instances"][0], L"p1.b.opacity"));
     // Back to the switch's own value is no override.
     CHECK(l.SetValue(L"clock", L"p1.b.opacity", L"0.22", 3));
@@ -1982,6 +1983,28 @@ TEST(AppLibraryMarksChangedOnlyWhatCanBePutBack) {
     CHECK((*Offered(v[L"instances"][0], L"p1.anchor"))[L"modified"].Bool());
     CHECK(l.ClearValues(L"clock", {L"p1.anchor"}));
     CHECK(Own(l, kThemeT, L"clock").size() == 1 && Own(l, kThemeT, L"clock").count(L"color"));
+}
+
+// A value set by hand comes with what it would be otherwise, and is taken away when it is set to that: how the page
+// puts a tilt or a turn back and the offsets that keep the middle in place with it, in one step.
+TEST(AppLibrarySaysWhatAChangedValueWouldBeOtherwise) {
+    const std::wstring kTilted = L"0c7c0c7c0c7c0c7d";
+    FakeStores s = Stores();
+    s.store.components[kTilted] = "<meta format=\"2\" name=\"Tilted\"/>\n<div rotate-y=\"20\"><p>x</p></div>\n";
+    s.store.themes[kThemeU] = "<theme format=\"2\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"a\" ref=\"0c7c0c7c0c7c0c7d\"/>"
+                              "<component id=\"b\" ref=\"0c7c0c7c0c7c0c7d\"><set key=\"p1.rotate-y\" value=\"-30\"/></component></theme>";
+    app::Library l(s);
+    l.Open(kThemeU);
+    json::Value v = Opened(l);
+    CHECK((*Offered(v[L"instances"][0], L"p1.rotate-y"))[L"own"].IsNull());
+    for (const wchar_t *id : {L"a", L"b"}) CHECK(l.SetValue(id, L"p1.rotate-y", L"55"));
+    v = Opened(l);
+    const json::Value &a = *Offered(v[L"instances"][0], L"p1.rotate-y"), &b = *Offered(v[L"instances"][1], L"p1.rotate-y");
+    CHECK(app::SameValue(a[L"value"].Str(), L"55") && app::SameValue(a[L"own"].Str(), L"20"));
+    CHECK(app::SameValue(b[L"value"].Str(), L"55") && app::SameValue(b[L"own"].Str(), L"-30"));
+    CHECK(l.SetValue(L"a", L"p1.rotate-y", a[L"own"].Str()) && l.SetValue(L"b", L"p1.rotate-y", b[L"own"].Str()));
+    CHECK(Own(l, kThemeU, L"a").empty() && Own(l, kThemeU, L"b").empty());
 }
 
 // A setting that feeds one attribute and nothing else is all there is to that value: the spectrum's

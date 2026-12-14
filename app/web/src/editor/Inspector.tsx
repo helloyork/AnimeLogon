@@ -11,7 +11,7 @@ import { ARRIVE, calm } from '../motion';
 import { EDITOR } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
-import { getState, instOf, layerOf, openFeed, partsOn, select, setState, THEME_SETTINGS, useStore } from '../store';
+import { getState, instOf, layerOf, multiPanel, openFeed, partsOn, select, setState, THEME_SETTINGS, useStore } from '../store';
 import type { Group, Instance, Part, SceneControls, Setting, ThemeLayer } from '../types';
 import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
@@ -45,7 +45,7 @@ export function Inspector() {
   // In the Editor only a part is under what the list names.
   const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part), chain = chainOf(layer, sel.part);
   // An effect is shown in its layer's stack, unfolded: the panel stays where it is.
-  const depth = chain ? 2 : effect ? 0 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
+  const depth = chain ? 2 : effect ? 0 : !inst ? 0 : sel.part ? (tiltPart(sel.part) && multiPanel(sel.inst) ? 3 : 2) : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
   const bones = useBoneTool(), meshing = bones.on && bones.mode === 'mesh', shaping = bones.on && bones.mode === 'shapes';
   // An effect of the background is selected with the background's panel as it is, though it is that layer's.
   const area = useAreaTool().on, key = `${isGround(sel.inst) ? '' : sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}/${meshing}/${shaping}`;
@@ -66,6 +66,7 @@ export function Inspector() {
   let view: ReactNode;
   if (area && areaRef()) view = <AreaView />;
   else if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
+  else if (inst && sel.part && inst.id !== 'wallpaper' && tiltPart(sel.part)) view = <TiltView inst={inst as Instance} pk={tiltPart(sel.part)!} />;
   else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
   else if (inst && inst.id === 'wallpaper' && sel.part?.startsWith('m:')) view = <SceneMenuView first={sel.part.slice(2)} />;
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
@@ -394,7 +395,7 @@ function InstanceView({ inst }: { inst: Instance }) {
               <div className="props">{g.preset === 'animation' ? animationFields(inst, g, single) : groupFields(inst, g)}</div>
             </Section>
           ))}
-          {parts.length + rows.length > 0 && (
+          {(parts.length + rows.length > 0 || (single && tiltsOf(inst.id, 'p1').length > 0)) && (
             <Section value="parts" title={tr('inspector.parts')} sections={sections}>
               <div className="list">
                 {parts.map(p => {
@@ -406,6 +407,7 @@ function InstanceView({ inst }: { inst: Instance }) {
                   <OpenRow key={'g:' + g.id} title={g.label} onOpen={() => select(inst.id, 'g:' + g.id)}
                     shown={!g.toggle || valueOf(g.toggle) === 'on'} onShow={g.toggle ? (on => setValue(inst.id, g.toggle, on ? 'on' : 'off')) : undefined} />
                 ))}
+                {single && <TiltRow instId={inst.id} pk="p1" />}
               </div>
             </Section>
           )}
@@ -455,11 +457,50 @@ function GroupView({ inst, id }: { inst: Instance; id: string }) {
   );
 }
 
+/* --- how a format 2 panel is tilted and seen in perspective, opened from the Properties card --- */
+// Its page is that of a part of the panel: p1.tilt. Any panel has one, whatever its component offers.
+const tiltPart = (part: string | null) => /^(p\d+)\.tilt$/.exec(part ?? '')?.[1];
+const tiltsOf = (instId: string, pk: string) => ['rotate-y', 'rotate-x', 'perspective'].map(k => adjustment(instId, `${pk}.${k}`)).filter(a => !!a);
+
+const TiltRow = ({ instId, pk }: { instId: string; pk: string }) =>
+  tiltsOf(instId, pk).length > 0 && <OpenRow title={tr('inspector.transform3d')} onOpen={() => select(instId, pk + '.tilt')} />;
+
+// Its angles (p1.rotate-y, p1.rotate-x) and how strongly they show perspective (p1.perspective), which is offered
+// once it is tilted. Its middle stays where it is meanwhile.
+function TiltView({ inst, pk }: { inst: Instance; pk: string }) {
+  const sections = useSections('group', ['look']);
+  const { draft, keeping } = useKeeping(inst.id, pk);
+  const tilts = tiltsOf(inst.id, pk), panel = inst.parts?.find(p => p.key === pk), name = tr('inspector.transform3d');
+  const at = (attr: string) => +(draft?.[`${pk}.${attr}`] ?? valueOf(inst.id, `${pk}.${attr}`)) || 0;
+  const tilted = !!at('rotate-x') || !!at('rotate-y');
+  const write = (values: Record<string, string>, gesture?: number) => {
+    const to = (attr: string) => +(values[`${pk}.${attr}`] ?? valueOf(inst.id, `${pk}.${attr}`)) || 0;
+    const size = +valueOf(inst.id, pk + '.size') || 10;
+    keeping(values, g => offsetsTiltedTo(g, size, to('rotate-x'), to('rotate-y'), to('perspective')), gesture);
+  };
+  return (
+    <>
+      <Head path={[inOutline(), { label: inst.label, go: () => select(inst.id) },
+        ...(multiPanel(inst.id) && panel ? [{ label: panel.label, go: () => select(inst.id, pk) }] : []), { label: name }]} />
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">
+          {tilts.filter(a => tilted || a.modified || !a.key.endsWith('.perspective')).map(a => (
+            <PanelNumber key={a.key} instId={inst.id} a={a} value={draft?.[a.key]} write={(v, gesture) => write({ [a.key]: v }, gesture)} />
+          ))}
+        </div>
+      </Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!tilts.some(a => a.modified)} onClick={() => write(Object.fromEntries(tilts.map(a => [a.key, a.own ?? a.value])))}>{tr('inspector.reset_part', { name })}</Button>
+      </div>
+    </>
+  );
+}
+
 /* --- one part: a text, a panel, its shadow or backdrop; or a layer of a scene --- */
 function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: string }) {
   const kind = /^p\d+\.l\d+\.t\d+$/.test(partKey) ? 'text' : /^p\d+$/.test(partKey) ? 'panel' : 'other';
   const sections = useSections(kind === 'text' ? 'text' : kind === 'panel' ? (inst.id === 'wallpaper' ? 'layer' : 'panel') : 'part',
-    kind === 'text' ? ['common'] : ['look', 'layout', 'place']);
+    kind === 'text' ? ['common'] : ['look', 'parts', 'layout', 'place']);
   const pt: Part | undefined = inst.parts?.find(p => p.key === partKey);
   if (!pt) return null;
   const attr = (key: string) => key.split('.').pop() || '';
@@ -491,6 +532,11 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
             {inst.id === 'wallpaper' && <PanelField instId={inst.id} pk={pt.key} attr="align" />}
           </div>
         </Section>
+        {inst.id !== 'wallpaper' && tiltsOf(inst.id, pt.key).length > 0 && (
+          <Section value="parts" title={tr('inspector.parts')} sections={sections}>
+            <div className="list"><TiltRow instId={inst.id} pk={pt.key} /></div>
+          </Section>
+        )}
         {inst.id !== 'wallpaper' && holdsText(inst as Instance, pt.key) && (
           <Section value="layout" title={tr('inspector.layout')} sections={sections}>
             <LayoutFields inst={inst as Instance} pk={pt.key} />
@@ -631,24 +677,54 @@ function EnterFields({ instId, pk }: { instId: string; pk: string }) {
 
 const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () => unit });
 
+// A panel as it is on the stage now, where a gesture on the stage is taking it, and how to set values of it that
+// would move its middle, with the offsets `keep` says hold that where it is. A slider held keeps it where it was
+// when it was taken hold of: each step reckoned from the one before, whose picture may not have come yet, it would
+// wander. Once one of its steps has moved the offsets, the ones after it say them too.
+function useKeeping(instId: string, pk: string, off = false) {
+  const draft = useDraft(instId);
+  const [, redraw] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => subscribePreview(redraw), []);
+  const g = pv.width && !off ? geometry(instId, pk, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
+  const held = useRef<{ gesture: number; g: Geometry | null; moved: boolean }>({ gesture: 0, g: null, moved: false });
+  const keeping = (values: Record<string, string>, keep: (g: Geometry) => { ox: number; oy: number }, gesture = 0) => {
+    if (!gesture || held.current.gesture !== gesture) held.current = { gesture, g, moved: false };
+    const h = held.current;
+    if (h.g) {
+      const o = keep(h.g), was = shownOffset(h.g);
+      if (o.ox !== was.ox || o.oy !== was.oy) h.moved = true;
+      if (h.moved) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+    }
+    if (gesture) liveSet(instId, values, gesture);
+    else setValues(instId, values);
+  };
+  return { draft, g, keeping };
+}
+
+// A number of a panel's, written by `write`, also when it is put back, so that its middle stays then too; `value` is
+// where a gesture on the stage is taking it.
+function PanelNumber({ instId, a, value, write }: { instId: string; a: Part['adjustments'][number]; value?: string; write: (v: string, gesture?: number) => void }) {
+  return (
+    <NumberField id={`adj-${instId}-${a.key}`.replace(/\./g, '_')} label={a.label} detail={a.detail || undefined} min={a.min} max={a.max}
+      step={a.step} value={value ?? a.value} modified={a.modified} view={viewFor(a.key, a.step)}
+      write={(v, gesture) => write(String(v), gesture)} onReset={() => write(a.own ?? a.value)} />
+  );
+}
+
 // Where a panel is: where the middle of its box is, in percent of its display, and for a component's
 // panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage; it turns
 // about the point its anchor holds, so its offsets follow as the knob's do: offsetsTurnedTo). The
-// same goes for how far it is tilted and how strongly that shows perspective (p1.rotate-y, .rotate-x,
-// .perspective), the last offered once it is. The anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
 // display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
 // the fields show where it is going. A position may carry it partly past the display's edges, as long
 // as a quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
 function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
-  const draft = useDraft(instId);
-  const [, redraw] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => subscribePreview(redraw), []);
   const [more, setMore] = useState(false);
-  const anchor = adjustment(instId, pk + '.anchor'), cur = draft?.[pk + '.anchor'] ?? (anchor ? anchor.value : 'top');
+  const anchor = adjustment(instId, pk + '.anchor');
   const modified = ['anchor', 'offset-x', 'offset-y'].some(k => adjustment(instId, pk + '.' + k)?.modified);
-  const full = cur === 'full';
-  const g = pv.width && !full ? geometry(instId, pk, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
+  const full = (useDraft(instId)?.[pk + '.anchor'] ?? (anchor ? anchor.value : 'top')) === 'full';
+  const { draft, g, keeping } = useKeeping(instId, pk, full);
   const c = g ? centreOf(g) : null;
   // A plugin's part: placed whole the first time (geometry.ts wholePlacement), given back whole.
   const plugged = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
@@ -662,30 +738,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
   const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
-  // Sets `values` with the offsets `keep` says hold the panel's middle where it is. A slider held keeps it
-  // where it was when it was taken hold of: each step reckoned from the one before, whose picture may not have
-  // come yet, it would wander. Once one of its steps has moved the offsets, the ones after it say them too.
-  const held = useRef<{ gesture: number; g: Geometry | null; moved: boolean }>({ gesture: 0, g: null, moved: false });
-  const keeping = (values: Record<string, string>, keep: (g: Geometry) => { ox: number; oy: number }, gesture = 0) => {
-    if (!gesture || held.current.gesture !== gesture) held.current = { gesture, g, moved: false };
-    const h = held.current;
-    if (h.g) {
-      const o = keep(h.g), was = shownOffset(h.g);
-      if (o.ox !== was.ox || o.oy !== was.oy) h.moved = true;
-      if (h.moved) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
-    }
-    if (gesture) liveSet(instId, values, gesture);
-    else setValues(instId, values);
-  };
-  const turnTo = (v: number, gesture?: number) => turn && keeping({ [turn.key]: String(v) }, g => offsetsTurnedTo(g, v), gesture);
-  const tilts = instId !== 'wallpaper' ? ['rotate-y', 'rotate-x', 'perspective'].map(k => adjustment(instId, `${pk}.${k}`)).filter(a => !!a) : [];
-  const tiltAt = (attr: string) => +(draft?.[`${pk}.${attr}`] ?? valueOf(instId, `${pk}.${attr}`)) || 0;
-  const tilted = !!tiltAt('rotate-x') || !!tiltAt('rotate-y');
-  const tiltTo = (key: string, v: number, gesture?: number) => {
-    const to = (attr: string) => (key === `${pk}.${attr}` ? v : +valueOf(instId, `${pk}.${attr}`) || 0);
-    const size = +valueOf(instId, pk + '.size') || 10;
-    keeping({ [key]: String(v) }, g => offsetsTiltedTo(g, size, to('rotate-x'), to('rotate-y'), to('perspective')), gesture);
-  };
+  const turnTo = (v: string, gesture?: number) => turn && keeping({ [turn.key]: v }, g => offsetsTurnedTo(g, +v || 0), gesture);
   return (
     <div className="props">
       {instId === 'wallpaper' && !plugged && (
@@ -702,16 +755,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
             write={(v, gesture) => put(null, v, gesture)} onReset={reset} />
         </>
       )}
-      {turn && (
-        <NumberField id={`adj-${instId}-${turn.key}`.replace(/\./g, '_')} label={turn.label} detail={turn.detail || undefined} min={turn.min} max={turn.max}
-          step={turn.step} value={draft?.[turn.key] ?? turn.value} modified={turn.modified} view={viewFor(turn.key, turn.step)} write={turnTo}
-          onReset={() => clearValues(instId, [turn.key])} />
-      )}
-      {tilts.filter(a => tilted || a.modified || !a.key.endsWith('.perspective')).map(a => (
-        <NumberField key={a.key} id={`adj-${instId}-${a.key}`.replace(/\./g, '_')} label={a.label} detail={a.detail || undefined} min={a.min} max={a.max}
-          step={a.step} value={draft?.[a.key] ?? a.value} modified={a.modified} view={viewFor(a.key, a.step)} write={(v, gesture) => tiltTo(a.key, v, gesture)}
-          onReset={() => clearValues(instId, [a.key])} />
-      ))}
+      {turn && <PanelNumber instId={instId} a={turn} value={draft?.[turn.key]} write={turnTo} />}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

@@ -2688,11 +2688,22 @@ void Library::WriteOpen(json::Writer &w) const {
                 if (mine.count(s.id) && Folded(skin, s.id))
                     for (const std::wstring &k : skin::AdjustmentsOf(skin, s.id)) fedModified.insert(k);
 
+            // What a value set by hand would be if it had not been: what putting it back makes it, all else as
+            // it is (SetValue takes the value away when it is given that).
+            const theme::Instance *theirs = own.Find(i.id);
+            auto unset = [&](const skin::Adjustment &a) {
+                skin::Values sets = i.sets;
+                sets.erase(a.key);
+                if (theirs && theirs->ref == i.ref)
+                    if (const auto it = theirs->sets.find(a.key); it != theirs->sets.end()) sets[a.key] = it->second;
+                return skin::Effective(skin, sets, a);
+            };
             auto adjustment = [&](const skin::Adjustment &a, const std::wstring &label) {
                 w.Member(L"key", a.key).Member(L"label", label).Member(L"detail", i18n::Label(a.detail));
                 w.Member(L"control", ControlName(a.control)).Member(L"min", a.min).Member(L"max", a.max);
                 w.Member(L"step", a.step).Member(L"value", skin::Effective(skin, i.sets, a));
                 w.Member(L"modified", mine.count(a.key) > 0 || fedModified.count(a.key) > 0);
+                if (mine.count(a.key)) w.Member(L"own", unset(a));
                 WriteOptions(w, a.options);
             };
 

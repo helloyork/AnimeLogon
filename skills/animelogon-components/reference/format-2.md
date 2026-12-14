@@ -579,7 +579,7 @@ A panel whose box may change should place what it holds by the box rather than s
 
 #### Tilt
 
-`rotate-y` and `rotate-x` tilt the whole panel, which is then seen in perspective. The person can tilt any panel under **Coordinates** on the theme page; what the markup writes is where it starts:
+`rotate-y` and `rotate-x` tilt the whole panel, which is then seen in perspective. The person can tilt any panel on the theme page, under **Properties › 3D transform**; what the markup writes is where it starts:
 
 ```html
 <div anchor="left" size="8" rotate-y="25">
