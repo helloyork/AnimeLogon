@@ -122,7 +122,8 @@ function showAdded(added: object, rows: HTMLElement) {
   if (!calm()) track.animate([{ background: 'color-mix(in srgb, var(--accent), transparent 72%)' }, { background: 'transparent' }], { duration: 1600, easing: 'ease-out' });
   if (keyPlace() === 'panel') track.querySelector<HTMLElement>('.slider')?.focus({ preventScroll: true });
 }
-const saidTotal = (v: number, c: Scale) => `${(v * c.factor).toFixed(c.digits)}${c.unit ? (/^[%°]$/.test(c.unit) ? c.unit : ' ' + c.unit) : ''}`;
+// Without the sign of a zero that only rounding made one.
+const saidTotal = (v: number, c: Scale) => `${(v * c.factor).toFixed(c.digits).replace(/^-(?=[0.]+$)/, '')}${c.unit ? (/^[%°]$/.test(c.unit) ? c.unit : ' ' + c.unit) : ''}`;
 
 /* --- in the menus of the timeline --- */
 // What is done to the value or the additive track of the row the menu was opened on. `onRename` types its name in the row.

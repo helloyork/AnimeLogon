@@ -12,6 +12,7 @@ import { canAnimate, effectOf, EMIT } from './scene';
 import { Head } from './SceneView';
 import { effectLabel, layerName } from './scenewords';
 import { Section, useSections } from './sections';
+import { withKey } from './shortcuts';
 
 // Whether there is any of the area worked on.
 const some = () => !!areaShown()?.width && !areaShown()!.empty;
@@ -22,7 +23,7 @@ export function CutTaker() {
   useStore();
   const tool = useAreaTool();
   return (
-    <Button size="sm" variant={tool.on === 'cut' ? 'primary' : 'ghost'} icon={<Cut16Regular />} aria-pressed={tool.on === 'cut'} disabled={!canAnimate()} title={tr('tools.cut.tip')} aria-label={tr('tools.cut')} onClick={() => void takeArea('cut')}>
+    <Button size="sm" variant={tool.on === 'cut' ? 'primary' : 'ghost'} icon={<Cut16Regular />} aria-pressed={tool.on === 'cut'} disabled={!canAnimate()} tip={withKey(tr('tools.cut.tip'), 'tool.cut')} aria-label={tr('tools.cut')} onClick={() => void takeArea('cut')}>
       <span className="word">{tr('tools.cut')}</span>
     </Button>
   );
@@ -32,7 +33,7 @@ export function BrushTaker() {
   useStore();
   const on = useAreaTool().on === 'brush';
   return (
-    <Button size="sm" variant={on ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={on} disabled={!areaRef('brush')} title={tr('tools.area.tip')} aria-label={tr('scene.area')} onClick={() => void takeArea('brush')}>
+    <Button size="sm" variant={on ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={on} disabled={!areaRef('brush')} tip={withKey(tr('tools.area.tip'), 'tool.mask')} aria-label={tr('scene.area')} onClick={() => void takeArea('brush')}>
       <span className="word">{tr('scene.area')}</span>
     </Button>
   );

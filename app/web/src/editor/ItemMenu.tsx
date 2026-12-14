@@ -13,6 +13,7 @@ import { saveAsPreset } from './ownpresets';
 import { chainName } from './rig';
 import { attachLayers, chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, outermost, removeEffect, removeLayers, restackLayer, scene, setEffect, showLayers, ungroupLayer } from './scene';
 import { effectLabel, layerName } from './scenewords';
+import { keyOf, type Shortcut } from './shortcuts';
 import { OrderItems } from './stacking';
 
 export interface ItemAt {
@@ -24,11 +25,11 @@ export interface ItemAt {
   at?: number;    // and one of those
 }
 
-const ORDER: [Restack, 'inspector.order.front' | 'inspector.order.forward' | 'inspector.order.backward' | 'inspector.order.back', string][] = [
-  ['front', 'inspector.order.front', 'Ctrl+Shift+]'],
-  ['forward', 'inspector.order.forward', 'Ctrl+]'],
-  ['backward', 'inspector.order.backward', 'Ctrl+['],
-  ['back', 'inspector.order.back', 'Ctrl+Shift+['],
+const ORDER: [Restack, 'inspector.order.front' | 'inspector.order.forward' | 'inspector.order.backward' | 'inspector.order.back', Shortcut][] = [
+  ['front', 'inspector.order.front', 'layer.front'],
+  ['forward', 'inspector.order.forward', 'layer.forward'],
+  ['backward', 'inspector.order.backward', 'layer.backward'],
+  ['back', 'inspector.order.back', 'layer.back'],
 ];
 
 export function ItemMenu({ at, onClose, onRename }: { at: ItemAt | null; onClose: () => void; onRename?: (id: string) => void }) {
@@ -114,18 +115,18 @@ export function LayerItems({ id, onRename }: { id: string; onRename?: (id: strin
   const all = chosen().includes(id) ? chosen() : [id], one = all.length === 1, off = hidden(layer.attributes), ground = groundOf()?.id === id;
   return (
     <>
-      <MenuItem onClick={() => showLayers(all, off)}>{tr(off ? 'layers.show_it' : 'layers.hide_it')}</MenuItem>
+      <MenuItem secondaryContent={keyOf('layer.hide')} onClick={() => showLayers(all, off)}>{tr(off ? 'layers.show_it' : 'layers.hide_it')}</MenuItem>
       {one && onRename && !ground && <MenuItem secondaryContent="F2" onClick={() => onRename(id)}>{tr('layers.rename')}</MenuItem>}
-      <MenuItem secondaryContent="Ctrl+D" onClick={() => duplicateLayers(all)}>{tr('layers.duplicate')}</MenuItem>
-      {!ground && <MenuItem secondaryContent="Ctrl+G" onClick={() => groupLayers(all)}>{tr('layers.group')}</MenuItem>}
+      <MenuItem secondaryContent={keyOf('layer.duplicate')} onClick={() => duplicateLayers(all)}>{tr('layers.duplicate')}</MenuItem>
+      {!ground && <MenuItem secondaryContent={keyOf('layer.group')} onClick={() => groupLayers(all)}>{tr('layers.group')}</MenuItem>}
       {one && layer.kind === 'particles' && <MenuItem onClick={() => saveAsPreset({ kind: 'particles', layer }, layerName(layer))}>{tr('preset.save')}</MenuItem>}
-      {one && layer.kind === 'group' && <MenuItem secondaryContent="Ctrl+Shift+G" onClick={() => ungroupLayer(id)}>{tr('layers.ungroup')}</MenuItem>}
+      {one && layer.kind === 'group' && <MenuItem secondaryContent={keyOf('layer.ungroup')} onClick={() => ungroupLayer(id)}>{tr('layers.ungroup')}</MenuItem>}
       {!ground && <AttachItems ids={outermost(all)} />}
       {one && !ground && (
         <>
           <MenuDivider />
           {ORDER.map(([how, label, keys]) => (
-            <MenuItem key={how} disabled={layerPlace(id, how) === null} secondaryContent={keys} onClick={() => restackLayer(id, how)}>{tr(label)}</MenuItem>
+            <MenuItem key={how} disabled={layerPlace(id, how) === null} secondaryContent={keyOf(keys)} onClick={() => restackLayer(id, how)}>{tr(label)}</MenuItem>
           ))}
         </>
       )}

@@ -11,7 +11,7 @@ import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, setAreaTool, useAreaTool, type AreaWay } from './areatool';
 import { dropBone, hangBone, removeChain } from './bonehand';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneMode, setBoneTool, setShapeTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
+import { leaveBones, MODES, modeOpen, setBoneMode, setBoneTool, setShapeTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask, type ShapeTool } from './bonetool';
 import { boneKey, boneLabel, boneLabelIn, countOf, parentOf, parentsOf, type BoneAt } from './bonetree';
 import { WeightSections } from './BoneWeights';
 import { bodyOf, swayOf } from './bakeable';
@@ -32,6 +32,7 @@ import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from '
 import { Head } from './SceneView';
 import { layerName, valueDetail, valueName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
+import { withKey } from './shortcuts';
 
 const MOST = 12;  // bones in a chain (app/src/rigedit.cpp kMostParts)
 
@@ -102,11 +103,11 @@ function Takers() {
   const area = useAreaTool().on, tool = useBoneTool();
   return (
     <>
-      <Button size="sm" variant={tool.on || area ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on && !area} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={() => { leaveBones(); leaveArea(); }}>
+      <Button size="sm" variant={tool.on || area ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on && !area} tip={withKey(tr('tools.select.tip'), 'tool.select')} aria-label={tr('tools.select')} onClick={() => { leaveBones(); leaveArea(); }}>
         <span className="word">{tr('tools.select')}</span>
       </Button>
       <CutTaker />
-      <Button size="sm" variant={tool.on ? 'primary' : 'ghost'} icon={boneIcon} aria-pressed={tool.on} disabled={!canAnimate()} title={tr('tools.bones.tip')} aria-label={tr('tools.bones')} onClick={() => void takeBones()}>
+      <Button size="sm" variant={tool.on ? 'primary' : 'ghost'} icon={boneIcon} aria-pressed={tool.on} disabled={!canAnimate()} tip={withKey(tr('tools.bones.tip'), 'tool.bones')} aria-label={tr('tools.bones')} onClick={() => void takeBones()}>
         <span className="word">{tr('tools.bones')}</span>
       </Button>
       <BrushTaker />
@@ -138,9 +139,7 @@ function BoneOptions() {
   return (
         <>
           <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
-            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length },
-              { value: 'pose', label: tr('bones.pose'), disabled: !chainsOf(layer).length },
-              { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }, { value: 'shapes', label: tr('bones.shapes'), disabled: !layer?.attributes.rig }]} />
+            options={MODES.map(mode => ({ value: mode, label: tr(`bones.${mode}`), disabled: !modeOpen(mode, layer) }))} />
           {tool.mode === 'shapes' && (
             <>
               <Segmented label={tr('bones.shape.tool')} value={tool.shaping} onChange={v => setShapeTool(v as ShapeTool)}
@@ -179,10 +178,10 @@ function BoneOptions() {
               <Segmented label={tr('bones.pose.way')} value={tool.way} onChange={v => setBoneTool({ way: v as 'turn' | 'move' })}
                 options={[{ value: 'turn', label: tr('bones.pose.turn') }, { value: 'move', label: tr('bones.pose.move') }]} />
               <PoseTargets />
-              <Button size="sm" variant="ghost" aria-label={tr('bones.pose.reset')} title={tr('bones.pose.reset')} icon={<ArrowCounterclockwise16Regular />} disabled={!posedBone()} onClick={() => void resetPose(false)}>
+              <Button size="sm" variant="ghost" aria-label={tr('bones.pose.reset')} tip={tr('bones.pose.reset')} icon={<ArrowCounterclockwise16Regular />} disabled={!posedBone()} onClick={() => void resetPose(false)}>
                 <span className="word">{tr('bones.pose.reset')}</span>
               </Button>
-              <Button size="sm" variant="ghost" aria-label={tr('bones.pose.reset_all')} title={tr('bones.pose.reset_all')} icon={<ArrowResetRegular fontSize={16} />} disabled={!chainsOf(layer).length} onClick={() => void resetPose(true)}>
+              <Button size="sm" variant="ghost" aria-label={tr('bones.pose.reset_all')} tip={tr('bones.pose.reset_all')} icon={<ArrowResetRegular fontSize={16} />} disabled={!chainsOf(layer).length} onClick={() => void resetPose(true)}>
                 <span className="word">{tr('bones.pose.reset_all')}</span>
               </Button>
             </>
@@ -206,11 +205,11 @@ function BoneOptions() {
           )}
           {tool.mode === 'adjust' && (
             <>
-              <Button size="sm" variant="ghost" aria-label={tr('bones.split')} title={`${tr('bones.split')} (Insert)`} icon={<Add16Regular />} disabled={!layer || !chain || at === null || chain.joints.length > MOST}
+              <Button size="sm" variant="ghost" aria-label={tr('bones.split')} tip={`${tr('bones.split')} (Insert)`} icon={<Add16Regular />} disabled={!layer || !chain || at === null || chain.joints.length > MOST}
                 onClick={() => void splitBone(layer!.id, chain!.id, Math.min(at!, chain!.joints.length - 2))}>
                 <span className="word">{tr('bones.split')}</span>
               </Button>
-              <Button size="sm" variant="ghost" aria-label={tr('bones.join')} title={`${tr('bones.join')} (Delete)`} icon={<Subtract16Regular />} disabled={!layer || !chain || at === null || chain.joints.length < 3}
+              <Button size="sm" variant="ghost" aria-label={tr('bones.join')} tip={`${tr('bones.join')} (Delete)`} icon={<Subtract16Regular />} disabled={!layer || !chain || at === null || chain.joints.length < 3}
                 onClick={() => { void joinBones(layer!.id, chain!.id, at!); setBoneTool({ joint: null }); }}>
                 <span className="word">{tr('bones.join')}</span>
               </Button>

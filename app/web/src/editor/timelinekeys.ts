@@ -1,8 +1,8 @@
 // The keys of the timeline, wherever in it the focus is and, once it was pressed, where nothing has the focus
 // (keyplace.ts). What is done with the keys selected is the view's that shows, the dope sheet or the curves (`viewKeys`);
-// of the rest, Space plays and pauses, and Escape goes back from the clip that is open. Delete never goes past the
-// timeline: with no keys selected it does nothing.
-import { headHeld, leaveClip, openNow, playHead } from './clipview';
+// of the rest, Escape goes back from the clip that is open. Delete never goes past the timeline: with no keys selected it
+// does nothing. The keys of the stage's time are the whole page's (commands.ts, spacebar.ts).
+import { leaveClip, openNow } from './clipview';
 import { keysMoving, shiftSelected } from './keydrag';
 import { copySelected, keyTracks, keying, pasteHere, selectSheet } from './keying';
 import { edit, selectedLayer } from './scene';
@@ -38,10 +38,6 @@ export function timelineKey(e: Press, control = false): boolean {
     return true;
   }
   if (view?.(e)) return true;
-  if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-    if (!e.repeat) playHead(headHeld());
-    return true;
-  }
   return isDelete(e);
 }
 

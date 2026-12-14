@@ -6,6 +6,7 @@ import { edit } from '../preview';
 import { SHAPES } from '../ratio';
 import { getState, setState, toast } from '../store';
 import { Button, IconButton } from '../ui/controls';
+import { withKey } from './shortcuts';
 
 // Undo or redo, by the button or the keys. A project's steps have names (editor/steps.ts): what was taken back or made
 // again is said, as a short notice.
@@ -28,9 +29,10 @@ export function UndoRedo({ of }: { of: { canUndo: boolean; canRedo: boolean; und
 
 // The lock screen at this display's shape; the menu shows it at others.
 export function LockPreviewButton({ theme }: { theme: string }) {
+  const project = getState().project?.id === theme;
   return (
     <div className="split">
-      <Button size="sm" icon={<Play16Regular />} aria-label={tr('theme.lock_preview')} title={tr('theme.lock_preview')}
+      <Button size="sm" icon={<Play16Regular />} aria-label={tr('theme.lock_preview')} tip={project ? withKey(tr('theme.lock_preview'), 'preview') : tr('theme.lock_preview')}
         onClick={() => setState({ lock: { theme } })}><span className="word">{tr('theme.lock_preview')}</span></Button>
       <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
         <MenuTrigger disableButtonEnhancement>

@@ -18,18 +18,21 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   shield?: boolean;
   danger?: boolean;
   quiet?: boolean;
+  // What it does, beyond the words on it, and its key: shown as an icon's name is.
+  tip?: string;
   ref?: Ref<HTMLButtonElement>;
 };
 
-export function Button({ variant = 'secondary', size = 'md', icon, shield, danger, quiet, className, children, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'md', icon, shield, danger, quiet, tip, className, children, type = 'button', ...rest }: ButtonProps) {
   const iconOnly = !children;
-  return (
+  const button = (
     <button type={type} className={cx('btn', variant !== 'secondary' && variant, size !== 'md' && size, iconOnly && 'icon', danger && 'danger', quiet && 'quiet', className)} {...rest}>
       {shield && <UacShield className="shield" />}
       {icon}
       {children}
     </button>
   );
+  return tip ? <Tooltip content={tip} relationship="description" withArrow={false}>{button}</Tooltip> : button;
 }
 
 // A button that is only an icon: its name is said as a tooltip and to screen readers.

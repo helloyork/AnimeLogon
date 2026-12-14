@@ -6,7 +6,8 @@
 // dragged to change it; and under the ruler the dope sheet (DopeSheet.tsx): the tracks' names in a column as
 // wide as the list of layers above it, their keys beside them, and the playhead running down through them.
 // Its top edge is dragged to make it higher or lower; drawn down past its lowest it folds to its line of
-// controls, as it does on a double click and with its button, and folded the ruler is in that line. How it
+// controls, as it does on a double click, with its button there or with the one beside the columns' (columns.tsx), and
+// folded the ruler is in that line. How it
 // was left is kept (columns.tsx useDock). While a tool that paints or moves points has stopped the clock
 // (toolhold.ts), the line says which, beside the moment.
 //
@@ -23,7 +24,7 @@ import { t as tr, type Key } from '../i18n';
 import { motion, pv, subscribePreview } from '../preview';
 import { useStore } from '../store';
 import type { ProjectScene } from '../types';
-import { Button, cx, IconButton, Select } from '../ui/controls';
+import { Button, cx, IconButton, Segmented, Select } from '../ui/controls';
 import { DOCK, dockDragged } from './columnwidths';
 import type { DockHeld } from './columns';
 import { animated, foundRows, rowsOver, rulerView, sheetRows, shownFor, tOf, type Names, type Open, type View } from './sheet';
@@ -40,6 +41,7 @@ import { lengthSet, setSmoothLoops, useSmoothLoops } from './loops';
 import { CAMERA, chainsOf, chosen, edit, findLayer, SHAPE, shapeOf } from './scene';
 import { holdersOf } from './selection';
 import { effectLabel } from './scenewords';
+import { withKey } from './shortcuts';
 import { setSnapping, snapFrame, snapping, useSnapping, type Snapping } from './snapping';
 import { frameRate, RATES, readTime, seekStage, setFrameRate, setStageSpeed, SPEEDS, stageFor, stageHeld, stageHeldFor, stageTime, timeText, useStageClock } from './stageclock';
 import { timelineKey } from './timelinekeys';
@@ -419,7 +421,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         onKeyDownCapture={e => { giveBack.keyed(e); timeOnList(e); }}>
         <IconButton size="sm" label={tr('canvas.time.start')} tip={tr('canvas.time.start.tip')} icon={<Previous16Regular />} disabled={!timed} onClick={headToStart} />
         <IconButton size="sm" className="time-step" label={tr('canvas.time.back')} tip={tr('canvas.time.back.tip')} icon={<ChevronLeft16Regular />} disabled={!timed} onClick={() => stepHead(-1)} />
-        <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
+        <IconButton size="sm" label={tr(playing && timed ? 'canvas.pause' : 'canvas.play')} tip={withKey(tr(playing && timed ? 'canvas.pause' : 'canvas.play'), 'play')} icon={playing && timed ? <Pause16Regular /> : <Play16Regular />} disabled={!timed}
           onClick={() => playHead(!playing)} />
         <IconButton size="sm" className="time-step" label={tr('canvas.time.forward')} tip={tr('canvas.time.forward.tip')} icon={<ChevronRight16Regular />} disabled={!timed} onClick={() => stepHead(1)} />
         {typing === null ? (
@@ -442,7 +444,7 @@ export function Timeline({ of }: { of: DockHeld }) {
           onClick={() => setLooping(!loop)} />
         <IconButton size="sm" className="time-loop" aria-pressed={broken ? 'mixed' : smooth} label={tr('timeline.smooth')} tip={tr(broken ? 'timeline.smooth.broken' : 'timeline.smooth.tip')} icon={<SmoothLoop />} onClick={() => setSmoothLoops(!smooth)} />
         {open?.input ? null : lengthTyped === null ? (
-          <Button size="sm" className="time-length" title={tr(open ? 'clip.length.tip' : 'timeline.length.tip')} onClick={() => setLengthTyped(String(+length.toFixed(3)))}>
+          <Button size="sm" className="time-length" tip={tr(open ? 'clip.length.tip' : 'timeline.length.tip')} onClick={() => setLengthTyped(String(+length.toFixed(3)))}>
             {tr('timeline.length.is', { n: +length.toFixed(2) })}
           </Button>
         ) : (
@@ -456,14 +458,14 @@ export function Timeline({ of }: { of: DockHeld }) {
               e.stopPropagation();
             }} />
         )}
-        <Button size="sm" className={cx('time-auto', keys.auto && 'on')} aria-pressed={keys.auto} icon={<Record16Filled />} title={tr('timeline.auto.tip')}
+        <Button size="sm" className={cx('time-auto', keys.auto && 'on')} aria-pressed={keys.auto} icon={<Record16Filled />} tip={tr('timeline.auto.tip')}
           aria-label={tr('timeline.auto')} onClick={() => setAutoKey(!keys.auto)}><span className="said">{tr('timeline.auto')}</span></Button>
         {!folded && <SnapMenu />}
         {folded ? ruler : <span className="grow" />}
         {!folded && (
-          <div className="time-views" role="group" aria-label={tr('timeline.view')}>
-            <Button size="sm" className={cx(!curves && 'on')} aria-pressed={!curves} title={tr('timeline.view.tip')} onClick={() => showCurves(false)}>{tr('timeline.view.sheet')}</Button>
-            <Button size="sm" className={cx(curves && 'on')} aria-pressed={curves} title={tr('timeline.view.tip')} onClick={() => showCurves(true)}>{tr('timeline.view.curves')}</Button>
+          <div className="time-views" title={withKey(tr('timeline.view.tip'), 'timeline.view')}>
+            <Segmented label={tr('timeline.view')} value={curves ? 'curves' : 'sheet'} onChange={v => showCurves(v === 'curves')}
+              options={[{ value: 'sheet', label: tr('timeline.view.sheet') }, { value: 'curves', label: tr('timeline.view.curves') }]} />
           </div>
         )}
         {!folded && !open && (
@@ -473,7 +475,7 @@ export function Timeline({ of }: { of: DockHeld }) {
         )}
         <Select size="sm" className="time-speed" label={tr('canvas.time.speed')} value={String(clock.speed)} disabled={!timed} onChange={v => { setStageSpeed(Number(v)); giveBack.chosen(); }}
           options={SPEEDS.map(n => ({ value: String(n), label: `${n}×` }))} />
-        <IconButton size="sm" className="time-fold" aria-expanded={!folded} label={title} tip={tr(folded ? 'columns.show' : 'columns.hide', { name: title })}
+        <IconButton size="sm" className="time-fold" aria-expanded={!folded} label={title} tip={withKey(tr(folded ? 'columns.show' : 'columns.hide', { name: title }), 'panel.bottom')}
           icon={folded ? <ChevronUp16Regular /> : <ChevronDown16Regular />} onClick={() => of.fold(!folded)} />
       </div>
       {!folded && (

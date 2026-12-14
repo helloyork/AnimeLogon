@@ -194,6 +194,22 @@ export function tracksActedOn(s: ProjectScene): TrackRef[] {
 }
 // K: keys at the playhead on the tracks picked by their names, else on those with keys selected, else on every track
 // the dope sheet shows. Of those picked, one whose value follows an input takes none, which is said where none does.
+// The moment of the next key frame before the playhead or after it (`way` -1 or 1), among those of the tracks K adds to: the
+// ones picked, else those with keys selected, else all that show. Null where there is none.
+export function keyBeside(way: -1 | 1): number | null {
+  const { picked, selected } = state, s = scene();
+  const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;
+  let by = Infinity;
+  for (const ref of s ? refs : []) {
+    const t = trackOf(s!, ref), at = t && playheadIn(t, s!);
+    if (!t || at === null) continue;
+    for (const k of t.motion.keys ?? []) {
+      const far = (+k.at - at) * way;
+      if (far > 1e-3 && far < by) by = far;
+    }
+  }
+  return by === Infinity ? null : headNow(s) + by * way;
+}
 export function keyTracks() {
   const { picked, selected } = state, s = scene();
   const refs = picked.length ? shown.filter(r => picked.includes(trackKey(r))) : selected.size ? [...selected.values()].map(v => v.ref) : shown;

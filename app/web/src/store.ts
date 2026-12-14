@@ -39,6 +39,7 @@ export type Dialog = { id: number } & (
   | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'presets' }  // the author's own presets: to rename, delete, export and import (dialogs/Presets.tsx)
+  | { kind: 'shortcuts' }  // the Editor's keys (dialogs/Shortcuts.tsx)
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes

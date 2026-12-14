@@ -1,7 +1,8 @@
 // Who a key is for on the Editor's page (src/editor/keyplace.ts, keys.ts, timelinekeys.ts): the part pressed last, also
 // where that left the focus nowhere. Delete after the timeline deletes the keys selected and never the layer; after the
 // panel, the bars and the list of exposed properties, nothing; Escape closes the clip open on the timeline. And what is typed
-// into, which keeps its keys: no slider and no switch.
+// into, which keeps its keys: no slider and no switch. Then the commands that are the page's wherever the last click was
+// (commands.ts, shortcuts.ts), and the space bar (spacebar.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -39,12 +40,15 @@ Object.assign(globalThis, {
 });
 const { getState, setState } = await import('../src/store.ts');
 const { pageKeys } = await import('../src/editor/keys.ts');
-const { keyboardTo, keyPlace, movePlace, typedInto, watchKeyboard } = await import('../src/editor/keyplace.ts');
+const { controlHas, keyboardTo, keyPlace, movePlace, typedInto, watchKeyboard } = await import('../src/editor/keyplace.ts');
+const { spacebar } = await import('../src/editor/spacebar.ts');
+const { partsOf, pressed, SHORTCUTS } = await import('../src/editor/shortcuts.ts');
+const { setPanels } = await import('../src/editor/commands.ts');
 const { pv } = await import('../src/preview.ts');
 const { sheetKey, timelineKey, viewKeys } = await import('../src/editor/timelinekeys.ts');
-const { keying, selectSheet } = await import('../src/editor/keying.ts');
+const { keying, selectSheet, setShownTracks } = await import('../src/editor/keying.ts');
 const { openClip, openedClip } = await import('../src/editor/clipview.ts');
-const { playStage, stageHeld } = await import('../src/editor/stageclock.ts');
+const { playStage, seekStage, stageTime } = await import('../src/editor/stageclock.ts');
 const { openExposed } = await import('../src/editor/exposed.ts');
 
 const x = (at, more = {}) => ({ kind: 'keys', property: 'x', keys: at.map(a => ({ at: String(a), value: '1', ease: 'linear' })), ...more });
@@ -59,7 +63,7 @@ const label = new El('plabel', panel), row = new El('lrow', list), picture = new
 const exposedRow = new El('lrow', new El('layers exposed own', project)), preview = new El('props', new El('timeline exposed-preview', project));
 const menu = new El('menu');
 
-const { key } = pageKeys();
+const { look, key } = pageKeys();
 watchKeyboard();
 viewKeys(e => sheetKey(e, { rows: [], s: scene, step: 1 / 30 }));
 const press = el => listeners.get('pointerdown')({ target: el });
@@ -76,7 +80,7 @@ const chosen = () => selectSheet(new Map([['hair|x|', { ref: { id: 'hair', prope
 function fresh(inst = 'hair') {
   keyboardTo('');
   selectSheet(new Map());
-  setState({ view: 'theme', themePage: 'lock', dialogs: [], lock: null, project: { id: 'p', name: 'p', scene }, open: { instances: [], wakeSeconds: 2 }, sel: { inst, part: null }, also: [], inGroup: null });
+  setState({ view: 'theme', themePage: 'lock', dialogs: [], lock: null, project: { id: 'p', name: 'p', scene }, open: { id: 'p', instances: [], wakeSeconds: 2 }, sel: { inst, part: null }, also: [], inGroup: null });
 }
 
 test('Delete after a track\'s name deletes the keys selected, and the layer never', () => {
@@ -204,17 +208,182 @@ test('Escape closes the clip open on the timeline, whatever is selected in it', 
   assert.equal(getState().sel.inst, null);
 });
 
-test('Space plays and pauses for the timeline, unless a button of it has the focus', () => {
+// What a key does before anything else sees it (keys.ts look, commands.ts): true where it was taken.
+const early = (k, target = body, more = {}) => {
+  let took = false;
+  sent.length = 0;
+  look({ key: k, code: k.length === 1 && /[a-z]/i.test(k) ? 'Key' + k.toUpperCase() : /^\d$/.test(k) ? 'Digit' + k : ({ ',': 'Comma', '.': 'Period', ' ': 'Space' })[k] ?? k, target, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false,
+    preventDefault() { took = true; }, stopPropagation() {}, ...more });
+  return took;
+};
+// Come to with the keyboard: Tab, and then the focus arrives.
+const tabbed = el => { listeners.get('keydown')({ key: 'Tab' }); listeners.get('focusin')({ target: el }); };
+const typed = new El('', panel, 'INPUT');
+typed.type = 'text';
+
+test('a control keeps the keys that press it only where the keyboard came to it', () => {
   fresh();
+  press(play);
+  assert.ok(!controlHas(play));
+  tabbed(play);
+  assert.ok(controlHas(play));
+  press(picture);
+  assert.ok(!controlHas(play));
+  // Something that gives the focus back after Escape or Enter has not been come to.
+  listeners.get('keydown')({ key: 'Escape' });
+  listeners.get('focusin')({ target: play });
+  assert.ok(!controlHas(play));
+  assert.ok(controlHas(typed));
+});
+
+test('the space bar plays at once away from the stage, and over it as it is let go', () => {
+  fresh();
+  let over = false, busy = false, plays = 0, now = 0;
+  const holds = [], bar = spacebar(() => ({ over: () => over, hold: v => holds.push(v), busy: () => busy, play: () => plays++ }), () => now);
+  const e = (more = {}) => ({ code: 'Space', target: body, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, took: false, preventDefault() { this.took = true; }, stopPropagation() {}, ...more });
+  const tap = (ms = 80, between = () => {}, target = body) => { const d = e({ target }); bar.down(d); between(); now += ms; bar.up(e({ target })); return d.took; };
+  // After a click on a layer's row, a button of the timeline or a panel's switch.
+  for (const el of [row, play, label, body]) {
+    press(el);
+    plays = 0;
+    assert.ok(tap(80, () => assert.equal(plays, 1), el));
+    assert.equal(plays, 1);
+  }
+  // Held down, it plays once.
+  bar.down(e());
+  bar.down(e({ repeat: true }));
+  bar.up(e());
+  assert.equal(plays, 2);
+  assert.deepEqual(holds, []);
+  // Over the stage it is held first: let go soon it plays, after a drag or a long hold it does not.
+  over = true;
+  plays = 0;
+  tap(80, () => assert.equal(plays, 0));
+  assert.equal(plays, 1);
+  assert.deepEqual(holds, [true, false]);
+  tap(80, () => bar.used());
+  tap(900);
+  busy = true;
+  tap();
+  assert.equal(plays, 1);
+  busy = false;
+  // Where something is typed, and on a button come to with the keyboard, it is theirs.
+  over = false;
+  assert.ok(!tap(80, undefined, typed));
+  tabbed(play);
+  assert.ok(!tap(80, undefined, play));
+  assert.equal(plays, 1);
+  // Nothing of it stays held where the window is left.
+  press(picture);
+  over = true;
+  bar.down(e());
+  bar.gone();
+  assert.equal(holds.at(-1), false);
+  bar.up(e());
+  assert.equal(plays, 1);
+});
+
+test('the stage\'s time has its keys after a click anywhere, and not where something is typed', () => {
+  fresh();
+  const was = pv.animated;
+  pv.animated = true;
   playStage(false);
+  press(row);
+  assert.ok(early('End', row));
+  assert.equal(stageTime(), 12);
+  assert.ok(early('Home', row));
+  assert.equal(stageTime(), 0);
+  assert.ok(early('<', row, { code: 'Period', shiftKey: true }));
+  assert.equal(stageTime(), 1);
+  assert.ok(early('.', row));
+  assert.ok(Math.abs(stageTime() - 31 / 30) < 1e-6);
+  assert.ok(!early('Home', typed));
+  // The row come to with the keyboard has the list's first and last again.
+  tabbed(row);
+  row.what.push('[role="treeitem"]');
+  assert.ok(!early('.', typed));
+  pv.animated = was;
+});
+
+test('the next key frame and the one before, among the tracks that show or those with keys selected', () => {
+  fresh();
+  const was = pv.animated;
+  pv.animated = true;
+  setShownTracks([{ id: 'hair', property: 'x' }]);
+  seekStage(1);
+  assert.ok(early('.', body, { altKey: true }));
+  assert.equal(stageTime(), 2);
+  early('.', body, { altKey: true });
+  assert.equal(stageTime(), 4);
+  // Past the last it stays where it is.
+  assert.ok(early('.', body, { altKey: true }));
+  assert.equal(stageTime(), 4);
+  early(',', body, { altKey: true });
+  early(',', body, { altKey: true });
+  assert.equal(stageTime(), 0);
+  setShownTracks([]);
+  pv.animated = was;
+});
+
+test('layers are shown and hidden, all selected, copied and pasted, but not from the timeline or a field', () => {
+  fresh();
+  press(picture);
+  assert.ok(early('h'));
+  assert.deepEqual(did(), ['set']);
+  assert.ok(early('c', body, { ctrlKey: true }));
+  assert.ok(early('v', body, { ctrlKey: true }));
+  assert.deepEqual(did(), ['duplicate']);
+  assert.ok(early('a', body, { ctrlKey: true }));
+  assert.ok(!early('h', typed));
+  assert.ok(!early('a', typed, { ctrlKey: true }));
+  assert.ok(!early('v', typed, { ctrlKey: true }));
   press(name);
-  assert.ok(hit(' '));
-  assert.ok(!stageHeld());
-  assert.ok(timelineKey({ key: ' ', repeat: true }));
-  assert.ok(!stageHeld());
-  assert.ok(!timelineKey({ key: ' ' }, true));
-  assert.ok(timelineKey({ key: 'Delete' }, true));
-  playStage(false);
+  for (const k of ['a', 'c', 'v']) assert.ok(!early(k, body, { ctrlKey: true }), k);
+});
+
+test('the panels, the help and the lock preview have keys, also from a field', () => {
+  fresh();
+  const folded = [];
+  setPanels({ left: () => folded.push('left'), bottom: () => folded.push('bottom'), right: () => folded.push('right') });
+  assert.ok(early('b', typed, { ctrlKey: true }));
+  assert.ok(early('j', typed, { ctrlKey: true }));
+  assert.ok(early('b', body, { ctrlKey: true, altKey: true }));
+  assert.deepEqual(folded, ['left', 'bottom', 'right']);
+  early('j', body, { ctrlKey: true, repeat: true });
+  assert.equal(folded.length, 3);
+  setPanels(null);
+  assert.ok(early('F1'));
+  assert.equal(getState().dialogs.at(-1).kind, 'shortcuts');
+  // While it is open the page has no keys.
+  assert.ok(!early('F5'));
+  setState({ dialogs: [] });
+  assert.ok(early('F5'));
+  assert.equal(getState().lock.theme, 'p');
+  setState({ lock: null });
+});
+
+test('a press is told by its modifiers and no others, whatever Shift and Alt make of the mark', () => {
+  const p = (key, code, mods = '') => ({ key, code, ctrlKey: mods.includes('c'), altKey: mods.includes('a'), shiftKey: mods.includes('s'), metaKey: false });
+  assert.ok(pressed(p('b', 'KeyB', 'c'), 'Ctrl+B'));
+  assert.ok(!pressed(p('b', 'KeyB', 'ca'), 'Ctrl+B'));
+  assert.ok(!pressed(p('b', 'KeyB'), 'Ctrl+B'));
+  assert.ok(pressed(p('<', 'Comma', 's'), 'Shift+,'));
+  assert.ok(pressed(p('н', 'KeyH'), 'H'));      // a layout without the alphabet: the key in its place
+  assert.ok(!pressed(p('z', 'KeyY'), 'Y'));     // one with it: the letter
+  assert.ok(pressed(p('+', 'Equal', 'cs'), 'Ctrl+Shift++'));
+  assert.deepEqual(partsOf('Ctrl++'), ['Ctrl', '+']);
+});
+
+test('no two commands of the page have the same key', () => {
+  const at = new Map();
+  for (const [id, { group, keys }] of Object.entries(SHORTCUTS)) {
+    // The timeline's and the layers' are told apart by what was pressed last (keys.ts).
+    const where = group === 'keys' || group === 'layers' ? group : 'page';
+    for (const k of keys) {
+      assert.ok(!at.has(where + k), `${id} and ${at.get(where + k)}: ${k}`);
+      at.set(where + k, id);
+    }
+  }
 });
 
 test('what is typed into is a field of text or numbers, and no slider, switch, list or button', () => {
