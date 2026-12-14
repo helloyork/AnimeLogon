@@ -3747,6 +3747,12 @@ void Host::OnMessage(const json::Value &m) {
         std::wstring target;
         if (to == L"home") target = project;
         else if (to == L"issues") target = project + L"/issues";
+        // The site's list of the Editor's tutorials. The site is in Chinese, and in English under /en.
+        else if (to == L"tutorials") {
+            const i18n::Lang lang = i18n::Current();
+            const bool chinese = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            target = std::wstring(L"https://animelogon.com") + (chinese ? L"" : L"/en") + L"/docs/create/editor#tutorials";
+        }
         // Every release, where the last check found them answering (GitCode's mirror or GitHub); before
         // any answer, the mirror for Chinese, which is where people GitHub is closed to read.
         else if (to == L"releases") {

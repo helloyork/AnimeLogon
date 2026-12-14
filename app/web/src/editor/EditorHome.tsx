@@ -3,12 +3,12 @@
 // Workshop. Themes are the first window's (library/LibraryPage.tsx), from where a project is made of one.
 import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, MoreHorizontal16Regular, Video20Regular } from '@fluentui/react-icons';
+import { BookOpen16Regular, Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, MoreHorizontal16Regular, Video20Regular } from '@fluentui/react-icons';
 import { t } from '../i18n';
 import { ORIGIN } from '../native';
 import { PublishedList } from '../steam/PublishedList';
 import { setEditorTab, useSteam } from '../steam/state';
-import { askRecent, choosesFolder, copyText, mainMonitor, newFromExample, newProject, openProject, removeRecent, renameRecent, setChoosesFolder, showRecent, useStore } from '../store';
+import { askRecent, choosesFolder, copyText, mainMonitor, newFromExample, newProject, openLink, openProject, removeRecent, renameRecent, setChoosesFolder, showRecent, useStore } from '../store';
 import type { Example, RecentProject } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 
@@ -41,6 +41,7 @@ export function EditorHome() {
           ) : <h1 className="t-title">{t('editor.projects')}</h1>}
           {tab === 'projects' && (
             <div className="actions">
+              <Button icon={<BookOpen16Regular />} onClick={() => openLink('tutorials')}>{t('editor.tutorials')}</Button>
               <Button icon={<FolderOpen16Regular />} disabled={!!s.busy} onClick={() => openProject()}>{t('projects.open')}</Button>
             </div>
           )}

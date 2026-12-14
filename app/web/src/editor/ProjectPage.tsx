@@ -7,7 +7,7 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fl
 import { ArrowLeft16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { useEffect } from 'react';
 import { t as tr } from '../i18n';
-import { buildProject, closeProject, goBack, openDialog, publishProject, renameProject, useStore, writeProject } from '../store';
+import { buildProject, closeProject, goBack, openDialog, openLink, publishProject, renameProject, useStore, writeProject } from '../store';
 import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddPanel } from './AddPanel';
 import { StageTools } from './BoneView';
@@ -84,6 +84,7 @@ export function ProjectPage() {
                 <MenuItem disabled={busy} onClick={writeProject}>{tr('project.write')}</MenuItem>
                 <MenuItem onClick={renameProject}>{tr('theme.rename')}</MenuItem>
                 <MenuItem secondaryContent={keyOf('help')} onClick={() => openDialog({ kind: 'shortcuts' })}>{tr('shortcuts.title')}</MenuItem>
+                <MenuItem onClick={() => openLink('tutorials')}>{tr('editor.tutorials')}</MenuItem>
                 <MenuItem onClick={closeProject}>{tr('project.close')}</MenuItem>
               </MenuList>
             </MenuPopover>
