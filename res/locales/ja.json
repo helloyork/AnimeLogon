@@ -2899,7 +2899,7 @@
   "tools.bones.tip": "ボーンの追加と調整",
   "tools.label": "ツール",
   "tools.select": "選択",
-  "tools.select.tip": "コンポーネントの選択、移動、サイズ変更、回転",
+  "tools.select.tip": "レイヤーとコンポーネントの選択、移動、サイズ変更、回転",
 
   "transcode.error.audio_changed": "途中で音声の形式が変わる動画には、現在対応していません。",
   "transcode.error.audio_decode": "音声のデコード中にエラーが発生しました。",

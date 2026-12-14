@@ -2899,7 +2899,7 @@
   "tools.bones.tip": "Add and adjust bones",
   "tools.label": "Tools",
   "tools.select": "Select",
-  "tools.select.tip": "Select, move, resize and rotate components",
+  "tools.select.tip": "Select, move, resize and rotate layers and components",
 
   "transcode.error.audio_changed": "The audio format changes partway through, which isn't supported.",
   "transcode.error.audio_decode": "The audio couldn't be decoded.",

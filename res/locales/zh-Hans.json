@@ -2899,7 +2899,7 @@
   "tools.bones.tip": "添加和调整骨骼",
   "tools.label": "工具",
   "tools.select": "选择",
-  "tools.select.tip": "选择、移动、缩放和旋转组件",
+  "tools.select.tip": "选择、移动、缩放和旋转图层与组件",
 
   "transcode.error.audio_changed": "音频格式在中途改变，暂不支持。",
   "transcode.error.audio_decode": "解码音频时出错。",

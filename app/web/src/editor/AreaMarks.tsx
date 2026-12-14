@@ -202,7 +202,7 @@ export function AreaMarks({ width, height }: Size) {
 
   return (
     <div ref={root} className="area-marks">
-      <canvas ref={canvas} aria-hidden="true" />
+      <div className="area-over"><canvas ref={canvas} aria-hidden="true" /></div>
       {way === 'pick' && clicks.map((c, i) => <span key={i} className={cx('area-click', !c.inside && 'less')} />)}
       <div className="area-box" hidden />
       <BrushPen layer={layer} stage={size} label={tr(way === 'pick' ? 'area.pick' : way === 'erase' ? 'area.erase' : 'area.paint')} picks={way === 'pick'} size={tool.size} softness={tool.softness}

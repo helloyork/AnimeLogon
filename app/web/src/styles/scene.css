@@ -415,7 +415,9 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 /* --- areas being made --- */
 .stage.areas-on { cursor: none; touch-action: none; }
 .stage.areas-on.working { cursor: progress; }
-.area-marks { position: absolute; inset: 0; pointer-events: none; }
+.area-marks { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+/* The tint ends at the round corners of the stage; the brush and the clicks may lie over them. */
+.area-over { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
 .area-marks canvas { position: absolute; left: 0; top: 0; }
 .area-click { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff linear-gradient(#111, #111) center / 8px 2px no-repeat; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .65); }
 .area-click:not(.less) { background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--accent); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
