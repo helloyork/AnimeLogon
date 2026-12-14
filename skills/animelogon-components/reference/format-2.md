@@ -456,7 +456,7 @@ Styles are written four ways, which may be mixed:
 
 | Written | What it does |
 |---|---|
-| `style="..."` | The element's own style. It may hold expressions, each with its unit after it: `style="font-size: {Settings.size}em; color: {Settings.ink}"`. See below for one without a value. |
+| `style="..."` | The element's own style. It may hold expressions, each with its unit after it: `style="font-size: {Settings.size}em; color: {Settings.ink}"`. See [expressions](#expressions-expressions) for one without a value. |
 | `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:width={Battery.percent .. "%"}`. |
 | `class:name={condition}` | Gives the element the class while the condition holds: `class:low={Battery.percent < 20}`. |
 | `<style>` | The sheet, at the end of the file, one for the component. The sheet is static: it holds no expressions. |
@@ -1426,7 +1426,7 @@ Every setting has:
 - `detail`: words that explain it, if needed.
 - `default`: its default value (all but a `<picture>`, which has none).
 
-`label` and `detail` are shown as written, whatever language the app is in: write them in your audience's language.
+Write `label` and `detail` in the component's source language; other languages take theirs from the string tables, see [Translation](#translation).
 
 **A default that follows another setting.** `default={Settings.color}` (or `{Settings.group.id}`) makes a setting follow another setting of the same kind: until the person sets it, it has that setting's value, and putting it back to its default makes it follow again. So a date's color can follow the component's color and still be set apart. Settings may follow in chains, but never in a loop.
 
@@ -3328,7 +3328,7 @@ evening\
 parser pack evening Evening.altheme
 ```
 
-An `.altheme` is a zip file whose entries are stored without compression. `parser check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
+An `.altheme` is a zip file whose entries are stored without compression. For its wallpaper, background music, layers and fonts, see [Theme package format](theme-package.md). `parser check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
 
 <a id="tools"></a>
 
@@ -3385,7 +3385,7 @@ alc app                                                      # packs it and open
 
 `parser` is installed with AnimeLogon from 1.1 on, as `parser.exe` in its install folder, and alc runs that one. The commands below call it `parser`; run it by its path in the install folder, for instance `& "$env:ProgramFiles\AnimeLogon\parser.exe" check my-component`.
 
-`skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer; such a build has a `parser` of its own as well. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+`skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer; such a build has a `parser` of its own as well. [Building AnimeLogon](https://github.com/helloyork/AnimeLogon/blob/develop/documentation/building.md) in its repository says how; the programs end up in `build\x64\bin\Release\`:
 
 ```powershell
 git clone https://github.com/helloyork/AnimeLogon.git
