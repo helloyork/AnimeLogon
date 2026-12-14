@@ -351,7 +351,7 @@ bool Read(const uint8_t *bytes, size_t size, std::vector<Preset> *presets, Refus
     limits.bytes = kMaxFileBytes;
     limits.depth = 4;
     limits.elements = 100000;
-    limits.attributes = 64;
+    limits.attributes = 96;  // as a scene's
     limits.value = kMaxValue;
     if (!xml::Parse(text, &root, &error, limits)) return fail(Refused::Unknown, error);
     if (root.name != L"presets" || root.attributes.size() != 2 || root.children.empty()) return fail(Refused::Unknown, L"expected presets");

@@ -463,6 +463,23 @@ TEST(PackageRefusesBadCrcAndSizeLies) {
     CHECK(RefusedWith(e, L"more than allowed"));
 }
 
+// A scene of as many files as a package may hold, with names as long as they may be: what is written is read.
+TEST(PackageOfAWholeScenesFilesRoundTrips) {
+    std::vector<package::Item> items{{"scene.xml", L"", Bytes("s")}};
+    while (items.size() < package::kMaxSceneEntries) {
+        char name[65];
+        snprintf(name, sizeof(name), "frames/%053zu.png", items.size());
+        items.push_back({name, L"", Bytes("p")});
+    }
+    std::wstring why;
+    std::vector<uint8_t> out;
+    CHECK(package::WriteToMemory(items, &out, &why));
+    package::Reader r;
+    CHECK(r.OpenBytes(out, &why) && r.Entries().size() == items.size());
+    items.push_back({"frames/more.png", L"", Bytes("p")});
+    CHECK(!package::WriteToMemory(items, &out, &why));
+}
+
 TEST(PackageRefusesTooManyEntries) {
     // A font file's entry, named like the SHA-256 of a file, different for each n.
     auto font = [](int n) {

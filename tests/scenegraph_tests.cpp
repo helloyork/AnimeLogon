@@ -172,6 +172,11 @@ TEST(SceneGraphKeepsItsLimits) {
     CHECK(!Parses(kAssets + "<layer source=\"sky\">" + effects + "<effect type=\"blur\"/></layer>"));
     CHECK(Parses(kAssets + "<particles max=\"20000\"/>"));
     CHECK(!Parses(kAssets + "<particles max=\"15000\"/><particles max=\"6000\"/>"));
+    // As many attributes as an element has at once, which are more than the 32 of other files.
+    CHECK(Parses(kAssets + R"(<particles id="p" x="1" y="2" width="90" height="80" anchor="center" fit="cover" pivot="0.5 0.5" rotation="1" scale="1.1"
+        scale-x="1" scale-y="1" opacity="0.9" blend="add" depth="0.8" preset="snow" rate="20" lifetime="4" emit="top" speed="80" angle="90"
+        spread="30" gravity="30" wind="0.2" drag="0.5" spin="40" size="10" size-end="4" opacity-end="0.5" color="#FFFFFF" color-end="#FFEEDD" fade="0.2"
+        seed="7" max="500" fps="24" sway="3" size-random="0.4 1.6" speed-random="1.5 0.5" opacity-random="0 1" rotation-random="-30 30"/>)"));
 }
 
 // Particles take ranges, two numbers within what each allows, and a distance with its focus.

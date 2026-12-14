@@ -1985,7 +1985,7 @@ xml::Limits TextLimits() {
     limits.bytes = kMaxTextBytes;
     limits.depth = 10;
     limits.elements = kMaxAllKeys + 4096;
-    limits.attributes = 32;
+    limits.attributes = 96;  // <particles> has some sixty of its own, and more may be added
     limits.value = 512;
     return limits;
 }

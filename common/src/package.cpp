@@ -31,11 +31,9 @@ constexpr size_t kLocalBytes = 30;
 constexpr size_t kCentralBytes = 46;
 constexpr size_t kEndBytes = 22;
 constexpr size_t kZip64LocatorBytes = 20;
-// A theme package's entries, with whitelisted names, need a few kilobytes; this leaves room for
-// the extra fields zip tools add, and no more.
-constexpr uint32_t kMaxCentralDirectory = 64 * 1024;
-// What KeepTheme looks through for theme.xml: a package of a newer format may hold more.
-constexpr uint32_t kMaxRefusedDirectory = 1024 * 1024;
+// 256 bytes for each of as many entries as any package has (kMaxSceneEntries): its header, its
+// whitelisted name, and room for the extra fields zip tools add.
+constexpr uint32_t kMaxCentralDirectory = 1024 * 1024;
 
 constexpr uint16_t kFlagEncrypted = 0x0001;
 constexpr uint16_t kFlagDescriptor = 0x0008;
@@ -538,7 +536,8 @@ bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why,
         CentralHeader(directory, p.item->name, crc, size, offset);
     }
     const uint64_t directoryAt = sink.Size();
-    if (directoryAt + directory.size() + kEndBytes > kMaxArchiveBytes) {
+    // As the reader holds it to.
+    if (directory.size() > kMaxCentralDirectory || directoryAt + directory.size() + kEndBytes > kMaxArchiveBytes) {
         *why = L"would be larger than allowed";
         return false;
     }
@@ -761,7 +760,7 @@ void Reader::KeepTheme() {
     uint8_t end[kEndBytes];
     if (plugin_ || size_ < kEndBytes || !ReadAt(size_ - kEndBytes, end, sizeof(end)) || U32(end) != kEndSig) return;
     const uint32_t directorySize = U32(end + 12), directoryAt = U32(end + 16);
-    if (directorySize > kMaxRefusedDirectory || (uint64_t)directoryAt + directorySize > size_ - kEndBytes) return;
+    if (directorySize > kMaxCentralDirectory || (uint64_t)directoryAt + directorySize > size_ - kEndBytes) return;
     std::vector<uint8_t> dir(directorySize);
     if (!ReadAt(directoryAt, dir.data(), dir.size())) return;
     constexpr std::string_view kTheme = "theme.xml";
