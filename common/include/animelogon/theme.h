@@ -222,7 +222,7 @@ std::string Normalize(const Theme &theme);
 bool IsInstanceId(const std::wstring &id);
 // A setting id or an adjustment key, by shape alone: also a format 2 panel's own placements, which
 // format 1's panels do not have (p<n>.width, .height, .rotate, .rotate-x,
-// .rotate-y, .perspective and .delay; alc::IsPlacement).
+// .rotate-y, .perspective, .plane, .reflection-plane and .delay; alc::IsPlacement).
 bool IsSetKey(const std::wstring &key);
 bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp, .alscene, .alweb
 // components/<name>.xml, or components/<name>.alcomp for a format 2 component; name

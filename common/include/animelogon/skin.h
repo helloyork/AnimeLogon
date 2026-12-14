@@ -27,6 +27,7 @@
 #include "animelogon/css.h"
 #include "animelogon/data.h"
 #include "animelogon/expr.h"
+#include "animelogon/tilt.h"
 #include "animelogon/xml.h"
 
 namespace animelogon {
@@ -146,7 +147,8 @@ bool IsSettingId(const std::wstring &id);
 // element's name and the attribute's, as in p1.l1.t1.weight, and wins over the skin's own
 // value for that attribute.
 
-enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture, Text };
+// Plane: a panel's `plane` or `reflection-plane`, set by dragging corners on the theme page.
+enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture, Text, Plane };
 
 struct Adjustment {
     std::wstring key;  // e.g. p1.l1.t1.weight
@@ -208,18 +210,26 @@ std::vector<PresetField> PresetFields(const std::wstring &preset);
 // (Panel::rotate), the edges are those of the box around it as it is drawn, so that it is mirrored
 // straight down, up or to a side of the display and leans the other way; with `turn` they are the
 // panel's own, and its reflection turns with it. A panel that names a <reflection/> ready-made group
-// in its `extend` (alc.h) is drawn with that group's values.
+// in its `extend` (alc.h) is drawn with that group's values. `lie`, the panel's own (`reflection-plane`,
+// alc::IsPlacement), is how it lies in place of its angle, perspective and skew, a person having laid its
+// far corners on something in the wallpaper; its `c` is per em.
 enum class Edge { None, Bottom, Top, Left, Right };
 struct Reflection {
     Edge edge = Edge::None;
     bool turn = false;
     float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, perspective = 1.0f, skew = 0.0f, blur = 0.0f;
+    std::optional<tilt::Lie> lie;
     bool operator==(const Reflection &o) const {
         return edge == o.edge && turn == o.turn && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle &&
-               perspective == o.perspective && skew == o.skew && blur == o.blur;
+               perspective == o.perspective && skew == o.skew && blur == o.blur && lie == o.lie;
     }
     bool operator!=(const Reflection &o) const { return !(*this == o); }
 };
+// A panel's `plane` ("none", or tilt::Plane's a b d e g h) and `reflection-plane` ("none", or tilt::Lie's
+// s b c); false, and `out` unchanged, for anything else: one that is seen from behind or edge on, or so much
+// larger or nearer than any corner could be dragged to. None is nothing.
+bool ParsePlane(const std::wstring &text, std::optional<tilt::Plane> *out);
+bool ParseLie(const std::wstring &text, std::optional<tilt::Lie> *out);
 // Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
 // turn a switch's (true, false, on, off); the rest are numbers in their ranges.
 bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
@@ -649,7 +659,10 @@ struct Panel {
     // positive, and about an upright one, its right going away; and how strongly that shows perspective, 1
     // as from an eye 12 em away, 0 none. It is drawn flat and seen from an eye of its own (tilt.h).
     float rotateX = 0.0f, rotateY = 0.0f, perspective = 1.0f;
-    bool Tilted() const { return rotateX != 0.0f || rotateY != 0.0f; }
+    // Or, in place of those three, the plane it is seen on (tilt::Plane, about the point its anchor holds, its
+    // g and h per em), which a person gives it by its four corners.
+    std::optional<tilt::Plane> plane;
+    bool Tilted() const { return plane || rotateX != 0.0f || rotateY != 0.0f; }
     // Format 2: seconds the panel waits, from the moment the wallpaper is up, before anything of its
     // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
     // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.

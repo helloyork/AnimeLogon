@@ -12,11 +12,12 @@ import { EDITOR } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, layerOf, multiPanel, openFeed, partsOn, select, setState, THEME_SETTINGS, useStore } from '../store';
+import { lieText } from '../tilt';
 import type { Group, Instance, Part, SceneControls, Setting, ThemeLayer } from '../types';
 import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
-import { adjustment, centreOf, clamp, geometry, offsetsTiltedTo, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
+import { adjustment, centreOf, clamp, cornersTo, geometry, isLaid, isReflectionLaid, laidAt, offsetsTiltedTo, offsetsTurnedTo, placeCentre, planeCorners, planeHeldAt, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
 import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
 import { areaRef, useAreaTool } from './areatool';
@@ -292,7 +293,11 @@ function settingFields(inst: Instance, list: Setting[], viewKey?: (st: Setting) 
 
 // A group's settings; a ready-made group's that mean something now.
 function groupFields(inst: Instance, g: Group) {
-  return settingFields(inst, shownIn(g, (inst.settings || []).filter(st => st.groupId === g.id)), st => presetViewKey(g, st));
+  const list = (inst.settings || []).filter(st => st.groupId === g.id);
+  const laid = g.preset === 'reflection' ? (inst.parts || []).find(p => isReflectionLaid(inst.id, p.key)) : undefined;
+  const fields = settingFields(inst, shownIn(g, list, !!laid), st => presetViewKey(g, st));
+  if (laid) fields.push(<ReflectionToggle key="laid" instId={inst.id} pk={laid.key} />);
+  return fields;
 }
 
 // The card of a ready-made <animation/>: its effect, then how long the panel's entrance waits, which the
@@ -443,7 +448,9 @@ function GroupView({ inst, id }: { inst: Instance; id: string }) {
   const sections = useSections('group', ['look']);
   const g = inst.groups?.find(x => x.id === id);
   if (!g) return null;
-  const keys = (inst.settings || []).filter(st => st.groupId === id).map(st => st.id);
+  // How the reflection is laid on the stage is put back with the rest of it.
+  const laid = g.preset === 'reflection' ? (inst.parts || []).flatMap(p => adjustment(inst.id, p.key + '.reflection-plane') ?? []).filter(a => a.modified) : [];
+  const keys = [...(inst.settings || []).filter(st => st.groupId === id).map(st => st.id), ...laid.map(a => a.key)];
   return (
     <>
       <Head path={[inOutline(), { label: inst.label, go: () => select(inst.id) }, { label: g.label }]} />
@@ -451,7 +458,7 @@ function GroupView({ inst, id }: { inst: Instance; id: string }) {
         <div className="props">{groupFields(inst, g)}</div>
       </Section>
       <div className="ifoot">
-        <Button size="sm" disabled={!g.modified} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_part', { name: g.label })}</Button>
+        <Button size="sm" disabled={!g.modified && !laid.length} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_part', { name: g.label })}</Button>
       </div>
     </>
   );
@@ -465,11 +472,23 @@ const tiltsOf = (instId: string, pk: string) => ['rotate-y', 'rotate-x', 'perspe
 const TiltRow = ({ instId, pk }: { instId: string; pk: string }) =>
   tiltsOf(instId, pk).length > 0 && <OpenRow title={tr('inspector.transform3d')} onOpen={() => select(instId, pk + '.tilt')} />;
 
+// Whether its reflection is laid by its far corners, on the stage, in place of its angle, perspective and skew.
+function ReflectionToggle({ instId, pk }: { instId: string; pk: string }) {
+  const { g } = useKeeping(instId, pk);
+  return (
+    <ToggleField id={`lay-${instId}-${pk}`} label={tr('inspector.lay_reflection')} value={isReflectionLaid(instId, pk)}
+      write={on => setValue(instId, pk + '.reflection-plane', on && g?.mirror ? lieText(g.mirror.lie, g.em) : 'none')} />
+  );
+}
+
 // Its angles (p1.rotate-y, p1.rotate-x) and how strongly they show perspective (p1.perspective), which is offered
-// once it is tilted. Its middle stays where it is meanwhile.
+// once it is tilted; or its four corners (p1.plane), dragged on the stage or set here in percent of its display.
+// Its middle stays where it is as its angles change.
+const CORNERS = ['inspector.corner.nw', 'inspector.corner.ne', 'inspector.corner.se', 'inspector.corner.sw'] as const;
 function TiltView({ inst, pk }: { inst: Instance; pk: string }) {
   const sections = useSections('group', ['look']);
-  const { draft, keeping } = useKeeping(inst.id, pk);
+  const { draft, g, keeping } = useKeeping(inst.id, pk);
+  const plane = adjustment(inst.id, pk + '.plane'), mirror = adjustment(inst.id, pk + '.reflection-plane'), laid = isLaid(inst.id, pk);
   const tilts = tiltsOf(inst.id, pk), panel = inst.parts?.find(p => p.key === pk), name = tr('inspector.transform3d');
   const at = (attr: string) => +(draft?.[`${pk}.${attr}`] ?? valueOf(inst.id, `${pk}.${attr}`)) || 0;
   const tilted = !!at('rotate-x') || !!at('rotate-y');
@@ -478,19 +497,45 @@ function TiltView({ inst, pk }: { inst: Instance; pk: string }) {
     const size = +valueOf(inst.id, pk + '.size') || 10;
     keeping(values, g => offsetsTiltedTo(g, size, to('rotate-x'), to('rotate-y'), to('perspective')), gesture);
   };
+  const byAngles = { [pk + '.plane']: 'none', [pk + '.reflection-plane']: 'none' };
+  // From how it is seen now, whichever way.
+  const lay = () => setValue(inst.id, pk + '.plane', g ? laidAt(g).plane : '1 0 0 1 0 0');
+  const corner = (i: number, across: boolean, v: number, gesture?: number) => keeping({}, g => cornersTo(g, planeCorners(g).map((p, j) =>
+    (j !== i ? p : across ? { x: g.f.left + (v / 100) * g.W, y: p.y } : { x: p.x, y: g.f.top + (v / 100) * g.H }))), gesture);
+  const quad = laid && g ? planeCorners(g) : null;
+  const planes = [plane, mirror].filter(a => !!a);
   return (
     <>
       <Head path={[inOutline(), { label: inst.label, go: () => select(inst.id) },
         ...(multiPanel(inst.id) && panel ? [{ label: panel.label, go: () => select(inst.id, pk) }] : []), { label: name }]} />
       <Section value="look" title={tr('inspector.look')} sections={sections}>
         <div className="props">
-          {tilts.filter(a => tilted || a.modified || !a.key.endsWith('.perspective')).map(a => (
+          {plane && (
+            <ChoiceField id={`tilt-${inst.id}-${pk}`} label={tr('inspector.tilt_by')} value={laid ? 'corners' : 'angles'} modified={false} onReset={() => {}}
+              options={[{ value: 'angles', label: tr('inspector.tilt_by.angles') }, { value: 'corners', label: tr('inspector.tilt_by.corners') }]}
+              write={v => (v === 'corners') !== laid && (laid ? write(byAngles) : lay())} />
+          )}
+          {laid && g?.mirror && <ReflectionToggle instId={inst.id} pk={pk} />}
+          {!laid && tilts.filter(a => tilted || a.modified || !a.key.endsWith('.perspective')).map(a => (
             <PanelNumber key={a.key} instId={inst.id} a={a} value={draft?.[a.key]} write={(v, gesture) => write({ [a.key]: v }, gesture)} />
           ))}
         </div>
       </Section>
+      {quad && g && (
+        <Section value="corners" title={tr('inspector.corners')} sections={sections}>
+          <div className="props">
+            {CORNERS.flatMap((name, i) => [true, false].map(across => (
+              <NumberField key={name + across} id={`corner-${inst.id}-${pk}-${i}-${across ? 'x' : 'y'}`} min={-50} max={150} step={0.01}
+                label={tr(across ? 'inspector.corner_x' : 'inspector.corner_y', { corner: tr(name) })}
+                value={(across ? ((quad[i].x - g.f.left) / g.W) * 100 : ((quad[i].y - g.f.top) / g.H) * 100).toFixed(2)} modified={false} onReset={() => {}}
+                view={{ factor: 1, digits: 2, unit: () => tr(across ? 'unit.screen_width' : 'unit.screen_height') }}
+                write={(v, gesture) => corner(i, across, +v, gesture)} />
+            )))}
+          </div>
+        </Section>
+      )}
       <div className="ifoot">
-        <Button size="sm" disabled={!tilts.some(a => a.modified)} onClick={() => write(Object.fromEntries(tilts.map(a => [a.key, a.own ?? a.value])))}>{tr('inspector.reset_part', { name })}</Button>
+        <Button size="sm" disabled={![...tilts, ...planes].some(a => a.modified)} onClick={() => write(Object.fromEntries([...tilts, ...planes].map(a => [a.key, a.own ?? a.value])))}>{tr('inspector.reset_part', { name })}</Button>
       </div>
     </>
   );
@@ -687,14 +732,17 @@ function useKeeping(instId: string, pk: string, off = false) {
   useEffect(() => subscribePreview(redraw), []);
   const g = pv.width && !off ? geometry(instId, pk, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
   const held = useRef<{ gesture: number; g: Geometry | null; moved: boolean }>({ gesture: 0, g: null, moved: false });
-  const keeping = (values: Record<string, string>, keep: (g: Geometry) => { ox: number; oy: number }, gesture = 0) => {
+  const keeping = (values: Record<string, string>, keep: (g: Geometry) => { ox: number; oy: number; plane?: string } | null, gesture = 0): void | false => {
     if (!gesture || held.current.gesture !== gesture) held.current = { gesture, g, moved: false };
     const h = held.current;
     if (h.g) {
       const o = keep(h.g), was = shownOffset(h.g);
+      if (!o) return false;
       if (o.ox !== was.ox || o.oy !== was.oy) h.moved = true;
       if (h.moved) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+      if (o.plane) values[pk + '.plane'] = o.plane;
     }
+    if (!Object.keys(values).length) return;
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
   };
@@ -735,7 +783,13 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
   };
-  const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
+  const placing = [pk + '.anchor', pk + '.offset-x', pk + '.offset-y'];
+  const reset = () => {
+    if (!g?.laid) return clearValues(instId, [...placing, ...(plugged ? [pk + '.size'] : [])]);
+    // Held by another point again, the plane its corners lay it on is told about that one.
+    const own = Object.fromEntries(placing.map(key => adjustment(instId, key)).filter(a => !!a).map(a => [a.key, a.own ?? a.value]));
+    setValues(instId, { ...own, [pk + '.plane']: planeHeldAt(g, own[pk + '.anchor'] ?? '') });
+  };
   const margin = adjustment(instId, pk + '.margin');
   const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
   const turnTo = (v: string, gesture?: number) => turn && keeping({ [turn.key]: v }, g => offsetsTurnedTo(g, +v || 0), gesture);

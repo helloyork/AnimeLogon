@@ -29,17 +29,34 @@ function outset(quad: Point[], m: Point, by: number): Point[] {
   });
 }
 
-// `r`, turned `turn` degrees and seen at `tilt`, with `pad` round it; `names` the corners and sides to hold it
-// by, `knob` the hint of the one that turns it. `cursor` gives the pointer's shape over a handle that moves
-// along a direction, in degrees.
-export function TiltedBox({ r, turn, tilt, pad, kind, names = [], knob, cursor }: {
-  r: Rect; turn: number; tilt: Tilt; pad: number;
+const place = (p: Point, half: number): CSSProperties => ({ left: p.x - half, top: p.y - half, right: 'auto', bottom: 'auto' });
+const written = (points: Point[]) => points.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
+
+// Where a panel's reflection goes, its corners as geometry.ts mirrorQuad gives them, with its far ones to lay it by.
+export function ReflectionBox({ quad, held }: { quad: Point[]; held: boolean }) {
+  return (
+    <div className="tilted sel mirror">
+      <svg className="marks">
+        <polygon className="under" points={written(quad)} />
+        <polygon points={written(quad)} />
+      </svg>
+      {held && [quad[3], quad[2]].map((p, i) => <span key={i} data-handle={'far-' + i} className="handle lay" style={place(p, KNOB)} />)}
+    </div>
+  );
+}
+
+// `r`, turned `turn` degrees and seen at `tilt`, with `pad` round it, or round another box that goes with it, `of`; `names` the corners and sides to hold it
+// by, `lay` when a corner held is dragged on its own (Canvas.tsx startCorner), `knob` the hint of the one that
+// turns it. `cursor` gives the pointer's shape over a handle that moves along a direction, in degrees.
+export function TiltedBox({ r, of, turn, tilt, pad, kind, names = [], lay, knob, cursor }: {
+  r: Rect; of?: Rect; turn: number; tilt: Tilt; pad: number;
   kind: 'sel' | 'hov';
   names?: string[];
+  lay?: boolean;
   knob?: string;
   cursor?: (degrees: number) => string;
 }) {
-  const m = middleOf(r), quad = outset(quadOf(r, turn, tilt), m, pad), [nw, ne, se, sw] = quad;
+  const m = middleOf(r), quad = outset(quadOf(r, turn, tilt, of), m, pad), [nw, ne, se, sw] = quad;
   const on = (x: number, y: number) => pointOn(r, turn, tilt, x, y);
   const way = (p: Point, from: Point) => Math.atan2(p.y - from.y, p.x - from.x);
   // Beyond the middle of a side, the way the panel goes on there.
@@ -52,8 +69,7 @@ export function TiltedBox({ r, turn, tilt, pad, kind, names = [], knob, cursor }
     s: beyond(m.x, r.top + r.height, 0, 1, pad), w: beyond(r.left, m.y, -1, 0, pad),
   };
   const end = beyond(m.x, r.top, 0, -1, pad + STEM);
-  const points = quad.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');
-  const place = (p: Point, half: number): CSSProperties => ({ left: p.x - half, top: p.y - half, right: 'auto', bottom: 'auto' });
+  const points = written(quad);
   return (
     <div className={`tilted ${kind}`}>
       <svg className="marks">
@@ -63,7 +79,8 @@ export function TiltedBox({ r, turn, tilt, pad, kind, names = [], knob, cursor }
         {knob && <line x1={at.n.x} y1={at.n.y} x2={end.x} y2={end.y} />}
       </svg>
       {names.map(name => (
-        <span key={name} data-handle={name} className="handle" style={{ ...place(at[name], HANDLE), cursor: cursor?.((way(at[name], m) * 180) / Math.PI) }} />
+        <span key={name} data-handle={lay ? 'lay-' + name : name} className={lay ? 'handle lay' : 'handle'}
+          style={{ ...place(at[name], lay ? KNOB : HANDLE), cursor: lay ? undefined : cursor?.((way(at[name], m) * 180) / Math.PI) }} />
       ))}
       {knob && <span data-handle="turn" className="handle turn" title={knob} style={place(end, KNOB)} />}
     </div>

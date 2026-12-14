@@ -27,9 +27,9 @@ function filterIn(filter: string, height: number) {
 function placeOf(g: Glass, height: number) {
   const turn = g.rotate ? `rotate(${g.rotate}deg)` : '';
   if (!g.tilt) return turn || undefined;
-  const [x, y, eye, mx, my, sx, sy] = g.tilt, px = (g.left + g.right) / 2, py = (g.top + g.bottom) / 2;
+  const [a, b, d, e, gx, gy, mx, my, sx, sy] = g.tilt, px = (g.left + g.right) / 2, py = (g.top + g.bottom) / 2;
   const move = (dx: number, dy: number) => `translate(${unit(dx, height)}, ${unit(dy, height)})`;
-  return `${move(mx + sx - px, my + sy - py)} ${cssTilt({ x, y, eye }, v => unit(v, height))} ${move(px - mx, py - my)} ${turn}`;
+  return `${move(mx + sx - px, my + sy - py)} ${cssTilt({ a, b, d, e, g: gx, h: gy }, v => unit(v, height))} ${move(px - mx, py - my)} ${turn}`;
 }
 
 // Each piece of `glass` over a picture `width` x `height` pixels that fills the layer. `fade` gives
@@ -97,7 +97,7 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
 // little off towards its sides. The logon screen draws it exactly.
 function seenPlane(g: Glass) {
   if (!g.tilt) return new DOMMatrix();
-  const [x, y, eye, mx, my, sx, sy] = g.tilt, t = { x, y, eye }, cx = (g.left + g.right) / 2 - mx, cy = (g.top + g.bottom) / 2 - my;
+  const [pa, pb, pd, pe, pg, ph, mx, my, sx, sy] = g.tilt, t = { a: pa, b: pb, d: pd, e: pe, g: pg, h: ph }, cx = (g.left + g.right) / 2 - mx, cy = (g.top + g.bottom) / 2 - my;
   const at = seen(t, { x: cx, y: cy }), right = seen(t, { x: cx + 1, y: cy }), down = seen(t, { x: cx, y: cy + 1 });
   const a = right.x - at.x, b = right.y - at.y, c = down.x - at.x, d = down.y - at.y;
   return new DOMMatrix([a, b, c, d, mx + sx + at.x - a * (cx + mx) - c * (cy + my), my + sy + at.y - b * (cx + mx) - d * (cy + my)]);

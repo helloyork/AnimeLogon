@@ -1322,6 +1322,10 @@ bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, st
                             placedAt.frame = D2D1::RectF(b.frame.left + r.left, b.frame.top + r.top, b.frame.right + r.left, b.frame.bottom + r.top);
                             placedAt.rotate = b.rotate;
                             if (b.tilt) placedAt.tilt = b.tilt->Moved(r.left, r.top);
+                            placedAt.em = b.em;
+                            placedAt.around = D2D1::RectF(b.around.left + r.left, b.around.top + r.top, b.around.right + r.left, b.around.bottom + r.top);
+                            placedAt.mirrored = b.mirrored;
+                            if (placedAt.mirrored) placedAt.mirrored->from.x += r.left, placedAt.mirrored->from.y += r.top;
                             placedAt.blend = skin::BlendOf(resolved);
                             bounds->push_back(placedAt);
                         }

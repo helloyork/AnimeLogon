@@ -3787,17 +3787,15 @@ SkinView::Bound SkinView::BoundIn(const Built &b, Bound bound) {
     if (!b.tilted) return bound;
     bound.rect = SeenBox(bound, b.tilt);
     bound.frame = Scaled(bound.frame, 1.0f / b.dense);
+    bound.around = Scaled(bound.around, 1.0f / b.dense);
     for (int i = 0; i < 3; ++i) bound.holdX[i] /= b.dense, bound.holdY[i] /= b.dense;
     bound.tilt = b.view;
+    if (bound.mirrored) {
+        Bound::Mirrored &m = *bound.mirrored;
+        m.from = {m.from.x / b.dense, m.from.y / b.dense};
+        m.length /= b.dense, m.across /= b.dense, m.lie.c *= b.dense;
+    }
     return bound;
-}
-
-std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
-    std::vector<Bound> out;
-    if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels)
-            for (const Bound &bound : b.bounds) out.push_back(BoundIn(b, bound));
-    return out;
 }
 
 std::vector<SkinView::Bound> SkinView::PanelBoxes(size_t slot) const {
@@ -3882,6 +3880,14 @@ struct Mirror {
     float uLow = 0.0f, uHigh = 0.0f;  // the u that what the panel draws covers
     float depth = 0.0f, blur = 0.0f;  // pixels
     float skew = 0.0f;  // how far along the edge it goes to a side for each pixel away from it, once folded
+    float across = 0.0f;  // of all the box, across the edge
+    // How it lies in its own frame, about the middle of the edge, its `c` per pixel: as its corners lay it
+    // (`laid`), or as it is folded and slanted.
+    tilt::Lie lie;
+    bool laid = false;
+    tilt::Projection Laid() const {
+        return tilt::Projection::Move(-length / 2.0, 0).Then({1, lie.s, 0, 0, lie.b, 0, 0, lie.c, 1}).Then(tilt::Projection::Move(length / 2.0, 0));
+    }
     D2D1_MATRIX_3X2_F into{}, out{};
     bool slanted = false;
     // In its own frame, folded: from straight out from the edge to slanted.
@@ -3910,7 +3916,8 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
               D2D1_RECT_F area, float px, Mirror *m) {
     if (r.edge == skin::Edge::None || r.opacity <= 0.0f) return false;
     skin::Edge edge = r.edge;
-    m->skew = std::tan(r.skew * 3.14159265f / 180.0f);
+    m->laid = r.lie.has_value();
+    m->skew = m->laid ? 0.0f : std::tan(r.skew * 3.14159265f / 180.0f);
     D2D1_RECT_F box = MirroredBox(own.rect, plate, turn);
     // One that turns with its panel is mirrored across the panel's own edge: after quarter turns that is
     // another edge of the box around it, and still on whole pixels; after any other turn it is worked out
@@ -3956,11 +3963,19 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
     }
     const bool level = m->along.x != 0.0f;
     m->length = level ? box.right - box.left : box.bottom - box.top;
-    const float across = level ? box.bottom - box.top : box.right - box.left;
+    const float across = m->across = level ? box.bottom - box.top : box.right - box.left;
     m->fade = std::max(1.0f, across * r.length);
     m->reach = std::min(across, m->fade);
     m->depth = std::max(kReflectionDepth * px / std::max(kLeastPerspective, r.perspective),
                         m->reach * std::sin(r.angle * 3.14159265f / 180.0f) * kMostEnlarged / (kMostEnlarged - 1.0f));
+    if (m->laid) {
+        m->lie = *r.lie;
+        // Never so near that it has no picture (tilt.h kNearestDepth).
+        m->lie.c = std::max(r.lie->c / px, (tilt::kNearestDepth - 1.0) / std::max(1.0f, across));
+    } else {
+        const double th = r.angle * 3.14159265358979323846 / 180.0;
+        m->lie = {m->skew * std::cos(th), std::cos(th), -std::sin(th) / m->depth};
+    }
     m->blur = r.blur * px;
     const D2D1_POINT_2F p = m->from, t = m->along, n = m->outward;
     // u = (x - from)·along, d = -(x - from)·outward.
@@ -3977,6 +3992,11 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
 // Where a reflection can touch, in the target's pixels: the folded reach, widened by how much the
 // fold enlarges its far end, and the blur around it.
 D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
+    if (m.laid) {
+        const tilt::Box b = m.Laid().Covers({m.uLow, 0.0, m.uHigh, m.reach});
+        const double halo = std::ceil(3.0 * m.blur) + 2.0;
+        return parts::Covered(D2D1::RectF((float)(b.left - halo), (float)(b.top - halo), (float)(b.right + halo), (float)(b.bottom + halo)), m.out);
+    }
     const float th = r.angle * 3.14159265f / 180.0f, s = std::sin(th), c = std::cos(th);
     const float grow = m.depth / std::max(1.0f, m.depth - m.reach * s);  // the far end's scale
     const float o = m.reach * c * std::max(1.0f, grow);
@@ -3994,6 +4014,37 @@ D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
 }
 
 }  // namespace
+
+std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
+    std::vector<Bound> out;
+    if (slot < slots_.size())
+        for (const Built &b : slots_[slot].panels)
+            for (size_t i = 0; i < b.bounds.size(); ++i) {
+                Bound bound = b.bounds[i];
+                Mirror m;
+                // The panel's own is the first.
+                if (!i) {
+                    bound.em = b.px / b.dense;
+                    const D2D1_RECT_F &own = bound.rotate == 0.0f ? bound.rect : bound.frame;
+                    bound.around = own;
+                    if (b.mirrored) {
+                        // Told before the panel is turned, as its box is in `frame` but for where its middle goes.
+                        D2D1::Matrix3x2F back = *D2D1::Matrix3x2F::ReinterpretBaseType(&b.turn);
+                        const D2D1_POINT_2F at = D2D1::Point2F((own.left + own.right) / 2.0f, (own.top + own.bottom) / 2.0f);
+                        const D2D1_POINT_2F from = back.Invert() ? back.TransformPoint(at) : at;
+                        const float dx = at.x - from.x, dy = at.y - from.y;
+                        bound.around = D2D1::RectF(std::min(own.left, b.mirrored->left + dx), std::min(own.top, b.mirrored->top + dy),
+                                                   std::max(own.right, b.mirrored->right + dx), std::max(own.bottom, b.mirrored->bottom + dy));
+                    }
+                }
+                if (!i && MirrorOf(b.source.reflection, bound, b.mirrored, b.turn, bound.rect, b.px, &m)) {
+                    const auto way = [&](const D2D1_POINT_2F &p) { return tilt::Point{p.x * m.out._11 + p.y * m.out._21, p.x * m.out._12 + p.y * m.out._22}; };
+                    bound.mirrored = Bound::Mirrored{{m.out._31, m.out._32}, way(D2D1::Point2F(1, 0)), way(D2D1::Point2F(0, 1)), m.length, m.across, m.lie};
+                }
+                out.push_back(BoundIn(b, std::move(bound)));
+            }
+    return out;
+}
 
 D2D1_RECT_F SkinView::AreaOf(const Built &b, const skin::Panel &panel) const {
     D2D1_RECT_F area = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
@@ -4127,8 +4178,10 @@ bool SkinView::Stale(const Built &b, size_t i) const {
         p->live.scale = 1.0f;
         p->live.leaving = -1.0;
         // Nor how it is tilted, once it is: it is painted flat (Built::tilt).
-        if (p->Tilted()) p->rotateX = p->rotateY = p->perspective = 1.0f;
+        if (p->Tilted()) p->rotateX = p->rotateY = p->perspective = 1.0f, p->plane.reset();
     }
+    // But for how dense that is.
+    if (b.tilted && b.wanted != Dense(b, drawn_.panels[i])) return true;
     if (!b.apart.empty()) {
         // Elements drawn apart are put in where they are now as the panel is put together; once
         // nothing in it moves any more it is built again as a whole, as it is drawn at rest.
@@ -4689,7 +4742,9 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     // then softened.
     D2D1_MATRIX_3X2_F place = m.skew != 0.0f ? m.Skewed() * m.out : m.out;
     ComPtr<ID2D1Image> image = mirrored;
-    if (r.angle != 0.0f) {
+    if (m.laid) {
+        if (const ComPtr<ID2D1Image> laid = Seen(image.Get(), m.Laid())) image = laid;
+    } else if (r.angle != 0.0f) {
         ComPtr<ID2D1Effect> fold;
         if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D13DPerspectiveTransform, &fold))) {
             fold->SetInput(0, image.Get());
@@ -4762,14 +4817,16 @@ void SkinView::Tilt(Built &b, const skin::Panel &panel, float width, float heigh
     const double turn = own.rotate * 3.14159265358979323846 / 180.0;
     const double x = own.holdX[panel.anchor % 3] - middle.x, y = own.holdY[panel.anchor / 3] - middle.y;
     const tilt::Point held{middle.x + x * std::cos(turn) - y * std::sin(turn), middle.y + x * std::sin(turn) + y * std::cos(turn)};
-    // Its box, and as far as its reflection goes.
+    // Its box, and as far as its reflection goes, where that is not laid by its own corners.
     D2D1_RECT_F reaches = own.rect;
     Mirror m;
-    if (MirrorOf(panel.reflection, own, b.mirrored, b.turn, reaches, b.px, &m)) {
+    if (!panel.plane && MirrorOf(panel.reflection, own, b.mirrored, b.turn, reaches, b.px, &m)) {
         const D2D1_RECT_F r = MirrorArea(panel.reflection, m);
         reaches = D2D1::RectF(std::min(reaches.left, r.left), std::min(reaches.top, r.top), std::max(reaches.right, r.right), std::max(reaches.bottom, r.bottom));
     }
-    b.view = tilt::Of(panel.rotateX, panel.rotateY, panel.perspective, b.px, middle, held, {reaches.left, reaches.top, reaches.right, reaches.bottom})
+    const tilt::Box box{reaches.left, reaches.top, reaches.right, reaches.bottom};
+    b.view = (panel.plane ? tilt::Of(*panel.plane, b.px, middle, held, box)
+                          : tilt::Of(panel.rotateX, panel.rotateY, panel.perspective, b.px, middle, held, box))
                  .Scaled(1.0 / b.dense);
     // Kept on the display, by all it covers as it is seen, as one that is not tilted is.
     const tilt::Projection shrunk = tilt::Projection::Scale(1.0 / b.dense);
@@ -4795,7 +4852,7 @@ ComPtr<ID2D1Image> SkinView::Seen(ID2D1Image *flat, const tilt::Projection &p) c
 
 void SkinView::See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target) {
     const std::array<float, 3> as{panel.rotateX, panel.rotateY, panel.perspective};
-    const bool still = b.seen && b.tiltedAs == as && !b.live && b.apart.empty() && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows;
+    const bool still = b.seen && b.tiltedAs == as && b.planeAs == panel.plane && !b.live && b.apart.empty() && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows;
     if (!still) {
         b.seen.Reset(), b.flat.Reset();
         b.composed = b.reflected = Built::Kept{};
@@ -4813,6 +4870,7 @@ void SkinView::See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target) {
         b.flat = list;
         b.seen = Seen(list.Get(), b.tilt);
         b.tiltedAs = as;
+        b.planeAs = panel.plane;
         b.composedShadows = panel.shadows;
         b.composedGlows = panel.glows;
     }

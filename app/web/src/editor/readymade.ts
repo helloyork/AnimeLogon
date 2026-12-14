@@ -44,13 +44,15 @@ function backdropHides(name: string, value: (name: string) => string | undefined
 }
 
 // The settings of the group `g` in `list` that mean something now: a reflection's values once it has an edge
-// (its perspective once it is folded), a glow's once it has a strength, a plate's while the backdrop is one, with those its fill uses, an animation's length while it has an effect (and
-// its delay only once changed), an
-// outline's or a glow's color and the rest once there is one.
-export function shownIn(g: Group, list: Setting[]) {
+// (its perspective once it is folded, and neither that, its angle nor its skew once its far corners lay it,
+// `laid`), a glow's once it has a strength, a plate's while the backdrop is one, with those its fill uses, an
+// animation's length while it has an effect (and its delay only once changed), an outline's or a glow's color
+// and the rest once there is one.
+export function shownIn(g: Group, list: Setting[], laid = false) {
   const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
   return list.filter(st => {
     const name = nameOf(g, st);
+    if (laid && ['angle', 'perspective', 'skew'].includes(name)) return false;
     if (g.preset === 'reflection') return name === 'edge' || (value('edge') !== 'none' && (name !== 'perspective' || !!Number(value('angle') ?? 1)));
     if (g.preset === 'glow') return name === 'strength' || !!Number(value('strength') ?? 1);
     if (g.preset === 'backdrop') return !backdropHides(name, value);

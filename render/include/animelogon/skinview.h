@@ -298,6 +298,19 @@ public:
         // A format 2 panel tilted (skin::Panel::Tilted): how it is seen. `frame`, `holdX` and `holdY` are
         // then those of the panel drawn flat, and this takes them to where they are on the target.
         std::optional<tilt::View> tilt;
+        // Where a panel's reflection is, when it has one: the edge it is mirrored across, from `from` `length`
+        // pixels along `along`, its gap past the panel's box; `outward` from there; how far all the panel's box
+        // goes out mirrored (`across`); and how it lies (tilt::Lie, its `c` per pixel), folded at an angle or laid
+        // by its corners. Of a tilted panel, as its frame, drawn flat.
+        struct Mirrored {
+            tilt::Point from, along, outward;
+            double length = 0.0, across = 0.0;
+            tilt::Lie lie;
+        };
+        std::optional<Mirrored> mirrored;
+        // A panel's box with a plate behind it taken in, where `frame` is: what is seen to end at its corners, which
+        // lay it on a plane (skin::Panel::plane). `frame` for a panel without one.
+        D2D1_RECT_F around{};
         // A panel's point that is held at its anchor: at a left, centre or right anchor (x) and at
         // a top, middle or bottom one (y). Texts that hang and the last line's baseline mean this
         // is not the rectangle's edge or middle. Another column can line the lines up differently,
@@ -306,6 +319,7 @@ public:
         // with it about its middle, the one at its own anchor is where the anchor puts it.
         bool holds = false;
         float holdX[3]{}, holdY[3]{};
+        float em = 0.0f;  // a panel's, in the target's pixels: what its plane's and its reflection's lengths are told in
     };
     std::vector<Bound> Bounds(size_t slot) const;
     // Where each button of a format 2 component was last drawn in `slot`, in the target's
@@ -369,7 +383,10 @@ private:
         bool tilted = false;
         float dense = 1.0f;
         tilt::Projection tilt;
-        std::array<float, 3> tiltedAs{};  // how it was tilted when that was worked out: rotateX, rotateY, perspective
+        // How it was tilted when that was worked out: rotateX, rotateY, perspective, or its plane.
+        std::array<float, 3> tiltedAs{};
+        std::optional<tilt::Plane> planeAs;
+        float wanted = 0.0f;  // how dense it was to be drawn (Dense), `dense` being less where that is too large
         tilt::View view;  // the same for the panel drawn flat in the target's own pixels (Bound::tilt)
         // Everything it paints, flat, recorded; and that as it is seen, in the target's pixels: an effect
         // that draws it, and once it is at rest an image of it (`composed`).
@@ -609,6 +626,8 @@ private:
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height);
     // A tilted one, for a display several times as large (Built::dense).
     bool BuildTilted(Built &built, size_t panel, UINT width, UINT height);
+    // How dense a tilted panel built as `b` is to be drawn for how it is tilted in `panel`.
+    static float Dense(const Built &b, const skin::Panel &panel);
     // The same, with the elements whose keys `apart` holds drawn apart (Built::Apart); false with
     // `refused` set, and `built` left half made, when one of them cannot be.
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused);

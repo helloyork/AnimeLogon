@@ -1586,7 +1586,8 @@ private:
         if (!Extends(n, scope, &extend)) return;
         skin::Panel panel;
         static const wchar_t *const kPlacing[] = {L"anchor", L"size",  L"margin",      L"offset-x",      L"offset-y",
-                                                  L"rotate", L"rotate-x", L"rotate-y", L"perspective", L"delay", L"enter",
+                                                  L"rotate", L"rotate-x", L"rotate-y", L"perspective", L"plane",
+                                                  L"reflection-plane", L"delay", L"enter",
                                                   L"enter-delay", L"enter-duration"};
         skin::Evaluated attributes;
         for (const Attribute &a : n.attributes) {
@@ -1661,6 +1662,7 @@ private:
             } else if (made->preset == Preset::Reflection) {
                 skin::Reflection r;
                 for (const auto &[name, value] : made->attributes) skin::SetReflection(&r, name, value);
+                r.lie = panel.reflection.lie;  // the panel's own, not its group's
                 panel.reflection = r;
             }
         }

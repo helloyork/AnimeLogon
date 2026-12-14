@@ -702,7 +702,8 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
     const std::wstring name = key.substr(i + 1);
     const Resize resize = component.panels[n - 1].resize;
     const bool known = name == L"anchor" || name == L"offset-x" || name == L"offset-y" || name == L"margin" || name == L"rotate" ||
-                       name == L"rotate-x" || name == L"rotate-y" || name == L"perspective" || name == L"delay" || (name == L"size" && resize != Resize::None) ||
+                       name == L"rotate-x" || name == L"rotate-y" || name == L"perspective" || name == L"plane" ||
+                       name == L"reflection-plane" || name == L"delay" || (name == L"size" && resize != Resize::None) ||
                        ((name == L"width" || name == L"height") && resize == Resize::Free);
     if (!known) return false;
     if (panel) *panel = n - 1;
@@ -1701,7 +1702,7 @@ const wchar_t *const kPresentation[] = {L"fill",           L"stroke",          L
 // waits (the person's to change), its entrance, how it may be resized, its name on the theme page, and the ready-made groups
 // it takes. `rotate` is a panel's only on a panel: an inline element's own rotate is something else.
 const wchar_t *const kPanelAttributes[] = {L"anchor", L"size",  L"margin", L"offset-x", L"offset-y",       L"rotate",
-                                           L"rotate-x", L"rotate-y", L"perspective",
+                                           L"rotate-x", L"rotate-y", L"perspective", L"plane", L"reflection-plane",
                                            L"delay", L"enter", L"enter-delay", L"enter-duration", L"resize", L"label",
                                            L"extend"};
 
@@ -1941,7 +1942,7 @@ public:
                 info.resize = r->literal == L"none" ? Resize::None : r->literal == L"free" ? Resize::Free : Resize::Scale;
             if (const Attribute *l = p->Find(L"label"); l && l->kind == Attribute::Kind::Literal) info.label = l->literal;
             for (const wchar_t *name : {L"anchor", L"offset-x", L"offset-y", L"margin", L"size", L"width", L"height", L"rotate", L"rotate-x",
-                                        L"rotate-y", L"perspective", L"delay"})
+                                        L"rotate-y", L"perspective", L"plane", L"reflection-plane", L"delay"})
                 if (const Attribute *a = p->Find(name); a && a->kind == Attribute::Kind::Literal) info.written[name] = a->literal;
             out_->panels.push_back(std::move(info));
         }

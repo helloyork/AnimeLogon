@@ -36,12 +36,16 @@ struct Bound {
     // one (SkinView::Bound).
     bool holds = false;
     float holdX[3]{}, holdY[3]{};
+    float em = 0.0f;  // a panel's
     // A turned panel's box as if it were not turned, and how far it is turned clockwise about its
     // middle (SkinView::Bound); `rect` is then all it covers.
     D2D1_RECT_F frame{};
     float rotate = 0.0f;
     // How a tilted panel is seen: its frame and its points are then those of the panel drawn flat.
     std::optional<animelogon::tilt::View> tilt;
+    // Where its reflection is (SkinView::Bound), drawn flat as its frame is.
+    std::optional<animelogon::SkinView::Bound::Mirrored> mirrored;
+    D2D1_RECT_F around{};  // a panel's box with the plate behind it, where its frame is
     // What its instance is laid over what is under it with (skin::BlendOf).
     animelogon::skin::Blend blend = animelogon::skin::Blend::Normal;
 };

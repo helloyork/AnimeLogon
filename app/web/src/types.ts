@@ -553,7 +553,7 @@ export interface Adjustment {
   key: string;
   label: string;
   detail: string;
-  control: 'slider' | 'choice' | 'color' | 'colors' | 'font' | 'toggle';  // a toggle's value is "true" or "false"
+  control: 'slider' | 'choice' | 'color' | 'colors' | 'font' | 'toggle' | 'plane';  // a toggle's value is "true" or "false"
   min: number;
   max: number;
   step: number;
@@ -790,11 +790,18 @@ export interface Bound {
   // the degrees it is turned clockwise about the middle of that box, which is the panel as drawn (it
   // turns about the point its anchor holds; the box is said moved to where its middle goes). Left,
   // top, right and bottom are then all it covers.
-  // A tilted one (p1.rotate-x, p1.rotate-y) has its frame too, and its points, as if it were drawn flat, and
+  // A tilted one (p1.rotate-x, p1.rotate-y, p1.plane) has its frame too, and its points, as if it were drawn flat, and
   // `tilt` says how that is seen (Glass).
   frame?: number[];
   rotate?: number;
   tilt?: number[];
+  // A panel's box with the plate behind it taken in, where its frame is (its own box when it is not turned): left,
+  // top, right, bottom.
+  around?: number[];
+  // A panel's em, and where its reflection is, drawn flat (tilt.ts Mirror): from (x, y), along (x, y), outward
+  // (x, y), length, across, and how it lies (s, b, c).
+  em?: number;
+  mirror?: number[];
 }
 
 // Where a layer of the open project's scene is in the frame shown (media.tsx SceneFrames onLayers): x and y
@@ -838,7 +845,7 @@ export interface Glass {
   filter: string;  // CSS, its lengths in the picture's pixels
   rotate?: number;  // degrees clockwise about its middle
   // Of a tilted panel: all of it is as the panel is drawn flat, and this is how that is seen (tilt.ts): the
-  // two angles, how far away the eye is, the middle it is tilted about (x, y), how far it is moved then (x, y).
+  // plane (a, b, d, e, g, h), the middle it is told about (x, y), how far it is moved then (x, y).
   tilt?: number[];
 }
 

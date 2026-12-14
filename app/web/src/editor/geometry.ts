@@ -5,7 +5,7 @@
 // (boxview.cpp), which therefore stays where the anchor and offsets put it.
 import { pv } from '../preview';
 import { instOf, stackIndex } from '../store';
-import { flatAbout, longAs, seenAbout, seenAlong, tiltOf, type Tilt } from '../tilt';
+import { about, FLAT, flatAbout, laidOn, lieText, lieTo, longAs, mirrored, planeText, seenAbout, seenAlong, tiltOf, type Mirror, type Point, type Tilt } from '../tilt';
 import type { Adjustment, Bound } from '../types';
 import { edgeRange as edgeOf, largestAlong, OFFSET_LIMIT, scaleLimits, STAYS_ON, type Kind } from './keepon';
 
@@ -82,10 +82,25 @@ export function unionOf(bs: Bound[]) {
 // tilted its frame, put where its middle is seen.
 export function boxOf(b: Bound) {
   if (!b.frame) return b;
-  const [left, top, right, bottom] = b.frame, x = b.tilt?.[5] ?? 0, y = b.tilt?.[6] ?? 0;
+  const [left, top, right, bottom] = b.frame, { x, y } = movedIn(b);
   return { left: left + x, top: top + y, right: right + x, bottom: bottom + y };
 }
-export const tiltIn = (b: Bound, k: number): Tilt | null => (b.tilt ? { x: b.tilt[0], y: b.tilt[1], eye: b.tilt[2] * k } : null);
+// How far the middle of a tilted panel is seen from where it is drawn flat.
+const movedIn = (b: Bound) => ({ x: b.tilt?.[8] ?? 0, y: b.tilt?.[9] ?? 0 });
+// The same with the plate behind the panel taken in: the box whose corners lay it on a plane.
+export function aroundOf(b: Bound, k: number): Rect {
+  if (!b.around) return rectOf(boxOf(b), k);
+  const [left, top, right, bottom] = b.around, { x, y } = movedIn(b);
+  return rectOf({ left: left + x, top: top + y, right: right + x, bottom: bottom + y }, k);
+}
+export const tiltIn = (b: Bound, k: number): Tilt | null =>
+  (b.tilt ? { a: b.tilt[0], b: b.tilt[1], d: b.tilt[2], e: b.tilt[3], g: b.tilt[4] / k, h: b.tilt[5] / k } : null);
+// Where a panel's reflection is on the stage, drawn flat as its box is (boxOf); none when it has none.
+export function mirrorIn(b: Bound, k: number): Mirror | null {
+  if (!b.mirror) return null;
+  const [x, y, ax, ay, ox, oy, length, across, s, lb, c] = b.mirror, m = movedIn(b);
+  return { from: { x: (x + m.x) * k, y: (y + m.y) * k }, along: { x: ax, y: ay }, outward: { x: ox, y: oy }, length: length * k, across: across * k, lie: { s, b: lb, c: c / k } };
+}
 export const middleOf = (r: Rect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
 
 // The display a mark is placed on, in the stage's pixels: one of the wall's when spanning, else all of it.
@@ -93,6 +108,10 @@ export function frameOf(b: Bound | undefined, k: number, stage: { width: number;
   const s = b && b.instance !== 'wallpaper' ? pv.screens[b.screen] : undefined;
   return s ? { left: s.left * k, top: s.top * k, width: (s.right - s.left) * k, height: (s.bottom - s.top) * k } : { left: 0, top: 0, width: stage.width, height: stage.height };
 }
+
+// Whether a panel's corners, or its reflection's far ones, lay it on a plane.
+export const isLaid = (instId: string, pk: string) => !['', 'none'].includes(valueOf(instId, pk + '.plane'));
+export const isReflectionLaid = (instId: string, pk: string) => !['', 'none'].includes(valueOf(instId, pk + '.reflection-plane'));
 
 export interface Geometry {
   f: Rect;          // the panel's display
@@ -106,8 +125,14 @@ export interface Geometry {
   // own middle is the panel as drawn (Bound.frame, rotate); `r` itself, and 0, for one not turned.
   // A tilted panel's is its box drawn flat, put where its middle is seen, and `tilt` how it is seen.
   fr: Rect;
+  around: Rect;  // the same with the plate behind it (aroundOf)
   turn: number;
   tilt: Tilt | null;
+  // Whether its corners lay it on a plane (p1.plane), which is then told about the point it is held by: what moves
+  // that point in the box sets the plane too (laidAt). Its em, and where its reflection is, drawn flat as `fr`.
+  laid: boolean;
+  em: number;
+  mirror: Mirror | null;
   ox: number;       // its offsets, in percent
   oy: number;
   bx: number;       // the anchor point
@@ -157,10 +182,13 @@ export function geometry(instId: string, pk: string, k: number, stage: { width: 
   const owner = instId !== 'wallpaper' ? instOf(instId) : undefined;
   const big = !part && !!owner && 'format2' in owner && !!owner.format2;
   const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
-  const hx = b.hold ? b.hold.slice(0, 3).map(v => (v + (b.tilt?.[5] ?? 0)) * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
-  const hy = b.hold ? b.hold.slice(3, 6).map(v => (v + (b.tilt?.[6] ?? 0)) * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
+  const hx = b.hold ? b.hold.slice(0, 3).map(v => (v + movedIn(b).x) * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
+  const hy = b.hold ? b.hold.slice(3, 6).map(v => (v + movedIn(b).y) * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
   const g: Geometry = {
-    f, W, H, M, col, row, r, fr, turn, tilt, hx, hy, part, step, big,
+    f, W, H, M, col, row, r, fr, around: aroundOf(b, k), turn, tilt, hx, hy, part, step, big,
+    laid: isLaid(instId, pk),
+    em: b.em ? b.em * k : ((+valueOf(instId, pk + '.size') || 10) / 100) * H,
+    mirror: mirrorIn(b, k),
     limit: part ? 100 : big ? OFFSET_LIMIT : 50,
     px: k,
     ox: +valueOf(instId, pk + '.offset-x') || 0,
@@ -300,7 +328,8 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
     }
   }
   const L0 = r.left + dx, T0 = r.top + dy, fx = L0 + r.width / 2 - f.left, fy = T0 + r.height / 2 - f.top;
-  const col = fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
+  // One laid on a plane stays held by the point that is told about.
+  const col = g.laid ? g.col : fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = g.laid ? g.row : fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Held at another anchor, a turned panel turns about another point of its box; that point is
   // where it is drawn now, so held there it is drawn where it is.
@@ -366,9 +395,10 @@ export function cornerOf(g: Geometry, name: string) {
   const { fr } = g;
   return placed(g, name.includes('w') ? fr.left : fr.left + fr.width, name.includes('n') ? fr.top : fr.top + fr.height);
 }
-// A box's four corners, clockwise from its top left, turned and tilted as it is.
-export const quadOf = (r: Rect, turn: number, tilt: Tilt | null) =>
-  [[r.left, r.top], [r.left + r.width, r.top], [r.left + r.width, r.top + r.height], [r.left, r.top + r.height]].map(([x, y]) => pointOn(r, turn, tilt, x, y));
+// A box's four corners, clockwise from its top left, turned and tilted as it is; or those of another box, `of`,
+// that goes with it.
+export const quadOf = (r: Rect, turn: number, tilt: Tilt | null, of = r) =>
+  [[of.left, of.top], [of.left + of.width, of.top], [of.left + of.width, of.top + of.height], [of.left, of.top + of.height]].map(([x, y]) => pointOn(r, turn, tilt, x, y));
 // A panel resized from a corner of its box grows away from the opposite corner, which stays where
 // it is -- turned with the panel, where it is turned. The native side scales a panel about the point
 // it is held by, so the offsets move that point to where scaling about the corner takes it.
@@ -395,12 +425,50 @@ export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, sca
 // The offsets that keep a panel's middle where it is as it is turned to `turn` degrees. It turns
 // about the point its anchor holds, so that point goes round the middle by the change of turn and
 // the offsets follow it; a panel held by its middle keeps its offsets.
-export const offsetsTurnedTo = (g: Geometry, turn: number) => offsetsHeldAt(g, placed(g, g.hx[g.col], g.hy[g.row], turn));
+// On a plane its corners lay it on, which that point then is elsewhere on, the plane follows as well.
+export const offsetsTurnedTo = (g: Geometry, turn: number): { ox: number; oy: number; plane?: string } =>
+  (g.laid ? laidAt(g, heldIn(g, turn)) : offsetsHeldAt(g, placed(g, g.hx[g.col], g.hy[g.row], turn)));
 // The offsets that put the point a panel is held by at `p`.
 export function offsetsHeldAt(g: Geometry, p: { x: number; y: number }) {
   const shown = shownOffset(g), n = offsetLimit(g);
   if (Math.hypot(p.x - g.rx, p.y - g.ry) < 1e-3) return shown;
   return { ox: clamp(roundTo(shown.ox + ((p.x - g.rx) / g.W) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((p.y - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
+}
+// The point a panel is held by, of its box drawn flat once it is turned `turn` degrees.
+const heldIn = (g: Geometry, turn = g.turn): Point => {
+  const m = middleOf(g.fr);
+  return turnPoint(g.hx[g.col], g.hy[g.row], m.x, m.y, turn);
+};
+// What sets a panel that lies on the plane it is seen on now, held by the point `held` of its box drawn flat.
+export function laidAt(g: Geometry, held = heldIn(g)) {
+  const m = middleOf(g.fr), tilt = g.tilt ?? FLAT;
+  return { plane: planeText(about(tilt, { x: held.x - m.x, y: held.y - m.y }), g.em), ...offsetsHeldAt(g, seenAbout(tilt, m, held)) };
+}
+// The plane of a panel laid on one, told about the point it would be held by at another anchor.
+export const planeHeldAt = (g: Geometry, anchor: string) => {
+  const i = Math.max(0, ANCHORS.indexOf(anchor));
+  return laidAt(g, heldIn({ ...g, col: i % 3, row: Math.floor(i / 3) })).plane;
+};
+// Where the corners that lay a panel on a plane are on the stage, clockwise from its top left.
+export const planeCorners = (g: Geometry, tilt = g.tilt) => quadOf(g.fr, g.turn, tilt, g.around);
+// A panel laid with its corners, clockwise from its top left, at `to` on the stage: what sets that, its box drawn
+// flat put where its middle is then seen, and how it is seen. Null where it cannot lie so (tilt.ts laidOn).
+export function cornersTo(g: Geometry, to: Point[]) {
+  const held = heldIn(g), m = middleOf(g.fr), on = laidOn(planeCorners(g, null), to, held);
+  if (!on) return null;
+  const o = { x: m.x - held.x, y: m.y - held.y }, at = seenAbout(on.plane, { x: 0, y: 0 }, o);
+  const dx = on.at.x + at.x - m.x, dy = on.at.y + at.y - m.y;
+  return {
+    plane: planeText(on.plane, g.em), ...offsetsHeldAt(g, on.at), tilt: about(on.plane, o),
+    box: { ...g.fr, left: g.fr.left + dx, top: g.fr.top + dy },
+  };
+}
+// The corners a panel's reflection is seen with: its edge's start and end, then its far ones at the end and the start.
+export const mirrorQuad = (m: Mirror, fr: Rect, tilt: Tilt | null) => mirrored(m).map(p => seenAbout(tilt, middleOf(fr), p));
+// Its reflection with the far corner at the edge's start (0) or end (1) at `p` on the stage.
+export function farCornerTo(g: Geometry, which: number, p: Point) {
+  const lie = g.mirror && lieTo(g.mirror, which, flatAbout(g.tilt, middleOf(g.fr), p));
+  return lie && { lie, text: lieText(lie, g.em) };
 }
 // The same as a panel is tilted: seen at `x` and `y` degrees and `perspective` (p1.rotate-x and the rest), its
 // middle stays where it is.
@@ -408,27 +476,43 @@ export function offsetsTiltedTo(g: Geometry, size: number, x: number, y: number,
   const tilt = tiltOf(x, y, perspective, (size / 100) * g.H, g.fr.width, g.fr.height, g.turn);
   return offsetsHeldAt(g, placed(g, g.hx[g.col], g.hy[g.row], g.turn, tilt));
 }
-// How a panel's box is seen once it is `w` by `h`; `size` and `perspective` are the panel's own (p1.size,
-// p1.perspective).
-const tiltedAs = (g: Geometry, size: number, perspective: number) => (w: number, h: number) =>
-  g.tilt && tiltOf(g.tilt.x, g.tilt.y, perspective, (size / 100) * g.H, w, h, g.turn);
+// How a panel is tilted at angles (p1.rotate-x, p1.rotate-y, p1.perspective).
+export interface Angles { x: number; y: number; perspective: number }
+export const anglesOf = (instId: string, pk: string): Angles =>
+  ({ x: +valueOf(instId, pk + '.rotate-x') || 0, y: +valueOf(instId, pk + '.rotate-y') || 0, perspective: +valueOf(instId, pk + '.perspective') || 0 });
+// How a panel's box is seen once it is `w` by `h`; `size` is the panel's own (p1.size).
+const tiltedAs = (g: Geometry, size: number, { x, y, perspective }: Angles) => (w: number, h: number) =>
+  g.tilt && tiltOf(x, y, perspective, (size / 100) * g.H, w, h, g.turn);
 // How much wider (`across`) or taller a panel's box is once a side of it has gone as far as the pointer, `by` on
 // the stage, the side across from it staying where it is; from `least` to `most` long.
-export function sideGrown(g: Geometry, across: boolean, near: boolean, by: { x: number; y: number }, size: number, perspective: number, least: number, most: number) {
+export function sideGrown(g: Geometry, across: boolean, near: boolean, by: { x: number; y: number }, size: number, angles: Angles, least: number, most: number) {
   const { width, height } = g.fr, way = seenAlong(g.tilt, across, width, height, g.turn);
   const along = (by.x * way.x + by.y * way.y) * (near ? 1 : -1);
   if (!g.tilt) return along;
-  return longAs(way.length + along, least, most, across, width, height, g.turn, tiltedAs(g, size, perspective)) - (across ? width : height);
+  if (g.laid) {
+    // On the plane it lies on, the side follows the pointer there.
+    const a = ((g.turn + (across ? 0 : 90)) * Math.PI) / 180, half = ((near ? 1 : -1) * (across ? width : height)) / 2, m = middleOf(g.fr);
+    const side = { x: m.x + Math.cos(a) * half, y: m.y + Math.sin(a) * half }, s = seenAbout(g.tilt, m, side);
+    const to = flatAbout(g.tilt, m, { x: s.x + by.x, y: s.y + by.y });
+    return clamp(((to.x - side.x) * Math.cos(a) + (to.y - side.y) * Math.sin(a)) * (near ? 1 : -1), least - (across ? width : height), most - (across ? width : height));
+  }
+  return longAs(way.length + along, least, most, across, width, height, g.turn, tiltedAs(g, size, angles)) - (across ? width : height);
 }
 // A side of a panel's box moved, its width (`across`) or height larger by `grown`, `near` when its left or top
 // side stays where it is seen: the box it makes, how that is seen, and the offsets. The side moves along the
 // way the box runs once turned; the native side grows the box from the point it is held by, which its offsets
 // therefore follow.
-export function sideMoved(g: Geometry, across: boolean, near: boolean, grown: number, size: number, perspective: number) {
+export function sideMoved(g: Geometry, across: boolean, near: boolean, grown: number, size: number, angles: Angles): { box: Rect; tilt: Tilt | null; ox: number; oy: number; plane?: string } {
   const { fr, turn } = g, m = middleOf(fr), was = across ? fr.width : fr.height;
   const w = Math.max(1, fr.width + (across ? grown : 0)), h = Math.max(1, fr.height + (across ? 0 : grown));
-  const tilt = tiltedAs(g, size, perspective)(w, h);
   const a = (turn * Math.PI) / 180, ax = across ? Math.cos(a) : -Math.sin(a), ay = across ? Math.sin(a) : Math.cos(a);
+  if (g.laid && g.tilt) {
+    // It goes on lying on the same plane: its middle goes half as far along it, and the point it is held by its share.
+    const by = (near ? 1 : -1) * grown, held = heldIn(g), share = (across ? g.col / 2 : g.row / 2) - (near ? 0 : 1);
+    const o = { x: (ax * by) / 2, y: (ay * by) / 2 }, at = seenAbout(g.tilt, m, { x: m.x + o.x, y: m.y + o.y });
+    return { box: { left: at.x - w / 2, top: at.y - h / 2, width: w, height: h }, tilt: about(g.tilt, o), ...laidAt(g, { x: held.x + ax * share * grown, y: held.y + ay * share * grown }) };
+  }
+  const tilt = tiltedAs(g, size, angles)(w, h);
   const away = near ? -1 : 1, half = (away * was) / 2, after = half + (away * grown) / 2;
   // The middle of the side that stays, from the middle of the box, seen before and after.
   const from = seenAbout(g.tilt, m, { x: m.x + half * ax, y: m.y + half * ay }), to = seenAbout(tilt, m, { x: m.x + after * ax, y: m.y + after * ay });

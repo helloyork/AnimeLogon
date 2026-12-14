@@ -275,7 +275,7 @@ TEST(PressSliderOfATiltedPanelIsSetWhereThePointerIsOnIt) {
     // Its right end goes away from the viewer: half way along the track is seen right of the middle between
     // its ends, and the pointer there sets a half.
     using animelogon::tilt::Point;
-    const animelogon::tilt::View view{0.0, 60.0, 300.0, {200.0, 50.0}, {}};
+    const animelogon::tilt::View view{animelogon::tilt::Angled(0.0, 60.0, 300.0), {200.0, 50.0}, {}};
     Hit s = Slider();
     s.fromX = 100.0f, s.toX = 300.0f, s.fromY = s.toY = 50.0f;
     s.tilt = view;

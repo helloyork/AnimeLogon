@@ -52,7 +52,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment, RingMode, SpectrumShape, Gradient2
+    Segment, RingMode, SpectrumShape, Gradient2, Plane, Lie
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -273,6 +273,31 @@ bool ParseNumbers(const std::wstring &text, size_t count, bool positive, std::ve
 
 }  // namespace
 
+bool ParsePlane(const std::wstring &text, std::optional<tilt::Plane> *out) {
+    std::optional<tilt::Plane> plane;
+    if (text != L"none") {
+        std::vector<float> n;
+        if (!ParseNumbers(text, 6, false, &n)) return false;
+        plane = tilt::Plane{n[0], n[1], n[2], n[3], n[4], n[5]};
+        for (int i = 0; i < 4; ++i)
+            if (std::fabs(n[i]) > 100.0f) return false;
+        if (std::fabs(n[4]) > 10.0f || std::fabs(n[5]) > 10.0f || plane->a * plane->e - plane->b * plane->d < 1e-4) return false;
+    }
+    if (out) *out = plane;
+    return true;
+}
+
+bool ParseLie(const std::wstring &text, std::optional<tilt::Lie> *out) {
+    std::optional<tilt::Lie> lie;
+    if (text != L"none") {
+        std::vector<float> n;
+        if (!ParseNumbers(text, 3, false, &n) || std::fabs(n[0]) > 100.0f || n[1] < 0.001f || n[1] > 100.0f || std::fabs(n[2]) > 10.0f) return false;
+        lie = tilt::Lie{n[0], n[1], n[2]};
+    }
+    if (out) *out = lie;
+    return true;
+}
+
 bool ParseSeries(const std::wstring &text, std::vector<float> *out) {
     std::vector<float> values;
     size_t i = 0;
@@ -358,6 +383,8 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
+    case Type::Plane: return ParsePlane(value, nullptr);
+    case Type::Lie: return ParseLie(value, nullptr);
     case Type::Path: {
         std::vector<PathStep> steps;
         return value.size() <= 8192 && ParsePath(value, &steps);
@@ -773,6 +800,9 @@ const Offer kBoxOffers[] = {
     {L"panel", L"rotate-y", L"左右倾斜", L"组件绕竖直方向倾斜的角度：正值时右侧远离观看者，负值时左侧远离。", Control::Slider, -75, 75, 1, L"0"},
     {L"panel", L"rotate-x", L"上下倾斜", L"组件绕水平方向倾斜的角度：正值时上侧远离观看者，负值时下侧远离。", Control::Slider, -75, 75, 1, L"0"},
     {L"panel", L"perspective", L"透视", L"倾斜的组件近大远小的程度；为 0 时，远端与近端同样大小。", Control::Slider, 0, 3, 0.01, L"1"},
+    // Or laid on a plane by its corners, and its reflection by its far ones.
+    {L"panel", L"plane", L"四角贴合", L"", Control::Plane, 0, 0, 0, L"none"},
+    {L"panel", L"reflection-plane", L"倒影贴合", L"", Control::Plane, 0, 0, 0, L"none"},
     // And its entrance can wait, in hundredths of a second; the words are those of format 1's
     // enter-delay, which the interface languages already have.
     {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
@@ -794,7 +824,7 @@ const Offer kReflectionOffers[] = {
     {L"panel", L"opacity", L"强度", L"倒影紧贴边缘处的不透明度。", Control::Slider, 0, 1, 0.01, L"0.4"},
     {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
     {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
-    {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像墙角的另一面墙；负值向后倒下，像地面。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像组件前方的地面或墙角的另一面墙；负值向后折起。", Control::Slider, -75, 75, 1, L"0"},
     {L"panel", L"perspective", L"透视", L"折起的倒影近大远小的程度；为 0 时，倒影的远端与近端同宽。", Control::Slider, 0, 3, 0.01, L"1"},
     {L"panel", L"skew", L"倾斜", L"倒影的远端向一侧偏移的角度：反射边为上边或下边时，正值向右；为左边或右边时，正值向下。", Control::Slider, -60, 60, 1, L"0"},
     {L"panel", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
@@ -1152,6 +1182,8 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->rotateX = a.Number(L"rotate-x", 0.0f);
     panel->rotateY = a.Number(L"rotate-y", 0.0f);
     panel->perspective = a.Number(L"perspective", 1.0f);
+    ParsePlane(a.String(L"plane", L"none"), &panel->plane);
+    ParseLie(a.String(L"reflection-plane", L"none"), &panel->reflection.lie);
     panel->delay = a.Number(L"delay", 0.0f);
     const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
     panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
@@ -1340,6 +1372,8 @@ const AttributeSpec kPanel2[] = {{L"size", Type::Number, 1, 200},
                                  {L"rotate-x", Type::Number, -75, 75},
                                  {L"rotate-y", Type::Number, -75, 75},
                                  {L"perspective", Type::Number, 0, 3},
+                                 {L"plane", Type::Plane},
+                                 {L"reflection-plane", Type::Lie},
                                  {L"delay", Type::Number, 0, 60},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
@@ -2722,7 +2756,7 @@ bool Same(const Panel &a, const Panel &b) {
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
            a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.rotateX == b.rotateX && a.rotateY == b.rotateY &&
-           a.perspective == b.perspective && a.delay == b.delay && a.glass == b.glass &&
+           a.perspective == b.perspective && a.plane == b.plane && a.delay == b.delay && a.glass == b.glass &&
            a.blend == b.blend && Same(a.live, b.live) &&
            a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
 }

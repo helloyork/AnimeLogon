@@ -1,7 +1,8 @@
-// How a format 2 panel is tilted (skin::Panel::rotateX, rotateY, perspective): drawn flat, its picture
-// is then seen in perspective, each panel from an eye of its own in front of the middle of its box, so
-// that it looks the same wherever it is placed. Panels stay one over another as they are ordered:
-// nothing of one reaches into another, however the two are tilted.
+// How a format 2 panel is tilted: drawn flat, its picture is then seen in perspective. Either at two angles
+// (skin::Panel::rotateX, rotateY, perspective), each panel from an eye of its own in front of the middle of
+// its box; or on a plane of its own (skin::Panel::plane), which a person gives it by its four corners, to lie
+// on something in the wallpaper. Both look the same wherever the panel is placed. Panels stay one over another
+// as they are ordered: nothing of one reaches into another, however the two are tilted.
 #pragma once
 
 #include <algorithm>
@@ -75,31 +76,70 @@ struct Sides {
     static double Radians(double degrees) { return degrees * 3.14159265358979323846 / 180.0; }
 };
 
-// How a flat picture is seen: tilted by `x` degrees about a level line through `middle` -- its top goes away
-// from the viewer when positive -- after `y` degrees about an upright one -- its right goes away when
-// positive -- from an eye `eye` pixels in front of that middle, then moved by `shift`. The same as CSS's
-// perspective(eye) rotateX(x) rotateY(y) about it, which the settings app's page draws it with (tilt.ts).
+// How a flat picture is seen about one of its points: what lies (x, y) from that point is seen
+// ((a x + b y) / w, (d x + e y) / w) from where the point is, w = 1 + g x + h y being how far away it is,
+// the point itself at 1.
+struct Plane {
+    double a = 1, b = 0, d = 0, e = 1, g = 0, h = 0;
+
+    double Depth(double x, double y) const { return 1.0 + g * x + h * y; }
+    Point At(double x, double y) const {
+        const double w = Depth(x, y);
+        return {(a * x + b * y) / w, (d * x + e * y) / w};
+    }
+    // How many times as large as it is flat what lies (x, y) from the point is seen.
+    double Enlarged(double x, double y) const { return std::sqrt(std::max(0.0, a * e - b * d) / std::pow(std::max(1e-6, Depth(x, y)), 3.0)); }
+    // The same plane about another of its points, (x, y) from this one.
+    Plane About(double x, double y) const {
+        const double w = Depth(x, y);
+        const Point s = At(x, y);
+        return {(a - s.x * g) / w, (b - s.x * h) / w, (d - s.y * g) / w, (e - s.y * h) / w, g / w, h / w};
+    }
+    // That of a picture `by` times as large.
+    Plane Scaled(double by) const { return {a, b, d, e, g / by, h / by}; }
+    bool operator==(const Plane &o) const { return a == o.a && b == o.b && d == o.d && e == o.e && g == o.g && h == o.h; }
+    bool operator!=(const Plane &o) const { return !(*this == o); }
+};
+
+// Tilted by `x` degrees about a level line through the point -- its top goes away from the viewer when
+// positive -- after `y` degrees about an upright one -- its right goes away when positive -- from an eye `eye`
+// pixels in front of it. The same as CSS's perspective(eye) rotateX(x) rotateY(y) about it.
+inline Plane Angled(double x, double y, double eye) {
+    const auto [sa, ca, sb, cb] = Sides{x, y};
+    return {cb, 0.0, sa * sb, ca, sb * ca / eye, -sa / eye};
+}
+
+// How a reflection lies, as a person gives it by its two far corners: what is `u` along the edge it is mirrored
+// across, from the edge's middle, and `d` beyond the edge, drawn flat, goes to ((u + s d) / w, b d / w),
+// w = 1 + c d. The edge itself stays where it is, and what runs along it goes on running alongside it.
+struct Lie {
+    double s = 0, b = 1, c = 0;
+    Plane On() const { return {1.0, s, 0.0, b, 0.0, c}; }
+    bool operator==(const Lie &o) const { return s == o.s && b == o.b && c == o.c; }
+    bool operator!=(const Lie &o) const { return !(*this == o); }
+};
+
+// How a whole flat picture is seen: on `plane` about `middle`, then moved by `shift`. The settings app's page
+// draws it the same way (tilt.ts).
 struct View {
-    double x = 0.0, y = 0.0, eye = 1.0;
+    Plane plane;
     Point middle, shift;
 
     Projection On() const {
-        const auto [sa, ca, sb, cb] = Sides{x, y};
-        const Projection tilted{cb, 0, 0, sa * sb, ca, 0, sb * ca / eye, -sa / eye, 1};
-        return Projection::Move(-middle.x, -middle.y).Then(tilted).Then(Projection::Move(middle.x + shift.x, middle.y + shift.y));
+        const Projection seen{plane.a, plane.b, 0, plane.d, plane.e, 0, plane.g, plane.h, 1};
+        return Projection::Move(-middle.x, -middle.y).Then(seen).Then(Projection::Move(middle.x + shift.x, middle.y + shift.y));
     }
     // The point of the flat picture that is seen at (px, py): where a pointer is on it. Past where its plane
     // runs out of sight, a point far off the way there.
     Point Flat(double px, double py) const {
-        const auto [sa, ca, sb, cb] = Sides{x, y};
         const double u = px - middle.x - shift.x, v = py - middle.y - shift.y;
-        const double a = cb - u * sb * ca / eye, b = u * sa / eye, c = sa * sb - v * sb * ca / eye, d = ca + v * sa / eye;
-        const double det = std::max(1e-3, a * d - b * c);
+        const double a = plane.a - u * plane.g, b = plane.b - u * plane.h, c = plane.d - v * plane.g, d = plane.e - v * plane.h;
+        const double det = std::max(1e-3 * std::min(1.0, plane.a * plane.e - plane.b * plane.d), a * d - b * c);
         return {middle.x + (u * d - b * v) / det, middle.y + (a * v - c * u) / det};
     }
     // The same of a picture `by` times as large, and of one that lies (dx, dy) further on.
-    View Scaled(double by) const { return {x, y, eye * by, {middle.x * by, middle.y * by}, {shift.x * by, shift.y * by}}; }
-    View Moved(double dx, double dy) const { return {x, y, eye, {middle.x + dx, middle.y + dy}, shift}; }
+    View Scaled(double by) const { return {plane.Scaled(by), {middle.x * by, middle.y * by}, {shift.x * by, shift.y * by}}; }
+    View Moved(double dx, double dy) const { return {plane, {middle.x + dx, middle.y + dy}, shift}; }
 };
 
 // How a panel is seen whose em is `em` pixels: from kEye em away at a `perspective` of 1, but never so near
@@ -111,10 +151,31 @@ inline View Of(double x, double y, double perspective, double em, Point middle, 
     double nearest = 0.0;
     for (const double px : {reaches.left - middle.x, reaches.right - middle.x})
         for (const double py : {reaches.top - middle.y, reaches.bottom - middle.y}) nearest = std::max(nearest, py * s.sa - px * s.sb * s.ca);
-    View out{x, y, std::max(kEye * em / std::max(kLeastPerspective, perspective), nearest * kMostEnlarged / (kMostEnlarged - 1.0)), middle, {}};
+    const double eye = std::max(kEye * em / std::max(kLeastPerspective, perspective), nearest * kMostEnlarged / (kMostEnlarged - 1.0));
+    View out{Angled(x, y, eye), middle, {}};
     const Point went = out.On().At(held.x, held.y);
     out.shift = {held.x - went.x, held.y - went.y};
     return out;
+}
+
+// The nearest any of a panel's box comes on a plane of its own, the point it is held by being at 1: what the
+// panel holds may grow past where its plane would reach the eye, and has no picture there.
+constexpr double kNearestDepth = 0.1;
+
+// How a panel is seen on `plane`, which is told about the point its anchor holds (`held`) and in em, `em`
+// pixels long. That point stays where it is, and when what the panel holds grows or shrinks, it goes on
+// lying on the same plane.
+inline View Of(const Plane &plane, double em, Point middle, Point held, const Box &box) {
+    Plane p = plane.Scaled(em);
+    double nearest = 1.0;
+    for (const double x : {box.left - held.x, box.right - held.x})
+        for (const double y : {box.top - held.y, box.bottom - held.y}) nearest = std::min(nearest, p.Depth(x, y));
+    if (nearest < kNearestDepth) {
+        const double by = (1.0 - kNearestDepth) / (1.0 - nearest);
+        p.g *= by, p.h *= by;
+    }
+    const Point at = p.At(middle.x - held.x, middle.y - held.y);
+    return {p.About(middle.x - held.x, middle.y - held.y), middle, {held.x + at.x - middle.x, held.y + at.y - middle.y}};
 }
 
 }  // namespace animelogon::tilt

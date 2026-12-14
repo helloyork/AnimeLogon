@@ -558,7 +558,7 @@ bool IsSetKey(const std::wstring &key) {
     if (dot >= 2 && dot <= 3 && key[0] == L'p' && key[1] >= L'1' && key[1] <= L'9' && (dot == 2 || (key[2] >= L'0' && key[2] <= L'9'))) {
         const std::wstring name = key.substr(dot + 1);
         if (name == L"width" || name == L"height" || name == L"rotate" || name == L"rotate-x" || name == L"rotate-y" ||
-            name == L"perspective" || name == L"delay")
+            name == L"perspective" || name == L"plane" || name == L"reflection-plane" || name == L"delay")
             return true;
     }
     // Format 2 setting keys may have _ in them, and a group and a dot before them (alc.h).

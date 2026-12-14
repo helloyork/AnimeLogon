@@ -183,7 +183,7 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
   step: number;
   value: string;
   view: View;
-  write: (v: number, gesture?: number) => void;
+  write: (v: number, gesture?: number) => unknown;  // false: not a value it can have, and it keeps the one it has
   proportional?: boolean;
 }) {
   const [live, setLive] = useState<number | null>(null);
@@ -194,9 +194,17 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
     if (!gesture.current) setLive(null);
   }, [value]);
   const shown = live ?? +value;
+  // Shown as it is set, and as it was again where it cannot be set so: once let go of, while it is dragged.
+  const refused = useRef(false);
+  const put = (v: number) => {
+    setLive(v);
+    refused.current = write(v, gesture.current || undefined) === false;
+    if (refused.current && !gesture.current) setLive(null);
+  };
   const end = () => {
     if (!gesture.current) return;
     gesture.current = 0;
+    if (refused.current) setLive(null);
     endGesture();
   };
   const f = view.factor, display = +(shown * f).toFixed(view.digits);
@@ -208,10 +216,8 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
   const scrub: Scrub = {
     start: () => { from.current = shown; },
     by: (pixels, faster) => {
-      const v = clamp(roundTo(from.current + Math.round(pixels) * step * (faster ? 10 : 1), step), min, max);
       if (!gesture.current) gesture.current = newGesture();
-      setLive(v);
-      write(v, gesture.current);
+      put(clamp(roundTo(from.current + Math.round(pixels) * step * (faster ? 10 : 1), step), min, max));
     },
     end,
   };
@@ -220,16 +226,11 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
       <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end} proportional={proportional}
         onChange={v => {
           if (!gesture.current) gesture.current = newGesture();
-          setLive(v);
-          write(v, gesture.current);
+          put(v);
         }} />
       <NumberInput label={label} value={display} min={+(min * f).toFixed(view.digits)} max={+(max * f).toFixed(view.digits)} step={+(step * f).toFixed(6)} digits={view.digits}
         unit={unit}
-        onCommit={typed => {
-          const v = clamp(roundTo(typed / f, step), min, max);
-          setLive(v);
-          write(v);
-        }} />
+        onCommit={typed => put(clamp(roundTo(typed / f, step), min, max))} />
     </Prop>
   );
 }

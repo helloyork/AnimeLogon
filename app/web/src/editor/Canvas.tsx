@@ -90,26 +90,35 @@ import { useSpacebar } from './spacebar';
 import { stageTimed } from './Timeline';
 import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
-import { flatAbout, scaled, type Tilt } from '../tilt';
-import { TiltedBox } from './TiltedBox';
+import { flatAbout, scaled, type Mirror, type Tilt } from '../tilt';
+import { ReflectionBox, TiltedBox } from './TiltedBox';
 import {
   adjustment,
+  anglesOf,
+  aroundOf,
   boundOf,
   boxOf,
   clamp,
   copiesOf,
   cornerOf,
+  cornersTo,
+  farCornerTo,
   fixedCorner,
   flatOn,
   geometry,
   hangsOff,
   hitsAt,
   hitTest,
+  isLaid,
+  isReflectionLaid,
   middleMoved,
   middleOf,
+  mirrorIn,
+  mirrorQuad,
   offsetsScaledAbout,
   panelBounds,
   placeDragged,
+  planeCorners,
   placedByProgram,
   quadOf,
   rectOf,
@@ -179,6 +188,8 @@ interface Drag {
   // A side moved: the box it makes, as if not turned (the panel's turn is g.turn), and how that is seen.
   box?: Rect;
   tilt?: Tilt | null;
+  // Its reflection laid by a far corner: where that is.
+  mirror?: Mirror;
   // A turn: the degrees the panel is turned to, about the middle of its box.
   turn?: number;
   about?: { x: number; y: number };
@@ -669,7 +680,14 @@ export function Canvas() {
     if (handle) {
       e.preventDefault();
       if (handle === 'turn') startTurn(e);
-      else if (handle.length === 1) startSide(e, handle);
+      else if (/^(lay|far)-/.test(handle)) {
+        // The corners of a small panel are closer together than the room round their marks: the nearest is meant.
+        const from = (h: HTMLElement) => { const r = h.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY); };
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.handle.lay')].sort((a, b) => from(a) - from(b));
+        const [kind, at] = (all[0]?.dataset.handle ?? handle).split('-');
+        if (kind === 'far') startFar(e, +at);
+        else startCorner(e, ['nw', 'ne', 'se', 'sw'].indexOf(at));
+      } else if (handle.length === 1) startSide(e, handle);
       else startResize(e, handle);
       return;
     }
@@ -963,17 +981,18 @@ export function Canvas() {
     // A box as large as what it holds (0) starts from how large that is drawn.
     const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.01) : 1;
     const near = handle === 'e' || handle === 's';  // the left or top edge stays
-    const perspective = +valueOf(inst, pk + '.perspective') || 0, least = Math.max(a.min, 0.1);
+    const angles = anglesOf(inst, pk), least = Math.max(a.min, 0.1);
     const gesture = newGesture();
     let last: Record<string, string> | null = null;
     track((x, y) => {
-      const grown = sideGrown(g, across, near, { x, y }, size, perspective, least * em, a.max * em);
+      const grown = sideGrown(g, across, near, { x, y }, size, angles, least * em, a.max * em);
       const v = clamp(roundTo(v0 + grown / (em || 1), 0.01), least, a.max);
       // The side across stays.
-      const { box, tilt, ox, oy } = sideMoved(g, across, near, (v - v0) * em, size, perspective);
+      const { box, tilt, ox, oy, plane } = sideMoved(g, across, near, (v - v0) * em, size, angles);
       last = { [pk + '.' + attr]: String(v) };
       if (across || g.turn || g.tilt) last[pk + '.offset-x'] = String(ox);
       if (!across || g.turn || g.tilt) last[pk + '.offset-y'] = String(oy);
+      if (plane) last[pk + '.plane'] = plane;
       setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, tilt, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
@@ -982,6 +1001,49 @@ export function Canvas() {
       finish(inst, last, null, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
+
+  // A corner of a panel dragged on its own (p1.plane): the panel lies as its four corners say, the other three
+  // staying where they are, and its reflection goes with it. Shift keeps to the axis it has moved along most. Where
+  // it could not lie so -- seen from behind, or with a corner past the eye -- it stays as it last could.
+  function startCorner(e: ReactPointerEvent, i: number) {
+    const sel = getState().sel, inst = sel.inst, pk = panelKey(sel), g = inst ? geometry(inst, pk, k, stage, getState().screen, step) : null;
+    if (!inst || !g || i < 0) return;
+    const quad = planeCorners(g), gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy, ev) => {
+      const way = ev.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy]) : [dx, dy];
+      const p = { x: quad[i].x + way[0], y: quad[i].y + way[1] }, on = cornersTo(g, quad.map((q, j) => (j === i ? p : q)));
+      if (!on) return;
+      last = { [pk + '.plane']: on.plane, [pk + '.offset-x']: String(on.ox), [pk + '.offset-y']: String(on.oy) };
+      setDrag({ inst, pk, g, lift: null, left: on.box.left, top: on.box.top, box: on.box, tilt: on.tilt, readout: cornerText(g, p), view: viewKey });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, (moved, cancelled) => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture, cancelled);
+    }, e.clientX, e.clientY);
+  }
+  // A far corner of its reflection, at the start (0) or the end (1) of the edge it is mirrored across
+  // (p1.reflection-plane): the edge stays, and so does the line the other far corner is on (tilt.ts lieTo).
+  function startFar(e: ReactPointerEvent, which: number) {
+    const sel = getState().sel, inst = sel.inst, pk = panelKey(sel), g = inst ? geometry(inst, pk, k, stage, getState().screen, step) : null;
+    if (!inst || !g?.mirror) return;
+    const mirror = g.mirror, from = mirrorQuad(mirror, g.fr, g.tilt)[3 - which], gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy, ev) => {
+      const way = ev.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy]) : [dx, dy];
+      const p = { x: from.x + way[0], y: from.y + way[1] }, on = farCornerTo(g, which, p);
+      if (!on) return;
+      last = { [pk + '.reflection-plane']: on.text };
+      setDrag({ inst, pk, g, lift: null, left: g.fr.left, top: g.fr.top, box: g.fr, tilt: g.tilt, mirror: { ...mirror, lie: on.lie }, readout: cornerText(g, p), view: viewKey });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, (moved, cancelled) => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture, cancelled);
+    }, e.clientX, e.clientY);
+  }
+  const cornerText = (g: Geometry, p: { x: number; y: number }) => centreText(((p.x - g.f.left) / g.W) * 100, ((p.y - g.f.top) / g.H) * 100, digitsOf(g.step));
 
   // The knob above a panel turns it about the middle of its box, following the pointer round. Shift
   // keeps to steps of 15 degrees; otherwise it stops at the quarter turns it comes within 3 degrees
@@ -1020,6 +1082,7 @@ export function Canvas() {
       const o = offsetsTurnedTo(g, turn), was = shownOffset(g);
       if (o.ox !== was.ox || o.oy !== was.oy) shifted = true;
       if (shifted) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+      if (o.plane) last[pk + '.plane'] = o.plane;
       setDrag({ inst, pk, g, lift: lf.lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }), view: viewKey });
       setDraft({ inst, values: last });
       lf.step(last);
@@ -1041,6 +1104,10 @@ export function Canvas() {
   const pk = panelKey(sel);
   // The selected panel's box as if not turned, how far it is turned about its middle, and how it is tilted.
   let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0, selTilt: Tilt | null = null;
+  // On its 3D transform page, a panel laid by its corners is held by those, and its reflection, once laid too, by
+  // its far ones.
+  const laying = !!sel.inst && /^p\d+\.tilt$/.test(sel.part ?? '') && isLaid(sel.inst, pk);
+  let reflected: { x: number; y: number }[] | null = null, around: Rect | null = null;
   if (sel.inst && k) {
     if (whole) {
       const all = panelBounds(sel.inst);
@@ -1075,6 +1142,17 @@ export function Canvas() {
       selTilt = scaled(selTilt, sc);
     } else selRect = { ...fr, left: fr.left + drag.left - drag.g.r.left, top: fr.top + drag.top - drag.g.r.top };
     partRect = null;
+  }
+  if (laying && selRect) {
+    const b = boundOf(sel.inst!, pk, s.screen), of = drag?.inst === sel.inst ? drag : null;
+    const was = of ? of.g.fr : b && rectOf(boxOf(b), k), a = of ? of.g.around : b && aroundOf(b, k);
+    if (was && a) {
+      // Both go with the panel's box.
+      const to = middleOf(selRect), at = middleOf(was), dx = to.x - at.x, dy = to.y - at.y;
+      const m = isReflectionLaid(sel.inst!, pk) ? (of ? of.mirror ?? of.g.mirror : mirrorIn(b!, k)) : null;
+      around = { ...a, left: a.left + dx, top: a.top + dy };
+      if (m) reflected = mirrorQuad({ ...m, from: { x: m.from.x + dx, y: m.from.y + dy } }, selRect, selTilt);
+    }
   }
   // Corners scale a panel unless it says it cannot be resized (a format 2 panel without a size
   // to set); sides change the width or height of one whose box changes apart.
@@ -1321,7 +1399,9 @@ export function Canvas() {
             {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
             {!picking && hoverRects.map((h, i) => (h.tilt ? <TiltedBox key={i} r={h.r} turn={h.turn} tilt={h.tilt} pad={4} kind="hov" /> : <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />))}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
-            {!picking && selRect && selTilt && (
+            {!picking && reflected && <ReflectionBox quad={reflected} held={!drag?.settling} />}
+            {!picking && selRect && selTilt && laying && <TiltedBox r={selRect} of={around ?? undefined} turn={selTurn} tilt={selTilt} pad={0} kind="sel" lay names={['nw', 'ne', 'se', 'sw']} />}
+            {!picking && selRect && selTilt && !laying && (
               <TiltedBox r={selRect} turn={selTurn} tilt={selTilt} pad={6} kind="sel" cursor={cursorAlong}
                 names={drag?.settling ? [] : [...(scales ? HANDLES : []), ...(sides ? SIDES : [])].map(([name]) => name)}
                 knob={turns && !drag?.settling ? tr('canvas.rotate_hint') : undefined} />

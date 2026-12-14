@@ -1896,9 +1896,9 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     };
     CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
     // Every panel can be turned and tilted, and its entrance delayed, as it can be moved, whatever it says about its size.
-    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate rotate-y rotate-x perspective delay ");
-    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate rotate-y rotate-x perspective delay ");
-    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate rotate-y rotate-x perspective delay ");
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate rotate-y rotate-x perspective plane reflection-plane delay ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate rotate-y rotate-x perspective plane reflection-plane delay ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate rotate-y rotate-x perspective plane reflection-plane delay ");
     CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
     CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
     CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
@@ -2345,6 +2345,150 @@ TEST(alcmotion_a_tilted_panels_glass_and_reflection_are_tilted_with_it) {
     };
     for (const double x : {0.05, 0.5, 0.95}) CHECK(red(x, 0.5) > 200 && red(x, 1.08) > 60);
     CHECK(red(-0.03, 1.08) < 20 && red(1.03, 1.08) < 20);
+}
+
+TEST(alcmotion_a_panel_laid_on_a_plane_is_seen_there) {
+    // About its middle, 3 em by 1: narrower, its right end larger and lower, its sides upright.
+    const tilt::Plane plane{0.8, 0.0, 0.1, 1.0, -0.15, 0.0};
+    Canvas canvas;
+    CHECK(canvas.Show(kTilted, 50, nullptr, {{L"p1.plane", L"0.8 0 0.1 1 -0.15 0"}, {L"p1.rotate-y", L"60"}}));
+    const std::vector<uint8_t> px = canvas.Draw();
+    const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+    CHECK(bounds.size() == 1 && bounds[0].tilt && Near(bounds[0].em, Canvas::kHeight * 0.4f, 0.01f));
+    if (bounds.size() != 1 || !bounds[0].tilt) return;
+    const double em = Canvas::kHeight * 0.4, cx = Canvas::kWidth / 2.0, cy = Canvas::kHeight / 2.0;
+    const tilt::Projection seen = bounds[0].tilt->On();
+    for (const double x : {-1.5, 1.5})
+        for (const double y : {-0.5, 0.5}) {
+            const tilt::Point want = plane.At(x, y), told = seen.At(cx + x * em, cy + y * em), in = plane.At(x * 0.96, y * 0.96), out = plane.At(x * 1.04, y * 1.04);
+            CHECK(Near((float)told.x, (float)(cx + want.x * em), 1.0f) && Near((float)told.y, (float)(cy + want.y * em), 1.0f));
+            CHECK(RedAt(px, cx + in.x * em, cy + in.y * em) && !RedAt(px, cx + out.x * em, cy + out.y * em));
+            const tilt::Point back = bounds[0].tilt->Flat(told.x, told.y);
+            CHECK(Near((float)back.x, (float)(cx + x * em), 0.05f) && Near((float)back.y, (float)(cy + y * em), 0.05f));
+        }
+    // Moved to another plane it is not laid out again, and is drawn as one that was there from the start.
+    Canvas moved;
+    CHECK(moved.Show(kTilted, 50, nullptr, {{L"p1.plane", L"1 0 0 1 0 0"}}));
+    moved.Draw();
+    CHECK(moved.Show(kTilted, 50, nullptr, {{L"p1.plane", L"0.8 0 0.1 1 -0.15 0"}}));
+    CHECK(moved.Draw() == px);
+}
+
+TEST(alcmotion_a_panels_corners_are_those_of_its_plate) {
+    // A plate behind it reaches past its box: what its corners are taken from has it, where the box itself is,
+    // turned, tilted or neither.
+    const std::wstring plated = L"<settings><backdrop shape=\"plate\" fill=\"color\" color=\"#00FF00\" opacity=\"1\" radius=\"0\" padding-x=\"0.5\" padding-y=\"0.25\"/></settings>"
+                                L"<div extend=\"backdrop\" anchor=\"top-left\" offset-x=\"20\" offset-y=\"20\" margin=\"0\" size=\"20\"><div style=\"width: 3em; height: 1em; background: #FF0000\"></div></div>";
+    const float em = Canvas::kHeight * 0.2f;
+    for (const auto &values : std::vector<std::map<std::wstring, std::wstring>>{{}, {{L"p1.rotate", L"30"}}, {{L"p1.plane", L"0.8 0 0.1 1 -0.05 0"}}, {{L"p1.plane", L"0.8 0 0.1 1 -0.05 0"}, {L"p1.rotate", L"20"}}}) {
+        Canvas canvas;
+        CHECK(canvas.Show(plated, 50, nullptr, values));
+        const std::vector<uint8_t> px = canvas.Draw();
+        const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+        CHECK(bounds.size() == 1);
+        if (bounds.size() != 1) return;
+        const SkinView::Bound &b = bounds[0];
+        CHECK(Near(b.around.left, b.frame.left - 0.5f * em, 1.0f) && Near(b.around.right, b.frame.right + 0.5f * em, 1.0f) &&
+              Near(b.around.top, b.frame.top - 0.25f * em, 1.0f) && Near(b.around.bottom, b.frame.bottom + 0.25f * em, 1.0f));
+        const double mx = (b.frame.left + b.frame.right) / 2.0, my = (b.frame.top + b.frame.bottom) / 2.0;
+        const double a = b.rotate * 3.14159265358979 / 180.0, c = std::cos(a), s = std::sin(a);
+        const double w = (b.around.right - b.around.left) / 2.0, h = (b.around.bottom - b.around.top) / 2.0;
+        const auto green = [&](double x, double y) {
+            tilt::Point p{mx + x * w * c - y * h * s, my + x * w * s + y * h * c};
+            if (b.tilt) p = b.tilt->On().At(p.x, p.y);
+            const size_t i = ((size_t)p.y * Canvas::kWidth + (size_t)p.x) * 4;
+            return i + 2 < px.size() && px[i + 1] > 200 && px[i + 2] < 60;
+        };
+        for (const double x : {-1.0, 1.0})
+            for (const double y : {-1.0, 1.0}) CHECK(green(x * 0.97, y * 0.94) && !green(x * 1.03, y * 1.06));
+    }
+    // Without one, its own box.
+    Canvas plain;
+    CHECK(plain.Show(kTilted));
+    plain.Draw();
+    const std::vector<SkinView::Bound> own = plain.view.Bounds(0);
+    CHECK(own.size() == 1 && own[0].around.left == own[0].frame.left && own[0].around.bottom == own[0].frame.bottom);
+}
+
+TEST(alcmotion_a_panel_on_a_plane_grows_along_it) {
+    // Held at its left end: however long it is, that end stays as it is, and the rest lies on the same plane.
+    const auto bar = [](int length) {
+        return L"<div anchor=\"left\" margin=\"0\" offset-x=\"10\" size=\"20\"><div style=\"width: " + std::to_wstring(length) + L"em; height: 1em; background: #FF0000\"></div></div>";
+    };
+    Canvas one, two;
+    const std::map<std::wstring, std::wstring> values{{L"p1.plane", L"0.9 0 0.2 1 0.1 0"}};
+    CHECK(one.Show(bar(1), 50, nullptr, values) && two.Show(bar(3), 50, nullptr, values));
+    const std::vector<uint8_t> a = one.Draw(), b = two.Draw();
+    const Spot s = Where(a, Red), l = Where(b, Red);
+    CHECK(s.count > 0 && l.Width() > s.Width() * 3 / 2 && s.left == l.left);
+    for (int x = s.left + 2; x < s.right - 2; x += 5) CHECK(std::abs(RedIn(a, x, true) - RedIn(b, x, true)) <= 1);
+    // Grown past where its plane reaches the viewer, all of it is still seen.
+    Canvas close;
+    CHECK(close.Show(bar(3), 50, nullptr, {{L"p1.plane", L"0.3 0 0 0.3 -0.5 0"}}));
+    const Spot whole = Where(close.Draw(), Red);
+    CHECK(whole.count > 0 && whole.left > 0 && close.view.Bounds(0).size() == 1 && close.view.Bounds(0)[0].tilt &&
+          close.view.Bounds(0)[0].tilt->On().At(Canvas::kWidth * 0.1 + 3 * Canvas::kHeight * 0.2, Canvas::kHeight / 2.0).x > whole.left);
+}
+
+TEST(alcmotion_a_panel_enlarged_by_its_plane_is_drawn_as_finely) {
+    const std::wstring bar = L"<div anchor=\"center\" size=\"5\"><div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
+    Canvas plain, large;
+    CHECK(plain.Show(bar, 50, nullptr, {{L"p1.plane", L"1 0 0 1 0 0"}}) && large.Show(bar, 50, nullptr, {{L"p1.plane", L"4 0 0 4 0 0"}}));
+    plain.Draw(), large.Draw();
+    CHECK(large.view.PanelBytes() > plain.view.PanelBytes() * 6);
+    // And made so once it is, not only from the start.
+    CHECK(plain.Show(bar, 50, nullptr, {{L"p1.plane", L"4 0 0 4 0 0"}}));
+    plain.Draw();
+    CHECK(plain.view.PanelBytes() == large.view.PanelBytes());
+}
+
+TEST(alcmotion_a_reflection_is_laid_by_its_far_corners) {
+    // Beyond the bottom edge, 4 em long, one em out: shorter, its far side to the left and wider.
+    const std::wstring mirrored = L"<settings><reflection edge=\"bottom\" opacity=\"1\" length=\"1\" gap=\"0\" angle=\"40\"/></settings><div extend=\"reflection\" anchor=\"center\" size=\"20\">"
+                                  L"<div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
+    const tilt::Lie lie{-0.8, 0.6, -0.2};
+    for (const bool tilted : {false, true}) {
+        Canvas canvas;
+        std::map<std::wstring, std::wstring> values{{L"p1.reflection-plane", L"-0.8 0.6 -0.2"}};
+        if (tilted) values[L"p1.plane"] = L"0.8 0 0.1 1 -0.02 0";
+        CHECK(canvas.Show(mirrored, 50, nullptr, values));
+        for (int i = 0; i < 4; ++i) canvas.Draw();
+        const std::vector<uint8_t> px = canvas.Draw();
+        const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+        CHECK(bounds.size() == 1 && bounds[0].mirrored && bounds[0].tilt.has_value() == tilted);
+        if (bounds.size() != 1 || !bounds[0].mirrored) return;
+        const SkinView::Bound::Mirrored &m = *bounds[0].mirrored;
+        const double em = Canvas::kHeight * 0.2;
+        CHECK(Near((float)m.length, (float)(4 * em), 1.5f) && Near((float)m.across, (float)em, 1.5f) && m.outward.y > 0.99 && m.along.x > 0.99);
+        CHECK(Near((float)m.lie.s, -0.8f, 1e-4f) && Near((float)m.lie.b, 0.6f, 1e-4f) && Near((float)(m.lie.c * em), -0.2f, 1e-4f));
+        const auto red = [&](double u, double d) {  // em along from the edge's middle and beyond it, on the mirrored box
+            const tilt::Point p = lie.On().At(u, d);
+            tilt::Point at{m.from.x + m.length / 2 + p.x * em, m.from.y + p.y * em};
+            if (tilted) at = bounds[0].tilt->On().At(at.x, at.y);
+            const size_t i = ((size_t)at.y * Canvas::kWidth + (size_t)at.x) * 4;
+            return i + 2 < px.size() ? (int)px[i + 2] : -1;
+        };
+        for (const double u : {-1.9, 0.0, 1.9}) CHECK(red(u, 0.1) > 120 && red(u, 0.4) > 60);
+        for (const double u : {-2.15, 2.15}) CHECK(red(u, 0.1) < 20 && red(u, 0.4) < 20);
+    }
+}
+
+TEST(alcmotion_a_panels_plane_is_none_or_six_numbers_that_can_be_seen) {
+    const auto c = Compile(L"<div plane=\"0.8 0 0.1 0.9 0.02 0\">a</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    for (const wchar_t *good : {L"none", L"1 0 0 1 0 0", L"0.642238 0 0.033471 1.030405 -0.019676 0"}) CHECK(skin::Accepts(s, L"p1.plane", good));
+    // Too few, too many, inside out, flattened, or past what corners could be dragged to.
+    for (const wchar_t *bad : {L"", L"1 0 0 1 0", L"1 0 0 1 0 0 0", L"-1 0 0 1 0 0", L"1 1 1 1 0 0", L"200 0 0 1 0 0", L"1 0 0 1 11 0", L"a 0 0 1 0 0"})
+        CHECK(!skin::Accepts(s, L"p1.plane", bad));
+    CHECK(skin::Accepts(s, L"p1.reflection-plane", L"-1.4 0.26 -0.27") && skin::Accepts(s, L"p1.reflection-plane", L"none"));
+    for (const wchar_t *bad : {L"-1.4 0.26", L"0 0 0", L"0 -1 0", L"0 1 11"}) CHECK(!skin::Accepts(s, L"p1.reflection-plane", bad));
+    std::map<std::wstring, std::wstring> offered;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) offered[a.key] = skin::Effective(s, {}, a);
+    CHECK(offered[L"p1.plane"] == L"0.8 0 0.1 0.9 0.02 0" && offered[L"p1.reflection-plane"] == L"none");
+    CHECK(theme::IsSetKey(L"p1.plane") && theme::IsSetKey(L"p12.reflection-plane") && !theme::IsSetKey(L"p1.planes"));
 }
 
 TEST(alcmotion_a_panels_tilt_is_set_within_its_limits) {

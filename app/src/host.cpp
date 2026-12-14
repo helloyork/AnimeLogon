@@ -431,12 +431,13 @@ std::vector<MonitorInfo> SandboxDisplays() {
     return list;
 }
 
-// How a tilted panel is seen (tilt.h View), in the picture's pixels: its two angles, how far away the eye is,
-// the middle it is tilted about, how far it is moved.
+// How a tilted panel is seen (tilt.h View), in the picture's pixels: its plane (a, b, d, e, g, h), the middle
+// that is told about, how far it is moved.
 void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
     if (!tilt) return;
     w.Key(L"tilt").BeginArray();
-    for (const double v : {tilt->x, tilt->y, tilt->eye, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
+    const tilt::Plane &p = tilt->plane;
+    for (const double v : {p.a, p.b, p.d, p.e, p.g, p.h, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
     w.EndArray();
 }
 
@@ -1491,6 +1492,10 @@ void Host::SendPreview(int seq) {
             for (float x : b.holdX) w.Number(x);
             for (float y : b.holdY) w.Number(y);
             w.EndArray();
+            w.Member(L"em", (double)b.em);
+            w.Key(L"around").BeginArray();
+            for (float v : {b.around.left, b.around.top, b.around.right, b.around.bottom}) w.Number(v);
+            w.EndArray();
         }
         // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
         // left, top, right and bottom are then all it covers.
@@ -1499,6 +1504,14 @@ void Host::SendPreview(int seq) {
             w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
             w.Member(L"rotate", (double)b.rotate);
             WriteTilt(w, b.tilt);
+        }
+        // Where its reflection is: from where, which way along the edge and out from it, how long and how far
+        // out, and how it lies (tilt.h Lie).
+        if (b.mirrored) {
+            const SkinView::Bound::Mirrored &m = *b.mirrored;
+            w.Key(L"mirror").BeginArray();
+            for (const double v : {m.from.x, m.from.y, m.along.x, m.along.y, m.outward.x, m.outward.y, m.length, m.across, m.lie.s, m.lie.b, m.lie.c}) w.Number(v);
+            w.EndArray();
         }
         w.EndObject();
     }

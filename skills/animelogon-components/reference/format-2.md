@@ -402,6 +402,8 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `rotate-y` | -75 to 75 | `0` | Degrees the panel is tilted about a vertical axis, seen in perspective: its right side goes away from the viewer, or its left side when negative. See [Tilt](#markup-tilt). |
 | `rotate-x` | -75 to 75 | `0` | Degrees the panel is tilted about a horizontal axis, seen in perspective: its top goes away from the viewer, or its bottom when negative. |
 | `perspective` | 0 to 3 | `1` | How much larger the nearer parts of a tilted panel look. At `0` its far side is as large as its near side. |
+| `plane` | `none` or 6 numbers | `none` | The plane the panel lies on, in place of `rotate-y`, `rotate-x` and `perspective`. See [Fitting the corners](#markup-plane). |
+| `reflection-plane` | `none` or 3 numbers | `none` | The plane its reflection lies on, in place of the reflection's `angle`, `perspective` and `skew`. See [Fitting the corners](#markup-plane). |
 | `delay` | 0 to 60 | `0` | Seconds after the wallpaper appears before anything of the panel's entrance begins: its `enter-delay` counts from then, and its CSS animations start then. See [Where the person puts it](#markup-placement). |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
@@ -550,7 +552,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
 - Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is mirrored straight down, beyond the lowest point of the turned panel, unless its `turn` is on ([Reflection](#settings-reflection)). `Pointer` is measured on the panel's box as if it were not turned.
-- Any panel can be tilted (`rotate-y`, `rotate-x`, `perspective`), as it can be rotated; see [Tilt](#markup-tilt).
+- Any panel can be tilted (`rotate-y`, `rotate-x`, `perspective`), as it can be rotated; see [Tilt](#markup-tilt). The person can also lay it on a flat surface in the wallpaper by its corners; see [Fitting the corners](#markup-plane).
 - At the size your component gives it, a panel wider than the space between its margins (one with a spectrum: wider than the screen) is drawn smaller to fit, such as one with a long title, or a frame on a narrower screen. The person can make it larger than that and larger than the screen, up to four times the screen each way, and place it partly past the screen's edges, which cut it off: a quarter of it stays on the screen in each direction, or a quarter of the screen where the panel is longer than the screen. Larger than that, it is drawn smaller to fit. A panel as long as the screen (`width: 100vw`) is centred on it. On a screen taller than wide, a panel stays within its margins across it (one with a spectrum within the screen's width), and is drawn smaller to fit.
 - Any panel's entrance can be delayed (`delay`); a component cannot prevent it. During the delay nothing of the panel shows; then it comes in by its `enter-delay`, `enter` and `enter-duration`, and its CSS animations (`animation`) start, as if the panel were drawn for the first time then. The theme page's previews and stills show the panel as it is once it has come in.
 
@@ -592,6 +594,17 @@ A panel whose box may change should place what it holds by the box rather than s
 - Panels are drawn in their order, each whole: however two of them are tilted, one never cuts into the other.
 - Everything in the panel is tilted with it: shadows, glass, backdrop, spectra and its reflection, which lies in the panel's own plane. Buttons and sliders are pressed and dragged where they are seen.
 - Only a whole panel is tilted. `rotateX()`, `rotateY()` and `perspective` in the CSS of an element inside it are not supported.
+
+<a id="markup-plane"></a>
+
+##### Fitting the corners
+
+Under **Properties › 3D transform** the person can choose **Corners** for **Set by** and then drag each of the panel's four corners in the preview, or those of its plate where it has the ready-made one, so that the panel lies on a wall, a screen or another flat surface in the wallpaper. The theme page writes the result to `plane`, and to `reflection-plane` when **Fit reflection** is on and the two far corners of the reflection are dragged. The two are rarely written by hand.
+
+- `plane` is `a b d e g h`. From the point the panel's anchor holds, in em, what lies at (x, y) on the panel is seen at ((a·x + b·y) / w, (d·x + e·y) / w), where w = 1 + g·x + h·y.
+- What is kept is the plane, not where the four corners are: when what the panel holds gets wider or taller, it goes on along the same plane and is not stretched. The size, position and rotation can still be set on their own; the panel turns within that plane.
+- `reflection-plane` is `s b c`. From the middle of the edge the reflection appears beyond, in em, what is at u along the edge and d beyond it is seen at (u + s·d) / w along it and b·d / w beyond it, where w = 1 + c·d. The edge itself always stays against the panel.
+- No part of the panel is enlarged without limit: where what it holds would come too near the viewer, the perspective is made weaker.
 
 <a id="markup-glass"></a>
 
@@ -1811,7 +1824,7 @@ A panel can stand on glass, mirrored beyond one edge of its box and fading away 
 | `opacity` | `0.4` | 0 to 1: its opacity right at the edge. |
 | `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
 | `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
-| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the floor in front of the panel or the other wall at a corner; negative folds it away. |
 | `perspective` | `1` | 0 to 3: how strongly a folded reflection shows perspective, the parts nearer the viewer larger. `0` is none: the far end is as wide as the near one, and the reflection is only shorter. However strong it is, the far end is at most 5 times as wide. |
 | `skew` | `0` | -60 to 60 degrees: slants it to a side, as with light from the side; it stays joined to the edge. Positive goes right beyond the top or bottom edge, and down beyond the left or right one; with `turn` on, as the panel itself has them. |
 | `blur` | `0` | 0 to 0.5 em: softens it. |
@@ -3334,7 +3347,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
-  - a panel's place, size, rotation, tilt and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.rotate-y`, `p1.rotate-x`, `p1.perspective`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+  - a panel's place, size, rotation, tilt and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.rotate-y`, `p1.rotate-x`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.

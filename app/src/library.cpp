@@ -257,6 +257,7 @@ const wchar_t *ControlName(skin::Control control) {
     case skin::Control::Colors: return L"colors";
     case skin::Control::Picture: return L"picture";
     case skin::Control::Text: return L"text";
+    case skin::Control::Plane: return L"plane";
     default: return L"slider";
     }
 }

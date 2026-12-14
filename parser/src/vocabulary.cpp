@@ -344,6 +344,14 @@ void AddTop(std::vector<ElementWord> *out) {
                        L"negative: -75 to 75.",
           L"10"),
         W(L"perspective", L"How much larger the nearer parts of a tilted panel look: 0 to 3; at 0 its far side is as large as its near side.", L"1"),
+        W(L"plane", L"How the panel lies on a plane seen in perspective, in place of rotate-x, rotate-y and perspective: none, or six numbers "
+                    L"a b d e g h. What lies x and y em from the point its anchor holds is seen (a x + b y) / w and (d x + e y) / w em from it, "
+                    L"w = 1 + g x + h y. The theme page writes it when the panel's corners are dragged.",
+          L"0.8 0 0.1 0.9 0.02 0"),
+        W(L"reflection-plane", L"How the panel's reflection lies, in place of its angle, perspective and skew: none, or three numbers s b c. What is u em "
+                               L"along the edge from its middle and d em beyond it is drawn (u + s d) / w along and b d / w beyond, w = 1 + c d. The "
+                               L"theme page writes it when the reflection's far corners are dragged.",
+          L"-1 0.6 -0.1"),
         W(L"delay", L"Seconds after the wallpaper appears before anything of the panel's entrance begins, its enter-delay and its "
                     L"CSS animations included: 0 to 60. The person may change it in the theme editor.",
           L"1.5"),

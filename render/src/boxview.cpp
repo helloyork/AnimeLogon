@@ -3176,26 +3176,62 @@ float Spread(const css::Style &s, const Units &u) {
 
 }  // namespace
 
+namespace {
+
+// How much larger than it is seen a tilted panel is drawn, so that its words stay sharp where
+// perspective enlarges them and are not softened by being drawn once more, and larger still where its
+// plane enlarges it more.
+constexpr float kDense = 2.0f;
+constexpr float kDenser[] = {3.0f, 4.0f, 6.0f, 8.0f};
+
+}  // namespace
+
 bool SkinView::BuildTilted(Built &built, size_t index, UINT width, UINT height) {
-    // How much larger than it is seen a tilted panel is drawn, so that its words stay sharp where
-    // perspective enlarges them and are not softened by being drawn once more; and the most pixels its
-    // bitmap may have then: one larger is so large on the display that it looks the same without, and is
-    // drawn at its own size.
-    constexpr float kDense = 2.0f;
-    constexpr size_t kMostDense = 8u << 20;
+    // The most pixels its bitmap may have then: one larger is so large on the display that it looks the
+    // same without, and is drawn at its own size.
+    constexpr double kMostDense = 8u << 20;
     const skin::Panel source = built.source;
     const auto words = built.words;
-    for (const float dense : {kDense, 1.0f}) {
+    const auto draw = [&](float dense) {
         built = Built{};
         built.source = source;
         built.words = words;
         if (!BuildBoxes(built, index, (UINT)std::lround(width * dense), (UINT)std::lround(height * dense))) return false;
         built.tilted = true;
         built.dense = dense;
+        return true;
+    };
+    const auto pixels = [&] {
         const D2D1_SIZE_U size = built.text->GetPixelSize();
-        if ((size_t)size.width * size.height <= kMostDense) break;
-    }
+        return (double)size.width * size.height;
+    };
+    if (!draw(kDense)) return false;
+    // Laid on a plane by its corners, it may be seen many times as large as it is: as dense as that takes, or as
+    // its bitmap may be.
+    const float wanted = Dense(built, drawn_.panels[index]);
+    float dense = kDense;
+    for (const float more : kDenser)
+        if (more <= wanted && pixels() / (kDense * kDense) * more * more <= kMostDense) dense = more;
+    if (pixels() > kMostDense) dense = 1.0f;
+    if (dense != kDense && !draw(dense)) return false;
+    built.wanted = wanted;
     return true;
+}
+
+float SkinView::Dense(const Built &b, const skin::Panel &panel) {
+    if (!panel.plane || b.bounds.empty()) return kDense;
+    const Bound &own = b.bounds.front();
+    const double px = b.px, hx = own.holdX[panel.anchor % 3], hy = own.holdY[panel.anchor / 3];
+    double most = 0.0;
+    for (const float x : {own.rect.left, own.rect.right})
+        for (const float y : {own.rect.top, own.rect.bottom}) {
+            const double u = (x - hx) / px, v = (y - hy) / px;
+            if (panel.plane->Depth(u, v) >= tilt::kNearestDepth) most = std::max(most, panel.plane->Enlarged(u, v));
+        }
+    float wanted = kDense;
+    for (const float more : kDenser)
+        if (most * 1.5 > wanted) wanted = more;
+    return wanted;
 }
 
 bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
