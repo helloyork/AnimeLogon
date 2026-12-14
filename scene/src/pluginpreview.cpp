@@ -27,7 +27,7 @@ struct Preview::State {
     Engine engine;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> staging[2];  // back, front
+    ComPtr<ID3D11Texture2D> staging[2 + pluginipc::kCovers];  // back, front, the covers
     Layers last;
     bool any = false;  // a frame has been read back
     std::string values;
@@ -88,7 +88,13 @@ struct Preview::State {
         // A front that cannot be read leaves the characters in the back alone, as on a screen
         // where the program drew none.
         if (!engine.Front() || !Read(engine.Front(), &staging[1], &last.front)) last.front.clear();
-        if (!engine.Cover() || !Read(engine.Cover(), &staging[1], &last.cover)) last.cover.clear();
+        bool covered = true;
+        for (uint32_t n = 0; n < pluginipc::kCovers; ++n) {
+            if (!engine.Cover(n)) last.cover[n].clear();
+            else covered = Read(engine.Cover(n), &staging[2 + n], &last.cover[n]) && covered;
+        }
+        if (!covered)
+            for (std::vector<uint8_t> &cover : last.cover) cover.clear();
         // The keys are taken in order, so the frames taken count those the program drew.
         last.current = engine.taken() >= phaseFrom;
         any = true;

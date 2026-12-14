@@ -149,7 +149,7 @@ public:
     void KeepImages(const std::set<std::wstring> &ids);
     // The same of every layer of a picture that has them by themselves.
     bool HasOwnLayers(const plan::Wallpaper &wallpaper);
-    // Whether the device holds how far a plugin's layers cover its still (plan::Wallpaper::stillCover).
+    // Whether the device holds how far a plugin's layers cover its still (plan::Wallpaper::stillCovers).
     bool HasStillCover(const plan::Wallpaper &wallpaper);
     // Whether the device holds a scene's still in pieces: the still itself is then not needed.
     bool HasStillParts(const plan::Wallpaper &wallpaper);
@@ -173,9 +173,10 @@ public:
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.
         ID3D11ShaderResourceView *front = nullptr;
-        // How far the layers of a plugin's picture cover `scene` (pluginipc.h Command::layerCount), its size:
-        // `scene` is drawn again there, over the components under each (plan.h Covering).
-        ID3D11ShaderResourceView *cover = nullptr;
+        // How far the layers of a plugin's picture cover `scene` (pluginipc.h Command::layerCount), its size, the
+        // second for the fifth layer and those after it: `scene` is drawn again there, over the components under each
+        // (plan.h Covering).
+        ID3D11ShaderResourceView *cover[animelogon::pluginipc::kCovers] = {};
         // A scene in pieces (plan::Wallpaper::Divided): `scene` is what lies under the lowest, and these are the
         // pieces of the same moment, one for each of the wallpaper's layers, with the part of `scene` each reaches.
         struct Piece {
@@ -301,7 +302,8 @@ private:
     // The themes' wallpaper blur; none if its shaders could not be made, and then the wallpaper
     // is drawn sharp.
     std::unique_ptr<GpuBlur> blur_;
-    std::unique_ptr<GpuBlur> coverBlur_;  // the cover of a plugin's layers, blurred as the wallpaper is; made for one
+    // The cover of a plugin's layers, blurred as the wallpaper is; made for one.
+    std::unique_ptr<GpuBlur> coverBlur_[animelogon::pluginipc::kCovers];
     bool blurFailed_ = false;
     float leaveScale_ = 1.0f, leaveRise_ = 0.0f, leaveScaleSaid_ = 1.0f, leaveRiseSaid_ = 0.0f;
 };

@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -1300,22 +1301,21 @@ TEST(APluginsLayersStandOverTheComponentsUntilOneIsMoved) {
 // picture wherever no component is. With `below` layers more under them, which cover all of it, it is the same.
 TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (const int below : {0, 2}) {
+    for (const int below : {0, 2, 3, 5}) {
         Sandbox box;
         const int W = 320, H = 240;
         const image::Picture whole = Smooth(W, H);
         // Two discs that overlap, the second in front, each where it covers; and as a plugin says it: the two
         // together, then the one in front.
         const files::Shape people = Disc(W, H, 0.45, 0.5, 0.16, 0.03), desks = Disc(W, H, 0.58, 0.56, 0.14, 0.03);
-        image::Picture cover = whole;
+        const size_t pictures = pluginipc::CoversOf(2 + below);
+        std::vector<image::Picture> covers(pictures, whole);
         for (size_t i = 0; i < people.pixels.size(); ++i) {
             const double p = people.pixels[i] / 255.0, d = desks.pixels[i] / 255.0;
             const uint8_t both = (uint8_t)std::lround(255 * (1 - (1 - p) * (1 - d)));
-            // The channels in the layers' order: R, G, B and A.
-            cover.bgra[i * 4 + 2] = below ? 255 : both;
-            cover.bgra[i * 4 + 1] = below ? 255 : desks.pixels[i];
-            cover.bgra[i * 4] = below ? both : 0;
-            cover.bgra[i * 4 + 3] = below ? desks.pixels[i] : 0;
+            // The channels in the layers' order: R, G, B and A, and those of a second picture after the fourth.
+            for (int c = 0; c < (int)pictures * 4; ++c)
+                covers[c / 4].bgra[i * 4 + std::array<size_t, 4>{2, 1, 0, 3}[c % 4]] = c < below ? 255 : c == below ? both : c == below + 1 ? desks.pixels[i] : 0;
         }
         const std::vector<uint8_t> bmp = bitmap::Build(W, H, whole.bgra.data(), whole.bgra.size());
         WallpaperInfo w;
@@ -1327,12 +1327,13 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
         w.pluginVersion = L"1.0";
         w.pluginContract = 1;
         const std::string hash(64, '0');
+        std::string lower;
+        for (int l = 0; l < below; ++l) lower += "<layer id=\"under" + std::to_string(l) + "\" label=\"Under\" behind=\"yes\"/>";
         const std::string xml =
             "<plugin id=\"" + ToUtf8(w.id) + "\" version=\"1.0\" contract=\"1\"><name lang=\"en\" text=\"P\"/>"
             "<scene width=\"320\" height=\"240\" still=\"still.png\" thumb=\"still.png\"/>"
             "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
-            "<layers>" + (below ? "<layer id=\"wall\" label=\"Wall\" behind=\"yes\"/><layer id=\"floor\" label=\"Floor\" behind=\"yes\"/>" : "") +
-            "<layer id=\"people\" label=\"People\"/><layer id=\"desks\" label=\"Desks\"/></layers>"
+            "<layers>" + lower + "<layer id=\"people\" label=\"People\"/><layer id=\"desks\" label=\"Desks\"/></layers>"
             "<files><file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/>"
             "<file path=\"still.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
         w.sha256 = Sha256Of(xml.data(), xml.size());
@@ -1376,8 +1377,11 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
             const auto drawn = [&](bool covered, float live) {
                 paths::CreateDirectories(StillsDir());
                 Write(still, bmp);
-                if (covered) Write(PluginStillCover(still), bitmap::BuildPiece(W, H, cover.bgra.data(), cover.bgra.size()));
-                else DeleteFileW(PluginStillCover(still).c_str());
+                const std::vector<std::wstring> files = PluginStillCovers(still, 2 + below);
+                CHECK(files.size() == pictures);
+                for (size_t n = 0; n < files.size(); ++n)
+                    if (covered) Write(files[n], bitmap::BuildPiece(W, H, covers[n].bgra.data(), covers[n].bgra.size()));
+                    else if (n + 1 == files.size()) DeleteFileW(files[n].c_str());  // one missing is as good as none
                 const plan::Plan plan = plan::Build(s, *c.monitors, DiskStore());
                 const plan::Wallpaper &shown = plan.displays.front().wallpaper;
                 CHECK(shown.Covering() && shown.layers.size() == 2 && shown.layers[0].channel == below && shown.layers[1].channel == below + 1 &&
@@ -1385,13 +1389,17 @@ TEST(ComponentsLieBetweenTheLayersOfAPluginsPicture) {
                 offscreen::Screen screen;
                 std::wstring why;
                 CHECK(screen.Open(plan, s, app::UserFormat(), &why));
-                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame, over;
+                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> frame, over[pluginipc::kCovers];
                 Presenter::Picture p;
                 p.kind = Presenter::Picture::Kind::Scene;
                 p.covered = std::max(live, 0.0f);
                 if (live > 0) {
-                    CHECK(ViewOf(screen.presenter().device(), whole, &frame) && ViewOf(screen.presenter().device(), cover, &over));
-                    p.scene = frame.Get(), p.cover = over.Get();
+                    CHECK(ViewOf(screen.presenter().device(), whole, &frame));
+                    for (size_t n = 0; n < pictures; ++n) {
+                        CHECK(ViewOf(screen.presenter().device(), covers[n], &over[n]));
+                        p.cover[n] = over[n].Get();
+                    }
+                    p.scene = frame.Get();
                     p.sceneW = W, p.sceneH = H, p.sceneMix = live;
                 }
                 Picture wall;

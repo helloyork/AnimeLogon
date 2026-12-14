@@ -59,7 +59,7 @@ void Plugins::TakeStill() {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const ULONGLONG t0 = GetTickCount64();
         std::wstring path, why;
-        if (!StorePluginStill(c.theme, c.id, c.version, c.values, out, width, height, revision, room, c.layers > 0, &path, &why)) {
+        if (!StorePluginStill(c.theme, c.id, c.version, c.values, out, width, height, revision, room, c.layers, &path, &why)) {
             ALOG(L"plugin: %s's still from the lock screen could not be taken (%s) -- the background stays", c.id.c_str(),
                  why.c_str());
         } else {
@@ -239,7 +239,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     // Where it may write a fresh still before the wake; one left from an earlier screen is not this one's.
     l.stillOut = l.state + L"\\" + kHostStillName;
     DeleteFileW(l.stillOut.c_str());
-    DeleteFileW((l.stillOut + pluginipc::kCoverSuffix).c_str());
+    for (const wchar_t *suffix : pluginipc::kCoverSuffixes) DeleteFileW((l.stillOut + suffix).c_str());
     l.aside = true;
     startedAt_ = lastTick_ = GetTickCount64();
     if (!engine_.Start(device, l, &why)) {
@@ -394,7 +394,7 @@ Presenter::Picture Plugins::Picture(const plan::Wallpaper &w) const {
     if (!fade_) return p;
     p.scene = engine_.Back();
     p.front = engine_.Front();
-    p.cover = engine_.Cover();
+    for (uint32_t n = 0; n < pluginipc::kCovers; ++n) p.cover[n] = engine_.Cover(n);
     p.sceneW = engine_.width();
     p.sceneH = engine_.height();
     p.sceneMix = p.covered;

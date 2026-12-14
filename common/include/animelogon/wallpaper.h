@@ -140,9 +140,9 @@ std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std
 // pluginstills.h). Empty when an id is not one.
 std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
                              long revision, const std::map<std::wstring, std::wstring> &values);
-// How far each layer of a plugin's picture covers such a still (pluginipc.h Command::layerCount): beside it,
-// kept with it. Empty for an empty `still`.
-std::wstring PluginStillCover(const std::wstring &still);
+// How far each of the `layers` layers of a plugin's picture covers such a still (pluginipc.h Command::layerCount):
+// beside it, kept with it, a file for every four of them. None for an empty `still`.
+std::vector<std::wstring> PluginStillCovers(const std::wstring &still, size_t layers);
 // A web wallpaper's page drawn with the values a theme gives its properties (settings.xml), which
 // still.bmp does not show: named as a scene's is, from a hash of the wallpaper and the values. Written
 // by the overlay (overlay/src/webstills.h). Empty when there are no values or an id is not one.

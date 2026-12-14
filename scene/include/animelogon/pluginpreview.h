@@ -30,8 +30,9 @@ struct Layers {
     std::vector<uint8_t> back;   // the whole picture: opaque on the lock screen, the characters over nothing on the sign-in screen
     std::vector<uint8_t> front;  // the characters alone, for the components to go under; empty when the frame has none
     // How far the layers of the plugin's picture cover each pixel of back (pluginipc.h Command::layerCount), B G R A as
-    // the channels lie: R the lowest layer and those over it. Empty for a plugin that has none, and on the sign-in screen.
-    std::vector<uint8_t> cover;
+    // the channels lie: R the lowest layer and those over it. The second one's are those from the fifth layer on, empty
+    // with fewer. Both are for a plugin that has none, and on the sign-in screen.
+    std::vector<uint8_t> cover[pluginipc::kCovers];
     std::vector<scene::PiecePixels> pieces;  // a scene's, for the components between them, the lowest first
     // Drawn once the program had been told the phase asked for last (SetPhase): a frame or two
     // after a change still shows the phase before it.

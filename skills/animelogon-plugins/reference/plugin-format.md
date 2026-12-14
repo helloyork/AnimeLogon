@@ -229,8 +229,9 @@ engine places it as it would by itself.
 </layers>
 ```
 
-What the engine's picture of the lock screen is made of over its lowest part: one to four layers, from
-the bottom up. The theme page lists them among the theme's components, and the person drags a component
+What the engine's picture of the lock screen is made of over its lowest part: one to eight layers, from
+the bottom up. Up to four cost the least: more take a second texture with each frame, as large as the
+display. The theme page lists them among the theme's components, and the person drags a component
 under, between or over them. Where a component lies under a layer, the logon screen shows it only where
 neither that layer nor one over it covers it; the engine says with each frame how far they do
 ([engine.md](engine.md#layers)). The lowest part, which no component can go under, is not listed.

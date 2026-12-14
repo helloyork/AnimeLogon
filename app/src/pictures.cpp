@@ -833,17 +833,22 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
         plugin::Room room;
         plugin::ReadRoom(theme.wallpaper, themeId, &room);
         const std::wstring path =
-            PluginStillCover(PluginStillPath(themeId, theme.wallpaper, info.pluginVersion, room.revision, library_.settings().OverridesFor(themeId).wallpaperValues));
+            PluginStillPath(themeId, theme.wallpaper, info.pluginVersion, room.revision, library_.settings().OverridesFor(themeId).wallpaperValues);
         key += L"|" + path;
         for (const Division::Cut &c : division.cuts) key += L" " + c.layer;
         if (auto parts = kept()) return parts;
-        std::vector<uint8_t> bytes;
-        int wide = 0, high = 0;
-        if (!secure::ReadFileBytes(path, &bytes, 256ull * 1024 * 1024) ||
-            !bitmap::ReadSize(bytes.data(), std::min(bytes.size(), bitmap::kHeaderBytes), bytes.size(), &wide, &high))
-            return nullptr;
         Parts whole;
-        whole.back = whole.cover = {(UINT)wide, (UINT)high, std::vector<uint8_t>(bytes.begin() + bitmap::kHeaderBytes, bytes.end())};
+        for (const std::wstring &cover : PluginStillCovers(path, m.layers.size())) {
+            std::vector<uint8_t> bytes;
+            int wide = 0, high = 0;
+            if (!secure::ReadFileBytes(cover, &bytes, 256ull * 1024 * 1024) ||
+                !bitmap::ReadSize(bytes.data(), std::min(bytes.size(), bitmap::kHeaderBytes), bytes.size(), &wide, &high))
+                return nullptr;
+            whole.covers.push_back({(UINT)wide, (UINT)high, std::vector<uint8_t>(bytes.begin() + bitmap::kHeaderBytes, bytes.end())});
+            if (wide != (int)whole.covers[0].width || high != (int)whole.covers[0].height) return nullptr;
+        }
+        if (whole.covers.empty()) return nullptr;
+        whole.back = whole.covers[0];
         whole.coverings = division.Coverings();
         auto parts = std::make_shared<Parts>();
         if (!ScaleParts(whole, still->width, still->height, parts.get())) return nullptr;

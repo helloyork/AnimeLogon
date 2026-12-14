@@ -19,8 +19,8 @@ cbuffer Blur : register(b0) {
     float2 scale;    // Up: from picture pixels to the cells' UV, 1 / (factor * cells)
     float2 offset;   // Up: where the window starts in the picture, in pixels
     float2 unused;
-    float4 of;       // UpCover: picks the channel that is the cover of the layer and those over it
-    float4 above;    // and the one of the next layer that is drawn over it; nothing for the topmost
+    float4 of[2];    // UpCover: picks the channel that is the cover of the layer and those over it, in which picture
+    float4 above[2];  // and the one of the next layer that is drawn over it; nothing for the topmost
 };
 
 Texture2D<float4> source : register(t0);
@@ -99,14 +99,15 @@ float4 UpShape(float4 pos : SV_Position) : SV_Target {
     return float4(c.rgb * c.a, c.a);
 }
 
-Texture2D<float4> cover : register(t2);  // the cells of a plugin's cover, blurred as the picture is
+Texture2D<float4> cover[2] : register(t2);  // the cells of a plugin's cover, blurred as the picture is
 
 // The wallpaper through one layer of a plugin's cover, premultiplied. The channels hold a layer and those over it
 // together; blurred so, what is left of one once those over it are drawn is as in video.hlsl ThroughCover.
 float4 UpCover(float4 pos : SV_Position) : SV_Target {
     float2 uv = (pos.xy + offset) * scale;
-    float4 c = cover.Sample(linearClamp, uv);
-    float over = dot(c, above), s = saturate((dot(c, of) - over) / max(1 - over, 1 / 255.));
+    float4 c = cover[0].Sample(linearClamp, uv), more = cover[1].Sample(linearClamp, uv);
+    float over = dot(c, above[0]) + dot(more, above[1]);
+    float s = saturate((dot(c, of[0]) + dot(more, of[1]) - over) / max(1 - over, 1 / 255.));
     return float4(source.Sample(linearClamp, uv).rgb * s, s);
 }
 

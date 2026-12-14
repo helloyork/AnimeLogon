@@ -48,8 +48,8 @@ template <class F> bool Within(plugin::Engine &e, DWORD ms, F done) {
     return done();
 }
 
-// The texel at (0, 0) of a view's texture, BGRA.
-uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
+// The texel at (x, 0) of a view's texture, BGRA.
+uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view, size_t x = 0) {
     if (!view) return 0;
     ComPtr<ID3D11Resource> resource;
     view->GetResource(&resource);
@@ -68,7 +68,7 @@ uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
     context->CopyResource(staging.Get(), texture.Get());
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return 0;
-    const uint32_t texel = *static_cast<const uint32_t *>(m.pData);
+    const uint32_t texel = static_cast<const uint32_t *>(m.pData)[x];
     context->Unmap(staging.Get(), 0);
     return texel;
 }
@@ -211,7 +211,7 @@ TEST(PluginEngineSaysWhatItsLayersCover) {
         l.under = 1 << 1;
         CHECK(e.Start(device.Get(), l, &why));
         CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
-        CHECK(e.Back() && !e.Front() && e.Cover() && TexelOf(device.Get(), e.Cover()) == 0);
+        CHECK(e.Back() && !e.Front() && e.Cover() && !e.Cover(1) && TexelOf(device.Get(), e.Cover()) == 0);
         struct Drew {
             ID3D11Device *device;
             std::vector<int> under;
@@ -230,6 +230,22 @@ TEST(PluginEngineSaysWhatItsLayersCover) {
         CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
         CHECK(drew.under == (std::vector<int>{1, -1}));
         CHECK(e.HasFurniture() && e.room() == "under=-,ff0000ff over=ffff0000");
+    }
+    {
+        // With more layers than a texture has channels, the rest come in a second one, frame after frame.
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"layers");
+        l.layers = 5;
+        l.under = 1 << 4;
+        CHECK(e.Start(device.Get(), l, &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 4; }));
+        CHECK(e.Back() && !e.Front() && e.Cover() && e.Cover(1));
+        CHECK(TexelOf(device.Get(), e.Cover()) == 0 && TexelOf(device.Get(), e.Cover(1)) == 0);
+        CHECK(TexelOf(device.Get(), e.Cover(), 63) == 0xffffffffu && TexelOf(device.Get(), e.Cover(1), 63) == 0x00ff0000u);
+        std::vector<int> under;
+        e.Wake([](IDXGISurface *, UINT, UINT, int at, void *context) { static_cast<std::vector<int> *>(context)->push_back(at); }, &under);
+        CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
+        CHECK(under == (std::vector<int>{4, -1}));
     }
     {
         // Nothing lies under a layer: no cover is asked for, and none drawn.

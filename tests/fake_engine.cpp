@@ -17,7 +17,8 @@
 //               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
 //               (Status::furniture 1000), before it takes over
 //   layers      as frames, with a cover in front when one is asked for (Command::layerCount): from x = a
-//               quarter of the width on layer 0 or one over it, from half of it on layer 1, all of it there.
+//               quarter of the width on layer 0 or one over it, from half of it on layer 1, all of it there;
+//               of five layers or more the fifth is there too from three quarters on, and all that lie under it.
 //               Woken, it takes what it is handed under each layer and over them all, and says
 //               "under=<first texel>,<first texel> over=<first texel>", "-" for a texture not handed over
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
@@ -37,7 +38,8 @@
 // With --prepare it keeps a revision in --state's "revision" file, moved on by an advance (and by the
 // first call), names the room "room-<revision>", and writes the still to --still-out as a 32-bit
 // top-down BMP of BGRA (revision & 255, 0x40, 0x80, 255) with biSizeImage 0, as the real engine does.
-// With a layerCount it writes the still's cover first, at --still-out with `.cover` after it, as layers' cover.
+// With a layerCount it writes the still's cover first, at --still-out with `.cover` after it, as layers' cover,
+// and with more than four that of the rest with `.cover2`.
 //   badstill    the still is half as wide as asked
 //   unprepared  exits 0 without saying it prepared
 //   again       asks for its room drawn again in 90 s (Status::prepareAgainMs)
@@ -127,12 +129,17 @@ void FurnishLayers(ID3D11Device *device, ID3D11DeviceContext *context, const ipc
     InterlockedExchange(&st->furniture, 1000);
 }
 
-// The cover of `layers`, as a pixel at `x` of `w` has it: R for both layers, G for the upper alone.
-uint32_t CoverAt(UINT x, UINT w) { return (x >= w / 4 ? 0x00ff0000u : 0) | (x >= w / 2 ? 0x0000ff00u : 0); }
+// The cover of `layers`, the `n`th picture of it for `count` layers, as a pixel at `x` of `w` has it: R for both
+// layers, G for the upper alone; the fifth is R of the second picture, over all four of the first.
+uint32_t CoverAt(UINT x, UINT w, uint32_t count, uint32_t n) {
+    const bool fifth = count > 4 && x >= w / 4 * 3;
+    if (n) return fifth ? 0x00ff0000u : 0;
+    return fifth ? 0xffffffffu : (x >= w / 4 ? 0x00ff0000u : 0) | (x >= w / 2 ? 0x0000ff00u : 0);
+}
 
 // A 32-bit top-down BMP of w x h, every pixel BGRA (blue, 0x40, 0x80, 255), with biSizeImage 0, as the
-// real engine writes its stills.
-bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue, bool cover = false) {
+// real engine writes its stills; or with `layers` the `n`th picture of their cover.
+bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue, uint32_t layers = 0, uint32_t n = 0) {
     std::vector<BYTE> px((size_t)w * h * 4);
     for (size_t i = 0; i < px.size(); i += 4) {
         px[i] = blue;
@@ -140,8 +147,8 @@ bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue, bool cover 
         px[i + 2] = 0x80;
         px[i + 3] = 255;
     }
-    for (size_t i = 0; cover && i < px.size(); i += 4) {
-        const uint32_t c = CoverAt((UINT)(i / 4 % w), w);
+    for (size_t i = 0; layers && i < px.size(); i += 4) {
+        const uint32_t c = CoverAt((UINT)(i / 4 % w), w, layers, n);
         memcpy(&px[i], &c, 4);
     }
     BITMAPFILEHEADER fh{};
@@ -282,7 +289,8 @@ int wmain(int argc, wchar_t **argv) {
         st->roomRevision = revision;
         if (behave == L"again") st->prepareAgainMs = 90000;
         const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
-        if (cmd->layerCount && !WriteStill(stillOut + ipc::kCoverSuffix, w, h, 0, true)) return 1;
+        for (uint32_t n = 0; n < ipc::CoversOf(cmd->layerCount); ++n)
+            if (!WriteStill(stillOut + ipc::kCoverSuffixes[n], w, h, 0, cmd->layerCount, n)) return 1;
         if (!WriteStill(stillOut, w, h, (BYTE)(revision & 255))) return 1;
         if (behave != L"unprepared") InterlockedExchange(&st->state, ipc::kPrepared);
         return 0;
@@ -291,11 +299,12 @@ int wmain(int argc, wchar_t **argv) {
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, front;
-    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex;
-    ComPtr<ID3D11RenderTargetView> backRtv, frontRtv;
+    ComPtr<ID3D11Texture2D> back, front, cover2;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, cover2Mutex;
+    ComPtr<ID3D11RenderTargetView> backRtv, frontRtv, cover2Rtv;
     if (handles.size() < 4 || !Device(cmd->adapter, &device) || !Open(device.Get(), handles[2], &back, &backMutex, &backRtv) ||
-        !Open(device.Get(), handles[3], &front, &frontMutex, &frontRtv)) {
+        !Open(device.Get(), handles[3], &front, &frontMutex, &frontRtv) ||
+        (cmd->layerCount > 4) != Open(device.Get(), (HANDLE)(uintptr_t)cmd->cover2, &cover2, &cover2Mutex, &cover2Rtv)) {
         st->state = ipc::kFailed;
         wcscpy_s(st->error, L"the fake engine could not open the textures");
         return (int)ipc::kExitNoDevice;
@@ -361,12 +370,13 @@ int wmain(int argc, wchar_t **argv) {
                 frontMutex->ReleaseSync(1);
             }
             const bool withCover = behave == L"layers" && cmd->layerCount && frontMutex->AcquireSync(0, 0) == S_OK;
-            if (withCover) {
+            for (uint32_t n = 0; withCover && n < ipc::CoversOf(cmd->layerCount); ++n) {
+                if (n && cover2Mutex->AcquireSync(0, 0) != S_OK) continue;
                 std::vector<uint32_t> cover((size_t)cmd->width * cmd->height);
-                for (size_t i = 0; i < cover.size(); ++i) cover[i] = CoverAt((UINT)(i % cmd->width), cmd->width);
-                context->UpdateSubresource(front.Get(), 0, nullptr, cover.data(), cmd->width * 4, 0);
+                for (size_t i = 0; i < cover.size(); ++i) cover[i] = CoverAt((UINT)(i % cmd->width), cmd->width, cmd->layerCount, n);
+                context->UpdateSubresource((n ? cover2 : front).Get(), 0, nullptr, cover.data(), cmd->width * 4, 0);
                 context->Flush();
-                frontMutex->ReleaseSync(1);
+                (n ? cover2Mutex : frontMutex)->ReleaseSync(1);
             }
             context->Flush();
             st->front = withFront ? 1 : withCover ? 2 : 0;

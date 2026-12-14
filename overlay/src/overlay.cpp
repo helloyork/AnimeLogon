@@ -1316,8 +1316,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 for (const std::wstring &part : t.wallpaper.stillParts)
                     if (images.insert(part).second) presenter.RequestImage(part, part);
         for (const Presenter::Target &t : targets)
-            if (t.wallpaper.Covering() && t.wallpaper.hasStillCover && images.insert(t.wallpaper.stillCover).second)
-                presenter.RequestImage(t.wallpaper.stillCover, t.wallpaper.stillCover);
+            if (t.wallpaper.Covering() && t.wallpaper.hasStillCover)
+                for (const std::wstring &cover : t.wallpaper.stillCovers)
+                    if (images.insert(cover).second) presenter.RequestImage(cover, cover);
         presenter.KeepImages(images);
     };
     requestImages();
@@ -1433,9 +1434,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (targets[i].wallpaper.hasStillParts)
                 for (const std::wstring &part : targets[i].wallpaper.stillParts)
                     if (presenter.ImageStatus(part) == Presenter::ImageState::Reading) *ready = false;
-            if (targets[i].wallpaper.Covering() && targets[i].wallpaper.hasStillCover &&
-                presenter.ImageStatus(targets[i].wallpaper.stillCover) == Presenter::ImageState::Reading)
-                *ready = false;
+            if (targets[i].wallpaper.Covering() && targets[i].wallpaper.hasStillCover)
+                for (const std::wstring &cover : targets[i].wallpaper.stillCovers)
+                    if (presenter.ImageStatus(cover) == Presenter::ImageState::Reading) *ready = false;
         }
         return pictures;
     };

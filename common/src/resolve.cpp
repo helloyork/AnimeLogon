@@ -279,7 +279,7 @@ std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, con
         over.push_back(theme.layers[l].over);
     }
     std::vector<size_t> at;
-    for (const size_t f : layers::Divided(over)) at.push_back(found[f]);
+    for (const size_t f : layers::Divided(over, kind == WallpaperKind::Plugin ? plugin::kMaxLayers : layers::kMaxDivisions)) at.push_back(found[f]);
     return at;
 }
 

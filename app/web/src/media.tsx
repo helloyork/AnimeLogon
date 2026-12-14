@@ -460,8 +460,9 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 // are canvases over the whole frame (paintCharacters). Nothing between them and the element that holds the frame may
 // make a stacking context (blend.ts).
 // As many as the native side ever gives are always there: a frame can have another number of them than the page has
-// heard of, and shows whole then too.
-export const MOST_PIECES = 4;
+// heard of, and shows whole then too. That is as many as a plugin's picture can have layers, a scene's fewer (pluginipc.h
+// kLayerSlots, layers.h kMaxDivisions; test/pieces.test.mjs).
+export const MOST_PIECES = 8;
 type PieceCanvases = { over: HTMLCanvasElement | null; light: HTMLCanvasElement | null };
 export type PieceSlots = RefObject<PieceCanvases[]>;
 type FramePiece = { x: number; y: number; width: number; height: number; offset: number; light: number };

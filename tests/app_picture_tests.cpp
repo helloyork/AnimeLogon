@@ -1577,7 +1577,7 @@ TEST(AppPicturesShowComponentsBetweenAPluginsLayers) {
     Shown s = drawn(0);
     CHECK(!s.left && !s.lowLeft && s.right);
     const std::vector<uint8_t> piece = bitmap::BuildPiece(kW, kH, cover.data(), cover.size());
-    CHECK(write(PluginStillCover(still), piece.data(), piece.size()));
+    CHECK(PluginStillCovers(still, 2).size() == 1 && write(PluginStillCovers(still, 2)[0], piece.data(), piece.size()));
     for (const float blur : {0.0f, 1.0f}) {
         s = drawn(blur);
         CHECK(s.left && s.lowLeft && s.right);

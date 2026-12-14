@@ -87,7 +87,8 @@ public:
     bool Poll();
     ID3D11ShaderResourceView *Back() const;   // null until the first frame
     ID3D11ShaderResourceView *Front() const;  // null while the newest frame has no front layer
-    ID3D11ShaderResourceView *Cover() const;  // how far its layers cover it; null while it came without that
+    // How far its layers cover it, the lowest four and, as `n` 1, the rest; null while it came without that.
+    ID3D11ShaderResourceView *Cover(uint32_t n = 0) const;
     int width() const;
     int height() const;
     unsigned taken() const;  // frames taken so far

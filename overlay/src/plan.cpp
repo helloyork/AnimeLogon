@@ -146,8 +146,8 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         for (Layer &l : w.layers)
             l.channel = (int)(std::find(info.pluginLayers.begin(), info.pluginLayers.end(), l.node) - info.pluginLayers.begin());
         // The still the plugin came with has none: the components wait for the engine's frames then.
-        if (w.pluginLayers && w.path == w.ownStill) w.stillCover = animelogon::PluginStillCover(w.path);
-        w.hasStillCover = !w.stillCover.empty() && store.HasPicture(w.stillCover);
+        if (w.path == w.ownStill) w.stillCovers = animelogon::PluginStillCovers(w.path, info.pluginLayers.size());
+        w.hasStillCover = !w.stillCovers.empty() && std::all_of(w.stillCovers.begin(), w.stillCovers.end(), [&](const std::wstring &c) { return store.HasPicture(c); });
     } else {
         w.source = Source::Video;
         w.path = info.videoPath;

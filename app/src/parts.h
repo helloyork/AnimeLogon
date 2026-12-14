@@ -67,15 +67,21 @@ struct Parts {
     // Or, in place of `pieces`, how far the layers of a plugin's picture cover `back`, which is the whole of it, as large
     // and in B G R A as its engine says it, and the pieces there are to be of it: they are made where the picture is as
     // large as it is shown, and blurred (PlaceParts), as the logon screen makes them.
-    animelogon::Picture cover;
+    std::vector<animelogon::Picture> covers;
     std::vector<Covering> coverings;
 
-    size_t Pieces() const { return cover.width ? coverings.size() : pieces.size(); }
+    size_t Pieces() const { return covers.empty() ? pieces.size() : coverings.size(); }
 };
 
-// How far a pixel belongs to the piece `c` stands for, by its cover `pixel`, B G R A: what is left of the piece once those
-// over it are laid over it, as the logon screen's shader works it out (video.hlsl ThroughCover).
-uint8_t CoveredBy(const uint8_t *pixel, const Covering &c);
+// Where a channel of a plugin's cover is: in which of its pictures, and at which byte of a pixel there, B G R A.
+struct CoverChannel {
+    size_t picture, byte;
+};
+CoverChannel ChannelAt(int channel);
+// How far a pixel belongs to a Covering's piece, by what its channels `of` and `above` say there, the second 0 without
+// one: what is left of the piece once those over it are laid over it, as the logon screen's shader works it out
+// (video.hlsl ThroughCover).
+uint8_t CoveredBy(int of, int above);
 
 // The parts of a frame `width` x `height`, opaque, with its `pieces`.
 Parts PartsOf(int width, int height, const std::vector<uint8_t> &back, const std::vector<animelogon::scene::PiecePixels> &pieces);

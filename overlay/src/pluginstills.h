@@ -42,14 +42,14 @@
 // Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
 // `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
 // `values` and `revision` (wallpaper.h PluginStillPath), and the room record beside it; the theme
-// keeps no other still. With `layers`, what the engine wrote beside it of how far its layers cover it
-// (pluginipc.h Command::layerCount) goes beside it there (wallpaper.h PluginStillCover); a still without
+// keeps no other still. With `layers`, how many plugin.xml lists, what the engine wrote beside it of how far they
+// cover it (pluginipc.h Command::layerCount) goes beside it there (wallpaper.h PluginStillCovers); a still without
 // that is taken all the same. `path` gets the library's file. False, with `why`, when the file is not one
 // the contract allows or could not be written. Prepare mode's stills come this way, and the ones an
 // engine writes on the lock screen (plugins.h).
 bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
                       const animelogon::skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
-                      const std::string &room, bool layers, std::wstring *path, std::wstring *why);
+                      const std::string &room, size_t layers, std::wstring *path, std::wstring *why);
 
 class PluginStills {
 public:
@@ -83,6 +83,7 @@ private:
     bool Start(const Job &job, ID3D11Device *device);
     bool Finish(DWORD code);
     void Fail(const std::wstring &why);
+    void DeleteOut();  // what the engine wrote, or an earlier one left, at `out_`
     unsigned WaitFor(const plan::Wallpaper &w);
     void Prune();
 

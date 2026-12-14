@@ -136,10 +136,13 @@ bool Each(const Picture &piece, const To &to, Picture *out) {
 
 }  // namespace
 
-uint8_t CoveredBy(const uint8_t *pixel, const Covering &c) {
+CoverChannel ChannelAt(int channel) {
     // R for the lowest layer, then G, B and A; the pixel lies B G R A.
-    static constexpr int kAt[4] = {2, 1, 0, 3};
-    const int of = pixel[kAt[c.of]], above = c.above < 0 ? 0 : pixel[kAt[c.above]];
+    static constexpr size_t kAt[pluginipc::kCoverChannels] = {2, 1, 0, 3};
+    return {(size_t)channel / pluginipc::kCoverChannels, kAt[channel % pluginipc::kCoverChannels]};
+}
+
+uint8_t CoveredBy(int of, int above) {
     if (of <= above) return 0;
     return (uint8_t)((255 * (of - above) + (255 - above) / 2) / (255 - above));
 }
@@ -181,12 +184,14 @@ bool ScaleParts(const Parts &from, UINT width, UINT height, Parts *out) {
         *out = from;
         return true;
     }
-    if (from.cover.width) {
+    if (!from.covers.empty()) {
         const auto stretch = [&](const Picture &p, Picture *to) { return Stretch(p, width, height, to); };
         Parts made;
         made.placed = from.placed;
         made.coverings = from.coverings;
-        if (!stretch(from.back, &made.back) || !Each(from.cover, stretch, &made.cover)) return false;
+        if (!stretch(from.back, &made.back)) return false;
+        for (const Picture &cover : from.covers)
+            if (!Each(cover, stretch, &made.covers.emplace_back())) return false;
         *out = std::move(made);
         return true;
     }
@@ -197,24 +202,30 @@ bool PlaceParts(const Parts &from, Scaling fit, Focus focus, float brightness, f
                 const std::vector<Screen> &screens, Parts *out) {
     Parts made;
     const auto place = [&](const Picture &p, Picture *to) { return PlaceWallpaper(p, from.placed ? Scaling::Stretch : fit, width, height, to, focus); };
-    if (from.cover.width) {
-        Picture cover;
-        if (!place(from.back, &made.back) || !Each(from.cover, place, &cover)) return false;
+    if (!from.covers.empty()) {
+        std::vector<Picture> covers(from.covers.size());
+        if (!place(from.back, &made.back)) return false;
+        for (size_t n = 0; n < covers.size(); ++n)
+            if (!Each(from.covers[n], place, &covers[n])) return false;
         ApplyBrightness(made.back.bgra.data(), made.back.bgra.size() / 4, 4, brightness);
         if (blurPercent > 0.0f) {
-            const Picture sharp = std::move(cover);
             BlurWallpaper(made.back.bgra.data(), width, height, blurPercent, screens);
-            Each(sharp, [&](const Picture &p, Picture *to) {
-                *to = p;
-                BlurWallpaper(to->bgra.data(), width, height, blurPercent, screens);
-                return true;
-            }, &cover);
+            for (Picture &cover : covers) {
+                const Picture sharp = std::move(cover);
+                Each(sharp, [&](const Picture &p, Picture *to) {
+                    *to = p;
+                    BlurWallpaper(to->bgra.data(), width, height, blurPercent, screens);
+                    return true;
+                }, &cover);
+            }
         }
         made.placed = true;
         for (const Covering &c : from.coverings) {
             Picture &piece = made.pieces.emplace_back(Picture{width, height, std::vector<uint8_t>((size_t)width * height * 4, 0)});
+            const CoverChannel of = ChannelAt(c.of), above = ChannelAt(std::max(0, c.above));
+            const uint8_t *ofs = &covers[of.picture].bgra[of.byte], *aboves = c.above < 0 ? nullptr : &covers[above.picture].bgra[above.byte];
             for (size_t i = 0; i < piece.bgra.size(); i += 4) {
-                const int a = CoveredBy(&cover.bgra[i], c);
+                const int a = CoveredBy(ofs[i], aboves ? aboves[i] : 0);
                 if (!a) continue;
                 for (int k = 0; k < 3; ++k) piece.bgra[i + k] = (uint8_t)((made.back.bgra[i + k] * a + 127) / 255);
                 piece.bgra[i + 3] = (uint8_t)a;

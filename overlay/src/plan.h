@@ -82,9 +82,9 @@ struct Wallpaper {
     // light the screen is covered with it in, here and on the other displays, as its engine draws it.
     float coverGain = 1.0f, coverOffset = 0.0f;
     // A plugin's picture has layers: how many plugin.xml lists, how far they cover the still that shows
-    // (wallpaper.h PluginStillCover), and whether that is there.
+    // (wallpaper.h PluginStillCovers), and whether that is there.
     int pluginLayers = 0;
-    std::wstring stillCover;
+    std::vector<std::wstring> stillCovers;
     bool hasStillCover = false;
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
     // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A web

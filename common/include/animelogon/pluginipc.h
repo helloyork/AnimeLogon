@@ -20,7 +20,7 @@
 // carries instead how far each of them covers each pixel of back (Command::layerCount), and AnimeLogon
 // shows back itself again there, over the components under the layer.
 //
-// Host mode has a third texture, the furniture (Command::furniture), going the other way: AnimeLogon
+// Host mode has another texture, the furniture (Command::furniture), going the other way: AnimeLogon
 // draws its components into it when the screen is woken, and the engine draws them into its own
 // picture from then on, so that they stay while the plugin's picture does and leave with it.
 //
@@ -73,10 +73,12 @@ struct Rect {
     int32_t x = 0, y = 0, w = 0, h = 0;
 };
 
-// The layers of the engine's picture (plugin.xml <layers>): as many as a texture has channels.
-constexpr uint32_t kLayerSlots = 4;
-// After the path of --still-out: where the still's cover is written (Command::layerCount).
-constexpr const wchar_t *kCoverSuffix = L".cover";
+// The layers of the engine's picture (plugin.xml <layers>): their cover is in as many textures as it takes, a
+// channel for each (Command::layerCount).
+constexpr uint32_t kCoverChannels = 4, kCovers = 2, kLayerSlots = kCovers * kCoverChannels;
+constexpr uint32_t CoversOf(uint32_t layers) { return (layers + kCoverChannels - 1) / kCoverChannels; }
+// After the path of --still-out: where the still's cover is written, the lowest four layers' and the rest's.
+constexpr const wchar_t *kCoverSuffixes[kCovers] = {L".cover", L".cover2"};
 
 constexpr uint32_t kValuesMax = 16384;
 // Command::soundDevice, in characters with its ending 0. An endpoint id is about 55 characters.
@@ -198,22 +200,31 @@ struct Command {
     // engine draws it into front, under the same keys, and says 2 in Status::front; a frame without one
     // says 0, and then the components lie over everything.
     //
+    // With more than four layers the fifth and those after it are in the channels of `cover2` likewise, a texture
+    // as front is, under the same keys: its R is never more than front's A. Status::front speaks for both.
+    //
     // The still has a cover too, in prepare mode and where host mode writes a fresh one: a bitmap as the
     // still is, laid out and sized alike, whose B, G, R and A are the channels above, at the path of
-    // --still-out with `.cover` after it. It is put in place before the still is.
+    // --still-out with `.cover` after it, and with more than four layers another with `.cover2` after it. They
+    // are put in place before the still is.
     uint32_t layerCount = 0;
     uint32_t layersReserved = 0;
     // Host: the components under each layer and over the one below it, as `furniture` carries those over
     // all the layers: handles of the same kind, handed over and taken the same way, at the same wake; 0
     // where no component lies. With layerCount 0 they are all 0, and `furniture` carries every component.
     // The engine draws those of `under[k]` into its picture where its layer k and those over it leave the
-    // picture free -- each pixel of them times 1 minus channel k of the cover at that moment -- from the
-    // lowest up, then `furniture`. Status::furniture speaks for all of them.
+    // picture free -- each pixel of them times 1 minus what layer k's channel of the cover says at that
+    // moment -- from the lowest up, then `furniture`. Status::furniture speaks for all of them.
     uint64_t under[kLayerSlots]{};
+    // The cover of the fifth layer and those after it (layerCount): the value of an inheritable handle of a
+    // texture as front is, in the handle list but not on the command line. 0 with four layers or fewer, and in
+    // prepare mode, where the engine writes files.
+    uint64_t cover2 = 0;
 };
-static_assert(sizeof(Command) == 17712 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+static_assert(sizeof(Command) == 17752 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
                   offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
-                  offsetof(Command, soundDevice) == 17160 && offsetof(Command, layerCount) == 17672 && offsetof(Command, under) == 17680,
+                  offsetof(Command, soundDevice) == 17160 && offsetof(Command, layerCount) == 17672 && offsetof(Command, under) == 17680 &&
+                  offsetof(Command, cover2) == 17744,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.

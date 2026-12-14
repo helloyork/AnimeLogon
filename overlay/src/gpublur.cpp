@@ -24,7 +24,7 @@ struct Constants {
     float scale[2];
     float offset[2];
     float unused[2];
-    float of[4], above[4];
+    float of[animelogon::pluginipc::kLayerSlots], above[animelogon::pluginipc::kLayerSlots];
 };
 static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -149,14 +149,17 @@ bool GpuBlur::DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetV
     return true;
 }
 
-bool GpuBlur::DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const GpuBlur &cover, int of, int above) {
-    if (!last_ || !cover.last_ || !upCover_) return false;
+bool GpuBlur::DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target,
+                               const GpuBlur *const (&cover)[animelogon::pluginipc::kCovers], int of, int above) {
+    constexpr UINT kCount = animelogon::pluginipc::kCovers;
+    ID3D11ShaderResourceView *cells[kCount] = {}, *none[kCount] = {};
+    for (UINT n = 0; n < kCount; ++n)
+        if (cover[n] && cover[n]->last_) cells[n] = cover[n]->last_->cells.srv.Get();
+    if (!last_ || !cells[0] || !upCover_) return false;
     Bind(context);
-    ID3D11ShaderResourceView *cells = cover.last_->cells.srv.Get();
-    context->PSSetShaderResources(2, 1, &cells);
+    context->PSSetShaderResources(2, kCount, cells);
     Up(context, upCover_.Get(), target, of, above);
-    cells = nullptr;
-    context->PSSetShaderResources(2, 1, &cells);
+    context->PSSetShaderResources(2, kCount, none);
     return true;
 }
 

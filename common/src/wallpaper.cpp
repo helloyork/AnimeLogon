@@ -232,9 +232,13 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
 }
 
-std::wstring PluginStillCover(const std::wstring &still) {
+std::vector<std::wstring> PluginStillCovers(const std::wstring &still, size_t layers) {
+    std::vector<std::wstring> covers;
     const size_t dot = still.find_last_of(L'.');
-    return dot == std::wstring::npos ? std::wstring() : still.substr(0, dot) + L"-cover" + still.substr(dot);
+    if (dot == std::wstring::npos) return covers;
+    for (uint32_t n = 0; n < pluginipc::CoversOf((uint32_t)std::min<size_t>(layers, pluginipc::kLayerSlots)); ++n)
+        covers.push_back(still.substr(0, dot) + (n ? L"-cover2" : L"-cover") + still.substr(dot));
+    return covers;
 }
 
 std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,

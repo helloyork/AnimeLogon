@@ -2195,7 +2195,7 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     look.has = looked;
     look.characters = credential;
     // A plugin's picture comes whole, and with it how far each of its layers covers it.
-    if (!credential && !f->cover.empty()) look.coverings = Divided(id, t).Coverings();
+    if (!credential && !f->cover[0].empty()) look.coverings = Divided(id, t).Coverings();
     const size_t wanted = FrameRoom(*f, look);
     // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
     if (entry->shared.size < wanted && !SharePixels(wanted, (size_t)f->width * f->height * 4, &entry->shared)) {

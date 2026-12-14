@@ -387,8 +387,9 @@ TEST(PluginManifestReadsLayers) {
     p.parts.replace(p.parts.find("id=\"people\""), 11, "id=\"people\" behind=\"yes\"");
     CHECK(plugin::ParseManifest(p.Manifest(), &m, &why) && m.layers[0].behind && !m.layers[1].behind);
     CHECK(refuses("id=\"desks\"", "id=\"desks\" behind=\"yes\"") && refuses("id=\"people\"", "id=\"people\" behind=\"1\""));
-    const std::string more = "<layer id=\"c\" label=\"C\"/><layer id=\"d\" label=\"D\"/>";
-    CHECK(refuses("  </layers>", more + "<layer id=\"e\" label=\"E\"/></layers>") && !refuses("  </layers>", more + "</layers>"));
+    std::string more;
+    for (const char *id : {"c", "d", "e", "f", "g", "h"}) more += std::string("<layer id=\"") + id + "\" label=\"L\"/>";
+    CHECK(refuses("  </layers>", more + "<layer id=\"i\" label=\"I\"/></layers>") && !refuses("  </layers>", more + "</layers>"));
     p.parts = "<layers/>";
     CHECK(!plugin::ParseManifest(p.Manifest(), &m, &why));
     p.parts = layers + layers;

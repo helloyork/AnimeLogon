@@ -72,7 +72,8 @@ std::vector<uint8_t> PlaceOwn(const files::Shape &own, double left, double top, 
 void TakeOff(uint8_t *drawn, const uint8_t *own, size_t pixels);
 void LayOver(uint8_t *drawn, const uint8_t *own, size_t pixels);
 
-// A scene is divided at most this often, each time costing a picture as large as the display.
+// A scene is divided at most this often, each time costing a picture as large as the display. (A plugin's picture is
+// divided by its cover, which is there for every layer it can have: resolve.h DividedAt.)
 constexpr size_t kMaxDivisions = 4;
 
 // The layers a scene is divided at, from the bottom: over[l] as Steps takes it, but for every component of the

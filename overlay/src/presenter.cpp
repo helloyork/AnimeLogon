@@ -56,7 +56,7 @@ struct LayerParams {
     float offset[2];
     float liveScale[2];
     float liveOffset[2];
-    float of[4]{}, above[4]{};
+    float of[animelogon::pluginipc::kLayerSlots]{}, above[animelogon::pluginipc::kLayerSlots]{};
     float coverMix = 0, unused[3]{};
 };
 static_assert(sizeof(LayerParams) % 16 == 0, "constant buffer size");
@@ -69,9 +69,11 @@ struct OwnParams {
 
 // The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
 // t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape, t7 to t10
-// layers by themselves, t11 and t12 the covers of a plugin's still and of its live frame.
-constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions, kViewsWithCover = 13;
-static_assert(kViewsWithOwn == 11, "video.hlsl's registers");
+// layers by themselves, t11 and t12 the covers of a plugin's still, t13 and t14 those of its live frame.
+constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions;
+constexpr UINT kStillCover = kViewsWithOwn, kLiveCover = kStillCover + animelogon::pluginipc::kCovers;
+constexpr UINT kViewsWithCover = kLiveCover + animelogon::pluginipc::kCovers;
+static_assert(kStillCover == 11 && kLiveCover == 13, "video.hlsl's registers");
 
 bool IsLost(HRESULT hr) {
     return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
@@ -409,7 +411,10 @@ bool Presenter::HasOwnLayers(const plan::Wallpaper &w) {
            std::all_of(w.layers.begin(), w.layers.end(), [&](const plan::Layer &l) { return ImageStatus(l.shape) == ImageState::Ready; });
 }
 
-bool Presenter::HasStillCover(const plan::Wallpaper &w) { return w.hasStillCover && ImageStatus(w.stillCover) == ImageState::Ready; }
+bool Presenter::HasStillCover(const plan::Wallpaper &w) {
+    return w.hasStillCover && std::all_of(w.stillCovers.begin(), w.stillCovers.end(),
+                                          [&](const std::wstring &cover) { return ImageStatus(cover) == ImageState::Ready; });
+}
 
 bool Presenter::HasStillParts(const plan::Wallpaper &w) {
     if (!w.hasStillParts || w.stillParts.size() != w.layers.size() + 1) return false;
@@ -483,7 +488,7 @@ void Presenter::DrawVideo(const VideoPlayer::Frame &frame, int width, int height
 
 void Presenter::ReleaseDevice() {
     blur_.reset();
-    coverBlur_.reset();
+    for (std::unique_ptr<GpuBlur> &blur : coverBlur_) blur.reset();
     throughShape_.Reset();
     withShape_.Reset();
     throughCover_.Reset();
@@ -1162,11 +1167,14 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
         // live frame's, or of one fading in over the other, as the picture is; without the still's the components
         // under the layers wait for the live frames.
         const std::vector<plan::Layer> &at = t.wallpaper.layers;
-        const bool ofStill = HasStillCover(t.wallpaper), live = pic.kind == Picture::Kind::Scene && pic.cover && pic.sceneMix > 0;
+        const bool ofStill = HasStillCover(t.wallpaper), live = pic.kind == Picture::Kind::Scene && pic.cover[0] && pic.sceneMix > 0;
+        const size_t pictures = animelogon::pluginipc::CoversOf((uint32_t)t.wallpaper.pluginLayers);
         ID3D11ShaderResourceView *with[kViewsWithCover] = {};
         std::copy(views, views + kViews, with);
-        if (ofStill) with[kViewsWithOwn] = images_[t.wallpaper.stillCover].texture.view.Get();
-        if (live) with[kViewsWithOwn + 1] = pic.cover;
+        for (size_t n = 0; n < pictures; ++n) {
+            if (ofStill) with[kStillCover + n] = images_[t.wallpaper.stillCovers[n]].texture.view.Get();
+            if (live) with[kLiveCover + n] = pic.cover[n];
+        }
         const auto setCover = [&](size_t k, const animelogon::blur::Margins &past) {
             LayerParams l = placeLayer(past);
             l.of[at[k].channel] = 1.0f;
@@ -1179,14 +1187,22 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
         bool soft = false;  // the cover is blurred too
         if (blurred) {
             blur_->End(context_.Get(), rtv.Get());
-            if (covers && !coverBlur_) {
-                coverBlur_ = std::make_unique<GpuBlur>();
-                if (!coverBlur_->Create(device_.Get()) || !coverBlur_->TakesShapes()) ALOG(L"present: the blur of a plugin's layers is unavailable -- their edges stay sharp");
-            }
-            if (ID3D11RenderTargetView *to = covers ? coverBlur_->Begin(width, height, sigma, margins) : nullptr) {
+            soft = covers;
+            for (size_t n = 0; n < pictures && soft; ++n) {
+                std::unique_ptr<GpuBlur> &blur = coverBlur_[n];
+                if (!blur) {
+                    blur = std::make_unique<GpuBlur>();
+                    if (!blur->Create(device_.Get()) || !blur->TakesShapes()) ALOG(L"present: the blur of a plugin's layers is unavailable -- their edges stay sharp");
+                }
+                ID3D11RenderTargetView *to = blur->Begin(width, height, sigma, margins);
+                // The shader draws the first of those it is given.
+                ID3D11ShaderResourceView *one[kViewsWithCover] = {};
+                std::copy(views, views + kViews, one);
+                one[kStillCover] = with[kStillCover + n];
+                one[kLiveCover] = with[kLiveCover + n];
                 setCover(0, margins);
-                draw(p, cover_.Get(), with, kViewsWithCover, to, margins);
-                soft = coverBlur_->End(context_.Get(), nullptr, true);
+                if (to) draw(p, cover_.Get(), one, kViewsWithCover, to, margins);
+                soft = to && blur->End(context_.Get(), nullptr, true);
             }
         }
         ComPtr<IDXGISurface> surface;
@@ -1202,7 +1218,8 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
             if (k >= at.size() || !covers || (blurred && !soft)) continue;
             context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
             if (blurred) {
-                blur_->DrawThroughCover(context_.Get(), rtv.Get(), *coverBlur_, at[k].channel, k + 1 < at.size() ? at[k + 1].channel : -1);
+                const GpuBlur *const cells[animelogon::pluginipc::kCovers] = {coverBlur_[0].get(), pictures > 1 ? coverBlur_[1].get() : nullptr};
+                blur_->DrawThroughCover(context_.Get(), rtv.Get(), cells, at[k].channel, k + 1 < at.size() ? at[k + 1].channel : -1);
             } else {
                 setCover(k, {});
                 draw(p, throughCover_.Get(), with, kViewsWithCover, rtv.Get(), {});

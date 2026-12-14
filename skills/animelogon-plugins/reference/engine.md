@@ -77,7 +77,8 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `voiceLevel` | How loud a voice may be ([Sound](#sound)). Present when `size` reaches it. |
 | `soundDevice` | Host mode: the output device to play on ([Sound](#sound)). Present when `size` reaches it. |
 | `layerCount` | How many layers to give the cover of with each frame: as many as `plugin.xml` lists, or 0 for none ([Layers](#layers)). Fixed for the run. Present when `size` reaches it. |
-| `under[4]` | Host mode: as `furniture`, the components under each layer and over the one below it, or 0 ([Layers](#layers)). Present when `size` reaches them. |
+| `under[8]` | Host mode: as `furniture`, the components under each layer and over the one below it, or 0 ([Layers](#layers)). Present when `size` reaches them. |
+| `cover2` | Host and preview mode, with more than four layers: the handle value of the texture for the cover of the fifth and those after it ([Layers](#layers)), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -148,6 +149,9 @@ the front texture carries their **cover** in place of a front layer, and `Status
   than the channel before it, and 0 in the channels past `layerCount`. With characters and then stalls in
   front of them, R is where either is seen and G where the stalls are. What a stall hides of a character
   does not count: the pixel is the stall's.
+- With more than four layers the fifth and those after it are in `cover2` likewise, its R for the fifth: a
+  texture as the front is, opened, acquired and released as the front is, with each frame whose
+  `Status::front` is 2. With four or fewer it is 0.
 - It belongs to the frame it is released with. A soft edge is a value between. Light that is only added
   to the picture (rays, a glow) is no part of a layer.
 - AnimeLogon draws the back, the components under the first layer, the back again as far as that layer's
@@ -159,14 +163,15 @@ costs nothing. In prepare and preview mode it is always the number `plugin.xml` 
 
 **The still's cover.** With `layerCount` not 0, write a second bitmap with each still, in prepare mode and
 [on the lock screen](#a-fresh-still-on-the-lock-screen): the same size and layout as the still, its B, G, R
-and A bytes the channels above, to the path of `--still-out` with `.cover` after it. Put it in place before
-the still. Without it the components under a layer come in with the engine's frames.
+and A bytes the channels above, to the path of `--still-out` with `.cover` after it; with more than four
+layers a third one, as `cover2` is, with `.cover2` after it. Put them in place before the still. Without
+them the components under a layer come in with the engine's frames.
 
 **The components at the wake.** `under[k]` carries the components directly under layer k as `furniture`
 carries those over all the layers: the same kind of texture, drawn at the same moment, taken the same way.
 An engine that takes one takes them all. Draw each, from the lowest up, into your picture times 1 minus
-channel k of the cover of that moment, then `furniture` over everything. `Status::furniture` speaks for all
-of them. With `layerCount` 0, `furniture` carries every component.
+layer k's channel of the cover of that moment, then `furniture` over everything. `Status::furniture` speaks
+for all of them. With `layerCount` 0, `furniture` carries every component.
 
 New after AnimeLogon 1.2.1, which refuses a plugin that has `<layers>`.
 

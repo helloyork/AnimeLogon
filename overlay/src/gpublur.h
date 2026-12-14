@@ -14,6 +14,7 @@
 #include <tuple>
 
 #include "animelogon/blur.h"
+#include "animelogon/pluginipc.h"
 
 class GpuBlur {
 public:
@@ -34,10 +35,11 @@ public:
     // Draws the window's part of what the last End blurred into `target` through its shape: each colour
     // times the shape, the shape as alpha, for the caller's blend state to lay over what is there.
     bool DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
-    // The same through a cover of several channels (animelogon/pluginipc.h Command::layerCount), which `cover`, begun
-    // alike, blurred with its End: as far as channel `of` covers a pixel past what channel `above` does, or where
-    // that is -1 all of it.
-    bool DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, const GpuBlur &cover, int of, int above);
+    // The same through a cover of several channels (animelogon/pluginipc.h Command::layerCount), four in each of
+    // `cover`, which, begun alike, blurred it with their End; the second may be none. As far as channel `of` covers a
+    // pixel past what channel `above` does, or where that is -1 all of it.
+    bool DrawThroughCover(ID3D11DeviceContext *context, ID3D11RenderTargetView *target,
+                          const GpuBlur *const (&cover)[animelogon::pluginipc::kCovers], int of, int above);
 
     // For a scene in pieces (animelogon/layers.h), after TakesPieces and the End that blurred what is under its
     // lowest piece: Piece gives the picture drawn since Begin, to lay the next piece over, its alpha becoming

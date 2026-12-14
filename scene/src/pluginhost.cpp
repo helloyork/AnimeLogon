@@ -67,7 +67,7 @@ struct Birth {
 }  // namespace
 
 struct Engine::State {
-    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr, furnitureHandle = nullptr;
+    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr, cover2Handle = nullptr, furnitureHandle = nullptr;
     HANDLE process = nullptr, job = nullptr;
     DWORD pid = 0;
     pluginipc::Command *command = nullptr;
@@ -78,15 +78,15 @@ struct Engine::State {
     unsigned taken = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, frontTexture, backCopy, frontCopy, furniture;
-    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, furnitureMutex;
+    ComPtr<ID3D11Texture2D> back, frontTexture, cover2, backCopy, frontCopy, cover2Copy, furniture;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, cover2Mutex, furnitureMutex;
     // The same for the components under each layer.
     struct Under {
         HANDLE handle = nullptr;
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<IDXGIKeyedMutex> mutex;
     } under[pluginipc::kLayerSlots];
-    ComPtr<ID3D11ShaderResourceView> backView, frontView;
+    ComPtr<ID3D11ShaderResourceView> backView, frontView, cover2View;
     std::unique_ptr<Birth> birth;  // until the engine has arrived
 
     ~State() {
@@ -103,7 +103,7 @@ struct Engine::State {
         if (process) CloseHandle(process);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
-        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, furnitureHandle})
+        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, cover2Handle, furnitureHandle})
             if (h) CloseHandle(h);
         for (const Under &u : under)
             if (u.handle) CloseHandle(u.handle);
@@ -184,7 +184,8 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.layerCount = std::min(l.layers, pluginipc::kLayerSlots);
 
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
-                  !s->Texture(s->frontTexture, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
+                  !s->Texture(s->frontTexture, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView) ||
+                  (pluginipc::CoversOf(c.layerCount) > 1 && !s->Texture(s->cover2, s->cover2Mutex, &s->cover2Handle, s->cover2Copy, s->cover2View))))
         return Fail(why, L"the shared textures cannot be made");
     // Host: the furniture, the components handed to the engine at the wake (Command::furniture). It
     // has no copy of this side's: the engine is the one that reads it.
@@ -205,6 +206,10 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     }
     // Inherited, but named in the command rather than on the command line, which keeps the same four.
     const size_t onLine = handles.size();
+    if (s->cover2Handle) {
+        handles.push_back(Inheritable(s->cover2Handle, 0));
+        c.cover2 = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
+    }
     if (furnished) {
         handles.push_back(Inheritable(s->furnitureHandle, 0));
         c.furniture = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
@@ -330,6 +335,14 @@ bool Engine::Poll() {
     } else {
         front = 0;
     }
+    if (front == 2 && s_->cover2) {
+        if (s_->cover2Mutex->AcquireSync(1, 0) == S_OK) {
+            s_->context->CopyResource(s_->cover2Copy.Get(), s_->cover2.Get());
+            s_->cover2Mutex->ReleaseSync(0);
+        } else {
+            front = 0;
+        }
+    }
     s_->backMutex->ReleaseSync(0);
     s_->context->Flush();
     s_->front = front;
@@ -340,7 +353,9 @@ bool Engine::Poll() {
 
 ID3D11ShaderResourceView *Engine::Back() const { return s_ && s_->received ? s_->backView.Get() : nullptr; }
 ID3D11ShaderResourceView *Engine::Front() const { return s_ && s_->received && s_->front == 1 ? s_->frontView.Get() : nullptr; }
-ID3D11ShaderResourceView *Engine::Cover() const { return s_ && s_->received && s_->front == 2 ? s_->frontView.Get() : nullptr; }
+ID3D11ShaderResourceView *Engine::Cover(uint32_t n) const {
+    return s_ && s_->received && s_->front == 2 ? (n ? s_->cover2View : s_->frontView).Get() : nullptr;
+}
 int Engine::width() const { return s_ ? s_->width : 0; }
 int Engine::height() const { return s_ ? s_->height : 0; }
 unsigned Engine::taken() const { return s_ ? s_->taken : 0; }

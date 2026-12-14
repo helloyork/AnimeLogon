@@ -131,19 +131,21 @@ namespace {
 
 // Whether a frame comes as a plugin's picture with a cover its pieces are made of.
 bool Covered(const plugin::Layers &frame, const FrameLook &look) {
-    return !look.characters && !look.coverings.empty() && frame.cover.size() == (size_t)frame.width * frame.height * 4;
+    if (look.characters || look.coverings.empty()) return false;
+    return std::all_of(look.coverings.begin(), look.coverings.end(), [&](const Covering &c) {
+        return frame.cover[ChannelAt(std::max(c.of, c.above)).picture].size() == (size_t)frame.width * frame.height * 4;
+    });
 }
 
-// How far each pixel is the piece's that `c` stands for (parts.h CoveredBy), by its two channels.
-std::vector<uint8_t> CoverTable(const Covering &c) {
-    std::vector<uint8_t> table(256 * 256);
-    const Covering first{0, c.above < 0 ? -1 : 1};
-    for (int above = 0; above < 256; ++above)
-        for (int of = 0; of < 256; ++of) {
-            const uint8_t pixel[4] = {0, (uint8_t)above, (uint8_t)of, 0};
-            table[(size_t)above * 256 + of] = CoveredBy(pixel, first);
-        }
-    return table;
+// How far a pixel is a piece's (parts.h CoveredBy), by its two channels.
+const std::vector<uint8_t> &CoverTable() {
+    static const std::vector<uint8_t> all = [] {
+        std::vector<uint8_t> table(256 * 256);
+        for (int above = 0; above < 256; ++above)
+            for (int of = 0; of < 256; ++of) table[(size_t)above * 256 + of] = CoveredBy(of, above);
+        return table;
+    }();
+    return all;
 }
 
 }  // namespace
@@ -171,24 +173,29 @@ std::string LayFrame(const plugin::Layers &frame, const FrameLook &look, int tok
         // The picture as it is shown, and again for each piece where that covers, as straight colours: they are the
         // picture's own. Its cover is blurred as the picture is, and the pieces made of that.
         Straight(frame.back.data(), width, RECT{0, 0, (LONG)width, (LONG)height}, to, brightness, true);
-        std::vector<uint8_t> soft;
+        std::vector<uint8_t> soft[pluginipc::kCovers];
         if (!look.has && look.blur > 0.0f) {
             BlurWallpaper(to, width, height, look.blur, look.wall);
-            soft = frame.cover;
-            BlurWallpaper(soft.data(), width, height, look.blur, look.wall, true);
+            for (size_t n = 0; n < pluginipc::kCovers; ++n) {
+                soft[n] = frame.cover[n];
+                if (!soft[n].empty()) BlurWallpaper(soft[n].data(), width, height, look.blur, look.wall, true);
+            }
         }
-        const std::vector<uint8_t> &cover = soft.empty() ? frame.cover : soft;
+        const auto channel = [&](int c) {
+            const CoverChannel at = ChannelAt(c);
+            return (soft[at.picture].empty() ? frame.cover : soft)[at.picture].data() + at.byte;
+        };
+        const std::vector<uint8_t> &table = CoverTable();
         std::wstring json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"pieces\":[", token, width, height);
         size_t at = plane;
         for (size_t k = 0; k < look.coverings.size(); ++k) {
-            static constexpr size_t kAt[4] = {2, 1, 0, 3};  // R, G, B, A where a pixel lies B G R A
             const Covering &c = look.coverings[k];
-            const std::vector<uint8_t> table = CoverTable(c);
-            const size_t of = kAt[c.of], above = c.above < 0 ? 0 : kAt[c.above];
-            const auto covers = [&](const uint8_t *p) { return table[(c.above < 0 ? 0 : (size_t)p[above] * 256) + p[of]]; };
+            const uint8_t *const of = channel(c.of), *const above = c.above < 0 ? nullptr : channel(c.above);
+            // By the byte a pixel of the frame begins at.
+            const auto covers = [&](size_t p) { return table[(above ? (size_t)above[p] * 256 : 0) + of[p]]; };
             RECT box{(LONG)width, (LONG)height, 0, 0};
             for (LONG y = 0; y < (LONG)height; ++y) {
-                const uint8_t *const row = cover.data() + (size_t)y * width * 4;
+                const size_t row = (size_t)y * width * 4;
                 LONG left = 0, right = (LONG)width;
                 while (left < right && !covers(row + (size_t)left * 4)) ++left;
                 if (left == right) continue;
@@ -198,10 +205,9 @@ std::string LayFrame(const plugin::Layers &frame, const FrameLook &look, int tok
             if (box.right <= box.left) box = {};
             uint8_t *out = to + at;
             for (LONG y = box.top; y < box.bottom; ++y) {
-                const size_t from = ((size_t)y * width + box.left) * 4;
-                const uint8_t *p = cover.data() + from, *seen = to + from;
-                for (LONG x = box.left; x < box.right; ++x, p += 4, seen += 4, out += 4) {
-                    memcpy(out, seen, 3);
+                size_t p = ((size_t)y * width + box.left) * 4;
+                for (LONG x = box.left; x < box.right; ++x, p += 4, out += 4) {
+                    memcpy(out, to + p, 3);
                     out[3] = covers(p);
                 }
             }
