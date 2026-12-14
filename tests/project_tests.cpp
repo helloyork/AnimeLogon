@@ -242,6 +242,40 @@ TEST(ProjectIsWholeWheneverItIsRead) {
     CHECK(ok && bad == 0 && reads > 20);
 }
 
+// A later version may write a scene or a theme this one does not read: the project is refused, as it is on the
+// disk, rather than opened with nothing in it, and the one that was open stays open.
+TEST(ProjectOfALaterVersionIsRefused) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Edit(LR"({"do":"add","kind":"fill"})"));
+    const std::wstring dir = page.projects.folder()->dir();
+    const project::Moment whole = page.projects.now();
+    page.Close();
+    const auto write = [&](const project::Moment &m) {
+        const std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
+        return f && f->Write(m);
+    };
+    auto later = std::make_shared<project::Animation>(*whole.animation);
+    std::string &document = later->scene.document;
+    const size_t fill = document.find("<fill ");
+    CHECK(fill != std::string::npos);
+    if (fill == std::string::npos) return;
+    document.insert(fill + 6, "shimmer=\"1\" ");
+    project::Moment scene = whole, theme = whole;
+    scene.animation = later;
+    theme.theme = project::Text("<theme format=\"9\" name=\"Harbour\"><wallpaper ref=\"none\" fit=\"fill\"/></theme>");
+    CHECK(page.New(box.file, L"Other"));
+    const std::wstring other = page.projects.id();
+    for (const project::Moment &m : {scene, theme}) {
+        CHECK(write(m));
+        CHECK(!page.projects.Open(dir, &page.why) && page.projects.id() == other);
+        const std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
+        CHECK(f && f->state() == m);
+    }
+    page.Close();
+    CHECK(write(whole) && page.Open(dir) && page.projects.now() == whole);
+}
+
 // States written aside, as a stroke of the bones' brush writes them: the last asked for is the one on the disk,
 // whatever is read or written here next waits for it, one that cannot be written says so on the writing thread, and
 // one asked for just before the folder is let go of is written all the same.

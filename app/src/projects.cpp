@@ -375,11 +375,26 @@ bool Projects::WriteSettings(const std::wstring &text) const {
 
 // --- the project -----------------------------------------------------------------------------------
 
+namespace {
+// Whether this version reads the theme and the scene of a project's state. A later one may have written what
+// this one does not know, and everything past Open takes both as read.
+bool Reads(const project::Moment &m, std::wstring *why) {
+    theme::Theme t;
+    if (!theme::Parse(*m.theme, theme::Form::Installed, &t, why)) return false;
+    scenegraph::Document d;
+    return !m.animation || scenegraph::Parse(m.animation->scene.document, scenegraph::Mode::Package, &d, why);
+}
+}  // namespace
+
 bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     if (open_ && SamePath(open_->folder->dir(), dir)) return true;
     std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
     if (!f) return Refuse("project.refused.none", why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
+    if (std::wstring unread; !Reads(f->state(), &unread)) {
+        ALOG(L"project: %s is not one this version reads: %s", dir.c_str(), unread.c_str());
+        return Refuse("project.refused.none", why);
+    }
     const std::vector<std::wstring> known = Known();
     const bool copy = std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
         project::Info other;
