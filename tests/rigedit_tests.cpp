@@ -1415,3 +1415,21 @@ TEST(BonesHeldKeepTheTimesOfTheirHandles) {
     const sg::Key &k = d.nodes[0].bones[0].motions[0].keys[0];
     CHECK(k.value == L"5" && k.handles && *k.handles == (std::array<double, 4>{0.2, 10, 0.8, -15}));
 }
+
+// Breathing turned into keyframes is added to the bone's size: held at rest it adds nothing, where the size itself is whole.
+TEST(BonesHeldAddNothingToTheirSize) {
+    const std::string head = "<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\"><assets><image id=\"sky\" file=\"sky.png\"/><rig id=\"r\" file=\"rigs/r.rig\"/></assets>"
+                             "<layer id=\"l\" source=\"sky\" rig=\"r\"><bone id=\"b\"><keys property=\"scale-x\"><key at=\"0\" value=\"1.5\"/><key at=\"2\" value=\"1.5\"/></keys>"
+                             "<keys property=\"scale-x\" id=\"breath\" add=\"true\"><key at=\"0\" value=\"0.5\"/><key at=\"2\" value=\"-0.5\"/></keys></bone></layer></scene>";
+    for (const auto &[part, whole, first, last] : {std::array<double, 4>{0, 1, 0, 0}, std::array<double, 4>{0.5, 1.25, 0.25, -0.25}}) {
+        sg::Document d;
+        std::wstring why;
+        CHECK(sg::Parse(edit::Held(head, L"l", part), sg::Mode::Package, &d, &why));
+        if (!why.empty()) std::printf("  %ls\n", why.c_str());
+        if (d.nodes.empty() || d.nodes[0].bones.empty() || d.nodes[0].bones[0].motions.size() != 2) { CHECK(false); return; }
+        const auto &own = d.nodes[0].bones[0].motions[0].keys, &added = d.nodes[0].bones[0].motions[1].keys;
+        const auto is = [](const sg::Key &k, double v) { return std::abs(wcstod(k.value.c_str(), nullptr) - v) < 1e-9; };
+        CHECK(is(own[0], whole) && is(own[1], whole));
+        CHECK(is(added[0], first) && is(added[1], last));
+    }
+}

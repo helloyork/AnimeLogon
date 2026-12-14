@@ -1685,7 +1685,9 @@ std::string Held(const std::string &document, const std::wstring &layer, double 
             const std::wstring *of = c.Find(L"property");
             // How it sways, rather than how far, may stay.
             if (!of || (of->rfind(L"sway.", 0) == 0 && *of != L"sway.strength" && *of != L"sway.lean")) continue;
-            const double rest = of->rfind(L"scale", 0) == 0 ? 1 : 0;
+            // What is added to a size rests at nothing: the size itself is what rests at 1.
+            const std::wstring *add = c.Find(L"add");
+            const double rest = of->rfind(L"scale", 0) == 0 && !(add && *add == L"true") ? 1 : 0;
             for (auto &[name, value] : c.attributes) {
                 if (name == L"amplitude") scaled(&value, 0);
                 if (name == L"from" || name == L"to") scaled(&value, rest);
