@@ -15,8 +15,8 @@ function of the moment and the inputs
 (clock, battery, what is playing, the sound, waking), so any moment can be drawn directly. Nothing
 in it runs but its shaders, which keep to a fixed contract.
 
-Scenes are not yet offered by released versions of the AnimeLogon app; the format and tools here
-are what development builds read.
+AnimeLogon 1.3 and later import scenes: on their own with **Import… › Theme › Animated picture
+(scene)**, or as the wallpaper of a theme package. Earlier versions refuse both.
 
 Read these as you need them:
 
@@ -42,7 +42,8 @@ Read these as you need them:
 5. **Look at it** with `scene_preview`: the still moment, other moments (`--time`), a few frames
    (`--frames 8 --fps 4`), other screen shapes (`--width 2560 --height 1080`) and other values of
    the settings (`id=value`).
-6. **Deliver it** as an `.alscene` packed with `scene_check --pack`.
+6. **Deliver it** as an `.alscene` packed with `scene_check --pack`. To share it with components placed
+   over it, put it in a theme package as `wallpaper.alscene`.
 
 | Example | Shows |
 |---|---|

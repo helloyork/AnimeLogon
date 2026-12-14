@@ -10,7 +10,7 @@
 | Component, format 1: `.xml` | Component format of AnimeLogon 1.0, still supported. | [Format 1](../skills/animelogon-components/reference/component-format.md), [attributes](../skills/animelogon-components/reference/attributes.md) |
 | Theme: `theme.xml`, packed as `.altheme` | A wallpaper and up to 64 components. The package is an uncompressed zip file with the wallpaper, component, music and font files of the theme. | [Themes and theme packages](../skills/animelogon-components/reference/theme-package.md) |
 | Web wallpaper: folder with a web page, `wallpaper.alweb` in a theme package | A web page displayed as the wallpaper. Receives its settings as in Wallpaper Engine (`settings.xml`, generated from `project.json`). Runs in a sandbox without network access. | [Web wallpapers](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |
-| Scene wallpaper: `.alscene` | An animated wallpaper described in XML. Cannot be imported in the current version. | [Scene format](../skills/animelogon-scenes/reference/scene-format.md) |
+| Scene wallpaper: `.alscene`, `wallpaper.alscene` in a theme package | An animated wallpaper described in XML: pictures, effects, particles, bones and keyframes. A theme package exported from the Editor contains one when the project has effects, animation or particles. Runs in a sandbox. Requires AnimeLogon 1.3. | [Scene format](../skills/animelogon-scenes/reference/scene-format.md) |
 | Plug-in: `.alplugin` | A lock screen drawn by a program of its own. Contract version `1`. | [Plug-in format](../skills/animelogon-plugins/reference/plugin-format.md), [engine](../skills/animelogon-plugins/reference/engine.md) |
 
 ### Format version of a theme

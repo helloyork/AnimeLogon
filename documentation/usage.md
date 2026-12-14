@@ -12,10 +12,10 @@ the current theme. Any key or a click opens the Windows sign-in screen.
 | Task | Steps |
 |---|---|
 | Apply a theme | Click it under **Themes**. |
-| Import a theme | Select **Import… > Theme**. Sources: videos, pictures, web page folders, Wallpaper Engine video and web wallpapers, and theme packages (`.altheme`). The imported theme is applied immediately. |
+| Import a theme | Select **Import… > Theme**. Sources: videos, pictures, scenes (`.alscene`), web page folders, Wallpaper Engine video and web wallpapers, and theme packages (`.altheme`). The imported theme is applied immediately. |
 | Edit the wallpaper and components | Select **Customize** on the theme. |
 | Copy, rename or export a theme | Open **Edit** in the theme's menu. **Export theme package…** saves an `.altheme` file. |
-| Create a theme in the Editor | Select **Create a wallpaper**. The Editor opens in a separate window, stores the work as a project and builds a theme from it. |
+| Create a theme in the Editor | Select **Create a wallpaper**. The Editor opens in a separate window, stores the work as a project and builds a theme from it. **Export theme package…** saves the project as an `.altheme` file for other computers. |
 
 Double-clicking an `.altheme` file also imports it.
 

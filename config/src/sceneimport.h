@@ -10,14 +10,22 @@ Result StageVideo(const transcode::Source &source, const std::wstring &dir, cons
                   const Progress &progress, animelogon::WallpaperInfo *info = nullptr);
 // What to tell the person about an archive that holds something larger than it may (package::Reader::TooLarge).
 std::wstring TooLarge(const animelogon::package::Reader::Oversized &what);
+// A refusal said in the interface language, and under it what the reader of a component's, a theme's or a
+// scene's own files found (the line of its markup, its shader's error), in the English the developer
+// tools print it in: for its author, who fixes it with those tools.
+std::wstring WithDetail(const std::wstring &message, const std::wstring &detail);
+// The scene in `reader`, staged into `dir` as the library keeps one: scene.xml with its files as the renderer
+// made them, still.bmp and wallpaper.ini. `name` names it in the library; empty, its own name does.
 Result SceneWallpaper(animelogon::package::Reader &reader, const std::wstring &dir, const std::wstring &name,
                       const std::atomic<bool> &cancel, const Progress &progress);
 // A scene a theme package carries (`entry`, its wallpaper.alscene), staged in dir\wallpaper\ as SceneWallpaper stages it,
-// whether or not the settings app takes scenes yet.
+// whether or not the settings app takes scenes (kTakesScenes).
 Result SceneFromPackage(const animelogon::package::Reader &reader, const animelogon::package::Entry &entry, const std::wstring &dir,
                         const std::wstring &name, const std::atomic<bool> &cancel, const Progress &progress);
+// An .alscene as a new theme, staged for --commit-package: the scene and a theme.xml that places it and the
+// clock, named as the scene names itself (cut to a theme name's length). Turned away while !kTakesScenes.
 Result Scene(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel, const Progress &progress);
 // The same import for authors' tools (tools/scene_preview), which preview a scene whether or not the
-// settings app takes scenes yet (kTakesScenes).
+// settings app takes scenes.
 Result SceneForAuthors(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel, const Progress &progress);
 }

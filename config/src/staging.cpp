@@ -63,12 +63,13 @@ Result Error(const std::wstring &message) {
     return r;
 }
 
-// A refusal said in the interface language, and under it what the reader of a component's or a
-// theme's own files found (the line of its markup, its script's error), in the English the developer
-// tools print it in: for its author, who fixes it with those tools.
+}  // namespace
+
 std::wstring WithDetail(const std::wstring &message, const std::wstring &detail) {
     return detail.empty() ? message : message + L"\n" + animelogon::i18n::Tr("import.error.detail", {{L"why", detail}});
 }
+
+namespace {
 
 // A component whose markup is refused. What this version does not know may come with a later one, which the
 // person can install; anything else is its author's to fix.

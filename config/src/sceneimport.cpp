@@ -24,6 +24,18 @@ using namespace animelogon;
 namespace staging {
 namespace {
 Result Error(const std::wstring &why) { Result r; r.error = animelogon::i18n::Tr("scene_import.error", {{L"why", why}}); return r; }
+// The scene could not be drawn: `why` is what the renderer said, such as an error in one of its shaders.
+Result NotDrawn(const std::wstring &why) {
+    ALOG(L"import: the scene cannot be drawn: %s", why.c_str());
+    Result r; r.error = WithDetail(animelogon::i18n::Tr("scene_import.not_drawn"), std::wstring(Trim(why))); return r;
+}
+// A scene's archive that package::Reader does not open, `why` as it says.
+Result NotOpened(const package::Reader &reader, const std::wstring &shown, const std::wstring &why, const char *invalid) {
+    ALOG(L"import: %s %s", shown.c_str(), why.c_str());
+    Result r;
+    r.error = reader.TooLarge().limit ? TooLarge(reader.TooLarge()) : animelogon::i18n::Tr(reader.Compressed() ? "scene_import.compressed" : invalid);
+    return r;
+}
 bool Write(const std::wstring &path, const std::vector<uint8_t> &bytes) {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -137,9 +149,14 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     sg::Files files; sg::Document d; std::wstring why;
     const auto *xml = reader.Find("scene.xml");
     sg::File manifest{L"scene.xml", {}};
-    if (!xml || !reader.Read(*xml, sg::kMaxTextBytes, &manifest.bytes, &why) ||
-        !sg::Parse(std::string_view((const char *)manifest.bytes.data(), manifest.bytes.size()), sg::Mode::Package, &d, &why))
-        return Error(why.empty() ? animelogon::i18n::Tr("scene_import.no_xml") : why);
+    if (!xml) return Error(animelogon::i18n::Tr("scene_import.no_xml"));
+    bool newer = false;
+    if (!reader.Read(*xml, sg::kMaxTextBytes, &manifest.bytes, &why) ||
+        !sg::Parse(std::string_view((const char *)manifest.bytes.data(), manifest.bytes.size()), sg::Mode::Package, &d, &why, &newer)) {
+        ALOG(L"import: scene.xml %s", why.c_str());
+        Result r; r.error = newer ? animelogon::i18n::Tr("scene_import.newer") : WithDetail(animelogon::i18n::Tr("scene_import.scene_xml"), why);
+        return r;
+    }
     files.push_back(std::move(manifest));
     // Every file the scene names, once: one picture may serve as two assets.
     std::vector<std::wstring> names;
@@ -147,7 +164,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
         if (std::find(names.begin(), names.end(), file) == names.end()) names.push_back(file);
     for (const auto &entry : reader.Entries())
         if (entry.name != "scene.xml" && entry.name != "preview.png" &&
-            std::find(names.begin(),names.end(),FromUtf8(entry.name)) == names.end()) return Error(animelogon::i18n::Tr("scene_import.unused"));
+            std::find(names.begin(),names.end(),FromUtf8(entry.name)) == names.end()) return Error(animelogon::i18n::Tr("scene_import.unused", {{L"name", FromUtf8(entry.name)}}));
     const sg::Asset *video = nullptr;
     for (const auto &a : d.assets) if (a.kind == sg::AssetKind::Video) video = &a;
     // A file only sounds use never goes to the renderer: each sound is decoded here instead.
@@ -220,18 +237,18 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     info.width = std::max(1,(int)std::lround(d.width*stillScale));
     info.height = std::max(1,(int)std::lround(d.height*stillScale));
     scene::Options options; options.importing = true; options.initial.data = scenegraph::StillInputs(d);
-    if (!scene::Device(&device, &why) || !renderer.Start(device.Get(), files, trialWidth, trialHeight, options, &why)) return Error(why);
+    if (!scene::Device(&device, &why) || !renderer.Start(device.Get(), files, trialWidth, trialHeight, options, &why)) return NotDrawn(why);
     sg::Files().swap(files);
     // Making the textures takes as long as there is much to make them of: up to a gigabyte, on any graphics card.
     const int seconds = 60 + (int)(total >> 22);
     const ULONGLONG deadline = GetTickCount64()+seconds*1000ull;
     while (!renderer.Ready() && GetTickCount64()<deadline && !cancel) {
-        renderer.Poll(); if (renderer.Failed(&why)) return Error(why); Sleep(5);
+        renderer.Poll(); if (renderer.Failed(&why)) return NotDrawn(why); Sleep(5);
     }
     if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
     if (!renderer.Ready()) return Error(animelogon::i18n::Tr("scene_import.timeout", {{L"seconds", std::to_wstring(seconds)}}));
     sg::Files library;
-    if (!renderer.Normalized(&library,&why)) return Error(why);
+    if (!renderer.Normalized(&library,&why)) return NotDrawn(why);
     scene::Tier tier;
     const float milliseconds = renderer.Milliseconds();
     if (!renderer.Profile(&tier) || !std::isfinite(milliseconds) || milliseconds < 0 || milliseconds > 10000) return Error(animelogon::i18n::Tr("scene_import.tier"));
@@ -243,10 +260,10 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     else {
         renderer.Stop();
         scene::Options poster; poster.tier = {true,0,1}; poster.quality = RenderQuality::Highest; poster.initial.data = scenegraph::StillInputs(d);
-        if (!renderer.Start(device.Get(),library,info.width,info.height,poster,&why)) return Error(why);
+        if (!renderer.Start(device.Get(),library,info.width,info.height,poster,&why)) return NotDrawn(why);
         const ULONGLONG until = GetTickCount64()+30000;
         while (!renderer.Ready() && GetTickCount64()<until && !cancel) {
-            renderer.Poll(); if (renderer.Failed(&why)) return Error(why); Sleep(5);
+            renderer.Poll(); if (renderer.Failed(&why)) return NotDrawn(why); Sleep(5);
         }
         if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
         if (!renderer.Ready()) return Error(animelogon::i18n::Tr("scene_import.still_timeout"));
@@ -291,7 +308,7 @@ Result SceneFromPackage(const package::Reader &reader, const package::Entry &ent
     {
         package::Reader scene;
         if (reader.Extract(entry,archive,&why) && scene.Open(archive,&why)) r = SceneWallpaper(scene,dir+L"\\wallpaper",name,cancel,progress);
-        else r.error = scene.TooLarge().limit ? TooLarge(scene.TooLarge()) : animelogon::i18n::Tr("package.error.scene", {{L"why", why}});
+        else r = NotOpened(scene, L"wallpaper.alscene", why, "package.error.scene");
     }
     DeleteFileW(archive.c_str());
     return r;
@@ -304,11 +321,7 @@ Result Scene(const std::wstring &source, const std::wstring &dir, const std::ato
 }
 Result SceneForAuthors(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel, const Progress &progress) {
     package::Reader reader; std::wstring why;
-    if (!reader.Open(source,&why)) {
-        ALOG(L"import: %s %s",source.c_str(),why.c_str());
-        if (reader.TooLarge().limit) { Result r; r.error = TooLarge(reader.TooLarge()); return r; }
-        return Error(reader.Compressed() ? animelogon::i18n::Tr("scene_import.compressed") : why);
-    }
+    if (!reader.Open(source,&why)) return NotOpened(reader, source, why, "scene_import.invalid_file");
     const auto r = SceneWallpaper(reader,dir+L"\\wallpaper",L"",cancel,progress);
     if (!r.ok) return r;
     theme::Theme t; t.name = r.name.substr(0,40); t.wallpaper = L"wallpaper.alscene";

@@ -23,7 +23,7 @@ export interface Environment {
   // Whether a newer version is out (app/src/updates.h): `off` when the person turned the check off;
   // with `newer`, `link` says a place sent its setup program just now, `host` which one.
   update: { state: 'off' | 'checking' | 'current' | 'newer' | 'failed'; version: string; host: string; link: boolean };
-  scenes: boolean;     // this build takes scene wallpapers, so the settings only they use are shown
+  scenes: boolean;     // this build takes scene wallpapers, so their import and the settings only they use are shown
   web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
   battery: boolean;    // the machine has a battery
   power: 'mains' | 'battery' | 'saver';  // the frame rate row in force now: energy saver's wins over the battery's
@@ -58,7 +58,7 @@ export interface Environment {
 }
 
 // What a file brought in as a new theme can be; the `import` message names one.
-export type ImportKind = 'video' | 'picture' | 'package';
+export type ImportKind = 'video' | 'picture' | 'scene' | 'package';
 
 export type MonitorMode = 'duplicate' | 'span' | 'per-monitor';
 

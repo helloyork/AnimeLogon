@@ -1,5 +1,5 @@
 // What a scene from someone else may bring: its video, checked as any other video is on both sides of the
-// elevation.
+// elevation, and what is said of a file that cannot be imported.
 #include <windows.h>
 #include <objbase.h>
 #include <wrl/client.h>
@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/i18n.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/scenegraph.h"
@@ -123,6 +124,90 @@ TEST(StagedSceneVideoIsCheckedAsAnyVideo) {
     bytes.resize(bytes.size() - 40);
     CHECK(refused(bytes));
     CHECK(refused(video, 1280, 720));
+}
+
+// A scene file or a theme package with a scene that cannot be imported is refused in words for whoever imports it,
+// with what its author needs under them, and nothing is staged but what the caller removes with the directory.
+TEST(SceneThatCannotBeImportedSaysWhy) {
+    if constexpr (!staging::kTakesScenes) return;
+    const Scratch s;
+    const std::atomic<bool> cancel{false};
+    const auto xml = [](const std::string &format, const std::string &more) {
+        return Bytes("<scene format=\"" + format + "\" name=\"Dawn\"><assets><image id=\"sky\" file=\"art/sky.png\"/></assets>" + more +
+                     "<layer source=\"sky\" full=\"true\"/></scene>");
+    };
+    const package::Item picture{"art/sky.png", L"", std::vector<uint8_t>(64, 1)};
+    const auto zip = [](const std::vector<package::Item> &items) {
+        std::vector<uint8_t> bytes;
+        CHECK(package::WriteToMemory(items, &bytes, nullptr));
+        return bytes;
+    };
+    const auto tr = [](const char *key) { return i18n::Tr(key); };
+    const std::vector<uint8_t> whole = zip({{"scene.xml", L"", xml("3", "")}, picture});
+    const std::vector<uint8_t> newer = zip({{"scene.xml", L"", xml("9", "")}, picture});
+    const std::vector<uint8_t> wrong = zip({{"scene.xml", L"", xml("3", "\n<sparkles/>")}, picture});
+    const std::vector<uint8_t> cut(whole.begin(), whole.begin() + whole.size() / 2);
+
+    const auto scene = [&](const std::vector<uint8_t> &bytes) {
+        const std::wstring file = s.dir + L"\\" + RandomHex(4) + L".alscene";
+        CHECK(s.Put(file, bytes));
+        const staging::Result r = staging::Scene(file, s.Import(), cancel, nullptr);
+        CHECK(!r.ok);
+        return r.error;
+    };
+    CHECK(scene(Bytes("not a scene")) == tr("scene_import.invalid_file") && scene(cut) == tr("scene_import.invalid_file"));
+    CHECK(scene(newer) == tr("scene_import.newer"));
+    const std::wstring line = scene(wrong);
+    CHECK(line.find(tr("scene_import.scene_xml")) == 0 && line.find(L"line 2: unknown element sparkles") != std::wstring::npos);
+    CHECK(scene(zip({{"scene.xml", L"", xml("3", "")}})).find(L"art/sky.png") != std::wstring::npos);
+    CHECK(scene(zip({{"scene.xml", L"", xml("3", "")}, picture, {"art/more.png", L"", picture.bytes}})).find(L"art/more.png") != std::wstring::npos);
+
+    const auto package = [&](const std::vector<uint8_t> &bytes) {
+        const std::wstring file = s.dir + L"\\" + RandomHex(4) + L".altheme";
+        CHECK(s.Put(file, zip({{"theme.xml", L"", Bytes("<theme format=\"2\" name=\"Dawn\"><wallpaper ref=\"wallpaper.alscene\" fit=\"fill\"/></theme>")},
+                               {"wallpaper.alscene", L"", bytes}})));
+        const staging::Result r = staging::Package(file, s.Import(), cancel, nullptr);
+        CHECK(!r.ok);
+        return r.error;
+    };
+    CHECK(package(cut) == tr("package.error.scene") && package(newer) == tr("scene_import.newer") && package(wrong) == line);
+}
+
+// A scene file and a theme package with the same scene are staged and go into the library, each as a theme over
+// that scene.
+TEST(SceneAndAThemePackageWithOneAreImported) {
+    if constexpr (!staging::kTakesScenes) return;
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC d{};
+    std::wstring why;
+    if (!scene::Device(&device, &why) || FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&d)) ||
+        (d.VendorId == 0x1414 && d.DeviceId == 0x8c)) {
+        std::printf("  skipped: no hardware adapter to import a scene with\n");
+        return;
+    }
+    const Scratch s;
+    const std::atomic<bool> cancel{false};
+    const scratch::PlainTarget t(s.dir + L"\\data");
+    std::vector<uint8_t> scene;
+    CHECK(package::WriteToMemory({{"scene.xml", L"", Bytes("<scene format=\"3\" name=\"Dawn\"><fill color=\"#204060\" full=\"true\"/></scene>")}}, &scene, nullptr));
+    const std::wstring alone = s.dir + L"\\dawn.alscene", packed = s.dir + L"\\evening.altheme";
+    CHECK(s.Put(alone, scene));
+    CHECK(package::Write({{"theme.xml", L"", Bytes("<theme format=\"2\" name=\"Evening\"><wallpaper ref=\"wallpaper.alscene\" fit=\"fill\"/></theme>")},
+                          {"wallpaper.alscene", L"", scene}},
+                         packed, &why));
+    for (const bool file : {true, false}) {
+        const std::wstring dir = s.Import();
+        const staging::Result r = file ? staging::Scene(alone, dir, cancel, nullptr) : staging::Package(packed, dir, cancel, nullptr);
+        if (!r.ok) std::printf("  %s\n", ToUtf8(r.error).c_str());
+        CHECK(r.ok && r.name == (file ? L"Dawn" : L"Evening"));
+        store::PackageResult made;
+        CHECK(store::CommitPackage(t, dir, &made) == commit::kOk && !made.wallpaperId.empty());
+        const std::vector<uint8_t> info = Read(store::In(t, WallpaperDir(made.wallpaperId) + L"\\wallpaper.ini"));
+        WallpaperInfo kept;
+        CHECK(ParseWallpaperInfo(FromUtf8(std::string(info.begin(), info.end())), &kept) && kept.kind == WallpaperKind::Scene);
+    }
 }
 
 // A package's video is converted by the importer of videos, and what that refuses is said by its name.

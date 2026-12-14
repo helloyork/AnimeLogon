@@ -839,14 +839,15 @@ TEST(AppImportOpensTheFileDialogOnTheKindChosen) {
     CHECK(std::string(video[1].name) == "filter.all" && video[1].patterns == L"*.*");
     const std::vector<Filter> picture = ThemeFilters(Kind::Picture);
     CHECK(picture.size() == 2 && std::string(picture[0].name) == "filter.pictures" && picture[0].patterns == Patterns(kPictures));
+    const std::vector<Filter> scene = ThemeFilters(Kind::Scene);
+    CHECK(scene.size() == 2 && std::string(scene[0].name) == "filter.scenes" && scene[0].patterns == L"*.alscene");
     const std::vector<Filter> package = ThemeFilters(Kind::Package);
     CHECK(package.size() == 2 && std::string(package[0].name) == "filter.themes" && package[0].patterns == L"*.altheme");
 
     // Every kind at once, as before kinds were asked for: all of them first, then each alone.
     const std::vector<Filter> any = ThemeFilters(Kind::Any);
-    CHECK(any.size() == 5 && std::string(any[0].name) == "filter.importable");
-    CHECK(any[0].patterns == Patterns(kPackages) + L";" + Patterns(kPictures) + L";" + Patterns(kVideos));
-    CHECK(any[0].patterns.find(L"alscene") == std::wstring::npos);  // scenes are not taken (staging::kTakesScenes)
+    CHECK(any.size() == 6 && std::string(any[0].name) == "filter.importable");
+    CHECK(any[0].patterns == Patterns(kPackages) + L";" + Patterns(kScenes) + L";" + Patterns(kPictures) + L";" + Patterns(kVideos));
     CHECK(std::string(any.back().name) == "filter.all");
     const std::vector<Filter> wallpaper = WallpaperFilters();
     CHECK(wallpaper.size() == 4 && wallpaper[0].patterns == Patterns(kPictures) + L";" + Patterns(kVideos));

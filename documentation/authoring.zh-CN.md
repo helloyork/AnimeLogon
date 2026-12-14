@@ -10,7 +10,7 @@
 | 组件格式 1：`.xml` | AnimeLogon 1.0 的组件格式，仍受支持。 | [格式 1](../skills/animelogon-components/reference/component-format.md)、[属性](../skills/animelogon-components/reference/attributes.md) |
 | 主题：`theme.xml`，打包为 `.altheme` | 包含一个壁纸和最多 64 个组件。主题包为不压缩的 zip 文件，包含主题的壁纸、组件、音乐和字体文件。 | [主题与主题包](../skills/animelogon-components/reference/theme-package.md) |
 | 网页壁纸：包含网页的文件夹，在主题包中为 `wallpaper.alweb` | 作为壁纸显示的网页。接收设置的方式与 Wallpaper Engine 相同（`settings.xml`，由 `project.json` 生成）。在无网络访问的沙盒中运行。 | [网页壁纸](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |
-| 场景壁纸：`.alscene` | 使用 XML 描述的动态壁纸。当前版本不支持导入。 | [场景格式](../skills/animelogon-scenes/reference/scene-format.md) |
+| 场景壁纸：`.alscene`，在主题包中为 `wallpaper.alscene` | 使用 XML 描述的动态壁纸，包含图片、效果、粒子、骨骼和关键帧。工程包含效果、动画或粒子时，从 Editor 导出的主题包中包含此文件。在沙盒中运行。需要 AnimeLogon 1.3。 | [场景格式](../skills/animelogon-scenes/reference/scene-format.md) |
 | 插件：`.alplugin` | 由插件自身的程序绘制的锁屏画面。契约版本为 `1`。 | [插件格式](../skills/animelogon-plugins/reference/plugin-format.md)、[引擎](../skills/animelogon-plugins/reference/engine.md) |
 
 ### 主题的格式版本
