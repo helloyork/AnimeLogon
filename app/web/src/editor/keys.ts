@@ -18,8 +18,6 @@ import { covering, keyPlace, movePlace, typedInto, watchKeyboard } from './keypl
 import { pageTakes } from './spacebar';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
-import { stageTimed } from './Timeline';
-import { headToStart, stepHead } from './clipview';
 import { timelineKey } from './timelinekeys';
 import { undoRedo } from './tools';
 import { keyTracks } from './keying';
@@ -120,17 +118,6 @@ export function pageKeys() {
       if (mark) { if (!mark.disabled && mark.getAttribute('aria-pressed') !== 'true') mark.click(); }
       else if (!posing() || !keyPose()) keyTracks();
       e.preventDefault();
-      return;
-    }
-    // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back
-    // and on (Timeline.tsx). Wherever the focus is but in a text box, or on what takes the key itself: the list of
-    // layers and the ruler, a slider, which Home takes to its start, and a list in the panel, which a comma opens to find
-    // an entry (the timeline's own lists pass them on themselves).
-    if (!typing && (type !== 'range' || e.key !== 'Home') && !mod && !e.altKey && !e.defaultPrevented && !target.closest?.('[role="combobox"]') && s.project && stageTimed()
-      && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
-      e.preventDefault();
-      if (e.key === 'Home') headToStart();
-      else stepHead(e.key === ',' ? -1 : 1);
       return;
     }
     if (typing || type === 'range' || target.closest?.('[data-own-keys], aside') || (loose && movePlace() === 'timeline')) return;

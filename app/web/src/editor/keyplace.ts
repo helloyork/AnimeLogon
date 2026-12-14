@@ -61,6 +61,10 @@ export function controlHas(el: EventTarget | null, controls = PRESSED): boolean 
   return typedInto(el) || (byKeys && !!(el as Element | null)?.closest?.(controls));
 }
 
+// Whether a button of the pointer is down: what it drags or draws is not to change under it.
+let held = false;
+export const pointerHeld = () => held;
+
 // Whether something is open over the page that has the keys: a menu, a dialog, a list of choices. A popover of the panel's
 // (.pop: how a value changes, a color) is not, nor a list that is part of the panel (a layer's shapes, its eyes), nor a
 // closed field's, which stays in the page unseen while the field has the focus.
@@ -70,7 +74,7 @@ export const covering = () =>
 // While a page with a stage is there (keys.ts useKeys).
 export function watchKeyboard() {
   keyboardTo('');
-  byKeys = going = false;
+  byKeys = going = held = false;
   const at = (e: Event) => {
     if (going) byKeys = true;
     keyboardAt(e.target);
@@ -80,15 +84,23 @@ export function watchKeyboard() {
   // lets go of it, or it would go on taking the keys.
   const pressed = (e: Event) => {
     byKeys = going = false;
+    held = true;
     const has = document.activeElement, was = has && has !== document.body ? partOf(has) : null;
     keyboardAt(e.target);
     if (was && now.root && was.root !== now.root) (has as HTMLElement).blur();
   };
+  const letGo = () => { held = false; };
   window.addEventListener('pointerdown', pressed, true);
+  window.addEventListener('pointerup', letGo, true);
+  window.addEventListener('pointercancel', letGo, true);
+  window.addEventListener('blur', letGo);  // the window's own: that of what had the focus does not bubble
   window.addEventListener('focusin', at, true);
   window.addEventListener('keydown', key, true);
   return () => {
     window.removeEventListener('pointerdown', pressed, true);
+    window.removeEventListener('pointerup', letGo, true);
+    window.removeEventListener('pointercancel', letGo, true);
+    window.removeEventListener('blur', letGo);
     window.removeEventListener('focusin', at, true);
     window.removeEventListener('keydown', key, true);
   };

@@ -66,7 +66,8 @@ const menu = new El('menu');
 const { look, key } = pageKeys();
 watchKeyboard();
 viewKeys(e => sheetKey(e, { rows: [], s: scene, step: 1 / 30 }));
-const press = el => listeners.get('pointerdown')({ target: el });
+const hold = el => listeners.get('pointerdown')({ target: el });
+const press = el => { hold(el); listeners.get('pointerup')({ target: el }); };
 const focused = el => { document.activeElement = el; el.blur = () => { document.activeElement = body; }; };
 const focus = el => listeners.get('focusin')({ target: el });
 const hit = (k, target = body, more = {}) => {
@@ -362,6 +363,17 @@ test('the panels, the help and the lock preview have keys, also from a field', (
   setState({ lock: null });
 });
 
+test('a tool is not changed while something is dragged', () => {
+  fresh();
+  press(picture);
+  assert.ok(early('h'));
+  hold(picture);
+  assert.ok(!early('h'));
+  assert.ok(!early('v'));
+  listeners.get('pointerup')();
+  assert.ok(early('h'));
+});
+
 test('a press is told by its modifiers and no others, whatever Shift and Alt make of the mark', () => {
   const p = (key, code, mods = '') => ({ key, code, ctrlKey: mods.includes('c'), altKey: mods.includes('a'), shiftKey: mods.includes('s'), metaKey: false });
   assert.ok(pressed(p('b', 'KeyB', 'c'), 'Ctrl+B'));
@@ -392,13 +404,17 @@ test('what is typed into is a field of text or numbers, and no slider, switch, l
   for (const other of [el('INPUT', 'range'), el('INPUT', 'checkbox'), el('INPUT', 'color'), el('BUTTON', 'button'), el('CANVAS'), body, {}, null]) assert.ok(!typedInto(other), JSON.stringify(other));
 });
 
-test('on a slider and a switch undo and the frames have their keys, and Home is the slider\'s', () => {
+test('on a slider and a switch undo and the stage\'s time have their keys, but for a slider come to with the keyboard, whose Home is its own', () => {
   fresh();
-  const field = type => Object.assign(new El('', panel, 'INPUT'), { type }), z = { ctrlKey: true }, was = pv.animated;
+  const field = type => Object.assign(new El('', panel, 'INPUT'), { type, what: type === 'range' ? ['input', '[role="slider"]'] : ['input'] }), z = { ctrlKey: true }, was = pv.animated;
   for (const type of ['range', 'checkbox']) assert.ok(hit('z', field(type), z), type);
   assert.ok(!hit('z', field('text'), z));
   pv.animated = true;
-  for (const k of [',', '.']) assert.deepEqual(['range', 'checkbox', 'text'].map(type => hit(k, field(type))), [true, true, false]);
-  assert.deepEqual(['range', 'checkbox', 'text'].map(type => hit('Home', field(type))), [false, true, false]);
+  const slider = field('range');
+  press(slider);
+  for (const k of [',', '.', 'Home']) assert.deepEqual([slider, field('checkbox'), field('text')].map(f => early(k, f)), [true, true, false], k);
+  tabbed(slider);
+  assert.ok(!early('Home', slider));
+  assert.ok(early(',', slider));
   pv.animated = was;
 });

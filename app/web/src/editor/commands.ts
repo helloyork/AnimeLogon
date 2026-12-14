@@ -10,7 +10,7 @@ import { boneTool, leaveBones, MODES, modeOpen, setBoneMode, setBoneTool, takeBo
 import { headNow, headToStart, openNow, seekHead, stepHead } from './clipview';
 import { exposed } from './exposed';
 import { keyBeside } from './keying';
-import { controlHas, keyPlace } from './keyplace';
+import { controlHas, keyPlace, pointerHeld } from './keyplace';
 import { canAnimate, chosen, duplicateLayers, findLayer, groundOf, hidden, scene, showLayers } from './scene';
 import { frameRate } from './stageclock';
 import { stageTimed } from './Timeline';
@@ -91,7 +91,8 @@ const CHOICES = 'select, [role="combobox"]', ENDS = `${CHOICES}, input, [role="s
 // True where the key was one of these and did what it does.
 export function commandKey(e: Press & { target: EventTarget | null; repeat?: boolean }): boolean {
   const s = getState();
-  if (!s.project || s.open?.id !== s.project.id) return false;
+  // Not while something is dragged or painted: a tool or a layer taken away from under it would end it halfway.
+  if (!s.project || s.open?.id !== s.project.id || pointerHeld()) return false;
   const typed = controlHas(e.target, /^(Home|End)$/.test(e.key) ? ENDS : CHOICES);
   // These are for where something is typed too.
   if (pressed(e, 'Ctrl+S')) {
