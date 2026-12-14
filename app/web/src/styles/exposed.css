@@ -4,8 +4,10 @@
 .project.exposing > .timeline:not(.exposed-preview) { display: none; }
 
 /* --- the list --- */
-.exposed-title { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
-.exposed-title .ititle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exposed-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); min-width: 0; height: 28px; overflow: hidden; }
+/* Where there is no room for how many there are, that is on a second line, out of sight, and the title is whole. */
+.exposed-title > * { line-height: 28px; }
+.exposed-title .ititle { min-width: 0; max-width: calc(100% - 28px - var(--s1)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exposed-title .num { flex: none; white-space: nowrap; }
 .layers .xtag { flex: none; margin-left: auto; padding: 0 var(--s1); color: var(--text-3); font-size: 12px; }
 .lrow.xgroup { min-height: 30px; color: var(--text-2); font-size: 12px; }

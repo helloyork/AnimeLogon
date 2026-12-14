@@ -343,7 +343,8 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
       {layer.kind === 'layer' && <ShapeWeights layer={layer} sections={sections} />}
       {layer.kind === 'fill' && <Section value="content" title={tr('scene.fill')} sections={sections}><Grid o={o('fill')} list={pick(own)} /></Section>}
       {layer.kind === 'particles' && <Particles layer={layer} sections={sections} />}
-      <EffectStack layer={layer} />
+      {/* Particles wear no effects: one chosen meanwhile goes on the background. */}
+      {(layer.kind !== 'particles' || layer.effects.length > 0) && <EffectStack layer={layer} />}
       <Section value="area" title={tr('scene.area')} sections={sections}>
         <AreaField layer={layer} on={layer.id} mask={layer.mask} clear={() => edit([{ do: 'set', id: layer.id, values: { mask: null } }])} />
       </Section>

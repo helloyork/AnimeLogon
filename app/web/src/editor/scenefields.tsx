@@ -426,7 +426,7 @@ export function BindPanel({ o, a, onClose }: { o: Owner; a: CatalogAttribute; on
   };
   const moves = number && a.moves;
   const ways: [Binding, Key, boolean][] = [
-    ['keys', 'moves.keys', moves],
+    ['keys', 'moves.keys', keyableOf(a)],
     ...(moves ? [['sound', 'moves.sound', true], ['data', 'moves.data', inputs.length > 0], ['wave', 'moves.time', true]] as [Binding, Key, boolean][] : []),
     ['user', 'moves.user', true],
   ];

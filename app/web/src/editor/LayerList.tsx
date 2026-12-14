@@ -241,7 +241,7 @@ export function LayerList() {
                 shown={instance ? instance.visible : !layer || r.bone ? null : !hidden(layer.attributes)}
                 attached={scene && layer && !r.bone ? attachedName(layer, scene) : ''} missing={!!instance?.missing} naming={!!naming && naming === nameKey(r)} lifted={held?.key === r.key} into={over?.into === r.id && r.kind === 'layer'}
                 line={over && !over.into && over.line === i ? over.depth : over && !over.into && over.line === rows.length && i === rows.length - 1 ? -1 - over.depth : null}
-                picture={r.kind === 'ground' ? <img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} />
+                picture={r.kind === 'ground' ? (scene?.assets.some(x => x.pixels && x.id === layer?.attributes.source) ? null : <img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} />)
                   : instance ? iconOf(instance) : r.kind === 'cut' ? <ShapePicture layer={layerOf(r.id)!} height={56} /> : null}
                 acts={acts} />
             );
