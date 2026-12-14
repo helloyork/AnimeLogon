@@ -194,6 +194,7 @@ Changes merged into the develop branch for the next release.
 - For screen readers, the button that opens the list of fonts or of places is named in AnimeLogon's display language. Before, its name began with an English word in every language.
 - In English and Japanese, the choice of a date's format and language that follows the clock ("Same as clock") fits its list and is no longer cut off.
 - On the theme page, while you drag the knob that turns a component, its reflection is shown as it will be. Before, it turned with the component until you let go, and then leaned the other way.
+- In the Editor, a figure whose breathing was turned into keyframes keeps its size while its weights, mesh, shapes or eyes are edited. Before, it was shown at twice its size there.
 
 ## 1.2.1
 
