@@ -201,19 +201,24 @@ std::vector<PresetField> PresetFields(const std::wstring &preset);
 // the mirror image starts at `gap` em beyond the edge, as strong as `opacity` there, and fades out
 // over `length` of the panel's extent across that edge. `angle` folds it about the edge in
 // perspective, as far as 75 degrees: towards the viewer (positive, like the other wall at a corner)
-// or away (negative, like a floor going back). `blur` softens it, em. A panel that names a
-// <reflection/> ready-made group in its `extend` (alc.h) is drawn with that group's values.
+// or away (negative, like a floor going back). `blur` softens it, em. Of a panel that is turned
+// (Panel::rotate), the edges are those of the box around it as it is drawn, so that it is mirrored
+// straight down, up or to a side of the display and leans the other way; with `turn` they are the
+// panel's own, and its reflection turns with it. A panel that names a <reflection/> ready-made group
+// in its `extend` (alc.h) is drawn with that group's values.
 enum class Edge { None, Bottom, Top, Left, Right };
 struct Reflection {
     Edge edge = Edge::None;
+    bool turn = false;
     float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, blur = 0.0f;
     bool operator==(const Reflection &o) const {
-        return edge == o.edge && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle && blur == o.blur;
+        return edge == o.edge && turn == o.turn && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle &&
+               blur == o.blur;
     }
     bool operator!=(const Reflection &o) const { return !(*this == o); }
 };
 // Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
-// the rest are numbers in their ranges.
+// turn a switch's (true, false, on, off); the rest are numbers in their ranges.
 bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
 // Sets one attribute of `r` from a value IsReflectionValue takes; false, and `r` unchanged, if it
 // does not take it.

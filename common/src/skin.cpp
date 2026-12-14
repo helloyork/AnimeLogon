@@ -786,6 +786,7 @@ const Offer kLargeOffers[] = {
 // ranges are what IsReflectionValue takes.
 const Offer kReflectionOffers[] = {
     {L"panel", L"edge", L"反射边", L"在面板的哪一条边外显示倒影。", Control::Choice, 0, 0, 0, L"none"},
+    {L"panel", L"turn", L"随组件旋转", L"开启时，倒影与组件一起旋转；关闭时，倒影始终沿屏幕的水平或垂直方向镜像。", Control::Toggle, 0, 0, 0, L"false"},
     {L"panel", L"opacity", L"强度", L"倒影紧贴边缘处的不透明度。", Control::Slider, 0, 1, 0.01, L"0.4"},
     {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
     {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
@@ -2383,6 +2384,12 @@ bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstr
                                                : (Edge)-1;
         if (edge == (Edge)-1) return false;
         r->edge = edge;
+        return true;
+    }
+    if (attribute == L"turn") {
+        const bool on = value == L"true" || value == L"on";
+        if (!on && value != L"false" && value != L"off") return false;
+        r->turn = on;
         return true;
     }
     const Offer *offer = ReflectionOffer(attribute);

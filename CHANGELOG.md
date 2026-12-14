@@ -95,6 +95,7 @@ Changes merged into the develop branch for the next release.
 - The settings page lists its groups on the left. Click one to go to it; the group you are reading is marked as you scroll.
 - **Display language**, in Settings and on the page that turns AnimeLogon on for the first time, has a globe beside its name, and so has the language menu on the setup program's first page, so that it can be found when the app is in a language you do not read.
 - In the Editor, what you have tuned can be kept as a preset of your own: choose **Save as preset…** in the menu of an effect, a particle layer, a chain of bones (its sway or its physics) or the camera. A preset keeps the values and everything that moves them, such as keyframes and clips, and a particle layer's pictures and curves over a lifetime; masks and areas stay with the picture they were made for. Your presets are listed under the built-in ones in **Preset** and shown on the stage as you point at them, and **Add effect…** has them in a group of their own, with moving thumbnails. **Manage presets…**, in the **⋯** menu there, renames, deletes and restores them, exports them to a file (.alpreset) and imports them from one; such a file can also be dropped on the Editor.
+- A component's reflection can turn with the component: switch on **Rotate with component** under **Properties › Reflection** on the component's page. Off, as before, a turned component is mirrored straight down, up or to a side of the screen. For component authors, `<reflection/>` takes `turn="true"`.
 
 ### Changed
 
@@ -189,6 +190,7 @@ Changes merged into the develop branch for the next release.
 - A message at the bottom of AnimeLogon's windows no longer takes clicks meant for what is under it; only the button in it does. Before, for the seconds it showed, what was under it could not be clicked.
 - For screen readers, the button that opens the list of fonts or of places is named in AnimeLogon's display language. Before, its name began with an English word in every language.
 - In English and Japanese, the choice of a date's format and language that follows the clock ("Same as clock") fits its list and is no longer cut off.
+- On the theme page, while you drag the knob that turns a component, its reflection is shown as it will be. Before, it turned with the component until you let go, and then leaned the other way.
 
 ## 1.2.1
 

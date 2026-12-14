@@ -79,6 +79,7 @@ import { pressWeights } from './weightbrush';
 import { pressShapes } from './shapepointer';
 import { boneLayer } from './rig';
 import { pickBone } from './posing';
+import { mirrorsUpright } from './readymade';
 import { chainPart, findLayer, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
@@ -1020,7 +1021,8 @@ export function Canvas() {
   // of, unless Ctrl is held. The panel turns about the point its anchor holds (boxview.cpp), so the
   // offsets carry that point round the middle with it (offsetsTurnedTo). Lifted where it can be, as a
   // move is: the stage turns the component's own layer at once, and the native side draws it turned
-  // exactly when the turn ends.
+  // exactly when the turn ends. Not with a reflection that stays upright: it would turn with the layer,
+  // and lean the other way once let go.
   function startTurn(e: ReactPointerEvent) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
@@ -1049,7 +1051,8 @@ export function Canvas() {
       setDraft({ inst, values: last });
       lf.step(last);
     };
-    const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(...latest));
+    const of = instOf(inst), upright = !!of && 'groups' in of && mirrorsUpright(of.groups, of.settings);
+    const lf = lifting(inst, !upright && canLift(inst, pk, g), gesture, () => latest && show(...latest));
     track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), (moved, cancelled) => {
       if (!moved) {
         lf.end();

@@ -3826,7 +3826,8 @@ constexpr float kFoldSign = 1.0f;
 // Where a panel's reflection goes. Its own frame has u running along the edge from `from` and d
 // going into the box from the edge: `into` takes the target's pixels to that frame, mirrored, so
 // that what lies d into the box is drawn d beyond the edge; `out` takes it back, `gap` beyond the
-// edge. Everything is on whole pixels, so that an unfolded reflection is its panel's pixels exactly.
+// edge. Everything is on whole pixels, so that an unfolded reflection is its panel's pixels exactly,
+// unless it turns with a panel that is turned by anything but quarters (`slanted`).
 struct Mirror {
     D2D1_POINT_2F from{}, along{}, outward{};
     float length = 0.0f;  // of the edge
@@ -3835,14 +3836,56 @@ struct Mirror {
     float uLow = 0.0f, uHigh = 0.0f;  // the u that what the panel draws covers
     float depth = 0.0f, blur = 0.0f;  // pixels
     D2D1_MATRIX_3X2_F into{}, out{};
+    bool slanted = false;
 };
 
-// `box` is what it is mirrored across, `area` all that the panel draws, both in the target's pixels.
-bool MirrorOf(const skin::Reflection &r, D2D1_RECT_F box, const D2D1_RECT_F &area, float px, Mirror *m) {
+// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too, turned
+// as the panel is.
+D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn) {
+    if (!plate) return own;
+    const D2D1_RECT_F r = parts::Covered(*plate, turn);
+    return D2D1::RectF(std::min(own.left, r.left), std::min(own.top, r.top), std::max(own.right, r.right), std::max(own.bottom, r.bottom));
+}
+
+// Where a box's `edge` is once the box is turned clockwise by `quarters` quarter turns.
+skin::Edge TurnedEdge(skin::Edge edge, int quarters) {
+    constexpr skin::Edge kRound[] = {skin::Edge::Top, skin::Edge::Right, skin::Edge::Bottom, skin::Edge::Left};
+    for (int i = 0; i < 4; ++i)
+        if (kRound[i] == edge) return kRound[(((i + quarters) % 4) + 4) % 4];
+    return edge;
+}
+
+// `own` is the panel's bound, `plate` a plate it has and `turn` how the two are turned (SkinView::Built's),
+// `area` all that the panel draws, in the target's pixels.
+bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn,
+              D2D1_RECT_F area, float px, Mirror *m) {
     if (r.edge == skin::Edge::None || r.opacity <= 0.0f) return false;
+    skin::Edge edge = r.edge;
+    D2D1_RECT_F box = MirroredBox(own.rect, plate, turn);
+    // One that turns with its panel is mirrored across the panel's own edge: after quarter turns that is
+    // another edge of the box around it, and still on whole pixels; after any other turn it is worked out
+    // on the panel as if it were not turned, and turned as the panel is.
+    D2D1::Matrix3x2F back = D2D1::Matrix3x2F::Identity();
+    if (r.turn && own.rotate != 0.0f) {
+        const float quarters = own.rotate / 90.0f;
+        back = *D2D1::Matrix3x2F::ReinterpretBaseType(&turn);
+        if (quarters == std::round(quarters)) {
+            edge = TurnedEdge(edge, (int)quarters);
+        } else if (back.Invert()) {
+            m->slanted = true;
+            // The panel's box is told turned about its own middle (Bound::frame): back to where `turn`
+            // turns it from.
+            const D2D1_POINT_2F at = D2D1::Point2F((own.frame.left + own.frame.right) / 2.0f, (own.frame.top + own.frame.bottom) / 2.0f);
+            const D2D1_POINT_2F from = back.TransformPoint(at);
+            const float dx = from.x - at.x, dy = from.y - at.y;
+            box = MirroredBox(D2D1::RectF(own.frame.left + dx, own.frame.top + dy, own.frame.right + dx, own.frame.bottom + dy), plate,
+                              D2D1::IdentityMatrix());
+            area = parts::Covered(area, back);
+        }
+    }
     box = D2D1::RectF(std::round(box.left), std::round(box.top), std::round(box.right), std::round(box.bottom));
     if (box.right <= box.left || box.bottom <= box.top) return false;
-    switch (r.edge) {
+    switch (edge) {
     case skin::Edge::Bottom:
         m->from = D2D1::Point2F(box.left, box.bottom), m->along = D2D1::Point2F(1, 0), m->outward = D2D1::Point2F(0, 1);
         break;
@@ -3871,6 +3914,7 @@ bool MirrorOf(const skin::Reflection &r, D2D1_RECT_F box, const D2D1_RECT_F &are
     // What the panel draws beside the box (shadows, a glow) is reflected too.
     m->uLow = level ? area.left - p.x : area.top - p.y;
     m->uHigh = level ? area.right - p.x : area.bottom - p.y;
+    if (m->slanted) m->into = back * m->into, m->out = m->out * turn;
     return m->uHigh > m->uLow;
 }
 
@@ -3890,14 +3934,6 @@ D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
         out = D2D1::RectF(std::min(out.left, x.x), std::min(out.top, x.y), std::max(out.right, x.x), std::max(out.bottom, x.y));
     }
     return out;
-}
-
-// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too, turned
-// as the panel is.
-D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn) {
-    if (!plate) return own;
-    const D2D1_RECT_F r = parts::Covered(*plate, turn);
-    return D2D1::RectF(std::min(own.left, r.left), std::min(own.top, r.top), std::max(own.right, r.right), std::max(own.bottom, r.bottom));
 }
 
 }  // namespace
@@ -3941,7 +3977,7 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
         const Built &b = s.panels[i];
         Mirror m;
         if (!b.bounds.empty() &&
-            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), a, b.px, &m)) {
+            MirrorOf(drawn_.panels[i].reflection, b.bounds.front(), b.mirrored, b.turn, a, b.px, &m)) {
             const D2D1_RECT_F r = MirrorArea(drawn_.panels[i].reflection, m);
             a = D2D1::RectF(std::min(a.left, r.left), std::min(a.top, r.top), std::max(a.right, r.right), std::max(a.bottom, r.bottom));
         }
@@ -4147,7 +4183,7 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
     if (panel.reflection.edge != skin::Edge::None)
         Reflect(target, b, panel, move, shown, kept, paint, [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
             Mirror m;
-            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), area, b.px, &m)) {
+            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, area, b.px, &m)) {
                 const D2D1_RECT_F r = Moved(MirrorArea(panel.reflection, m), move);
                 const D2D1_RECT_U region = D2D1::RectU((UINT32)std::clamp(std::floor(r.left), 0.0f, (float)targetSize.width),
                                                        (UINT32)std::clamp(std::floor(r.top), 0.0f, (float)targetSize.height),
@@ -4527,7 +4563,7 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     if (keep && made && Lands(b.reflected, move, size)) return lay(drawKept);
     Mirror m;
     if (b.bounds.empty() ||
-        !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), AreaOf(b, panel), b.px, &m))
+        !MirrorOf(r, b.bounds.front(), b.mirrored, b.turn, AreaOf(b, panel), b.px, &m))
         return;
     // Fading from its strength at the edge to nothing at `fade`, as (1 - d/fade)^1.6, which eases
     // into nothing rather than stopping: an opacity brush along d, in the reflection's frame.
@@ -4549,7 +4585,8 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     dc_->SetTarget(mirrored.Get());
     dc_->BeginDraw();
     dc_->SetTransform(D2D1::IdentityMatrix());
-    dc_->PushLayer(D2D1::LayerParameters1(D2D1::RectF(m.uLow, 0.0f, m.uHigh, m.reach), nullptr, D2D1_ANTIALIAS_MODE_ALIASED,
+    dc_->PushLayer(D2D1::LayerParameters1(D2D1::RectF(m.uLow, 0.0f, m.uHigh, m.reach), nullptr,
+                                          m.slanted ? D2D1_ANTIALIAS_MODE_PER_PRIMITIVE : D2D1_ANTIALIAS_MODE_ALIASED,
                                           D2D1::IdentityMatrix(), 1.0f, fading.Get()),
                    nullptr);
     dc_->SetTransform(m.into);
