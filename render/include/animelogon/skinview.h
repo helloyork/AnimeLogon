@@ -732,9 +732,15 @@ private:
     using Over = std::function<void(const std::function<void(const D2D1_MATRIX_3X2_F &base)> &draw)>;
     // Draws the panel's reflection (skin::Reflection) onto `target` through `lay`: what `paint` draws, mirrored,
     // faded, folded and blurred, moved by `move` and as visible as `shown`. With `keep`, from
-    // b.reflected, made first if it is not made for the reflection as it is.
+    // b.reflected, made first if it is not made for the reflection as it is. `through` is how what is drawn is
+    // to be seen afterwards: one laid by its corners and not blurred is drawn as seen so at once (`done`), which
+    // takes one picture less and is sharper.
+    struct SeenAs {
+        tilt::Projection seen;
+        bool done = false;
+    };
     void Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                 const std::function<void()> &paint, const Over &lay);
+                 const std::function<void()> &paint, const Over &lay, SeenAs *through = nullptr);
     // `bound` of a built panel in the target's pixels, seen as the panel is (Bound::tilt).
     static Bound BoundIn(const Built &b, Bound bound);
     // Reflect for a tilted panel: its reflection drawn flat, then seen as the panel is.

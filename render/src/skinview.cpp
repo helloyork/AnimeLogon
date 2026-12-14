@@ -4687,7 +4687,7 @@ void SkinView::Assemble(Built &b, const std::vector<float> &poses) {
 }
 
 void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                       const std::function<void()> &paint, const Over &lay) {
+                       const std::function<void()> &paint, const Over &lay, SeenAs *through) {
     const skin::Reflection &r = panel.reflection;
     // Kept once it is as visible two frames running, so that a fade does not make an image each frame,
     // and from the panel's second drawing, so that a panel built again each frame does not either.
@@ -4743,7 +4743,12 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     D2D1_MATRIX_3X2_F place = m.skew != 0.0f ? m.Skewed() * m.out : m.out;
     ComPtr<ID2D1Image> image = mirrored;
     if (m.laid) {
-        if (const ComPtr<ID2D1Image> laid = Seen(image.Get(), m.Laid())) image = laid;
+        tilt::Projection lies = m.Laid();
+        if (through && m.blur <= 0.0f) {
+            lies = lies.Then({m.out._11, m.out._21, m.out._31, m.out._12, m.out._22, m.out._32, 0, 0, 1}).Then(through->seen);
+            place = D2D1::IdentityMatrix(), through->done = true;
+        }
+        if (const ComPtr<ID2D1Image> laid = Seen(image.Get(), lies)) image = laid;
     } else if (r.angle != 0.0f) {
         ComPtr<ID2D1Effect> fold;
         if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D13DPerspectiveTransform, &fold))) {
@@ -4891,6 +4896,7 @@ void SkinView::ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &
     };
     if (b.reflected.bitmap && b.reflectedAs == panel.reflection && b.reflectedShown == shown) return image(b.reflected.bitmap.Get(), b.reflected.at);
     // Drawn flat as any panel's, from the panel painted flat, then seen as the panel is.
+    SeenAs through{b.tilt};
     Reflect(target, b, panel, D2D1::IdentityMatrix(), shown, false, [&] { dc_->DrawImage(b.flat.Get()); },
             [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
                 ComPtr<ID2D1CommandList> list;
@@ -4901,7 +4907,8 @@ void SkinView::ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &
                 draw(D2D1::IdentityMatrix());
                 dc_->SetTransform(D2D1::IdentityMatrix());
                 dc_->EndDraw();
-                const ComPtr<ID2D1Image> seen = SUCCEEDED(list->Close()) ? Seen(list.Get(), b.tilt) : nullptr;
+                ComPtr<ID2D1Image> seen;
+                if (SUCCEEDED(list->Close())) seen = through.done ? ComPtr<ID2D1Image>(list) : Seen(list.Get(), b.tilt);
                 Mirror m;
                 if (seen && keep && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, AreaOf(b, panel), b.px, &m) &&
                     KeepImage(&b.reflected, SeenBox(MirrorArea(panel.reflection, m), b.tilt), target->GetPixelSize(), true,
@@ -4910,7 +4917,7 @@ void SkinView::ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &
                 dc_->SetTarget(target);
                 dc_->BeginDraw();
                 if (seen) image(seen.Get(), D2D1::Point2F());
-            });
+            }, &through);
 }
 
 bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity) {

@@ -2447,9 +2447,10 @@ TEST(alcmotion_a_reflection_is_laid_by_its_far_corners) {
     const std::wstring mirrored = L"<settings><reflection edge=\"bottom\" opacity=\"1\" length=\"1\" gap=\"0\" angle=\"40\"/></settings><div extend=\"reflection\" anchor=\"center\" size=\"20\">"
                                   L"<div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
     const tilt::Lie lie{-0.8, 0.6, -0.2};
-    for (const bool tilted : {false, true}) {
+    // Blurred, it is softened as it lies on the panel before that is tilted; otherwise seen so at once.
+    for (const auto &[tilted, blur] : {std::pair{false, L"0"}, std::pair{true, L"0"}, std::pair{true, L"0.02"}}) {
         Canvas canvas;
-        std::map<std::wstring, std::wstring> values{{L"p1.reflection-plane", L"-0.8 0.6 -0.2"}};
+        std::map<std::wstring, std::wstring> values{{L"p1.reflection-plane", L"-0.8 0.6 -0.2"}, {L"reflection.blur", blur}};
         if (tilted) values[L"p1.plane"] = L"0.8 0 0.1 1 -0.02 0";
         CHECK(canvas.Show(mirrored, 50, nullptr, values));
         for (int i = 0; i < 4; ++i) canvas.Draw();
