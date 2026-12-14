@@ -135,8 +135,10 @@
 :is(.toolstrip, .tools-pop) .seg button { flex: 1 0 auto; }
 .tool-field { display: flex; align-items: center; gap: 6px; margin-left: var(--s1); color: var(--text-2); font-size: 12px; white-space: nowrap; }
 .tool-field .select { min-width: 68px; }
-.toolstrip > .fold { flex: none; color: var(--text-2); }
-.toolstrip > .fold.right { margin-left: auto; }
+/* What folds the panels, side by side at the end of the strip: filled while its panel shows. */
+.toolstrip > .panels { flex: none; display: flex; gap: 2px; margin-left: auto; }
+.toolstrip > .panels > .fold { color: var(--text-2); }
+.toolstrip > .panels > .fold:hover { color: var(--text-1); }
 .toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
 
 /* The timeline (editor/Timeline.tsx): a line of controls -- the buttons, the moment, how it plays, the length, automatic
@@ -181,7 +183,9 @@
   border-radius: 11px; background: color-mix(in srgb, var(--accent), transparent 85%); color: var(--accent); font-size: 12px; white-space: nowrap;
 }
 .time-line .time-held svg { width: 12px; height: 12px; }
-.time-line .time-loop[aria-pressed="true"] { color: var(--accent); }
+/* A switch among the buttons of a bar that is on. */
+.time-line .time-loop[aria-pressed="true"] { background: color-mix(in srgb, var(--accent), transparent 85%); color: var(--accent); }
+.time-line .time-loop + .time-loop { margin-left: 2px; }
 /* On, but not holding for the tracks selected. */
 .time-line .time-loop[aria-pressed="mixed"] { color: var(--warn); }
 /* What is dragged lands on, and what of that: one button beside the other. */
@@ -195,6 +199,9 @@
 .time-line .time-shows { min-width: 120px; margin-left: var(--s2); }
 .time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
 .time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
+/* Never cut off with the rest of the line where a narrow window leaves it no room. */
+.time-line .time-fold { position: sticky; right: 0; z-index: 1; background: var(--surface-1); }
+.time-line .time-fold:hover { background: var(--surface-3); }
 /* Where there is no room for all of it in a line, what is said twice goes first: how long it is, which its button says,
    and the word on the button for keys, which keeps its mark and its tip; then the steps of a frame, which have keys of
    their own. The list of tracks and what holds the clock are cut short as far as that takes. */
@@ -203,6 +210,10 @@
 @container time-line (max-width: 1050px) {
   .time-line .time-total { display: none; }
   .time-line .time-shows { min-width: 64px; }
+}
+@container time-line (max-width: 720px) {
+  .time-line button.time-length { display: none; }
+  .time-line .time-speed { min-width: 56px; }
 }
 @container time-line (max-width: 880px) {
   .time-line .time-step { display: none; }

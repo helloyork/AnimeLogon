@@ -13,7 +13,9 @@ import { boneLayer } from './rig';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
-import { keyPlace, movePlace, typedInto, watchKeyboard } from './keyplace';
+import { commandKey } from './commands';
+import { covering, keyPlace, movePlace, typedInto, watchKeyboard } from './keyplace';
+import { pageTakes } from './spacebar';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
 import { stageTimed } from './Timeline';
@@ -23,9 +25,9 @@ import { undoRedo } from './tools';
 import { keyTracks } from './keying';
 import { endPose, keyPose, nudgePose, posedBone } from './posing';
 
-// Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ and the stage's time (Home, comma, period)
-// anywhere but in a text box; Esc, Delete and the arrow keys act on the picture, never on a control in the panel or
-// the toolbar. Where nothing has the focus, they are for the part of the page pressed last (keyplace.ts): after the
+// Keys on a page with a stage (shortcuts.ts lists them). Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[, the space bar (spacebar.ts) and
+// what is one command wherever it is pressed (commands.ts: the tools, the panels, the stage's time) are taken anywhere but
+// in a text box; Esc, Delete and the arrow keys act on the picture, never on a control in the panel or the toolbar. Where nothing has the focus, they are for the part of the page pressed last (keyplace.ts): after the
 // timeline, its own (timelinekeys.ts), and after the panel or a bar Delete is for nothing.
 export function useKeys() {
   useEffect(() => {
@@ -43,25 +45,31 @@ export function useKeys() {
 export function pageKeys() {
   const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
   // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
-  // is not the page's. A popover of the panel's (.pop: how a value changes, a color) covers it for every key
-  // but undo and redo, which go on with what was changed in it. A list that is part of the panel (a layer's shapes,
-  // its eyes) is not over anything, nor is a closed field's, which stays in the page unseen while the field has focus.
+  // is not the page's (keyplace.ts covering). A popover of the panel's (.pop: how a value changes, a color) covers it for
+  // every key but undo and redo, which go on with what was changed in it, and the space bar.
   let covered = false, popped = false;
-  const look = () => {
-    covered = [...document.querySelectorAll('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]:not(aside [role="listbox"])')].some(e => e.checkVisibility());
+  const look = (e?: KeyboardEvent) => {
+    covered = covering();
     popped = !!document.querySelector('.pop[role="dialog"]');
+    if (!e || popped || e.isComposing || !pageTakes() || !commandKey(e)) return;
+    settle();
+    e.preventDefault();
+    e.stopPropagation();
   };
+  // What the arrow keys moved is one step before whatever else is done.
+  const settle = () => { endNudge(); endJoint(); endPose(); };
   const key = (e: KeyboardEvent) => {
     const s = getState();
     if (s.view !== 'theme' || !s.open || s.dialogs.length || s.lock || covered) return;
     const target = e.target as HTMLElement;
     const type = (target as HTMLInputElement).type, typing = typedInto(target);
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    // What the arrow keys moved is one step before whatever else is done.
-    if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); endPose(); }
+    if (!e.key.startsWith('Arrow') && e.key !== 'Shift') settle();
     if (mod && k === 'z' && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? 'redo' : 'undo'); return; }
     if (mod && k === 'y' && !typing) { e.preventDefault(); undoRedo('redo'); return; }
     if (popped) return;
+    // A number written with Enter is done with: the keys are the page's again, as after a click beside it.
+    if (e.key === 'Enter' && typing && target.inputMode === 'decimal' && target.closest?.('.project')) return target.blur();
     const loose = target === document.body, del = e.key === 'Delete' || e.key === 'Backspace';
     // The arrow keys and K go on being for what had them before a button over the timeline was pressed.
     const inTimeline = loose && keyPlace() === 'timeline', moves = e.key.startsWith('Arrow') || (!mod && k === 'k');

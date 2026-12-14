@@ -206,7 +206,7 @@ export function LayerList() {
         if (r?.open) fold(r.id, true);
         else if (r?.depth) go(rows.slice(0, at).reverse().find(x => x.depth < r.depth)?.key);
         break;
-      case 'Enter': case ' ': pick(key, e); break;
+      case 'Enter': pick(key, e); break;
       case 'F2': if (r && nameKey(r)) setNaming(nameKey(r)); break;
       default: return;
     }
@@ -258,7 +258,7 @@ export function LayerList() {
         {/* What the theme leaves to whoever uses it: a list of its own, in place of this one (ExposedList.tsx). */}
         {scene && (
           <div role="treeitem" aria-level={1} aria-selected={false} tabIndex={-1} className="lrow" onClick={() => openExposed(true)}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExposed(true); } }}>
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); openExposed(true); } }}>
             <span className="fold" /><span className="ic"><People16Regular /></span><span className="nm ellipsis">{tr('exposed.title')}</span>
             <span className="xtag num">{tr('exposed.count', { n: scene.settings.length, most: MAX_SETTINGS })}</span>
           </div>

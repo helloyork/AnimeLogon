@@ -14,9 +14,8 @@
 .time-keys > .time-fields { position: sticky; top: 28px; z-index: 3; flex-wrap: nowrap; height: 34px; padding: 0 var(--s2); overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-1); }
 .time-keys > .curves { position: sticky; z-index: 1; }
 .time-name.undrawn { color: var(--text-3); }
-.time-views { display: inline-flex; gap: 1px; margin-left: var(--s2); padding: 1px; border-radius: var(--r-sm); background: var(--bg-stage); }
-.time-views > button { min-width: 0; }
-.time-views > button.on { background: color-mix(in srgb, var(--accent), transparent 82%); color: var(--text-1); }
+.time-views { margin-left: var(--s2); }
+.time-views > .seg > button { padding: 0 10px; }
 
 /* A particle emitter's curves over a life. */
 .life-curve { display: flex; flex-direction: column; gap: var(--s2); }
@@ -85,4 +84,4 @@
 .pose-target { min-width: 88px; max-width: 160px; }
 .time-name .clip-tag.small { width: 14px; height: 14px; margin-left: 2px; padding: 0; background: color-mix(in srgb, var(--clip), transparent 30%); }
 .time-name .clip-tag.small + .track-switches { margin-left: auto; padding-left: 4px; }
-.bind-gap { flex: none; width: 22px; margin-right: -4px; }
+.bind-gap { flex: none; width: 22px; margin-right: -2px; }

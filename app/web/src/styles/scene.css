@@ -54,7 +54,7 @@
 /* --- a layer's effects, in the right column (editor/SceneView.tsx EffectStack): a heading, a card for each in
    the order they are applied, what adds another --- */
 .fx { margin: var(--s3) 10px var(--s2); }
-.fx-head { margin: 0 2px var(--s2); color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx-head { margin: 0 calc(var(--s3) + 1px) var(--s2); color: var(--text-1); font: 600 13px/20px var(--font); }
 .fx-stack { position: relative; display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s1); }
 .fx-stack > .drop-line { right: 0; }
 .fx-stack.moving, .fx-stack.moving * { cursor: grabbing; }
@@ -81,7 +81,7 @@
 .fx-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
 .fx-mask { display: flex; flex-direction: column; gap: var(--s2); }
 .fx-mask > .pgroup { margin: var(--s1) 0 0; color: var(--text-2); font: 600 12px/18px var(--font); }
-.fx > .add-row { margin-top: 2px; }
+.fx > .add-row { width: 100%; margin-top: 2px; }
 /* The pictures particles wear, each beside what takes it away; and their curves over their lives. */
 .worn { display: flex; flex-direction: column; gap: var(--s2); }
 .worn-none { margin: 0; color: var(--text-3); font-size: 12px; }
@@ -124,8 +124,7 @@
 
 /* --- the values --- */
 /* Before each label the place of its key frame mark; at the end of its control what it is bound to. */
-.props.scene-props { grid-template-columns: 14px 70px minmax(0, 1fr); column-gap: 6px; }
-:root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
+.props.scene-props { grid-template-columns: 14px calc(var(--label) - 14px) minmax(0, 1fr); column-gap: 6px; }
 .props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
 .props.scene-props:empty { display: none; }
 /* Above the cards, in line with what is in them. */
@@ -151,7 +150,7 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
   to { background: transparent; box-shadow: 0 0 0 3px transparent; }
 }
 @media (prefers-reduced-motion: reduce) { .scene-props :is(.plabel, .pctl).lit-chosen { animation: none; } }
-.bind { flex: none; display: grid; place-items: center; width: 22px; height: 24px; margin-right: -4px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; }
+.bind { flex: none; display: grid; place-items: center; width: 22px; height: 24px; margin-right: -2px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; }
 .bind > svg { width: 14px; height: 14px; }
 .bind:not(.on) { opacity: .6; }
 .bind:hover, .bind[aria-expanded="true"] { opacity: 1; background: var(--surface-hover); color: var(--text-1); }
@@ -181,8 +180,8 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 /* Values are put back by a button that comes over the unit while the row is pointed at: the sliders have the
    room it would take. */
 .scene-props .pctl, .bind-pop .pctl { position: relative; }
-.scene-props .pctl .preset { position: absolute; z-index: 1; right: 3px; width: 22px; border-radius: var(--r-xs); background: var(--surface-2); opacity: 0; pointer-events: none; }
-.scene-props .pctl:has(> .bind) .preset { right: 25px; }
+.scene-props .pctl:not(:has(> .bind, > .bind-gap)) { padding-right: 24px; }
+.scene-props .pctl .preset { position: absolute; z-index: 1; right: 25px; width: 22px; border-radius: var(--r-xs); background: var(--surface-2); opacity: 0; pointer-events: none; }
 .scene-props .pctl .preset:empty, .bind-pop .pctl .preset { display: none; }
 .scene-props .pctl:hover .preset, .scene-props .pctl:focus-within .preset { opacity: 1; pointer-events: auto; }
 .scene-props .ptoggle .preset:empty { display: none; }
@@ -200,6 +199,9 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .range2 > .slider::-webkit-slider-thumb { pointer-events: auto; }
 .range2 > .slider.over { z-index: 1; }
 .in-section { margin-top: var(--s3); }
+/* The gap of the card is room enough; buttons of one kind stand closer. */
+.sec-b > .in-section { margin-top: 0; }
+.sec-b > .in-section ~ .in-section, .sec-b > .props:has(> .in-section:last-child) + .in-section { margin-top: calc(-1 * var(--s1)); }
 .props > .in-section { grid-column: 1 / -1; margin-top: var(--s1); }
 /* In a popover as in a card: as wide as it is, one under the other. */
 .bind-pop > .in-section { display: flex; width: 100%; }
@@ -253,7 +255,7 @@ button.key-mark:disabled { cursor: default; opacity: .35; }
 .scene-props .num input, .bind-pop .num input { max-width: 5ch; }
 .scene-props .num, .bind-pop .num { gap: 2px; padding-inline: 7px; }
 @media (max-width: 1200px) {
-  .props.scene-props { grid-template-columns: 14px 58px minmax(0, 1fr); }
+  :root { --label: 72px; }
 }
 
 /* --- bones --- */

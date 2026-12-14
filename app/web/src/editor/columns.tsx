@@ -1,12 +1,13 @@
 // The Editor's side columns: the edge each shares with the stage is dragged to make it wider or narrower,
-// and drawn in past its narrowest it folds away, as it does on a double click; the buttons at the ends of
-// the tool strip fold them and bring them back. How they were left is kept in the page's own storage. A
+// and drawn in past its narrowest it folds away, as it does on a double click; three buttons side by
+// side at the end of the tool strip fold them and the timeline, and bring them back, as do their keys. How they were left is kept in the page's own storage. A
 // column the person has not touched has the width the window's size gives it (styles/outline.css). The
 // timeline under the stage is kept the same way (useDock); its edge is Timeline.tsx's.
 import { useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { PanelLeft16Regular, PanelRight16Regular } from '@fluentui/react-icons';
+import { PanelBottom20Filled, PanelBottom20Regular, PanelLeft20Filled, PanelLeft20Regular, PanelRight20Filled, PanelRight20Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { cx, IconButton } from '../ui/controls';
+import { withKey } from './shortcuts';
 import { dragged, LIMITS, parseColumns, parseDock, type Columns, type Dock, type Side } from './columnwidths';
 
 const STORED = 'editor.columns';
@@ -60,7 +61,7 @@ export function useDock() {
 }
 export type DockHeld = ReturnType<typeof useDock>;
 
-const NAMES = { left: 'layers.title', right: 'inspector.label' } as const;
+const NAMES = { left: 'layers.title', bottom: 'timeline.title', right: 'inspector.label' } as const;
 const STEP = 16;
 
 // The edge between a column and the stage.
@@ -116,11 +117,24 @@ export function Edge({ side, of }: { side: Side; of: Held }) {
   );
 }
 
-// Folds a column, or brings it back.
-export function FoldButton({ side, of }: { side: Side; of: Held }) {
-  const folded = of.columns[side].folded, name = tr(NAMES[side]);
+const ICONS = {
+  left: [<PanelLeft20Filled />, <PanelLeft20Regular />], bottom: [<PanelBottom20Filled />, <PanelBottom20Regular />], right: [<PanelRight20Filled />, <PanelRight20Regular />],
+};
+// Each folds what is at that side of the stage, or brings it back; filled while it shows. `timed` is whether there is a
+// timeline to fold.
+export function PanelButtons({ of, dock, timed }: { of: Held; dock: DockHeld; timed: boolean }) {
+  const one = (side: 'left' | 'bottom' | 'right', folded: boolean, fold: () => void, there = true) => {
+    const name = tr(NAMES[side]);
+    return (
+      <IconButton key={side} size="sm" className="fold" aria-expanded={!folded} disabled={!there} label={name} tip={withKey(tr(folded ? 'columns.show' : 'columns.hide', { name }), `panel.${side}`)}
+        icon={ICONS[side][folded || !there ? 1 : 0]} onClick={fold} />
+    );
+  };
   return (
-    <IconButton size="sm" className={cx('fold', side)} aria-expanded={!folded} label={name} tip={tr(folded ? 'columns.show' : 'columns.hide', { name })}
-      icon={side === 'left' ? <PanelLeft16Regular /> : <PanelRight16Regular />} onClick={() => of.fold(side, !folded)} />
+    <div className="panels" role="group" aria-label={tr('shortcuts.group.panels')}>
+      {one('left', of.columns.left.folded, () => of.fold('left', !of.columns.left.folded))}
+      {one('bottom', dock.dock.folded, () => dock.fold(!dock.dock.folded), timed)}
+      {one('right', of.columns.right.folded, () => of.fold('right', !of.columns.right.folded))}
+    </div>
   );
 }

@@ -15,6 +15,7 @@ import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
 import { PresetsDialog } from './Presets';
+import { Shortcuts } from './Shortcuts';
 import { CapabilitiesDialog } from './Capabilities';
 import { PublishComponentDialog } from '../steam/PublishComponentDialog';
 import { PublishDialog } from '../steam/PublishDialog';
@@ -69,6 +70,8 @@ function One({ d }: { d: DialogState }) {
       return <CreditDialog d={d} />;
     case 'monitor':
       return <MonitorDialog d={d} />;
+    case 'shortcuts':
+      return <Frame d={d} title={tr('shortcuts.title')} width={1080} actions={<Button onClick={close}>{tr('button.close')}</Button>}><Shortcuts /></Frame>;
     case 'presets':
       return <PresetsDialog d={d} />;
     case 'newTheme':

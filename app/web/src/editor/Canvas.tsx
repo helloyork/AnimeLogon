@@ -83,9 +83,11 @@ import { mirrorsUpright } from './readymade';
 import { chainPart, findLayer, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { stageClock } from './stageclock';
-import { stageAsks } from './clipview';
+import { headHeld, playHead, stageAsks } from './clipview';
 import { inputAsks } from './heldinput';
 import { typedInto } from './keyplace';
+import { useSpacebar } from './spacebar';
+import { stageTimed } from './Timeline';
 import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import { flatAbout, scaled, type Tilt } from '../tilt';
@@ -445,39 +447,11 @@ export function Canvas() {
     return () => window.removeEventListener('keydown', onKey);
   });
   const [panning, setPanning] = useState(false);
-  // The space bar held over the stage: the left button moves it too. A control reached by the keyboard since the
-  // pointer last moved there keeps the key.
-  const [space, setSpace] = useState(false), spaceRef = useRef(false);
-  useEffect(() => {
-    const hold = (on: boolean) => { spaceRef.current = on; setSpace(on); };
-    let pointed = false;
-    const onMove = (e: PointerEvent) => { pointed = !!well.current?.contains(e.target as Node); };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Tab' || e.key.startsWith('Arrow')) pointed = false;
-      if (e.code !== 'Space') return;
-      if (e.type === 'keyup') {
-        if (spaceRef.current) e.preventDefault();
-        return hold(false);
-      }
-      if (e.ctrlKey || e.altKey || e.metaKey || !pointed || typedInto(e.target)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) hold(true);
-    };
-    const gone = () => hold(false);
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('keyup', onKey, true);
-    window.addEventListener('blur', gone);
-    return () => {
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('keyup', onKey, true);
-      window.removeEventListener('blur', gone);
-    };
-  }, []);
+  // The space bar held over the stage: the left button moves it too. Pressed, it plays and pauses a project's.
+  const space = useSpacebar(well, { busy: busyDragging, play: s.project?.scene && stageTimed() ? () => playHead(headHeld()) : null });
   const onWellDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 1 && !(e.button === 0 && spaceRef.current)) return;
+    if (e.button !== 1 && !(e.button === 0 && space.held.current)) return;
+    space.used();
     // Nothing on the stage is pressed by it; of the middle button, no scrolling, which the browser would start.
     e.preventDefault();
     e.stopPropagation();
@@ -1261,7 +1235,7 @@ export function Canvas() {
             options={[{ value: 'lock', label: tr('canvas.page.lock') }, { value: 'sign-in', label: tr('canvas.page.sign_in') }]} />
         </div>
       )}
-      <div className={cx('well', space && 'movable', panning && 'panning')} ref={well} onPointerDownCapture={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
+      <div className={cx('well', space.on && 'movable', panning && 'panning')} ref={well} onPointerDownCapture={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>
         {stage.width > 0 && (
           <div

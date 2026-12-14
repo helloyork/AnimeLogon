@@ -234,3 +234,15 @@
 .own-presets > .unread { flex-direction: column; align-items: stretch; gap: 0; padding: var(--s2) 0; }
 .own-presets > .unread .t-cap { margin: 0; }
 .own-presets ~ .pgroup { margin: var(--s5) 0 var(--s1); color: var(--text-2); font: 600 12px/20px var(--font); }
+
+/* The Editor's keys (dialogs/Shortcuts.tsx): what each does, and on the right the keys as they are on the keyboard. */
+.shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 0 32px; max-height: calc(100vh - 220px); overflow-y: auto; margin-right: -8px; padding-right: 8px; font-size: 13px; line-height: 20px; }
+.shortcuts h3 { margin: 0 0 var(--s1); color: var(--text-2); font: 600 12px/18px var(--font); }
+.shortcuts section { margin-bottom: var(--s4); }
+.shortcuts dl { margin: 0; }
+.shortcuts dl > div { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 28px; border-bottom: 1px solid var(--border); }
+.shortcuts dt { min-width: 0; }
+.shortcuts dd { flex: none; display: flex; align-items: center; gap: 3px; margin: 0; }
+.shortcuts dd > i { width: 7px; }
+.shortcuts dd > i:last-child { display: none; }
+.shortcuts kbd { display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); color: var(--text-1); font: 12px/18px var(--font); }

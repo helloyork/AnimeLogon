@@ -7,6 +7,10 @@ import { boneLayer, holds, pictures } from './rig';
 import { ask, bonePart, canAnimate, chainPart, chainsOf, findLayer, groundOf, scene } from './scene';
 
 export type BoneMode = 'mesh' | 'adjust' | 'add' | 'weights' | 'pose' | 'shapes';
+// The modes in the order of the strip, which is that of the keys 1 to 6; and whether there is anything yet to use one on.
+export const MODES: BoneMode[] = ['adjust', 'add', 'weights', 'pose', 'mesh', 'shapes'];
+export const modeOpen = (mode: BoneMode, layer = boneLayer()) =>
+  mode === 'adjust' || mode === 'add' || (mode === 'mesh' || mode === 'shapes' ? !!layer?.attributes.rig : chainsOf(layer).length > 0);
 export type Brush = 'raise' | 'lower' | 'smooth';
 // What a press does to the shape that is selected (shapepointer.ts): nothing, with the stage showing the scene as it
 // plays; a stroke of the deform brush; or the vertices of the locked mesh picked and moved, scaled and turned. While it

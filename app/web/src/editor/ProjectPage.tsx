@@ -7,12 +7,13 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fl
 import { ArrowLeft16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { useEffect } from 'react';
 import { t as tr } from '../i18n';
-import { buildProject, closeProject, goBack, publishProject, renameProject, useStore, writeProject } from '../store';
+import { buildProject, closeProject, goBack, openDialog, publishProject, renameProject, useStore, writeProject } from '../store';
 import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddPanel } from './AddPanel';
 import { StageTools } from './BoneView';
 import { Canvas } from './Canvas';
-import { Edge, FoldButton, useColumns, useDock } from './columns';
+import { Edge, PanelButtons, useColumns, useDock } from './columns';
+import { setPanels } from './commands';
 import { EffectBrowser } from './EffectBrowser';
 import { openExposed, useExposed } from './exposed';
 import { ExposedList } from './ExposedList';
@@ -21,6 +22,7 @@ import { ExposedView } from './ExposedView';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
+import { keyOf } from './shortcuts';
 import { Timeline } from './Timeline';
 import { LockPreviewButton, UndoRedo } from './tools';
 // What each change is called, for undo and redo to say.
@@ -47,6 +49,16 @@ export function ProjectPage() {
   // the stage; closed with another project.
   const exposing = useExposed().open && !!p.scene;
   useEffect(() => () => openExposed(false), [p.id]);
+  const timed = !!p.scene && !exposing;
+  // The panels' keys fold them as they are now.
+  useEffect(() => {
+    setPanels({
+      left: () => columns.fold('left', !columns.columns.left.folded),
+      bottom: () => timed && dock.fold(!dock.dock.folded),
+      right: () => columns.fold('right', !columns.columns.right.folded),
+    });
+    return () => setPanels(null);
+  });
   // What is to be added is listed in the right column: folded, it comes back.
   useEffect(() => {
     if ((s.adding || s.browsing) && columns.columns.right.folded) columns.fold('right', false);
@@ -71,6 +83,7 @@ export function ProjectPage() {
               <MenuList>
                 <MenuItem disabled={busy} onClick={writeProject}>{tr('project.write')}</MenuItem>
                 <MenuItem onClick={renameProject}>{tr('theme.rename')}</MenuItem>
+                <MenuItem secondaryContent={keyOf('help')} onClick={() => openDialog({ kind: 'shortcuts' })}>{tr('shortcuts.title')}</MenuItem>
                 <MenuItem onClick={closeProject}>{tr('project.close')}</MenuItem>
               </MenuList>
             </MenuPopover>
@@ -81,9 +94,8 @@ export function ProjectPage() {
         {/* What the pointer does on the stage: one tool is chosen at a time, and what it can be set to goes
             after them. */}
         <div className="toolstrip" data-own-keys>
-          <FoldButton side="left" of={columns} />
           <StageTools />
-          <FoldButton side="right" of={columns} />
+          <PanelButtons of={columns} dock={dock} timed={timed} />
         </div>
         {exposing ? <ExposedList /> : <LayerList />}
         <div className="middle">
