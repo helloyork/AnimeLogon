@@ -472,6 +472,16 @@ function Worn({ layer }: { layer: SceneLayer }) {
 /* --- the camera --- */
 const CAMERA_NAMES: Record<string, Key> = { x: 'scene.camera.x', y: 'scene.camera.y', scale: 'scene.camera.scale', rotation: 'scene.camera.rotation' };
 const cameraSet = (at: number, motion: SceneMotion, values: object) => [{ do: 'motionSet', id: '', at, motion: { ...motion, ...values } }];
+// The two ends of a keyed track of the camera: what they are called, and their scale. A move is a part of the picture's side.
+const CAMERA_ENDS: Record<string, [Key, Key]> = {
+  x: ['scene.camera.from_place', 'scene.camera.to_place'], y: ['scene.camera.from_place', 'scene.camera.to_place'],
+  scale: ['scene.camera.from', 'scene.camera.to'], rotation: ['scene.camera.from_turn', 'scene.camera.to_turn'],
+};
+function cameraScale(property: string, bend?: number) {
+  const { width, height } = scene()!, side = property === 'x' ? width : height;
+  return property === 'scale' ? range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend }) : property === 'rotation' ? range(-10, 10, 1, 1, '°', { min: -180, max: 180 })
+    : range(-side / 10, side / 10, 100 / side, 2, tr(property === 'x' ? 'unit.picture_width' : 'unit.picture_height'), { min: -side, max: side });
+}
 const cameraSeconds = () => range(1, 60, 1, 1, tr('unit.seconds'), { min: 0.5, max: 600 });
 // How far a wave or a wander takes the camera, and how long it takes: here and where its bar on the timeline is pressed
 // (TrackBinding.tsx). `m` is the camera's `at`-th motion.
@@ -490,7 +500,7 @@ export function CameraWave({ m, at }: { m: SceneMotion; at: number }) {
 export function CameraView() {
   const s = useStore(), now = s.project!.scene!, sections = useSections('camera', ['scale', 'x', 'y', 'rotation']);
   const alone = [...new Set(now.camera.motions.filter(m => m.add === 'true').map(m => m.property))].filter(p => !now.camera.motions.some(m => m.property === p && m.add !== 'true'));
-  const set = cameraSet, seconds = cameraSeconds(), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 });
+  const set = cameraSet, seconds = cameraSeconds();
   return (
     <>
       <Head title={tr('layers.camera')} menu={<CameraItems />} />
@@ -500,14 +510,14 @@ export function CameraView() {
         if (m.add === 'true' || !CAMERA_NAMES[m.property]) return null;
         // Keys run over their own duration, their clip's length or the main timeline's: a change of it is of that
         // run, the keys spread over it as they lay over the old one.
-        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, keys = m.keys, run = runOf(m, now);
+        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, keys = m.keys, run = runOf(m, now), [first, last] = CAMERA_ENDS[m.property], ends = cameraScale(m.property, 2);
         return (
           <Section key={id} value={m.property} title={name} sections={sections}>
             <div className="props">
               {m.kind === 'keys' && keys && keys.length > 1 && (
                 <>
-                  <SceneNumber id={id + '-from'} label={tr('scene.camera.from')} value={+keys[0].value} scale={zoom} change={v => set(at, m, { keys: keys.map((k, i) => (i ? k : { ...k, value: v })) })} />
-                  <SceneNumber id={id + '-to'} label={tr('scene.camera.to')} value={+keys[keys.length - 1].value} scale={zoom} change={v => set(at, m, { keys: keys.map((k, i) => (i < keys.length - 1 ? k : { ...k, value: v })) })} />
+                  <SceneNumber id={id + '-from'} label={tr(first)} value={+keys[0].value} scale={ends} change={v => set(at, m, { keys: keys.map((k, i) => (i ? k : { ...k, value: v })) })} />
+                  <SceneNumber id={id + '-to'} label={tr(last)} value={+keys[keys.length - 1].value} scale={ends} change={v => set(at, m, { keys: keys.map((k, i) => (i < keys.length - 1 ? k : { ...k, value: v })) })} />
                   {'seconds' in run && (
                     <SceneNumber id={id + '-time'} label={tr('inspector.duration')} value={run.seconds} scale={seconds}
                       change={v => (m.clip ? [clipSet(m.clip, { length: v }, true)] : set(at, m, { duration: v, keys: keys.map(k => ({ ...k, at: +((+k.at / run.seconds) * v).toFixed(4) })) }))} />
@@ -525,12 +535,9 @@ export function CameraView() {
   );
 }
 function CameraAdded({ property }: { property: string }) {
-  const { width, height } = scene()!, side = property === 'x' ? width : height;
-  const scale = property === 'scale' ? range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10 }) : property === 'rotation' ? range(-10, 10, 1, 1, '°', { min: -180, max: 180 })
-    : range(-side / 10, side / 10, 100 / side, 2, tr(property === 'x' ? 'unit.picture_width' : 'unit.picture_height'), { min: -side, max: side });
   return (
     <>
-      <AddedTracks id="#camera" property={property} written={property === 'scale' ? '1' : '0'} scale={scale} />
+      <AddedTracks id="#camera" property={property} written={property === 'scale' ? '1' : '0'} scale={cameraScale(property)} />
       <Button size="sm" className="in-section" icon={<Add16Regular />} onClick={() => void addAdditive('#camera', property)}>{tr('track.add')}</Button>
     </>
   );

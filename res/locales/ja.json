@@ -2401,6 +2401,10 @@
   "scene.camera.rotation": "回転",
   "scene.camera.from": "開始時の倍率",
   "scene.camera.to": "終了時の倍率",
+  "scene.camera.from_place": "開始位置",
+  "scene.camera.to_place": "終了位置",
+  "scene.camera.from_turn": "開始角度",
+  "scene.camera.to_turn": "終了角度",
   "scene.area.edge": "境界",
 
   "scene_import.compressed": ".alscene は非圧縮 (格納) の zip ファイルである必要があります。",

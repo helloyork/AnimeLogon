@@ -2401,6 +2401,10 @@
   "scene.camera.rotation": "Rotation",
   "scene.camera.from": "From",
   "scene.camera.to": "To",
+  "scene.camera.from_place": "From",
+  "scene.camera.to_place": "To",
+  "scene.camera.from_turn": "From",
+  "scene.camera.to_turn": "To",
   "scene.area.edge": "Edge",
 
   "scene_import.compressed": "An .alscene file must be an uncompressed (stored) zip file.",

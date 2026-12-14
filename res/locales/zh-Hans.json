@@ -2401,6 +2401,10 @@
   "scene.camera.rotation": "旋转",
   "scene.camera.from": "起始缩放",
   "scene.camera.to": "结束缩放",
+  "scene.camera.from_place": "起始位置",
+  "scene.camera.to_place": "结束位置",
+  "scene.camera.from_turn": "起始角度",
+  "scene.camera.to_turn": "结束角度",
   "scene.area.edge": "边界",
 
   "scene_import.compressed": ".alscene 必须是未压缩（存储）的 zip 文件。",
