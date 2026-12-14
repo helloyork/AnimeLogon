@@ -553,7 +553,7 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     CHECK(page.Open(copy) && page.Now() == last && Projects::Recent() == std::vector<std::wstring>{copy});
     CHECK(page.Build() == Outcome::Done && Built(L"Harbour").size() == 1 && Made().size() == 1);
 
-    // Written to a file: what an importer reads, but for the scene it does not take from outside yet.
+    // Written to a file: what an importer reads, and takes while it takes scenes.
     const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
     const std::wstring file = box.dir + L"\\out.altheme";
     const std::atomic<bool> cancel{false};

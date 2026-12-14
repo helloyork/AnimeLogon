@@ -1389,8 +1389,8 @@ void Host::SendEnvironment() {
     }
     // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
-    // Whether this build takes scenes (the released app keeps them out for now): the settings
-    // that only scenes use are shown when it does.
+    // Whether this build takes scenes: the import of a scene and the settings that only scenes use
+    // are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
     // Whether this build takes web wallpapers: Wallpaper Engine's are offered with its videos when it does.
     w.Member(L"web", staging::kTakesWeb);
@@ -1432,6 +1432,7 @@ void Host::SendEnvironment() {
     w.Key(L"importable").BeginObject();
     Extensions(w, L"video", importable::kVideos);
     Extensions(w, L"picture", importable::kPictures);
+    Extensions(w, L"scene", importable::kScenes);
     Extensions(w, L"package", importable::kPackages);
     Extensions(w, L"component", importable::kComponents);
     w.EndObject();
@@ -4081,7 +4082,7 @@ std::wstring Host::ImportLabel() const {
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
     std::wstring label = i18n::Tr(j.plugin                                             ? "busy.checking_plugin"
                                   : j.component || (!importWallpaper_ && EndsWith(j.source, L".altheme")) ? "busy.reading"
-                                  : j.web || staging::LooksLikePicture(j.source)       ? "busy.processing"
+                                  : j.web || EndsWith(j.source, L".alscene") || staging::LooksLikePicture(j.source) ? "busy.processing"
                                                                                        : "busy.transcoding",
                                   {{L"name", name}});
     if (importJobs_.size() > 1)

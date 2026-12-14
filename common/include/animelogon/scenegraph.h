@@ -217,7 +217,9 @@ struct Document {
     const Clip *FindClip(std::wstring_view id) const;
 };
 
-bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why);
+// `newer` is set when the text is refused only because its format is newer than kFormat, so the settings app
+// can say that this scene needs a newer AnimeLogon.
+bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why, bool *newer = nullptr);
 // The canonical text of the document as parsed, always as format 3.
 std::string Write(const Document &document);
 // Each asset file as written in the package, and the name it has in the library, in a stable order.

@@ -1,5 +1,5 @@
 // What to import, asked before anything is opened. First a theme or a component. A theme then asks
-// which kind: a video, a picture, a theme package, Wallpaper Engine's wallpapers, or a web wallpaper's
+// which kind: a video, a picture, a scene, a theme package, Wallpaper Engine's wallpapers, or a web wallpaper's
 // folder -- which first asks whether it takes clicks on the logon screen; a component goes
 // straight to the component library's own import (a file dialog, then the administrator's approval).
 // Opened from a dialog that makes a theme (`from`), only the theme's kinds are asked about. Each
@@ -17,6 +17,7 @@ import {
   Globe20Regular,
   Image20Regular,
   ImageMultiple20Regular,
+  Layer20Regular,
   PuzzlePiece20Regular,
   Video20Regular,
   VideoClipMultiple20Regular,
@@ -28,8 +29,8 @@ import { closeDialog, importKind, importWebFolder, openDialog, useStore, type Di
 import type { ImportKind } from '../types';
 import { Button, IconButton, Switch, cx } from '../ui/controls';
 
-const ICONS: Record<ImportKind, ReactNode> = { video: <Video20Regular />, picture: <Image20Regular />, package: <Box20Regular /> };
-const KINDS: ImportKind[] = ['video', 'picture', 'package'];
+const ICONS: Record<ImportKind, ReactNode> = { video: <Video20Regular />, picture: <Image20Regular />, scene: <Layer20Regular />, package: <Box20Regular /> };
+const KINDS: ImportKind[] = ['video', 'picture', 'scene', 'package'];
 
 export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }> }) {
   const s = useStore();
@@ -77,7 +78,7 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
               </div>
             ) : (
               <div className="kinds">
-                {KINDS.map(k => (
+                {KINDS.filter(k => k !== 'scene' || s.env.scenes).map(k => (
                   // A file dialog follows, then the administrator's approval to install what is chosen.
                   <Kind key={k} icon={ICONS[k]} name={tr(`dialog.import.${k}`)} shield detail={tr(`dialog.import.${k}.detail`)}
                     types={types(s.env.importable[k])} unavailable={busy} onChoose={() => choose(k)} />

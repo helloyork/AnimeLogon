@@ -228,7 +228,7 @@ enum class Refusal {
     None,
     BuiltIn,     // it came with AnimeLogon
     Plugin,      // a plug-in draws the theme, which no item carries, or brought the component
-    Scene,       // the importer does not take scenes (staging.h kTakesScenes), so nobody could install it
+    Scene,       // its wallpaper is a scene and the importer takes none (staging.h kTakesScenes), so nobody could install it
     Subscribed,  // it was installed from someone's Workshop item
     Credited,    // its <credit> names the Workshop item its wallpaper comes from, as Wallpaper Engine's do
     Brought,     // the component came inside a theme, not on its own

@@ -456,6 +456,7 @@ class Checker {
 public:
     Document d;
     std::wstring error;
+    bool newer = false;  // refused for its format alone
     size_t nodes = 0, effects = 0, emitters = 0, particles = 0, order = 0, keys = 0;
     std::set<std::wstring> ids;
     // The ids of the additive keys among the motions being read (of a node, a bone or the camera): their weights
@@ -1402,7 +1403,8 @@ public:
         // Format 2 is read as 3: nothing it can say means anything else there.
         if (*format != L"3" && *format != L"2") {
             double v = 0;
-            if (Number(*format, &v) && v > kFormat) return Fail(root, L"this scene needs a newer AnimeLogon");
+            newer = Number(*format, &v) && v > kFormat;
+            if (newer) return Fail(root, L"this scene needs a newer AnimeLogon");
             return Fail(root, L"expected scene format 3");
         }
         double w = 1920, h = 1080;
@@ -1989,10 +1991,12 @@ xml::Limits TextLimits() {
 }
 }  // namespace
 
-bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why) {
+bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why, bool *newer) {
     Checker c;
     c.d.mode = mode;
-    if (!xml::Parse(utf8, &c.d.xml, &c.error, TextLimits()) || !c.Run()) { if (why) *why = c.error; return false; }
+    const bool read = xml::Parse(utf8, &c.d.xml, &c.error, TextLimits()) && c.Run();
+    if (newer) *newer = c.newer;
+    if (!read) { if (why) *why = c.error; return false; }
     // Whatever format it was read as, it is written as this one.
     for (auto &[k, v] : c.d.xml.attributes)
         if (k == L"format") v = std::to_wstring(kFormat);

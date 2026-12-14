@@ -3,8 +3,9 @@
 A theme is one wallpaper and up to 64 components placed over it, the background music the lock
 screen plays with it, and the greeting AnimeLogon plays at the desktop after each sign-in and unlock.
 Pieces of the wallpaper can stand in front of components: [layers](#layers).
-The wallpaper is a video, a picture or, from AnimeLogon 1.1 on, a web page
-([web wallpapers](#web-wallpapers-wallpaperalweb)). A theme package (`.altheme`) carries a theme
+The wallpaper is a video, a picture, from AnimeLogon 1.1 on a web page
+([web wallpapers](#web-wallpapers-wallpaperalweb)) or, from 1.3 on, a scene
+([scene wallpapers](#scene-wallpapers-wallpaperalscene)). A theme package (`.altheme`) carries a theme
 with its wallpaper, component, music, greeting, font and layer files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
 ## theme.xml (format 1, 2 or 3)
@@ -48,8 +49,9 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
 - `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `wallpaper.alweb` for a web wallpaper in the package (AnimeLogon 1.1 and later,
-    [below](#web-wallpapers-wallpaperalweb)); `default` for AnimeLogon's built-in wallpaper; `none`
-    for black.
+    [below](#web-wallpapers-wallpaperalweb)); `wallpaper.alscene` for a scene in the package
+    (AnimeLogon 1.3 and later, [below](#scene-wallpapers-wallpaperalscene)); `default` for AnimeLogon's
+    built-in wallpaper; `none` for black.
   - `fit`: `fill` (cover the display, cropping), `fit` (whole wallpaper, with bars) or `stretch`.
   - `focus`, format 2 only: the focal point, `x,y`, each from 0 to 1 measured from the wallpaper's
     top-left corner, with no spaces; default `0.5,0.5`, the middle. Where `fill` crops the wallpaper
@@ -188,7 +190,7 @@ these entries, with these lowercase names, and nothing else:
 | Entry | |
 |---|---|
 | `theme.xml` | required, at most 64 KB |
-| `wallpaper.mp4`, `.png`, `.jpg`, `.webp` or `.alweb` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)). |
+| `wallpaper.mp4`, `.png`, `.jpg`, `.webp`, `.alweb` or `.alscene` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)), `wallpaper.alscene` a scene's ([below](#scene-wallpapers-wallpaperalscene)). |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music ref>` names, at most 256 MB; none otherwise |
@@ -340,6 +342,18 @@ chosen.
   shows nothing within 15 seconds, stops answering or goes over is ended, and its still picture
   stays until someone has been at the desktop. After three locks in a row that end so, it shows its
   still picture until another wallpaper has been shown in its place.
+
+## Scene wallpapers (wallpaper.alscene)
+
+A scene is an animated wallpaper described by one XML file: pictures, effects, particles, bones and
+keyframes. In a theme package it is `wallpaper.alscene`, a zip file whose entries are all stored, holding
+`scene.xml` and the files it names. The same file imports on its own with **Import… › Theme › Animated
+picture (scene)**. A theme package that the Editor exports holds one when the project has effects, animation
+or particles. The `animelogon-scenes` skill describes how to write one by hand.
+
+When AnimeLogon exports a theme, each of the scene's settings has the value the theme gives it as its
+default. Importing the package draws the scene once, for its still picture and to measure how fast the PC
+draws it. AnimeLogon 1.2 and earlier refuse a package with a scene.
 
 ## Building one
 

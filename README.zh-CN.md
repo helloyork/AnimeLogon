@@ -8,15 +8,15 @@
 
 [English](README.md) · [下载](https://github.com/helloyork/AnimeLogon/releases/latest) · [文档](documentation/README.zh-CN.md) · [更新日志](CHANGELOG.zh-CN.md)
 
-AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片和网页壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
+AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片、网页和动态场景壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
 
 ## 功能
 
-- **壁纸**：视频、图片和网页，兼容 Wallpaper Engine 的视频壁纸和网页壁纸
+- **壁纸**：视频、图片、网页和动态场景，兼容 Wallpaper Engine 的视频壁纸和网页壁纸
 - **组件**：内置 40 余个；自定义组件使用 ALC（类 HTML/CSS 语法）编写
 - **主题**：包含一个壁纸和最多 64 个组件，可导出为单个 `.altheme` 文件
 - **主题轮播**：按时间间隔、每次锁屏或时段切换
-- **Editor**：提供图层、抠图、效果、骨骼和关键帧，支持导入 Photoshop 文件
+- **Editor**：创作动态主题，提供图层、抠图、效果、骨骼和关键帧，支持导入 Photoshop 文件
 - **登录界面**：背景与当前主题保持一致
 - **多显示器**：所有屏幕相同、跨屏显示或每个屏幕单独设置
 - **插件**：由外部程序绘制完整的锁屏画面
@@ -89,7 +89,6 @@ ARM64 版本、构建选项和测试见[从源码构建](documentation/building.
 
 ## 路线图
 
-- 场景壁纸
 - Steam 版，支持 Steam 创意工坊
 
 ## 参与贡献

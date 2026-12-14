@@ -78,8 +78,8 @@ Packed Pack(const Snapshot &project, const std::wstring &dir, bool pictures, con
 std::wstring DataIn(const std::wstring &root);
 
 // The same package staged in `dir`, an import directory (staging::NewImportDir), for --commit-package.
-// An .altheme from outside that holds a scene is still turned away (staging::kTakesScenes): the
-// project's own scene is staged beside the rest of its theme.
+// The project's own scene is staged beside the rest of its theme, whether or not the importer takes
+// an .altheme that holds one (staging::kTakesScenes).
 staging::Result Stage(const Snapshot &project, const std::wstring &dir, const std::atomic<bool> &cancel, const staging::Progress &progress);
 
 enum class Outcome {

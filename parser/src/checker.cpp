@@ -306,8 +306,6 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
         r->Error(L"theme.xml", newer ? L"its format is newer than this version of AnimeLogon reads" : why);
         return;
     }
-    if (t.wallpaper == L"wallpaper.alscene")
-        r->Note(L"theme.xml", L"theme.xml names a scene wallpaper, which this version of AnimeLogon does not import");
 
     const bool namesWallpaper = theme::IsPackageWallpaperRef(t.wallpaper);
     if (namesWallpaper && c.wallpaper.empty()) r->Error(L"theme.xml", L"theme.xml names " + t.wallpaper + L", which is missing");

@@ -20,7 +20,7 @@ An item is one of the two and stays it. There are no items for:
 - **plug-ins**: a plug-in's program runs as SYSTEM, so it is only ever installed from a file the person
   chose themselves, behind a warning of its own;
 - **themes a plug-in draws**: they show nothing without the plug-in;
-- **scenes**: the importer does not take them.
+- **scenes on their own** (`.alscene`): a theme whose wallpaper is a scene is a theme item like any other.
 
 An update of a component takes the place of the version installed before it, so the themes that show that
 one show it, and it keeps that one's data: what was filled in for it, its keys, what its scripts keep. A
@@ -109,8 +109,7 @@ workshop.json. An item its author deletes is gone from the Workshop; the theme i
 item, or that credits the Workshop item its wallpaper was imported from cannot be. Neither can a component that
 came with AnimeLogon, with a theme or a plug-in, or from someone else's item, or one in format 1, which has
 no package of its own. An Editor project is published as the theme it is built as, with its layers, its fonts
-and the values its author chose, without that theme being in their library. A theme or project whose wallpaper
-is a scene cannot be published while the settings app takes no scenes from others.
+and the values its author chose, without that theme being in their library, whether or not anything in it moves.
 
 ## Tags
 
@@ -126,7 +125,7 @@ tags without their groups, so no tag is in two.
 | Group | For | Which |
 |---|---|---|
 | `kind` | all | Exactly one. |
-| `type` | themes | The wallpaper: `Video`, `Picture`, `Web` or `Scene`. None for a theme without a wallpaper. Discover offers `Scene` only while the settings app takes scenes. |
+| `type` | themes | The wallpaper: `Video`, `Picture`, `Web` or `Scene`. None for a theme without a wallpaper. |
 | `genre` | themes | Exactly one, chosen by the author. |
 | `category` | components | Exactly one, by the component's `<meta category>`; `Uncategorized` without one. |
 | `resolution` | themes | By a video's or picture's shorter side: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high, `Portrait` when it is higher than wide. A scene, drawn at the display's resolution, has only `Ultrawide` or `Portrait`, by its stage. A web wallpaper is `Dynamic resolution`. |

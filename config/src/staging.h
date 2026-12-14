@@ -45,10 +45,11 @@ struct Origin {
 void Credit(const Origin &origin, animelogon::theme::Theme *theme);
 
 // Whether the importer takes scene wallpapers: .alscene files, and theme packages whose wallpaper
-// is a scene. While this is false both are turned away with a message, and the settings app's
-// file dialogs leave .alscene out. Scenes installed before stay, still play and still export;
-// the scene code is built and tested as before.
-inline constexpr bool kTakesScenes = false;
+// is a scene. While this is false both are turned away with a message, the settings app neither lists
+// scenes among what it imports nor shows the settings only they use, and a theme with one is not
+// published to the Workshop. Scenes installed before stay, still play and still export; the scene code
+// is built and tested as before.
+inline constexpr bool kTakesScenes = true;
 
 // Whether the importer takes web wallpapers (webimport.h): Wallpaper Engine's of type "web", folders
 // with a page, and theme packages whose wallpaper is one. While this is false all of them are turned

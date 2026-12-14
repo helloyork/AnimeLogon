@@ -9,16 +9,18 @@
 [简体中文](README.zh-CN.md) · [Download](https://github.com/helloyork/AnimeLogon/releases/latest) · [Documentation](documentation/README.md) · [Changelog](CHANGELOG.md)
 
 AnimeLogon is a customizable replacement for the Windows 10 and Windows 11 lock screen. It supports
-video, picture and web page wallpapers, with clocks, calendars, media controls, audio spectrums and
-other components placed over them.
+video, picture, web page and animated scene wallpapers, with clocks, calendars, media controls, audio
+spectrums and other components placed over them.
 
 ## Features
 
-- **Wallpapers:** videos, pictures and web pages, including Wallpaper Engine video and web wallpapers
+- **Wallpapers:** videos, pictures, web pages and animated scenes, including Wallpaper Engine video and
+  web wallpapers
 - **Components:** over 40 built in; custom components are written in ALC (HTML/CSS-like syntax)
 - **Themes:** a wallpaper and up to 64 components, exported as a single `.altheme` file
 - **Theme rotation:** at an interval, at each lock or by time period
-- **Editor:** layers, cut-outs, effects, bones and keyframes; imports Photoshop files
+- **Editor:** creates animated themes with layers, cut-outs, effects, bones and keyframes; imports
+  Photoshop files
 - **Sign-in screen:** background matched to the current theme
 - **Multiple displays:** duplicated, spanned or configured separately
 - **Plug-ins:** full lock screens drawn by external programs
@@ -98,7 +100,6 @@ See [Building from source](documentation/building.md) for ARM64, build options a
 
 ## Roadmap
 
-- Scene wallpapers
 - Steam edition with Steam Workshop support
 
 ## Contributing
