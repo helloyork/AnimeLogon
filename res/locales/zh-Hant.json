@@ -3019,7 +3019,7 @@
   "uninstall.problem.shortcut": "移除捷徑",
   "uninstall.problem.sign_in": "還原登入畫面背景設定",
   "uninstall.purge": "同時刪除主題、桌布和設定",
-  "uninstall.purge.detail": "不勾選時將會保留，重新安裝後可繼續使用。",
+  "uninstall.purge.detail": "包括在 Editor 中儲存的預設，「文件」中的專案保留。不勾選時將會保留，重新安裝後可繼續使用。",
   "uninstall.step.close_app": "關閉執行中的 AnimeLogon 和通知區域圖示",
   "uninstall.step.data": "刪除資料資料夾",
   "uninstall.step.done": "已完成",

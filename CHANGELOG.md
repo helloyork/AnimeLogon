@@ -157,10 +157,11 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 
 1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.1 or earlier, also read the upgrade notes of the versions below.
 2. **Shittim Logon plug-in**: Plug-in 2.2 needs AnimeLogon 1.3, so upgrade AnimeLogon first and then the plug-in. Plug-in 2.1 goes on working.
-3. **The programs move to drive C**: If AnimeLogon was installed on another drive, upgrading moves its programs to `C:\Program Files\AnimeLogon`. The theme library stays on the drive it was on.
-4. **Components larger than the screen may look different**: They now appear at the size and place that are set.
+3. **The programs move to drive C**: If AnimeLogon was installed on another drive, upgrading moves its programs to `C:\Program Files\AnimeLogon`. The theme library stays on the drive it was on. An icon pinned to the taskbar may have to be pinned again.
+4. **Some components may change in size or place**: Components larger than the screen now appear at the size and place that are set. On upright and other narrow displays, components that ran off the left or right side are moved in or made smaller.
 5. **Some third-party components may not load**: Components that switch the theme with `Theme.next()` or `Theme.previous()` need an update.
-6. **Themes made in 1.3 may not import in 1.2**: Themes with layers, animated pictures, or tilted or fitted components need 1.3. When you share a theme, ask the other person to upgrade.
+6. **Themes made in 1.3 may not import in 1.2**: Themes with layers or animated pictures, or with a 3D transform or an entrance delay set on a component, need 1.3. When you share a theme, ask the other person to upgrade.
+7. **Do not run an earlier setup program over 1.3**: If the theme library is on another drive, AnimeLogon no longer finds it. If that has happened, uninstall AnimeLogon without deleting the themes, then install 1.3 and choose the same drive.
 
 ### Known issues
 

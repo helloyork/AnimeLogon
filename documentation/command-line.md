@@ -33,7 +33,7 @@
 | Argument | Description |
 |---|---|
 | `--quiet` | Uninstalls without the wizard. Themes, wallpapers and settings are kept. |
-| `--quiet --purge` | Also deletes themes, wallpapers and settings. |
+| `--quiet --purge` | Also deletes themes, wallpapers and settings, and the presets saved in the Editor. Projects in `Documents` are kept. |
 
 | Exit code | Meaning |
 |---|---|

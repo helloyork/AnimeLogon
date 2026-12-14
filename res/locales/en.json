@@ -3019,7 +3019,7 @@
   "uninstall.problem.shortcut": "Removing shortcuts",
   "uninstall.problem.sign_in": "Restoring the sign-in background settings",
   "uninstall.purge": "Also delete my themes, wallpapers and settings",
-  "uninstall.purge.detail": "Leave this unchecked to keep them for a later installation.",
+  "uninstall.purge.detail": "This includes the presets saved in the Editor; projects in Documents are kept. Leave this unchecked to keep everything for a later installation.",
   "uninstall.step.close_app": "Closing AnimeLogon and its tray icon",
   "uninstall.step.data": "Deleting the data folder",
   "uninstall.step.done": "Done",

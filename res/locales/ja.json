@@ -3019,7 +3019,7 @@
   "uninstall.problem.shortcut": "ショートカットの削除",
   "uninstall.problem.sign_in": "サインイン画面の背景の設定の復元",
   "uninstall.purge": "テーマ、壁紙、設定も削除する",
-  "uninstall.purge.detail": "オフのままにすると保持され、再インストール後も使用できます。",
+  "uninstall.purge.detail": "Editor で保存したプリセットも含まれます。「ドキュメント」のプロジェクトは保持されます。オフのままにすると保持され、再インストール後も使用できます。",
   "uninstall.step.close_app": "AnimeLogon と通知領域のアイコンを終了しています",
   "uninstall.step.data": "データ フォルダーを削除しています",
   "uninstall.step.done": "完了",

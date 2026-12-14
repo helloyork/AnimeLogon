@@ -28,7 +28,7 @@ and the system, except as noted.
 | Location | Contents |
 |---|---|
 | `<library>\themes\`, `components\`, `wallpapers\` | Imported themes, components and wallpapers in normalized form, and the wallpaper of the default theme. |
-| `<library>\files\` | Sound, font, picture and video files selected for background music, greetings, text and web wallpaper settings. Each file is stored once as `<sha256>.<extension>`, with `<sha256>.ini` describing it. Unused sound, picture and video files are removed automatically. Font files are kept until deleted under **Settings > Fonts**; themes then use the default font. |
+| `<library>\files\` | Sound, font, picture and video files selected for background music, greetings, text and web wallpaper settings, and the shapes of theme layers. Each file is stored once as `<sha256>.<extension>`, with `<sha256>.ini` describing it. Unused sound, picture and video files are removed automatically. Font files are kept until deleted under **Settings > Fonts**; themes then use the default font. |
 | `<library>\stills\` | Still images shown before a scene or web wallpaper starts, `<theme id>-<hash>.bmp`. Created for themes with changed scene or web wallpaper settings and for scenes positioned by the display, one for each display aspect ratio in the latter case. Themes whose scene follows the time of day, the date or the battery have one more for each display aspect ratio, which is redrawn as the scene changes. |
 | `<library>\web-runs\` | Files written by `web.exe` on the lock screen, one folder for each run, removed when the run ends. |
 
@@ -44,6 +44,14 @@ with AnimeLogon for built-in components.
 | `secret.data` | Tokens entered on the **Component data** page, encrypted. |
 | `pictures\` | Pictures retrieved from the network, stored as `<16 hex digits>.bmp`. Deleted when no longer referenced. |
 | `store.data`, `private.data` | Data stored by the component. |
+
+## Editor
+
+| Location | Contents |
+|---|---|
+| `Documents\AnimeLogon\Projects\` | Projects, one folder each, unless another location was selected. Kept when AnimeLogon is uninstalled. |
+| `%LOCALAPPDATA%\AnimeLogon\presets\` | Presets saved by the user. Deleted with the themes and settings if that is selected when uninstalling. |
+| `%LOCALAPPDATA%\AnimeLogon\projects.txt` | Recently opened projects. |
 
 ## State
 
@@ -66,6 +74,7 @@ In `%ProgramData%\AnimeLogon\`.
 | `logs\plugin-<plug-in id>.log` | Output of the program of a plug-in. |
 | `logs\backends\<component id>.log` | Output of a background script on the sign-in screen at startup. |
 | `logs\frontends\<component id>.log` | Output of a frontend script. |
+| `%LOCALAPPDATA%\AnimeLogon\app.log`, `editor.log` | Logs of the settings app and the Editor. |
 | `%LOCALAPPDATA%\AnimeLogon\backends\<component id>.log` | Output and network requests of a background script on the lock screen of the user. |
 
 Crashes and timeouts of scripts are logged as `backend failure …` and `frontend failure …`. The component
