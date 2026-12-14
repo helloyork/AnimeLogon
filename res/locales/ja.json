@@ -725,6 +725,7 @@
   "effect.grain": "フィルム粒子",
 
   "error.cancelled": "キャンセルされました。",
+  "error.memory": "メモリが不足しているため、完了できません。ほかのプログラムを閉じてから、もう一度お試しください。",
   "error.temp_dir": "一時フォルダーを作成できませんでした。",
   "error.temp_file": "一時ファイルに書き込めませんでした。",
   "error.with_code": "{text} (エラー {code})",

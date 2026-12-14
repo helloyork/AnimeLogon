@@ -725,6 +725,7 @@
   "effect.grain": "顆粒",
 
   "error.cancelled": "已取消。",
+  "error.memory": "記憶體不足，無法完成此操作。請關閉其他程式後重試。",
   "error.temp_dir": "無法建立暫存資料夾。",
   "error.temp_file": "無法寫入暫存檔案。",
   "error.with_code": "{text}（錯誤 {code}）",

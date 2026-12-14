@@ -449,7 +449,14 @@ void Host::ProjectWork(const std::wstring &op, const std::wstring &label, int se
     Busy(label, 0);
     worker_ = std::thread([this, work = std::move(work)] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        projectResult_ = work([this](double f) { PostMessageW(hwnd_, kProjectProgress, (WPARAM)(std::clamp(f, 0.0, 1.0) * 100), 0); });
+        // A PSD of 8K with groups in groups takes a canvas of 130 MB for each of them.
+        try {
+            projectResult_ = work([this](double f) { PostMessageW(hwnd_, kProjectProgress, (WPARAM)(std::clamp(f, 0.0, 1.0) * 100), 0); });
+        } catch (const std::bad_alloc &) {
+            ALOG(L"project: there is not the memory for %s", projectOp_.c_str());
+            projectResult_ = {};
+            projectResult_.error = i18n::Tr("error.memory");
+        }
         if (SUCCEEDED(co)) CoUninitialize();
         PostMessageW(hwnd_, kProjectDone, 0, 0);
     });

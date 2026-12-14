@@ -725,6 +725,7 @@
   "effect.grain": "颗粒",
 
   "error.cancelled": "已取消。",
+  "error.memory": "内存不足，无法完成此操作。请关闭其他程序后重试。",
   "error.temp_dir": "无法创建临时目录。",
   "error.temp_file": "无法写入临时文件。",
   "error.with_code": "{text}（错误 {code}）",

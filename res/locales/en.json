@@ -725,6 +725,7 @@
   "effect.grain": "Film grain",
 
   "error.cancelled": "Canceled.",
+  "error.memory": "There isn't enough memory to finish this. Close other programs and try again.",
   "error.temp_dir": "A temporary folder couldn't be created.",
   "error.temp_file": "A temporary file couldn't be written.",
   "error.with_code": "{text} (error {code})",
