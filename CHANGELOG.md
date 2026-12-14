@@ -109,7 +109,7 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 
 ### Plug-ins
 
-- A plug-in's picture can have several layers, such as characters and desks, and components can be placed between any two of them. The plug-in has to support it, as Shittim Logon plug-in 2.2 does.
+- A plug-in's picture can have several layers, such as characters and desks, and components can be placed between any two of them. The plug-in has to support it.
 - A plug-in's music and voice play on the device chosen in **Settings › Sound › Output device**. Before, they always played on Windows' default device. The plug-in has to support it.
 - When Windows signs in automatically and goes to the desktop without the lock screen having been used, a plug-in that was working is no longer counted as having failed.
 - The theme of a plug-in whose picture is in front of components no longer turns black on the lock screen when **Blur** is set.
@@ -157,7 +157,7 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 ### Upgrade notes
 
 1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.1 or earlier, also read the upgrade notes of the versions below.
-2. **Shittim Logon plug-in**: Plug-in 2.2 needs AnimeLogon 1.3, so upgrade AnimeLogon first and then the plug-in. Plug-in 2.1 goes on working.
+2. **Plug-ins**: 1.2 refuses a plug-in that uses the new plug-in features, so upgrade AnimeLogon first and then the plug-in. Plug-ins made for 1.2 go on working.
 3. **The programs move to drive C**: If AnimeLogon was installed on another drive, upgrading moves its programs to `C:\Program Files\AnimeLogon`. The theme library stays on the drive it was on. An icon pinned to the taskbar may have to be pinned again.
 4. **Some components may change in size or place**: Components larger than the screen now appear at the size and place that are set. On upright and other narrow displays, components that ran off the left or right side are moved in or made smaller.
 5. **Some third-party components may not load**: Components that switch the theme with `Theme.next()` or `Theme.previous()` need an update.
