@@ -385,7 +385,6 @@ private:
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
     void RetryWallpaper(const std::wstring &id);
-    void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
     // The pictures the colours of components over wallpaper `ref` are chosen by
     // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
     // None for no wallpaper, which is black. The last few are kept.

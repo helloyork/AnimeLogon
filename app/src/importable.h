@@ -12,8 +12,7 @@ namespace app::importable {
 
 enum class Kind {
     Any,      // every kind in one dialog, as the page asked before it asked for a kind
-    Video,    // a video, as a new theme's wallpaper
-    Picture,  // a picture, as a new theme's wallpaper
+    Media,    // a video or a picture, as a new theme's wallpaper
     Scene,    // a scene (.alscene), as a new theme's wallpaper
     Package,  // a theme package (.altheme)
 };
@@ -39,11 +38,10 @@ std::wstring Patterns(const wchar_t *const (&extensions)[N]) {
     return out;
 }
 
-// The kind a page message names: "video", "picture", "scene" or "package". Anything else, and a
+// The kind a page message names: "media", "scene" or "package". Anything else, and a
 // message that names none, is Any.
 inline Kind KindNamed(const std::wstring &name) {
-    if (name == L"video") return Kind::Video;
-    if (name == L"picture") return Kind::Picture;
+    if (name == L"media") return Kind::Media;
     if (name == L"scene") return Kind::Scene;
     if (name == L"package") return Kind::Package;
     return Kind::Any;
@@ -51,8 +49,7 @@ inline Kind KindNamed(const std::wstring &name) {
 
 inline const wchar_t *NameOf(Kind kind) {
     switch (kind) {
-    case Kind::Video: return L"video";
-    case Kind::Picture: return L"picture";
+    case Kind::Media: return L"media";
     case Kind::Scene: return L"scene";
     case Kind::Package: return L"package";
     default: return L"any";
@@ -66,12 +63,19 @@ struct Filter {
     std::wstring patterns;
 };
 
+// The file dialog's types for a picture or a video: a theme's own wallpaper, or a new theme's.
+inline std::vector<Filter> WallpaperFilters() {
+    return {{"filter.media", Patterns(kPictures) + L";" + Patterns(kVideos)},
+            {"filter.pictures", Patterns(kPictures)},
+            {"filter.videos", Patterns(kVideos)},
+            {"filter.all", L"*.*"}};
+}
+
 // The file dialog's types for importing as a new theme: the kind's own first, which the dialog
 // opens on, then all files (the importer still tells a picture from a video by what the file is).
 inline std::vector<Filter> ThemeFilters(Kind kind) {
     switch (kind) {
-    case Kind::Video: return {{"filter.videos", Patterns(kVideos)}, {"filter.all", L"*.*"}};
-    case Kind::Picture: return {{"filter.pictures", Patterns(kPictures)}, {"filter.all", L"*.*"}};
+    case Kind::Media: return WallpaperFilters();
     case Kind::Scene: return {{"filter.scenes", Patterns(kScenes)}, {"filter.all", L"*.*"}};
     case Kind::Package: return {{"filter.themes", Patterns(kPackages)}, {"filter.all", L"*.*"}};
     default:
@@ -86,13 +90,5 @@ inline std::vector<Filter> ThemeFilters(Kind kind) {
 
 // The file dialog's types for importing a component.
 inline std::vector<Filter> ComponentFilters() { return {{"filter.components", Patterns(kComponents)}, {"filter.all", L"*.*"}}; }
-
-// The file dialog's types for a theme's own wallpaper, a picture or a video.
-inline std::vector<Filter> WallpaperFilters() {
-    return {{"filter.media", Patterns(kPictures) + L";" + Patterns(kVideos)},
-            {"filter.pictures", Patterns(kPictures)},
-            {"filter.videos", Patterns(kVideos)},
-            {"filter.all", L"*.*"}};
-}
 
 }  // namespace app::importable

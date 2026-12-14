@@ -40,12 +40,11 @@ export type Dialog = { id: number } & (
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'presets' }  // the author's own presets: to rename, delete, export and import (dialogs/Presets.tsx)
   | { kind: 'shortcuts' }  // the Editor's keys (dialogs/Shortcuts.tsx)
-  | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
   | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
-  | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
+  | { kind: 'import' }  // what to import
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
   | { kind: 'export'; theme: string; pictures: number; fonts: boolean }  // whether a theme's or the project's pictures are exported with it, and a theme's fonts beside it
@@ -886,17 +885,10 @@ export function workshopFlow(wallpaper: boolean) {
   send('workshop');
   openDialog({ kind: 'workshop', wallpaper });
 }
-// Bringing something in as a new theme: first what it is, then the file dialog for that kind
-// (app/src/importable.h) or Wallpaper Engine's wallpapers. Opened from another dialog, that one
-// stays under it until a kind is chosen, so Cancel goes back to it.
-export const importFlow = (from?: number) => openDialog({ kind: 'import', from });
-// The kind chosen: the dialog it was asked from closes, and the file dialog or Wallpaper Engine's
-// wallpapers follow.
-export function importKind(kind: ImportKind | 'workshop', from?: number) {
-  if (from !== undefined) closeDialog(from);
-  if (kind === 'workshop') workshopFlow(false);
-  else send('import', { kind });
-}
+// Bringing something in: first what it is (dialogs/Import.tsx), then, for a new theme from a file, the file dialog for that
+// kind (app/src/importable.h).
+export const importFlow = () => openDialog({ kind: 'import' });
+export const importKind = (kind: ImportKind) => send('import', { kind });
 
 // A web wallpaper from a folder the person picks (app/src/host.cpp ImportWebFolder), as a new theme
 // that takes clicks on the logon screen when `interactive`.

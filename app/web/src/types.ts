@@ -37,7 +37,7 @@ export interface Environment {
   examples: Example[];      // the examples installed, which the Editor's home page offers; none where there are none
   // The file types each kind of import takes, as extensions without the dot: the ones the file
   // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
-  importable: Record<ImportKind, string[]> & { component?: string[] };
+  importable: Record<'video' | 'picture' | 'scene' | 'package', string[]> & { component?: string[] };
   lang: string;        // the language the page is shown in: zh-Hans, zh-Hant, en or ja (i18n.ts)
   // The language the list shows as chosen: the person's own, else the one the installer recorded for
   // the machine (the one in use), or empty when it follows Windows.
@@ -58,7 +58,7 @@ export interface Environment {
 }
 
 // What a file brought in as a new theme can be; the `import` message names one.
-export type ImportKind = 'video' | 'picture' | 'scene' | 'package';
+export type ImportKind = 'media' | 'scene' | 'package';
 
 export type MonitorMode = 'duplicate' | 'span' | 'per-monitor';
 

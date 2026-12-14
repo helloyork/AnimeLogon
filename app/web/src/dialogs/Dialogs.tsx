@@ -8,7 +8,7 @@ import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { addToList, apply, closeDialog, copyText, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { addToList, apply, closeDialog, copyText, favoritesFirst, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import { Button, cx, Segmented, TextInput } from '../ui/controls';
 import { AgeDialog } from './Age';
 import { ImportDialog } from './Import';
@@ -74,8 +74,6 @@ function One({ d }: { d: DialogState }) {
       return <Frame d={d} title={tr('shortcuts.title')} width={1080} actions={<Button onClick={close}>{tr('button.close')}</Button>}><Shortcuts /></Frame>;
     case 'presets':
       return <PresetsDialog d={d} />;
-    case 'newTheme':
-      return <NewThemeDialog d={d} />;
     case 'wallpaper':
       return <WallpaperDialog d={d} />;
     case 'rotation':
@@ -328,33 +326,6 @@ function WallpaperGrid({ current, onPick, onImport, importLabel, importDetail, s
         </button>
       )}
     </div>
-  );
-}
-
-function NewThemeDialog({ d }: { d: Extract<DialogState, { kind: 'newTheme' }> }) {
-  const [name, setName] = useState(() => tr('dialog.new.default_name'));
-  const [wallpaper, setWallpaper] = useState('default');
-  const create = () => {
-    closeDialog(d.id);
-    send('newTheme', { name: name.trim() || tr('dialog.new.default_name'), wallpaper });
-  };
-  return (
-    <Frame d={d} title={tr('dialog.new.title')} wide actions={<>
-      <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      <Button variant="primary" shield onClick={create}>{tr('dialog.new.action')}</Button>
-    </>}>
-      <div className="dlg-stack">
-        <Labelled label={tr('dialog.name')} htmlFor="dlg-new-name">
-          <TextInput id="dlg-new-name" value={tr('dialog.new.default_name')} maxLength={40} autoFocus live={setName} />
-        </Labelled>
-        <Labelled label={tr('inspector.wallpaper')} hint={tr('dialog.new.hint')}>
-          {/* What to import is asked as on the library's Import, Wallpaper Engine included; this
-              dialog stays under that question until a kind is chosen. */}
-          <WallpaperGrid current={wallpaper} onPick={setWallpaper} importLabel={tr('dialog.new.import')} importDetail={tr('dialog.new.import.detail')}
-            onImport={() => importFlow(d.id)} />
-        </Labelled>
-      </div>
-    </Frame>
   );
 }
 

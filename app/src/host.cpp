@@ -3690,8 +3690,6 @@ void Host::OnMessage(const json::Value &m) {
         AddComponentTo(m[L"component"].Str(), m[L"theme"].Str());
     } else if (op == L"componentLog") {
         SendComponentLog(m[L"component"].Str());
-    } else if (op == L"newTheme") {
-        NewTheme(m[L"name"].Str(), m[L"wallpaper"].Str());
     } else if (op == L"copy") {
         CopyTheme(m[L"theme"].Str(), m[L"name"].Str());
     } else if (op == L"rename") {
@@ -5264,30 +5262,6 @@ Rechosen Host::Rechoose(const std::wstring &ref) {
                                autocolor::ForComponent(preview, skin, base, now, shape, edited.fit, focus)};
     }
     return out;
-}
-
-void Host::NewTheme(const std::wstring &name, const std::wstring &wallpaper) {
-    theme::Theme t;
-    t.name = name;
-    // A plugin belongs to the theme it came with (Library::PluginOf).
-    t.wallpaper = IsWallpaperRef(wallpaper) && !library_.IsPlugin(wallpaper) ? wallpaper : std::wstring(kDefaultWallpaper);
-    t.components.push_back({kClockComponent, kClockComponent, true, {}});
-    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
-    {
-        SkinPreview preview;
-        autocolor::ForTheme(preview, &t, FramesOf(t.wallpaper), autocolor::PrimaryShape(),
-                            [this](const std::wstring &component, skin::Skin *s) { return library_.LoadSkin(component, s); });
-    }
-    const std::wstring id = CommitTheme(t);
-    if (id.empty()) return;
-    library_.Reload();
-    library_.Open(id);
-    Toast(i18n::Tr("msg.created", {{L"name", name}}));
-    json::Writer w;
-    w.BeginObject().Member(L"type", L"navigate").Member(L"theme", id).EndObject();
-    Send(w);
-    RenderPreview();
-    SendState();
 }
 
 void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {

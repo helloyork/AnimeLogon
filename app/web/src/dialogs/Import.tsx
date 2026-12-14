@@ -1,13 +1,13 @@
-// What to import, asked before anything is opened. First a theme or a component. A theme then asks
-// which kind: a video, a picture, a scene, a theme package, Wallpaper Engine's wallpapers, or a web wallpaper's
-// folder -- which first asks whether it takes clicks on the logon screen; a component goes
+// What to import, asked before anything is opened. First a theme, Wallpaper Engine's wallpapers or a
+// component. A theme then asks which kind: a video or a picture, a scene, a theme package, or a web
+// wallpaper's folder -- which first asks whether it takes clicks on the logon screen. Wallpaper
+// Engine's wallpapers are chosen in a dialog of their own (dialogs/Workshop); a component goes
 // straight to the component library's own import (a file dialog, then the administrator's approval).
-// Opened from a dialog that makes a theme (`from`), only the theme's kinds are asked about. Each
-// kind says what it makes and which file types it takes; the types are the ones the native side's
-// file dialog lists for that kind (environment `importable`). Wallpaper Engine stays in the list
-// where it is not found, unavailable, saying why. While another import runs (the busy bar is up),
-// none is available. Plugins are left out: they are installed from the settings page, or by a double
-// click on the file.
+// Each kind says what it makes and which file types it takes; the types are the ones the native
+// side's file dialog lists for that kind (environment `importable`). Wallpaper Engine stays in the
+// list where it is not found, unavailable, saying why. While another import runs (the busy bar is
+// up), none is available. Plugins are left out: they are installed from the settings page, or by a
+// double click on the file.
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import {
@@ -19,23 +19,21 @@ import {
   ImageMultiple20Regular,
   Layer20Regular,
   PuzzlePiece20Regular,
-  Video20Regular,
   VideoClipMultiple20Regular,
 } from '@fluentui/react-icons';
 import { list, t as tr } from '../i18n';
 import { UacShield } from '../icons';
 import { send } from '../native';
-import { closeDialog, importKind, importWebFolder, openDialog, useStore, type Dialog as DialogState } from '../store';
+import { closeDialog, importKind, importWebFolder, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import type { ImportKind } from '../types';
 import { Button, IconButton, Switch, cx } from '../ui/controls';
 
-const ICONS: Record<ImportKind, ReactNode> = { video: <Video20Regular />, picture: <Image20Regular />, scene: <Layer20Regular />, package: <Box20Regular /> };
-const KINDS: ImportKind[] = ['video', 'picture', 'scene', 'package'];
+const ICONS: Record<ImportKind, ReactNode> = { media: <Image20Regular />, scene: <Layer20Regular />, package: <Box20Regular /> };
+const KINDS: ImportKind[] = ['media', 'scene', 'package'];
 
 export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }> }) {
   const s = useStore();
-  const asked = d.from !== undefined;
-  const [step, setStep] = useState<'what' | 'theme' | 'web'>(asked ? 'theme' : 'what');
+  const [step, setStep] = useState<'what' | 'theme' | 'web'>('what');
   const [interactive, setInteractive] = useState(false);
   const close = () => closeDialog(d.id);
   // The button that changes the step goes away with the step it is on, and the focus would go with it: out of the dialog,
@@ -48,12 +46,11 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
     (shown?.querySelector<HTMLElement>(`[data-opens="${was.current}"]`) ?? shown?.querySelector<HTMLElement>('.kind, input'))?.focus();
     was.current = step;
   }, [step]);
-  const choose = (kind: ImportKind | 'workshop') => {
-    close();
-    importKind(kind, d.from);
-  };
   const we = s.env.wallpaperEngine, busy = !!s.busy;
-  const types = (kinds: string[]) => list(kinds.map(e => '.' + e));
+  // A line may break before each type: after 、 it otherwise never does where a full stop follows.
+  const types = (kinds: string[]) => list(kinds.map(e => '\u200b.' + e));
+  const { importable } = s.env;
+  const taken = (kind: ImportKind) => types(kind === 'media' ? [...importable.video, ...importable.picture] : importable[kind]);
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface className="dialog" style={{ maxWidth: '480px' }}>
@@ -64,21 +61,24 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                 <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={() => setStep('theme')} />
                 {tr('dialog.import.web.title')}
               </span>
-            ) : step === 'theme' && !asked ? (
+            ) : step === 'theme' ? (
               <span className="kinds-title">
                 <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={() => setStep('what')} />
                 {tr('dialog.import.theme.title')}
               </span>
-            ) : step === 'theme' ? tr('dialog.import.theme.title') : tr('dialog.import.title')}
+            ) : tr('dialog.import.title')}
           </DialogTitle>
           <DialogContent ref={content}>
             {step === 'what' ? (
               <div className="kinds">
                 <Kind icon={<ImageMultiple20Regular />} name={tr('dialog.import.theme')} detail={tr('dialog.import.theme.detail')}
                   unavailable={busy} opens="theme" onChoose={() => setStep('theme')} />
+                {/* Its own dialog follows, whose Import asks for the approval. */}
+                <Kind icon={<VideoClipMultiple20Regular />} name="Wallpaper Engine" detail={tr(we ? 'dialog.import.we.detail' : 'dialog.import.we.missing')}
+                  types={tr('dialog.import.we.types')} unavailable={!we || busy} onChoose={() => { close(); workshopFlow(false); }} />
                 {/* A file dialog follows, then the administrator's approval to install what is chosen. */}
                 <Kind icon={<PuzzlePiece20Regular />} name={tr('dialog.import.component')} shield detail={tr('dialog.import.component.detail')}
-                  types={types(s.env.importable.component ?? [])} unavailable={busy}
+                  types={types(importable.component ?? [])} unavailable={busy}
                   onChoose={() => { close(); send('importComponent', { add: false }); }} />
               </div>
             ) : step === 'web' ? (
@@ -91,17 +91,8 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                 {KINDS.filter(k => k !== 'scene' || s.env.scenes).map(k => (
                   // A file dialog follows, then the administrator's approval to install what is chosen.
                   <Kind key={k} icon={ICONS[k]} name={tr(`dialog.import.${k}`)} shield detail={tr(`dialog.import.${k}.detail`)}
-                    types={types(s.env.importable[k])} unavailable={busy} onChoose={() => choose(k)} />
+                    types={taken(k)} unavailable={busy} onChoose={() => { close(); importKind(k); }} />
                 ))}
-                {/* A wallpaper brought in before, under a new theme: chosen in a dialog of its own, unless that
-                    is where this was opened from. */}
-                {!asked && (
-                  <Kind icon={<ImageMultiple20Regular />} name={tr('dialog.import.library')} detail={tr('dialog.import.library.detail')}
-                    onChoose={() => { close(); openDialog({ kind: 'newTheme' }); }} />
-                )}
-                {/* Its own dialog follows, whose Import asks for the approval. */}
-                <Kind icon={<VideoClipMultiple20Regular />} name="Wallpaper Engine" detail={tr(we ? 'dialog.import.we.detail' : 'dialog.import.we.missing')}
-                  types={tr('dialog.import.we.types')} unavailable={!we || busy} onChoose={() => choose('workshop')} />
                 {/* Whether it takes clicks is asked first; the folder dialog follows, then the approval. */}
                 {s.env.web && (
                   <Kind icon={<Globe20Regular />} name={tr('dialog.import.web')} detail={tr('dialog.import.web.detail')}
@@ -115,7 +106,6 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
             {step === 'web' && (
               <Button variant="primary" shield disabled={busy} onClick={() => {
                 close();
-                if (d.from !== undefined) closeDialog(d.from);
                 importWebFolder(interactive);
               }}>{tr('dialog.import.web.pick')}</Button>
             )}

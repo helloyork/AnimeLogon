@@ -828,18 +828,17 @@ TEST(AppJsonWritesWhatItReads) {
 
 TEST(AppImportOpensTheFileDialogOnTheKindChosen) {
     using namespace app::importable;
-    CHECK(KindNamed(L"video") == Kind::Video && KindNamed(L"picture") == Kind::Picture);
+    CHECK(KindNamed(L"media") == Kind::Media);
     CHECK(KindNamed(L"scene") == Kind::Scene && KindNamed(L"package") == Kind::Package);
     // A message without a kind, or with one this version does not know, gets every kind.
-    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"hologram") == Kind::Any && KindNamed(L"Video") == Kind::Any);
+    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"hologram") == Kind::Any && KindNamed(L"Media") == Kind::Any);
     CHECK(Patterns(kPackages) == L"*.altheme");
     CHECK(Patterns(kVideos) == L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv");
 
-    const std::vector<Filter> video = ThemeFilters(Kind::Video);
-    CHECK(video.size() == 2 && std::string(video[0].name) == "filter.videos" && video[0].patterns == Patterns(kVideos));
-    CHECK(std::string(video[1].name) == "filter.all" && video[1].patterns == L"*.*");
-    const std::vector<Filter> picture = ThemeFilters(Kind::Picture);
-    CHECK(picture.size() == 2 && std::string(picture[0].name) == "filter.pictures" && picture[0].patterns == Patterns(kPictures));
+    // A video or a picture, both at once and then each alone, as for a theme's own wallpaper.
+    const std::vector<Filter> media = ThemeFilters(Kind::Media);
+    CHECK(media.size() == 4 && std::string(media[0].name) == "filter.media" && media[0].patterns == Patterns(kPictures) + L";" + Patterns(kVideos));
+    CHECK(media[1].patterns == Patterns(kPictures) && media[2].patterns == Patterns(kVideos) && media[3].patterns == L"*.*");
     const std::vector<Filter> scene = ThemeFilters(Kind::Scene);
     CHECK(scene.size() == 2 && std::string(scene[0].name) == "filter.scenes" && scene[0].patterns == L"*.alscene");
     const std::vector<Filter> package = ThemeFilters(Kind::Package);
