@@ -4,7 +4,7 @@ Each example is made of a photograph that its photographer has dedicated to the 
 (https://creativecommons.org/publicdomain/zero/1.0/): it may be copied, changed and used, also commercially,
 without asking. AnimeLogon has cropped and scaled the photographs, removed dust spots and hot pixels, and separated
 the stars of the second one from its sky. The scenes and the masks, and the mist of the third example, were made
-for AnimeLogon and are part of it, under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/).
+for AnimeLogon and are dedicated to the public domain under CC0 1.0 as well.
 
 lake
   "Reflection 1" by Brigitta Schneiter

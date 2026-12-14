@@ -13,7 +13,7 @@ below. Releases up to 0.1.0-alpha were published under the MIT License.
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
 | Sources of the built-in components, `common/components/*.alc` | MPL 2.0, or the MIT License of the component skill |
 | `res/places/places.bin`, the place list searched by place settings | [CC BY 4.0](../res/places/NOTICE.txt); based on data from [GeoNames](https://www.geonames.org/) |
-| Photographs in `res/examples/`, the examples of the Editor | [CC0 1.0](../res/examples/NOTICE.txt), by Brigitta Schneiter, CangemiY and Gabriel Santiago |
+| `res/examples/`, the examples of the Editor | [CC0 1.0](../res/examples/NOTICE.txt); photographs by Brigitta Schneiter, CangemiY and Gabriel Santiago |
 
 Components derived from the skill or from the built-in components are not required to use the MPL.
 

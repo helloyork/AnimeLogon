@@ -103,7 +103,7 @@ ARM64 版本、构建选项和测试见[从源码构建](documentation/building.
 
 Mozilla Public License 2.0 © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)。
 
-以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、地点列表 `res/places/places.bin` 和 `res/examples/` 中的照片以外的所有文件：
+以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`res/examples/` 和地点列表 `res/places/places.bin` 以外的所有文件：
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
