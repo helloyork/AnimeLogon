@@ -201,7 +201,10 @@ std::vector<PresetField> PresetFields(const std::wstring &preset);
 // the mirror image starts at `gap` em beyond the edge, as strong as `opacity` there, and fades out
 // over `length` of the panel's extent across that edge. `angle` folds it about the edge in
 // perspective, as far as 75 degrees: towards the viewer (positive, like the other wall at a corner)
-// or away (negative, like a floor going back). `blur` softens it, em. Of a panel that is turned
+// or away (negative, like a floor going back); `perspective` is how much of it shows, 1 as from an
+// eye 12 em away, 0 none: folded, then, it is only shorter, and its far end as wide as its near one.
+// `skew` slants it, its far end to a side, by that many degrees as seen on the display, as far as 60:
+// to the right, or downwards beyond a left or right edge, when positive. `blur` softens it, em. Of a panel that is turned
 // (Panel::rotate), the edges are those of the box around it as it is drawn, so that it is mirrored
 // straight down, up or to a side of the display and leans the other way; with `turn` they are the
 // panel's own, and its reflection turns with it. A panel that names a <reflection/> ready-made group
@@ -210,10 +213,10 @@ enum class Edge { None, Bottom, Top, Left, Right };
 struct Reflection {
     Edge edge = Edge::None;
     bool turn = false;
-    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, blur = 0.0f;
+    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, perspective = 1.0f, skew = 0.0f, blur = 0.0f;
     bool operator==(const Reflection &o) const {
         return edge == o.edge && turn == o.turn && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle &&
-               blur == o.blur;
+               perspective == o.perspective && skew == o.skew && blur == o.blur;
     }
     bool operator!=(const Reflection &o) const { return !(*this == o); }
 };

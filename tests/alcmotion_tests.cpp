@@ -2864,7 +2864,7 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     // does not, has none.
     const auto c = Compile(L"<settings><properties><reflection edge=\"bottom\" opacity=\"0.5\" angle=\"-30\"/></properties></settings>"
                            L"<div extend=\"reflection\">a</div><div>b</div>");
-    CHECK(c && c->groups.size() == 1 && c->settings.size() == 7);
+    CHECK(c && c->groups.size() == 1 && c->settings.size() == 9);
     if (!c) return;
     CHECK(c->groups[0].preset == alc::Preset::Reflection && c->groups[0].properties && c->settings[0].id == L"reflection.edge");
     const skin::Resolved r = alc::Instance(c, {{L"reflection.edge", L"left"}, {L"reflection.blur", L"0.1"}, {L"reflection.gap", L"9"}})
@@ -2876,9 +2876,9 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
           p.gap == 0.05f);  // a gap of 9 is out of range
     CHECK(r.panels[1].reflection == skin::Reflection{});
 
-    // The settings app offers its seven settings, kept under reflection.<id>; the parts are the panels.
+    // The settings app offers its nine settings, kept under reflection.<id>; the parts are the panels.
     const skin::Skin s = skin::FromFormat2(c, L"");
-    CHECK(s.settings.size() == 7 && s.settings[0].group == L"reflection" && skin::Parts(s).size() == 2);
+    CHECK(s.settings.size() == 9 && s.settings[0].group == L"reflection" && skin::Parts(s).size() == 2);
     CHECK(s.settings[0].kind == skin::SettingKind::Choice && s.settings[0].options.size() == 5 && s.settings[0].fallback == L"bottom");
     CHECK(skin::Accepts(s, L"reflection.angle", L"-75") && !skin::Accepts(s, L"reflection.angle", L"76"));
     CHECK(skin::Accepts(s, L"reflection.edge", L"right") && !skin::Accepts(s, L"reflection.edge", L"middle"));
@@ -2927,10 +2927,10 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     // shorter. A wide block shows the perspective best.
     const std::wstring wide = L"<settings><reflection/></settings>"
                               L"<div anchor=\"center\" margin=\"0\" size=\"20\" extend=\"reflection\"><div style=\"width: 6em; height: 1em; background: #FF0000\"></div></div>";
-    auto folded = [&](const wchar_t *angle, int *nearWidth, int *farWidth, int *rows) {
+    auto folded = [&](const wchar_t *angle, int *nearWidth, int *farWidth, int *rows, const wchar_t *perspective = L"1") {
         Canvas canvas;
         std::map<std::wstring, std::wstring> values = strong;
-        values[L"reflection.angle"] = angle;
+        values[L"reflection.angle"] = angle, values[L"reflection.perspective"] = perspective;
         if (!canvas.Show(wide, 50, nullptr, values)) return false;
         const std::vector<uint8_t> p = canvas.Draw();
         if (p.empty() || std::lround(canvas.BoundOf(L"p1").bottom) != bottom) return false;
@@ -2945,6 +2945,14 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     std::printf("  folded +45: near %d far %d rows %d; -45: near %d far %d rows %d\n", n0, f0, rows0, n1, f1, rows1);
     CHECK(f0 > n0 + 4 && f1 < n1 - 4);
     CHECK(rows1 < height && rows1 > height / 3);
+    // Without perspective it is as wide all the way, and as short folded either way; with more, its far end
+    // is wider still.
+    int n2 = 0, f2 = 0, rows2 = 0, n3 = 0, f3 = 0, rows3 = 0, n4 = 0, f4 = 0, rows4 = 0;
+    CHECK(folded(L"45", &n2, &f2, &rows2, L"0") && folded(L"-45", &n3, &f3, &rows3, L"0") && folded(L"45", &n4, &f4, &rows4, L"2"));
+    std::printf("  no perspective, +45: near %d far %d rows %d; -45: near %d far %d rows %d; twice, +45: near %d far %d\n", n2, f2, rows2, n3, f3,
+                rows3, n4, f4);
+    CHECK(std::abs(f2 - n2) <= 1 && std::abs(f3 - n3) <= 1 && std::abs(rows2 - rows3) <= 1 && rows2 < height && rows2 > height / 3);
+    CHECK(f4 > f0 + 4);
 
     // Across the other edges too: to the left of the block, as strong as below it.
     Canvas left;
@@ -2955,6 +2963,19 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     const int y = (int)std::lround((box.top + box.bottom) / 2), x = (int)std::lround(box.left);
     CHECK(side.size() == px.size() && side[((size_t)y * Canvas::kWidth + x - 2) * 4 + 2] > 220 &&
           side[((size_t)y * Canvas::kWidth + x - 2 * height - 4) * 4 + 2] == 0);
+
+    // A panel so tall that, folded far, it would reach the eye: it is enlarged no more than it can be shown,
+    // and what it can touch stays within that (and a few pixels around the panel, enlarged too).
+    Canvas tall;
+    std::map<std::wstring, std::wstring> steep = strong;
+    steep[L"reflection.edge"] = L"top", steep[L"reflection.angle"] = L"75", steep[L"reflection.perspective"] = L"3";
+    CHECK(tall.Show(L"<settings><reflection/></settings><div anchor=\"bottom\" margin=\"0\" size=\"5\" extend=\"reflection\">"
+                    L"<div style=\"width: 2em; height: 8em; background: #FF0000\"></div></div>", 50, nullptr, steep));
+    const std::vector<uint8_t> drawn = tall.Draw();
+    const D2D1_RECT_F stands = tall.BoundOf(L"p1");
+    CHECK(drawn.size() == px.size() && tall.view.Reach(0, &reach) && reach.right - reach.left < 6.5f * (stands.right - stands.left) &&
+          stands.top - reach.top < 5.5f * (stands.bottom - stands.top));
+    if (drawn.size() == px.size()) CHECK(span(drawn, (int)std::lround(stands.top) - 3, 100) >= (int)(stands.right - stands.left) - 1);
 }
 
 TEST(alcmotion_a_reflection_turns_with_its_panel_or_stays_upright) {
@@ -2982,12 +3003,13 @@ TEST(alcmotion_a_reflection_turns_with_its_panel_or_stays_upright) {
         SkinView::Bound bound;
         D2D1_RECT_F reach{};
     };
-    auto show = [&](const std::wstring &markup, float degrees, const wchar_t *turn, const wchar_t *side, Shown *out) {
+    auto show = [&](const std::wstring &markup, float degrees, const wchar_t *turn, const wchar_t *side, Shown *out,
+                    const std::map<std::wstring, std::wstring> &more = {}) {
         Canvas canvas;
-        if (!canvas.Show(markup, 50, nullptr,
-                         {{L"p1.rotate", std::to_wstring(degrees)}, {L"reflection.edge", side}, {L"reflection.turn", turn},
-                          {L"reflection.opacity", L"1"}, {L"reflection.length", L"1"}, {L"reflection.gap", L"0"}}))
-            return false;
+        std::map<std::wstring, std::wstring> values = {{L"p1.rotate", std::to_wstring(degrees)}, {L"reflection.edge", side}, {L"reflection.turn", turn},
+                                                       {L"reflection.opacity", L"1"}, {L"reflection.length", L"1"}, {L"reflection.gap", L"0"}};
+        values.insert(more.begin(), more.end());
+        if (!canvas.Show(markup, 50, nullptr, values)) return false;
         out->px = canvas.Draw();
         const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
         if (bounds.empty() || out->px.size() != (size_t)Canvas::kWidth * Canvas::kHeight * 4 || !canvas.view.Reach(0, &out->reach)) return false;
@@ -3042,6 +3064,31 @@ TEST(alcmotion_a_reflection_turns_with_its_panel_or_stays_upright) {
         CHECK(red.r > 10 && red.r < 60 && red.b == 0 && blue.b > 140 && blue.b < 190 && blue.r == 0);
         CHECK(none(at(upright, -1.5f, 0.75f, true)));
     }
+
+    // Slanted, it goes to the panel's right the further out the more -- as far as it is out, at 45 degrees -- and
+    // to its left for a negative slant, whichever way the panel is turned; joined to the panel's edge still. Where
+    // red becomes blue, the middle of the block, tells how far it has gone.
+    for (const float degrees : {0.0f, 30.0f, 90.0f, -90.0f, 180.0f})
+        for (const bool rightwards : {true, false}) {
+            Shown s;
+            const bool shown = show(block(L"center", L"reflection"), degrees, L"true", L"bottom", &s, {{L"reflection.skew", rightwards ? L"45" : L"-45"}});
+            CHECK(shown);
+            if (!shown) continue;
+            const float way = rightwards ? 1.0f : -1.0f;
+            auto turnsBlueAt = [&](float out) {
+                const Colour before = at(s, way * out - 0.12f, 0.5f + out, true), after = at(s, way * out + 0.12f, 0.5f + out, true);
+                return before.r > 30 && before.b == 0 && after.b > 30 && after.r == 0;
+            };
+            CHECK(turnsBlueAt(0.06f) && turnsBlueAt(0.3f) && turnsBlueAt(0.6f));
+            const Spot lit = Where(s.px, [](int b, int g, int r) { return b > 2 || g > 2 || r > 2; });
+            CHECK(lit.left >= s.reach.left - 1 && lit.right <= s.reach.right + 1 && lit.top >= s.reach.top - 1 && lit.bottom <= s.reach.bottom + 1);
+        }
+    // Softened, it is slanted as much; and beyond a side edge it goes down.
+    Shown soft, aside;
+    CHECK(show(block(L"center", L"reflection"), 0.0f, L"false", L"bottom", &soft, {{L"reflection.skew", L"45"}, {L"reflection.blur", L"0.03"}}));
+    if (!soft.px.empty()) CHECK(at(soft, 0.3f, 0.8f, false).r > 30 && at(soft, 0.9f, 1.1f, false).b > 30 && at(soft, 0.3f, 1.1f, false).b < 10);
+    CHECK(show(block(L"center", L"reflection"), 0.0f, L"false", L"left", &aside, {{L"reflection.skew", L"45"}}));
+    if (!aside.px.empty()) CHECK(at(aside, -3.0f, 1.3f, false).r > 100 && none(at(aside, -3.0f, -0.2f, false)));
 
     // A panel that is not turned has the same reflection either way.
     Shown on, off;

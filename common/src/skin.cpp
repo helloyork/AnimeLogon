@@ -791,6 +791,8 @@ const Offer kReflectionOffers[] = {
     {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
     {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
     {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像墙角的另一面墙；负值向后倒下，像地面。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"perspective", L"透视", L"折起的倒影近大远小的程度；为 0 时，倒影的远端与近端同宽。", Control::Slider, 0, 3, 0.01, L"1"},
+    {L"panel", L"skew", L"倾斜", L"倒影的远端向一侧偏移的角度：反射边为上边或下边时，正值向右；为左边或右边时，正值向下。", Control::Slider, -60, 60, 1, L"0"},
     {L"panel", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
 };
 
@@ -2310,7 +2312,11 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
             return BackdropFields(std::move(out));
         }
     } else if (preset == L"reflection") {
-        for (const Offer &o : kReflectionOffers) add(o, o.attribute);
+        for (const Offer &o : kReflectionOffers) {
+            add(o, o.attribute);
+            if (out.back().id == L"perspective") out.back().unit = L"percent", out.back().zeroNone = true;
+            if (out.back().id == L"skew") out.back().unit = L"degrees";
+        }
     } else if (preset == L"glow") {
         for (const Offer &o : kGlowOffers) add(o, o.attribute);
         for (PresetField &f : out) {
@@ -2395,11 +2401,13 @@ bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstr
     const Offer *offer = ReflectionOffer(attribute);
     double v = 0;
     if (!offer || offer->control != Control::Slider || !ParseNumber(value, &v) || v < offer->min || v > offer->max) return false;
-    float *field = attribute == L"opacity" ? &r->opacity
-                   : attribute == L"length" ? &r->length
-                   : attribute == L"gap"    ? &r->gap
-                   : attribute == L"angle"  ? &r->angle
-                                            : &r->blur;
+    float *field = attribute == L"opacity"       ? &r->opacity
+                   : attribute == L"length"      ? &r->length
+                   : attribute == L"gap"         ? &r->gap
+                   : attribute == L"angle"       ? &r->angle
+                   : attribute == L"perspective" ? &r->perspective
+                   : attribute == L"skew"        ? &r->skew
+                                                 : &r->blur;
     *field = (float)v;
     return true;
 }

@@ -3817,8 +3817,14 @@ bool SkinView::Entering() const {
 namespace {
 
 // How far the eye is from a reflection that is folded about its edge, in em: the perspective a
-// fold shows. The same at every size of component, so a fold looks the same however large it is.
+// fold shows (skin::Reflection::perspective 1; twice it, from half as far). The same at every size of
+// component, so a fold looks the same however large it is.
 constexpr float kReflectionDepth = 12.0f;
+// The least perspective worked out, from so far away that nothing of it is seen: none.
+constexpr float kLeastPerspective = 0.001f;
+// The most its far end is enlarged: a tall panel folded towards an eye close by would reach it, and
+// past it has no picture.
+constexpr float kMostEnlarged = 5.0f;
 // The 3D perspective effect's rotation about x for a fold of +1 degree: positive folds towards
 // the viewer.
 constexpr float kFoldSign = 1.0f;
@@ -3835,8 +3841,11 @@ struct Mirror {
     float reach = 0.0f;   // how far into the box it shows: the fade, or the whole box if that is less
     float uLow = 0.0f, uHigh = 0.0f;  // the u that what the panel draws covers
     float depth = 0.0f, blur = 0.0f;  // pixels
+    float skew = 0.0f;  // how far along the edge it goes to a side for each pixel away from it, once folded
     D2D1_MATRIX_3X2_F into{}, out{};
     bool slanted = false;
+    // In its own frame, folded: from straight out from the edge to slanted.
+    D2D1_MATRIX_3X2_F Skewed() const { return D2D1::Matrix3x2F(1.0f, 0.0f, skew, 1.0f, 0.0f, 0.0f); }
 };
 
 // The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too, turned
@@ -3861,6 +3870,7 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
               D2D1_RECT_F area, float px, Mirror *m) {
     if (r.edge == skin::Edge::None || r.opacity <= 0.0f) return false;
     skin::Edge edge = r.edge;
+    m->skew = std::tan(r.skew * 3.14159265f / 180.0f);
     D2D1_RECT_F box = MirroredBox(own.rect, plate, turn);
     // One that turns with its panel is mirrored across the panel's own edge: after quarter turns that is
     // another edge of the box around it, and still on whole pixels; after any other turn it is worked out
@@ -3871,6 +3881,11 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
         back = *D2D1::Matrix3x2F::ReinterpretBaseType(&turn);
         if (quarters == std::round(quarters)) {
             edge = TurnedEdge(edge, (int)quarters);
+            // Along the edge it has become, the way it slants is the other one where the panel's right, or
+            // its down, has come to point left or up.
+            const int round = (((int)quarters % 4) + 4) % 4;
+            const bool level = r.edge == skin::Edge::Top || r.edge == skin::Edge::Bottom;
+            if (round == 2 || round == (level ? 3 : 1)) m->skew = -m->skew;
         } else if (back.Invert()) {
             m->slanted = true;
             // The panel's box is told turned about its own middle (Bound::frame): back to where `turn`
@@ -3904,7 +3919,8 @@ bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::
     const float across = level ? box.bottom - box.top : box.right - box.left;
     m->fade = std::max(1.0f, across * r.length);
     m->reach = std::min(across, m->fade);
-    m->depth = kReflectionDepth * px;
+    m->depth = std::max(kReflectionDepth * px / std::max(kLeastPerspective, r.perspective),
+                        m->reach * std::sin(r.angle * 3.14159265f / 180.0f) * kMostEnlarged / (kMostEnlarged - 1.0f));
     m->blur = r.blur * px;
     const D2D1_POINT_2F p = m->from, t = m->along, n = m->outward;
     // u = (x - from)·along, d = -(x - from)·outward.
@@ -3925,8 +3941,9 @@ D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
     const float grow = m.depth / std::max(1.0f, m.depth - m.reach * s);  // the far end's scale
     const float o = m.reach * c * std::max(1.0f, grow);
     const float middle = m.length / 2.0f, spread = std::max(1.0f, grow);
-    const float halo = std::ceil(3.0f * m.blur) + 2.0f;
-    const float u0 = middle + (m.uLow - middle) * spread - halo, u1 = middle + (m.uHigh - middle) * spread + halo;
+    const float halo = std::ceil(3.0f * m.blur) + 2.0f, aside = m.skew * o;
+    const float u0 = middle + (m.uLow - middle) * spread + std::min(0.0f, aside) - halo;
+    const float u1 = middle + (m.uHigh - middle) * spread + std::max(0.0f, aside) + halo;
     const float v0 = -halo, v1 = o + halo;
     D2D1_RECT_F out = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
     for (const D2D1_POINT_2F q : {D2D1::Point2F(u0, v0), D2D1::Point2F(u1, v0), D2D1::Point2F(u0, v1), D2D1::Point2F(u1, v1)}) {
@@ -4598,8 +4615,9 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     dc_->SetTarget(target);
     dc_->BeginDraw();
 
-    // Folded about the edge, in perspective, from an eye in front of the middle of the edge; then
-    // softened.
+    // Folded about the edge, in perspective, from an eye in front of the middle of the edge; slanted;
+    // then softened.
+    D2D1_MATRIX_3X2_F place = m.skew != 0.0f ? m.Skewed() * m.out : m.out;
     ComPtr<ID2D1Image> image = mirrored;
     if (r.angle != 0.0f) {
         ComPtr<ID2D1Effect> fold;
@@ -4616,6 +4634,17 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
         }
     }
     if (m.blur > 0.0f) {
+        // Slanted before it is softened, so that it is as soft in every direction.
+        ComPtr<ID2D1Effect> slant;
+        if (m.skew != 0.0f && SUCCEEDED(dc_->CreateEffect(CLSID_D2D12DAffineTransform, &slant))) {
+            slant->SetInput(0, image.Get());
+            slant->SetValue(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE, D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR);
+            slant->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, m.Skewed());
+            ComPtr<ID2D1Image> slanted;
+            slant->GetOutput(&slanted);
+            image = slanted;
+            place = m.out;
+        }
         ComPtr<ID2D1Effect> blur;
         if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
             blur->SetInput(0, image.Get());
@@ -4630,14 +4659,14 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     // place on the target's grid and cut where the target cuts it (KeepImage), which is drawn instead.
     if (keep && !made) {
         D2D1_RECT_F bounds{};
-        dc_->SetTransform(m.out);
+        dc_->SetTransform(place);
         dc_->GetImageWorldBounds(image.Get(), &bounds);
         dc_->SetTransform(D2D1::IdentityMatrix());
         dc_->EndDraw();
         const bool stored = KeepImage(&b.reflected, bounds, size, true, [&] {
             D2D1_MATRIX_3X2_F there;
             dc_->GetTransform(&there);
-            dc_->SetTransform(m.out * there);
+            dc_->SetTransform(place * there);
             dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
         });
         dc_->SetTarget(target);
@@ -4649,7 +4678,7 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
         if (stored && Lands(b.reflected, move, size)) return lay(drawKept);
     }
     lay([&](const D2D1_MATRIX_3X2_F &base) {
-        dc_->SetTransform(m.out * move * base);
+        dc_->SetTransform(place * move * base);
         dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
     });
 }

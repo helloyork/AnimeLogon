@@ -43,15 +43,15 @@ function backdropHides(name: string, value: (name: string) => string | undefined
   return false;
 }
 
-// The settings of the group `g` in `list` that mean something now: a reflection's values once it has an edge, a
-// glow's once it has a strength, a plate's while the backdrop is one, with those its fill uses, an animation's length while it has an effect (and
+// The settings of the group `g` in `list` that mean something now: a reflection's values once it has an edge
+// (its perspective once it is folded), a glow's once it has a strength, a plate's while the backdrop is one, with those its fill uses, an animation's length while it has an effect (and
 // its delay only once changed), an
 // outline's or a glow's color and the rest once there is one.
 export function shownIn(g: Group, list: Setting[]) {
   const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
   return list.filter(st => {
     const name = nameOf(g, st);
-    if (g.preset === 'reflection') return name === 'edge' || value('edge') !== 'none';
+    if (g.preset === 'reflection') return name === 'edge' || (value('edge') !== 'none' && (name !== 'perspective' || !!Number(value('angle') ?? 1)));
     if (g.preset === 'glow') return name === 'strength' || !!Number(value('strength') ?? 1);
     if (g.preset === 'backdrop') return !backdropHides(name, value);
     // Its delay is the component's: the person's own wait is a panel's (p<n>.delay), offered in its

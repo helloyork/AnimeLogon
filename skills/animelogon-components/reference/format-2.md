@@ -1554,7 +1554,7 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 | `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. In the theme editor's Entrance card, Delay is the panel's `delay` (see [Where the person puts it](#markup-placement)); this group's `delay`, the component's own wait, is not listed beside it unless the person changed it before. |
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
 | `<glow/>` | `strength` (1), `radius` (0.3 em), `softness` (0.5), `spread` (0 em), `whiten` (0), `tint` (`own` or `color`; `own`), `color` (`#FFFFFF`) | Light round all it draws; see [Glow](#settings-glow). |
-| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `turn` (`false`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
+| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `turn` (`false`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `perspective` (1), `skew` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
 | `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
 | `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
 | `<blend/>` | `mode` (`normal`, `overlay`, `soft-light`, `screen`, `multiply` or `difference`; `normal`) | How the panel is laid over the wallpaper: its `mix-blend-mode`. |
@@ -1790,6 +1790,8 @@ A panel can stand on glass, mirrored beyond one edge of its box and fading away 
 | `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
 | `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
 | `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `perspective` | `1` | 0 to 3: how strongly a folded reflection shows perspective, the parts nearer the viewer larger. `0` is none: the far end is as wide as the near one, and the reflection is only shorter. However strong it is, the far end is at most 5 times as wide. |
+| `skew` | `0` | -60 to 60 degrees: slants it to a side, as with light from the side; it stays joined to the edge. Positive goes right beyond the top or bottom edge, and down beyond the left or right one; with `turn` on, as the panel itself has them. |
 | `blur` | `0` | 0 to 0.5 em: softens it. |
 
 The reflection shows all the panel draws, its backdrop and shadows too, but not the blur of frosted glass. It is not part of the panel's box, so it neither moves the panel nor takes presses. Only panels that name it have one: to mirror only a spectrum, give the words above it a panel of their own without `extend`. A short, wide panel such as a spectrum reflects best.
