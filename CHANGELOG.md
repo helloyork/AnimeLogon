@@ -99,7 +99,7 @@ Changes merged into the develop branch for the next release.
 - A component's reflection can turn with the component: switch on **Rotate with component** under **Properties › Reflection** on the component's page. Off, as before, a turned component is mirrored straight down, up or to a side of the screen. For component authors, `<reflection/>` takes `turn="true"`.
 - How strongly a folded reflection shows perspective can be set: **Perspective**, under **Properties › Reflection** on the component's page once **Fold angle** is not 0. 100% is as before; at 0 the far end is as wide as the near end, however far it is folded. For component authors, `<reflection/>` takes `perspective`.
 - A component's reflection can slant to a side, as with light from the side: set **Slant**, from -60° to 60°, under **Properties › Reflection** on the component's page. It stays joined to the component's edge. For component authors, `<reflection/>` takes `skew`.
-- A component can be tilted and is then seen in perspective, with its shadow, glass and reflection: set **Horizontal tilt** and **Vertical tilt**, up to 75° each way, under **Coordinates** on the component's page, and **Perspective** there for how strongly it shows. Its border in the preview tilts with it, and buttons and sliders work where they are seen. For component authors, a panel's `<div>` takes `rotate-y`, `rotate-x` and `perspective`. A theme with a tilted component needs this version to be imported.
+- A component can be tilted and is then seen in perspective, with its shadow, glass and reflection: set **Horizontal tilt** and **Vertical tilt**, up to 75° each way, under **Properties › 3D transform** on the component's page, and **Perspective** there for how strongly it shows. Its border in the preview tilts with it, and buttons and sliders work where they are seen. For component authors, a panel's `<div>` takes `rotate-y`, `rotate-x` and `perspective`. A theme with a tilted component needs this version to be imported.
 
 ### Changed
 
@@ -196,6 +196,7 @@ Changes merged into the develop branch for the next release.
 - In English and Japanese, the choice of a date's format and language that follows the clock ("Same as clock") fits its list and is no longer cut off.
 - On the theme page, while you drag the knob that turns a component, its reflection is shown as it will be. Before, it turned with the component until you let go, and then leaned the other way.
 - In the Editor, a figure whose breathing was turned into keyframes keeps its size while its weights, mesh, shapes or eyes are edited. Before, it was shown at twice its size there.
+- Putting a component's **Rotation** back keeps the component where it is. Its center moved before when the component was held by a side or a corner of the screen.
 
 ## 1.2.1
 

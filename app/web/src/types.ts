@@ -559,6 +559,7 @@ export interface Adjustment {
   step: number;
   value: string;
   modified: boolean;
+  own?: string;  // of one set by hand: what it is without that, which setting it to takes the change away
   options: Option[];
 }
 

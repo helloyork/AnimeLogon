@@ -973,6 +973,7 @@
   "inspector.missing": "Component missing",
   "inspector.missing_file": "This component's file can't be found.",
   "inspector.parts": "Properties",
+  "inspector.transform3d": "3D transform",
   "inspector.place": "Coordinates",
   "inspector.remove": "Remove",
   "inspector.order.front": "Bring to front",
