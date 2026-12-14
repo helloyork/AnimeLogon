@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include <wrl/client.h>
 
 #include <atomic>
 #include <functional>
@@ -15,6 +16,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/paths.h"
+#include "animelogon/scenehost.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -41,6 +43,21 @@ inline std::vector<uint8_t> Bitmap(int width, int height, uint8_t red) {
         bgra[i * 4 + 2] = red;
     }
     return bitmap::Build(width, height, bgra.data(), bgra.size());
+}
+
+// Whether a project with a scene can be built here: scene.exe, which draws it, needs a real graphics adapter, as hosted
+// runners have none.
+inline bool CanDraw() {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC d{};
+    std::wstring why;
+    if (scene::Device(&device, &why) && SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) &&
+        !(d.VendorId == 0x1414 && d.DeviceId == 0x8c))
+        return true;
+    std::printf("  skipped: no hardware adapter to draw a scene with\n");
+    return false;
 }
 
 // An installed theme called "Installed" over a picture, another picture, and a picture file outside.

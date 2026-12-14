@@ -63,20 +63,6 @@ Moment Of(const std::string &edits, const std::wstring &pixels = L"") {
     return m;
 }
 
-// Scenes are imported by scene.exe, which needs a real graphics adapter, as hosted runners have none.
-bool CanImport() {
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC d{};
-    std::wstring why;
-    if (scene::Device(&device, &why) && SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) &&
-        !(d.VendorId == 0x1414 && d.DeviceId == 0x8c))
-        return true;
-    std::printf("  skipped: no hardware adapter to import a scene with\n");
-    return false;
-}
-
 // The stack of the page's theme, checked against the scene: its layers with their names, each once, in the
 // scene's order, and the components the theme has.
 std::vector<std::wstring> StackOf(const Page &page) {
@@ -545,7 +531,7 @@ TEST(ProjectBuiltIntoTheLibrary) {
 }
 
 TEST(ProjectWithASceneBuiltAndWritten) {
-    if (!CanImport()) return;
+    if (!CanDraw()) return;
     const Box box;
     Page page;
     CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Clock(L"4"));
@@ -622,7 +608,7 @@ TEST(ProjectTakesNoMoreThanASceneMayHave) {
 // runs when ANIMELOGON_LARGE_PROJECT is set: to "opaque" or, for pictures whose transparency is grain too, "soft".
 TEST(ProjectAtTheLimitGoesOutAndInAgain) {
     const char *kind = std::getenv("ANIMELOGON_LARGE_PROJECT");
-    if (!kind || !*kind || !CanImport()) return;
+    if (!kind || !*kind || !CanDraw()) return;
     const bool soft = !std::strcmp(kind, "soft");
     const Box box;
     Page page;
@@ -677,7 +663,7 @@ int Off(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
 // The layers of a scene are those of the theme built from it, the hidden ones left out; whoever has the theme
 // moves components between them, and the layers stay in their order.
 TEST(ProjectBuiltWithItsScenesLayers) {
-    if (!CanImport()) return;
+    if (!CanDraw()) return;
     using Ids = std::vector<std::wstring>;
     const Box box;
     Page page;
@@ -729,7 +715,7 @@ TEST(ProjectBuiltWithItsScenesLayers) {
 // A scene in which nothing moves is built as a picture, and each of its layers by itself: more than the
 // renderer gives at once, and no more than a theme has.
 TEST(ProjectWithoutMotionBuiltAsAPicture) {
-    if (!CanImport()) return;
+    if (!CanDraw()) return;
     const Box box;
     Page page;
     CHECK(page.New(box.file, L"Harbour") && page.Animate());

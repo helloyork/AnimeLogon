@@ -83,6 +83,7 @@ TEST(ExamplesAreAllThere) {
 }
 
 TEST(ExampleBecomesAProjectAndATheme) {
+    const bool draws = CanDraw();
     for (const wchar_t *id : {L"lake", L"aurora", L"snow"}) {
         Box box;
         Page page;
@@ -97,6 +98,10 @@ TEST(ExampleBecomesAProjectAndATheme) {
         CHECK(page.Undo() && page.Now() == first);
         page.Close();
         CHECK(page.Open(dir) && page.Now() == first);
+        if (!draws) {
+            page.Close();
+            continue;
+        }
         // And built, as a scene in a theme of its name.
         const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
         const std::wstring staged = staging::NewImportDir();

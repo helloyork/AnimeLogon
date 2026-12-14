@@ -36,20 +36,6 @@ std::map<std::wstring, std::string> Everything(const std::wstring &dir) {
     return all;
 }
 
-// A project's scene is drawn by scene.exe, which needs a real graphics adapter, as hosted runners have none.
-bool CanDraw() {
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC d{};
-    std::wstring why;
-    if (scene::Device(&device, &why) && SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) &&
-        !(d.VendorId == 0x1414 && d.DeviceId == 0x8c))
-        return true;
-    std::printf("  skipped: no hardware adapter to draw a scene with\n");
-    return false;
-}
-
 std::unique_ptr<projectbuild::Snapshot> Take(Page &page) {
     return projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
 }
