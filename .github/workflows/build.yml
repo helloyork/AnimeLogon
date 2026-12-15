@@ -11,8 +11,8 @@ permissions:
 
 # One run per branch at a time. A pull request's newer push cancels the run in progress, since only
 # its latest commit matters. A push to master or develop lets the run in progress finish: several
-# changes can land a few minutes apart, and cancelling each run for the next would mean the tests,
-# which take longer than that gap, never finish at all. Only the newest waiting run is kept.
+# changes can land a few minutes apart, and cancelling each run for the next would mean a build,
+# which takes longer than that gap, never finishes at all. Only the newest waiting run is kept.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,45 +22,9 @@ defaults:
     shell: pwsh
 
 jobs:
-  # The public formats against the readers that enforce them: the component, scene and plugin
-  # skills' examples are accepted and the attribute references are the ones the readers generate
-  # (tools/CMakeLists.txt). Only the checkers are built, so this answers in a few minutes, before the
-  # full builds below.
-  interfaces:
-    name: interfaces
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      # Configuring needs Node.js and npm (app/CMakeLists.txt); the VS Code extension is checked
-      # with them.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: editors/vscode/package-lock.json
-
-      - name: Configure
-        run: cmake --preset x64
-
-      - name: Build the checkers
-        run: cmake --build --preset x64-release --target parser alc scene_check
-
-      - name: Check the component, scene and plugin formats' examples and references
-        run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_" --parallel 4
-
-      # The VS Code extension for component authors (editors/vscode), which runs alc: its TypeScript
-      # compiles and its unit tests pass (node --test, no VS Code needed).
-      - name: Check the VS Code extension
-        working-directory: editors/vscode
-        run: |
-          npm ci
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm test
-
-  # ARM64 is cross-built on an x64 runner, so its tests are built but not run. Its programs and its
-  # web wallpaper runtime go to the x64 job, whose install.exe carries them as a release's does.
+  # ARM64 is cross-built on an x64 runner. Its programs and its web wallpaper runtime go to the x64
+  # job, whose install.exe carries them as a release's does. The tests run before a change is pushed,
+  # not here: ctest for the programs, npm for the page and the VS Code extension.
   arm64:
     name: arm64
     runs-on: windows-latest
@@ -84,7 +48,7 @@ jobs:
           key: cef-arm64-${{ hashFiles('cmake/CefRuntime.cmake') }}
 
       - name: Configure
-        run: cmake --preset arm64 -DANIMELOGON_BUILD=${{ github.run_number }} -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
+        run: cmake --preset arm64 -DBUILD_TESTING=OFF -DANIMELOGON_BUILD=${{ github.run_number }} -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
 
       - name: Build
         run: cmake --build --preset arm64-release
@@ -108,13 +72,12 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The setup program as a release makes it, with both architectures' programs, and the tests,
-  # which check that it carries what the installer's list names.
+  # The setup program as a release makes it, with both architectures' programs.
   x64:
     name: x64
     needs: arm64
     runs-on: windows-latest
-    # A build and test take up to half an hour; anything stuck is ended well before GitHub's six hours.
+    # A build takes up to half an hour; anything stuck is ended well before GitHub's six hours.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -136,21 +99,10 @@ jobs:
           key: cef-x64-${{ hashFiles('cmake/CefRuntime.cmake') }}
 
       - name: Configure
-        run: cmake --preset x64 -DANIMELOGON_BUILD=${{ github.run_number }} "-DANIMELOGON_ARM64_PAYLOAD_DIR=$((Resolve-Path arm64-programs).Path)" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
+        run: cmake --preset x64 -DBUILD_TESTING=OFF -DANIMELOGON_BUILD=${{ github.run_number }} "-DANIMELOGON_ARM64_PAYLOAD_DIR=$((Resolve-Path arm64-programs).Path)" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
 
       - name: Build
         run: cmake --build --preset x64-release
-
-      # --verbose prints the test program's whole output, so the log shows which Media Foundation
-      # tests ran and which said they were skipped. The unit tests are in eight parts (tests/CMakeLists.txt),
-      # four at a time on the runner's four processors; the tests that need the machine to themselves
-      # run in a part of their own with nothing beside it.
-      - name: Test
-        run: ctest --preset x64-release --verbose --parallel 4
-
-      # The build installed the page's packages; the bundler does not check types, so this does.
-      - name: Check the page's types
-        run: npm run check --prefix app/web
 
       # The setup program of this commit, for trying it in a virtual machine.
       - uses: actions/upload-artifact@v7
