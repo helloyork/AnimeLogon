@@ -17,7 +17,6 @@
 // The logon screen's own pieces (overlay/src), as component_dev runs them too.
 #include "componentlayer.h"
 #include "press.h"
-#include "themestep.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -71,11 +70,6 @@ uint64_t Hash(const Picture &p, const RECT &where) {
 }
 
 }  // namespace
-
-std::wstring StepTheme(const std::vector<std::wstring> &favorites, const std::vector<std::wstring> &library,
-                       const std::wstring &current, bool forward) {
-    return themestep::Next(themestep::Order(favorites, library), current, forward, [](const std::wstring &) { return true; });
-}
 
 bool TakesInput(const alc::Component &component) {
     return !component.keys.empty() || NodesTakeInput(component.markup) || alc::ReadsOf(component).pointer;
@@ -244,8 +238,6 @@ void LockSession::Impl::Act(const press::Outcome &o, Answer *a) {
         } else if (alc::ParseWallpaperAction(o.action, &wall)) {
             DoWallpaper(wall);
             Show();
-        } else if (o.action == L"theme.next" || o.action == L"theme.previous") {
-            a->themeStep += o.action == L"theme.next" ? 1 : -1;
         } else {
             layer.Turn(o.instance, o.action);
         }
@@ -508,7 +500,7 @@ LockSession::Answer LockSession::Tick() {
 void LockSession::SetRates(const std::function<int(alc::Paused)> &rateFor) { impl_->layer.SetRates(rateFor); }
 
 bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where, bool *same, bool *moving, int *rate,
-                        std::vector<SkinView::Glass> *glasses) {
+                        std::vector<SkinView::Glass> *glasses, skin::Blend *blend) {
     Impl &m = *impl_;
     size_t index = m.placements.size();
     for (size_t i : m.all)
@@ -520,6 +512,7 @@ bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where,
     m.sent[instance] = h;
     *moving = m.layer.Moving(index);
     *rate = m.layer.Rate(index);
+    if (blend) *blend = m.layer.Blend(index);
     if (glasses) {
         glasses->clear();
         for (size_t s = 0; s < m.slots.size(); ++s)

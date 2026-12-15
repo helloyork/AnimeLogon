@@ -13,11 +13,12 @@
 //   it wants the room drawn again (pluginipc.h Status::prepareAgainMs): once that has passed, while
 //   somebody uses the desktop, the room queued is drawn again ("again"), not sooner than
 //   kPrepareAgainMinMs after, so that the still and the sign-in background keep up with the hour
-//   until the next screen. An advance or a keep for the theme takes its place.
-// - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, and the
-//   bake waits for it. A lock stops it; an advance it stopped is made at the next desktop. Nothing
-//   starts while an engine still has the password screen (plugins.h Tend): both use the theme's
-//   state directory.
+//   until the next screen. An advance or a keep for the theme takes its place. A lock before then
+//   comes up on the still in its older light, from which the engine may run on to now.
+// - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, is begun
+//   only with the display on (stillpace.h Display), and the bake waits for it. A lock stops it; an
+//   advance it stopped is made at the next desktop. Nothing starts while an engine still has the
+//   password screen (plugins.h Tend): both use the theme's state directory.
 // - The engine writes the still into the theme's state directory. It is checked, made canonical
 //   (bitmap.h) and written into the library (wallpaper.h PluginStillPath), then the room's revision
 //   beside it (plugin.h ReadRoom), from which the plan and the settings app name the still. A theme
@@ -41,12 +42,14 @@
 // Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
 // `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
 // `values` and `revision` (wallpaper.h PluginStillPath), and the room record beside it; the theme
-// keeps no other still. `path` gets the library's file. False, with `why`, when the file is not one
+// keeps no other still. With `layers`, how many plugin.xml lists, what the engine wrote beside it of how far they
+// cover it (pluginipc.h Command::layerCount) goes beside it there (wallpaper.h PluginStillCovers); a still without
+// that is taken all the same. `path` gets the library's file. False, with `why`, when the file is not one
 // the contract allows or could not be written. Prepare mode's stills come this way, and the ones an
 // engine writes on the lock screen (plugins.h).
 bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
                       const animelogon::skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
-                      const std::string &room, std::wstring *path, std::wstring *why);
+                      const std::string &room, size_t layers, std::wstring *path, std::wstring *why);
 
 class PluginStills {
 public:
@@ -62,7 +65,7 @@ public:
     // another room once the desktop has been used long enough.
     void Shown(const plan::Plan &plan);
     // Starts the first still that is due, unless one is being drawn: an advance whose wait is over,
-    // else a still `plan` names that is not there. True while one is being drawn, so that the bake
+    // else a still `plan` names that is not there, or lacks the cover its components need. True while one is being drawn, so that the bake
     // waits for it. `device` is the overlay's, on whose graphics card the engine draws the still, as it
     // will the screen. `busy`: an engine has the password screen, and nothing starts.
     bool Want(const plan::Plan &plan, ID3D11Device *device, bool busy);
@@ -80,6 +83,7 @@ private:
     bool Start(const Job &job, ID3D11Device *device);
     bool Finish(DWORD code);
     void Fail(const std::wstring &why);
+    void DeleteOut();  // what the engine wrote, or an earlier one left, at `out_`
     unsigned WaitFor(const plan::Wallpaper &w);
     void Prune();
 

@@ -457,6 +457,31 @@ TEST(SteamHelperGivesAnItemsDetails) {
     CHECK(h.Close() == 0);
 }
 
+TEST(SteamHelperNamesTheAuthorsOfItems) {
+    Lab lab;
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"people\":{\"76561198000000042\":\"Hana \xE8\x8A\xB1\"},\"items\":["
+                                              "{\"id\":\"1\",\"title\":\"A\",\"owner\":\"76561198000000042\"},"
+                                              "{\"id\":\"2\",\"title\":\"B\",\"owner\":\"76561198000000042\"},"
+                                              "{\"id\":\"3\",\"title\":\"C\",\"owner\":\"76561198000000043\"}]}"));
+    // Steam asks its servers for a name first: the items come without it, and it follows.
+    json::Value a = h.Call("query", kAllRatings);
+    CHECK(a[L"items"].size() == 3 && a[L"items"].Items()[0][L"author"].IsString() && a[L"items"].Items()[0][L"author"].Str().empty());
+    const json::Value named = h.WaitEvent(L"author");
+    CHECK(named[L"owner"].Str() == L"76561198000000042" && named[L"name"].Str() == L"Hana \x82B1");
+    // Known now, it is with the item; an account Steam knows nothing about has none, and no event.
+    a = h.Call("details", "\"itemId\":\"2\"");
+    CHECK(a[L"item"][L"author"].Str() == L"Hana \x82B1");
+    a = h.Call("details", "\"itemId\":\"3\"");
+    CHECK(a[L"item"][L"author"].Str().empty());
+    size_t events = 0;
+    for (const json::Value &e : h.events) events += e[L"event"].Str() == L"author" ? 1 : 0;
+    CHECK(events == 1);
+    // Asked once for both items of one author.
+    const std::string calls = ReadText(lab.Log());
+    const size_t first = calls.find("name 76561198000000042\n");
+    CHECK(first != std::string::npos && calls.find("name 76561198000000042\n", first + 1) == calls.rfind("name 76561198000000042\n"));
+}
+
 TEST(SteamHelperSubscribesAndListsSubscriptions) {
     Lab lab;
     Helper h(lab, L"--appid 480", lab.Fixture(ThreeItems()));
@@ -565,6 +590,83 @@ TEST(SteamHelperPublishesAndUpdatesAnItem) {
     CHECK(log.find("descriptor+ 2") != std::string::npos && log.find("descriptor- 2") != std::string::npos);
     CHECK(log.find("visibility 0") != std::string::npos && log.find("submit First") != std::string::npos);
     CHECK(log.find("content " + ToUtf8(content)) != std::string::npos && log.find("shutdown") != std::string::npos);
+}
+
+TEST(SteamHelperListsWhatTheAccountPublished) {
+    Lab lab;
+    const std::wstring content = lab.dir + L"\\upload";
+    CHECK(CreateDirectoryW(content.c_str(), nullptr));
+    // Someone else's item, one of the account's own hidden from everyone, and one it makes now.
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"uploadMs\":50,\"items\":["
+                                              "{\"id\":\"100\",\"title\":\"Theirs\",\"timeUpdated\":1600000002},"
+                                              "{\"id\":\"200\",\"title\":\"Mine\",\"owner\":\"76561198000000000\",\"visibility\":2,"
+                                              "\"tags\":[\"Theme\",\"Video\",\"Everyone\"],\"timeUpdated\":1600000001}]}"));
+    json::Value mine = h.Call("published");
+    CHECK(Ok(mine) && mine[L"total"].Num() == 1 && mine[L"next"].IsNull() && mine[L"items"].size() == 1);
+    CHECK(mine[L"items"][(size_t)0][L"id"].Str() == L"200" && mine[L"items"][(size_t)0][L"visibility"].Str() == L"private");
+    CHECK(mine[L"items"][(size_t)0][L"tags"].size() == 3 && mine[L"items"][(size_t)0][L"rating"].Str() == L"Everyone");
+    // Hidden, it is not among everyone's items.
+    CHECK(Ids(h.Call("query", kAllRatings)) == (std::vector<std::wstring>{L"100"}));
+    CHECK(Ok(h.Call("publish", "\"folder\":" + QPath(content) + ",\"title\":\"New\"")));
+    mine = h.Call("published", "\"page\":1");
+    CHECK(mine[L"total"].Num() == 2 && mine[L"items"][(size_t)0][L"title"].Str() == L"New");  // the last updated first
+    CHECK(Ok(h.Call("published", "\"page\":2")) && Error(h.Call("published", "\"page\":0")) == L"bad_request");
+    CHECK(h.Close() == 0);
+}
+
+TEST(SteamHelperVotesAndKeepsFavourites) {
+    Lab lab;
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"items\":["
+                                              "{\"id\":\"100\",\"title\":\"One\",\"owner\":\"76561198000000101\",\"votesUp\":5,\"tags\":[\"Theme\",\"Everyone\"]},"
+                                              "{\"id\":\"200\",\"title\":\"Two\",\"owner\":\"76561198000000101\",\"favorite\":true,\"tags\":[\"Component\",\"Mature\"]},"
+                                              "{\"id\":\"300\",\"title\":\"Hidden\",\"owner\":\"76561198000000101\",\"visibility\":2,\"tags\":[\"Theme\",\"Everyone\"]},"
+                                              "{\"id\":\"400\",\"title\":\"Other\",\"owner\":\"76561198000000102\",\"tags\":[\"Theme\",\"Everyone\"]}]}"));
+    CHECK(h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str(L"?").empty());
+    CHECK(Ok(h.Call("vote", "\"itemId\":\"100\",\"up\":true")) && h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str() == L"up");
+    CHECK(h.Call("details", "\"itemId\":\"100\"")[L"item"][L"votesUp"].Num() == 6);
+    // Another mind is one vote still.
+    CHECK(Ok(h.Call("vote", "\"itemId\":\"100\",\"up\":false")) && h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str() == L"down");
+    CHECK(h.Call("details", "\"itemId\":\"100\"")[L"item"][L"votesUp"].Num() == 5);
+    CHECK(Error(h.Call("vote", "\"itemId\":\"100\"")) == L"bad_request" && Error(h.Call("vote", "\"itemId\":\"999\",\"up\":true")) == L"steam_error");
+
+    json::Value f = h.Call("favorites");
+    CHECK(Ok(f) && f[L"ids"].size() == 1 && f[L"ids"][(size_t)0].Str() == L"200");
+    CHECK(Ok(h.Call("favorite", "\"itemId\":\"400\",\"on\":true")) && Ok(h.Call("favorite", "\"itemId\":\"200\",\"on\":false")));
+    f = h.Call("favorites");
+    CHECK(f[L"ids"].size() == 1 && f[L"ids"][(size_t)0].Str() == L"400");
+    CHECK(Error(h.Call("favorite", "\"itemId\":\"400\"")) == L"bad_request");
+    // The favourites alone, and what one author published that others may see, by the same tags and ratings.
+    CHECK(Ids(h.Call("query", "\"list\":\"favorites\"")) == (std::vector<std::wstring>{L"400"}));
+    CHECK(Ids(h.Call("query", "\"list\":\"author\",\"owner\":\"76561198000000101\"")) == (std::vector<std::wstring>{L"100"}));
+    CHECK(Ids(h.Call("query", "\"list\":\"author\",\"owner\":\"76561198000000101\",\"requiredTags\":[\"Component\"],\"ratings\":[\"Mature\"]")) ==
+          (std::vector<std::wstring>{L"200"}));
+    CHECK(Error(h.Call("query", "\"list\":\"author\"")) == L"bad_request" && Error(h.Call("query", "\"list\":\"friends\"")) == L"bad_request");
+    CHECK(Error(h.Call("query", "\"list\":\"favorites\",\"cursor\":\"*\"")) == L"bad_request");
+    CHECK(h.Close() == 0);
+}
+
+TEST(SteamHelperChangesAnItemWithoutItsFilesAndDeletesIt) {
+    Lab lab;
+    const std::string items = "\"uploadMs\":50,\"items\":[{\"id\":\"100\",\"title\":\"Theirs\"},"
+                              "{\"id\":\"200\",\"title\":\"Mine\",\"description\":\"Rain.\",\"owner\":\"76561198000000000\","
+                              "\"tags\":[\"Theme\",\"Mature\"],\"descriptors\":[2]}]}";
+    Helper h(lab, L"--appid 480", lab.Fixture("{" + items));
+    // A folder given is still one that exists, and a new item needs one.
+    CHECK(Error(h.Call("publish", "\"itemId\":\"200\",\"folder\":\"nowhere\"")) == L"bad_request");
+    const json::Value u = h.Call("publish", "\"itemId\":\"200\",\"title\":\"Renamed\",\"visibility\":\"unlisted\",\"tags\":[\"Theme\",\"Anime\",\"Mature\"]");
+    CHECK(Ok(u) && u[L"itemId"].Str() == L"200" && !u[L"created"].Bool(true));
+    const json::Value d = h.Call("details", "\"itemId\":\"200\"");
+    const json::Value &item = d[L"item"];
+    CHECK(item[L"title"].Str() == L"Renamed" && item[L"visibility"].Str() == L"unlisted" && item[L"tags"].size() == 3);
+    CHECK(item[L"description"].Str() == L"Rain." && item[L"descriptors"].size() == 1);  // not given, they stay
+    CHECK(ReadText(lab.Log()).find("content ") == std::string::npos);
+
+    CHECK(Error(h.Call("delete")) == L"bad_request");
+    const json::Value theirs = h.Call("delete", "\"itemId\":\"100\"");
+    CHECK(Error(theirs) == L"steam_error" && theirs[L"message"].Str() == L"AccessDenied");
+    CHECK(Ok(h.Call("delete", "\"itemId\":\"200\"")) && h.Call("published")[L"items"].size() == 0);
+    CHECK(Error(h.Call("delete", "\"itemId\":\"200\"")) == L"steam_error");
+    CHECK(h.Close() == 0);
 }
 
 TEST(SteamHelperSaysWhenTheWorkshopAgreementIsNeeded) {

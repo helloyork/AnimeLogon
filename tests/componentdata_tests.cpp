@@ -389,6 +389,40 @@ TEST(TheFeedWritesOnlyItsOwnModules) {
               .find(L"only the component's backend") != std::wstring::npos);
 }
 
+TEST(AnEarlierVersionsDataIsReadAsTheComponentTakesItNow) {
+    alc::Component c;
+    CHECK(ReadError(kMeta + LR"(<feed>
+  <list id="items" label="Items" max="2"><text id="title" label="Title" required="true"/></list>
+  <number id="count" label="Count" max="9"/>
+  <text id="city" label="City"/>
+</feed>
+<store><number id="n" default="1"/></store>
+<div><span>{Feed.city}</span></div>)", &c).empty());
+    auto item = [](const wchar_t *key, Value v) {
+        auto t = std::make_shared<expr::Table>();
+        t->fields[key] = std::move(v);
+        return Value::Of(t);
+    };
+    auto block = std::make_shared<expr::Table>();
+    const Value a = item(L"title", Str(L"a")), b = item(L"title", Str(L"b"));
+    // Items this version does not take, and those beyond its most, go; a value of another kind goes whole.
+    block->fields[L"items"] = List({a, item(L"name", Str(L"old")), b, item(L"title", Str(L"c"))});
+    block->fields[L"count"] = Str(L"three");
+    block->fields[L"city"] = Str(L"Kyoto");
+    block->fields[L"gone"] = Num(1);
+    block->fields[L"n"] = Str(L"x");
+    const Value now = componentdata::Fitting(c, Value::Of(block));
+    const expr::Table *t = now.table();
+    CHECK(t->fields.size() == 2 && t->Field(L"city").string() == L"Kyoto" && t->Field(L"items").table()->list.size() == 2);
+    CHECK(t->Field(L"items").table()->list[1].table()->Field(L"title").string() == L"b");
+    // The lock screen reads it the same way.
+    Value feed, store;
+    alc::SplitStore(c, Value::Of(block), &feed, &store);
+    CHECK(feed.table()->fields.size() == 2 && feed.table()->Field(L"count").nil() && store.table()->Field(L"n").number() == 1);
+    // What this version wrote comes back as it is.
+    CHECK(componentdata::Serialize(componentdata::Fitting(c, now)) == componentdata::Serialize(now));
+}
+
 TEST(EveryWriterKeepsToTheModulesRules) {
     const alc::Component c = Todo();
     const Value empty = componentdata::EmptyBlock();

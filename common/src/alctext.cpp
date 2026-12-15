@@ -500,8 +500,7 @@ std::vector<std::wstring> Texts(const Component &component) {
     AddText(&out, component.name);
     AddText(&out, component.description);
     for (const Setting &s : component.settings) {
-        // A ready-made group's settings are AnimeLogon's own (skin::PresetFields), worded by it.
-        if (const Group *g = s.group.empty() ? nullptr : component.FindGroup(s.group); g && g->preset != Preset::None) continue;
+        if (s.readyMade) continue;
         AddText(&out, s.label);
         AddText(&out, s.detail);
         for (const Option &o : s.options) AddText(&out, o.label);

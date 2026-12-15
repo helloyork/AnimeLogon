@@ -28,12 +28,16 @@ const wchar_t *const kEnters[] = {L"fade", L"rise", L"zoom", L"none"};
 const wchar_t *const kFigures[] = {L"proportional", L"tabular"};
 const wchar_t *const kShapes[] = {L"glow", L"plate"};
 const wchar_t *const kModes[] = {L"bars", L"line", L"area"};
-const wchar_t *const kRingModes[] = {L"bars", L"line", L"area", L"ring"};  // format 2's spectrum
+// Format 2's spectrum: its modes (`ring` as `shape="ring"` with bars, as components written before
+// `shape` was have it) and its shapes.
+const wchar_t *const kRingModes[] = {L"bars", L"line", L"area", L"ring", L"blocks", L"dots"};
+const wchar_t *const kSpectrumShapes[] = {L"row", L"ring"};
 const wchar_t *const kDirections[] = {L"up", L"down", L"both"};
 const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
 const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line", L"path"};
 // Format 2's own.
+const wchar_t *const kGradients2[] = {L"horizontal", L"vertical", L"level", L"own"};
 const wchar_t *const kOverflows[] = {L"ellipsis", L"scroll"};
 const wchar_t *const kFits[] = {L"contain", L"cover", L"fill"};
 const wchar_t *const kMasks[] = {L"rect", L"ellipse"};
@@ -48,7 +52,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment, RingMode
+    Segment, RingMode, SpectrumShape, Gradient2, Plane, Lie
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -174,6 +178,8 @@ WordList WordsOf(Type type) {
     case Type::Plot: return Words(kPlots);
     case Type::Easing: return Words(kEasings);
     case Type::RingMode: return Words(kRingModes);
+    case Type::SpectrumShape: return Words(kSpectrumShapes);
+    case Type::Gradient2: return Words(kGradients2);
     default: return {nullptr, 0};
     }
 }
@@ -267,6 +273,31 @@ bool ParseNumbers(const std::wstring &text, size_t count, bool positive, std::ve
 
 }  // namespace
 
+bool ParsePlane(const std::wstring &text, std::optional<tilt::Plane> *out) {
+    std::optional<tilt::Plane> plane;
+    if (text != L"none") {
+        std::vector<float> n;
+        if (!ParseNumbers(text, 6, false, &n)) return false;
+        plane = tilt::Plane{n[0], n[1], n[2], n[3], n[4], n[5]};
+        for (int i = 0; i < 4; ++i)
+            if (std::fabs(n[i]) > 100.0f) return false;
+        if (std::fabs(n[4]) > 10.0f || std::fabs(n[5]) > 10.0f || plane->a * plane->e - plane->b * plane->d < 1e-4) return false;
+    }
+    if (out) *out = plane;
+    return true;
+}
+
+bool ParseLie(const std::wstring &text, std::optional<tilt::Lie> *out) {
+    std::optional<tilt::Lie> lie;
+    if (text != L"none") {
+        std::vector<float> n;
+        if (!ParseNumbers(text, 3, false, &n) || std::fabs(n[0]) > 100.0f || n[1] < 0.001f || n[1] > 100.0f || std::fabs(n[2]) > 10.0f) return false;
+        lie = tilt::Lie{n[0], n[1], n[2]};
+    }
+    if (out) *out = lie;
+    return true;
+}
+
 bool ParseSeries(const std::wstring &text, std::vector<float> *out) {
     std::vector<float> values;
     size_t i = 0;
@@ -347,9 +378,13 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Playback:
     case Type::Plot:
     case Type::RingMode:
+    case Type::SpectrumShape:
+    case Type::Gradient2:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
+    case Type::Plane: return ParsePlane(value, nullptr);
+    case Type::Lie: return ParseLie(value, nullptr);
     case Type::Path: {
         std::vector<PathStep> steps;
         return value.size() <= 8192 && ParsePath(value, &steps);
@@ -444,14 +479,14 @@ public:
                     // As theme.xml says it: a later format is one this version cannot read yet.
                     double n = 0;
                     const bool newer = ParseNumber(value, &n) && n > 1 && n == std::floor(n);
-                    return Fail(root, newer ? L"format " + value + L" needs a newer AnimeLogon" : L"unsupported format " + value);
+                    return newer ? FailUnknown(root, L"format " + value + L" needs a newer AnimeLogon") : Fail(root, L"unsupported format " + value);
                 }
             } else if (name == L"name" || name == L"author") {
                 if (!IsLabel(value) && !(name == L"author" && value.empty()))
                     return Fail(root, L"a bad " + name);
                 (name == L"name" ? skin_->name : skin_->author) = value;
             } else {
-                return Fail(root, L"unknown attribute " + name);
+                return FailUnknown(root, L"unknown attribute " + name);
             }
         }
         if (!root.Find(L"format") || skin_->name.empty()) return Fail(root, L"<" + root.name + L"> needs format and name");
@@ -466,7 +501,7 @@ public:
                 if (++panels > kMaxPanels) return Fail(e, L"too many panels");
                 if (!Panel(e)) return false;
             } else {
-                return Fail(e, L"unknown element <" + e.name + L">");
+                return FailUnknown(e, L"unknown element <" + e.name + L">");
             }
         }
         if (!panels) return Fail(root, L"a skin needs a <panel>");
@@ -474,11 +509,16 @@ public:
     }
 
     const std::wstring &error() const { return error_; }
+    bool unknown() const { return unknown_; }
 
 private:
     bool Fail(const xml::Element &e, const std::wstring &what) {
         if (error_.empty()) error_ = Format(L"line %d: %s", e.line, what.c_str());
         return false;
+    }
+    bool FailUnknown(const xml::Element &e, const std::wstring &what) {
+        if (error_.empty()) unknown_ = true;
+        return Fail(e, what);
     }
 
     bool Settings(const xml::Element &list) {
@@ -493,7 +533,7 @@ private:
             else if (e.name == L"font") s.kind = SettingKind::Font;
             else if (e.name == L"date") s.kind = SettingKind::Date;
             else if (e.name == L"colors") s.kind = SettingKind::Colors;
-            else return Fail(e, L"unknown setting <" + e.name + L">");
+            else return FailUnknown(e, L"unknown setting <" + e.name + L">");
             const std::wstring *on = nullptr, *off = nullptr, *min = nullptr, *max = nullptr, *step = nullptr;
             bool hasDefault = false;
             for (const auto &[name, value] : e.attributes) {
@@ -506,7 +546,7 @@ private:
                 else if (name == L"min" && s.kind == SettingKind::Number) min = &value;
                 else if (name == L"max" && s.kind == SettingKind::Number) max = &value;
                 else if (name == L"step" && s.kind == SettingKind::Number) step = &value;
-                else return Fail(e, L"unknown attribute " + name);
+                else return FailUnknown(e, L"unknown attribute " + name);
             }
             if (!IsSettingId(s.id)) return Fail(e, L"a bad setting id");
             // settings.ini keeps a theme's edits to one of its components under
@@ -546,7 +586,7 @@ private:
             const AttributeSpec *spec = nullptr;
             for (const AttributeSpec &s : specs)
                 if (name == s.name) spec = &s;
-            if (!spec) return Fail(e, L"unknown attribute " + name + L" on <" + e.name + L">");
+            if (!spec) return FailUnknown(e, L"unknown attribute " + name + L" on <" + e.name + L">");
             if (!value.empty() && value[0] == L'$' && spec->type != Type::Label) {
                 const Setting *setting = skin_->Find(value.substr(1));
                 if (!setting) return Fail(e, L"no setting " + value);
@@ -583,7 +623,7 @@ private:
                     return Fail(e, L"too many <" + e.name + L">");
                 if (e.name == L"shadow" ? !Attributes(e, kShadow) : !Attributes(e, kBackdrop)) return false;
             } else {
-                return Fail(e, L"unknown element <" + e.name + L">");
+                return FailUnknown(e, L"unknown element <" + e.name + L">");
             }
         }
         if (!lines) return Fail(panel, L"a panel needs a <line>");
@@ -592,6 +632,7 @@ private:
 
     Skin *skin_;
     std::wstring error_;
+    bool unknown_ = false;
 };
 
 // Reads attributes once their settings are applied.
@@ -708,8 +749,8 @@ const Offer kOffers[] = {
     {L"spectrum", L"stroke", L"线宽", L"曲线的粗细，相对于组件大小。", Control::Slider, 0.01, 0.3, 0.005, L"0.06"},
     {L"spectrum", L"floor", L"最小高度", L"无声音时各频段的高度，以频谱高度的比例计。", Control::Slider, 0, 0.5, 0.005, L"0.05"},
     {L"spectrum", L"colors", L"颜色", L"渐变的各个颜色及其位置；只有一个颜色时为纯色。", Control::Colors, 0, 0, 0, L"#FFFFFF 0%"},
-    {L"spectrum", L"gradient", L"渐变方向", L"水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。", Control::Choice, 0, 0, 0, L"horizontal"},
-    {L"spectrum", L"flow", L"颜色流动", L"颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。", Control::Slider, 0, 30, 0.5, L"0"},
+    {L"spectrum", L"gradient", L"颜色方向", L"水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。", Control::Choice, 0, 0, 0, L"horizontal"},
+    {L"spectrum", L"flow", L"颜色流动", L"颜色沿所选方向往返一次所需的秒数；为 0 时不流动。", Control::Slider, 0, 30, 0.5, L"0"},
     {L"spectrum", L"opacity", L"不透明度", L"", Control::Slider, 0, 1, 0.01, L"1"},
     {L"spectrum", L"idle-opacity", L"无声音时的不透明度", L"相对于不透明度；为 0 时，无声音时不显示频谱。", Control::Slider, 0, 1, 0.01, L"1"},
     {L"spectrum", L"peak", L"峰值标记", L"柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。", Control::Slider, 0, 1, 0.01, L"0"},
@@ -749,23 +790,55 @@ const Offer *OfferFor(const std::wstring &element, const std::wstring &attribute
 
 // What a format 2 panel offers besides format 1's place and size: a free panel that lets its width
 // and height change apart (resize="free") its box, 0 leaving it as large as what it holds; and every
-// panel how far it is turned (alc::IsPlacement says which a panel has).
+// panel how far it is turned and how long its entrance waits (alc::IsPlacement says which a panel has).
 const Offer kBoxOffers[] = {
     {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     // Every format 2 panel can be turned, as it can be moved (alc::IsPlacement).
     {L"panel", L"rotate", L"旋转", L"绕组件中心旋转的角度，正值为顺时针。", Control::Slider, -180, 180, 1, L"0"},
+    // And tilted, seen in perspective (tilt.h).
+    {L"panel", L"rotate-y", L"左右倾斜", L"组件绕竖直方向倾斜的角度：正值时右侧远离观看者，负值时左侧远离。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"rotate-x", L"上下倾斜", L"组件绕水平方向倾斜的角度：正值时上侧远离观看者，负值时下侧远离。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"perspective", L"透视", L"倾斜的组件近大远小的程度；为 0 时，远端与近端同样大小。", Control::Slider, 0, 3, 0.01, L"1"},
+    // Or laid on a plane by its corners, and its reflection by its far ones.
+    {L"panel", L"plane", L"四角贴合", L"", Control::Plane, 0, 0, 0, L"none"},
+    {L"panel", L"reflection-plane", L"倒影贴合", L"", Control::Plane, 0, 0, 0, L"none"},
+    // And its entrance can wait, in hundredths of a second; the words are those of format 1's
+    // enter-delay, which the interface languages already have.
+    {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
+};
+
+// A format 2 panel's place and size go as far as its attributes do (kPanel2), in place of format 1's:
+// as large as several displays, and far past their edges. The words are format 1's.
+const Offer kLargeOffers[] = {
+    {L"panel", L"offset-x", L"水平偏移", L"以屏幕宽度的百分比计，正值向右。", Control::Slider, -500, 500, 0.1, L"0"},
+    {L"panel", L"offset-y", L"垂直偏移", L"以屏幕高度的百分比计，正值向下。", Control::Slider, -500, 500, 0.1, L"0"},
+    {L"panel", L"size", L"大小", L"以屏幕高度的百分比计，其他文字按比例缩放。", Control::Slider, 1, 200, 0.1, L"10"},
 };
 
 // A format 2 <reflection/> ready-made group (Reflection): the fallbacks are Reflection's own; the
 // ranges are what IsReflectionValue takes.
 const Offer kReflectionOffers[] = {
     {L"panel", L"edge", L"反射边", L"在面板的哪一条边外显示倒影。", Control::Choice, 0, 0, 0, L"none"},
+    {L"panel", L"turn", L"随组件旋转", L"开启时，倒影与组件一起旋转；关闭时，倒影始终沿屏幕的水平或垂直方向镜像。", Control::Toggle, 0, 0, 0, L"false"},
     {L"panel", L"opacity", L"强度", L"倒影紧贴边缘处的不透明度。", Control::Slider, 0, 1, 0.01, L"0.4"},
     {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
     {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
-    {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像墙角的另一面墙；负值向后倒下，像地面。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像组件前方的地面或墙角的另一面墙；负值向后折起。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"perspective", L"透视", L"折起的倒影近大远小的程度；为 0 时，倒影的远端与近端同宽。", Control::Slider, 0, 3, 0.01, L"1"},
+    {L"panel", L"skew", L"倾斜", L"倒影的远端向一侧偏移的角度：反射边为上边或下边时，正值向右；为左边或右边时，正值向下。", Control::Slider, -60, 60, 1, L"0"},
     {L"panel", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
+};
+
+// A <glow/>'s fields, as the settings app offers them.
+const Offer kGlowOffers[] = {
+    {L"glow", L"strength", L"强度", L"光晕的浓度；为 0 时不发光。", Control::Slider, 0, 10, 0.05, L"1"},
+    {L"glow", L"radius", L"范围", L"光晕向外延伸的距离，相对于组件大小。", Control::Slider, 0.02, 2, 0.01, L"0.3"},
+    {L"glow", L"softness", L"柔和度", L"数值越小，光越集中在发光的形状附近；数值越大，光越均匀地铺向整个范围。", Control::Slider, 0, 1, 0.01, L"0.5"},
+    {L"glow", L"spread", L"扩展", L"模糊之前先扩大发光的形状，使光晕更浓，相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
+    {L"glow", L"whiten", L"中心泛白", L"发光的内容和紧贴它的光趋于白色的程度，像霓虹灯管；为 0 时保持原色。", Control::Slider, 0, 1, 0.01, L"0"},
+    {L"glow", L"tint", L"颜色", L"", Control::Choice, 0, 0, 0, L"own"},
+    {L"glow", L"color", L"光晕颜色", L"整个光晕的颜色。", Control::Color, 0, 0, 0, L"#FFFFFF"},
 };
 
 const Offer *ReflectionOffer(const std::wstring &attribute) {
@@ -788,6 +861,88 @@ const Offer kTextEffectOffers[] = {
     {L"text", L"glow-color", L"外发光颜色", L"", Control::Color, 0, 0, 0, L"#FFFFFF"},
     {L"text", L"glow-opacity", L"外发光不透明度", L"", Control::Slider, 0, 1, 0.01, L"0.8"},
 };
+
+// What a format 2 text has of its own (<textstyle/>): the fields of a format 1 text that are about how its
+// words look, with the ranges the built-in components' texts have always had.
+std::vector<PresetField> TextStyleFields() {
+    auto number = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, double min, double max, double step,
+                     const wchar_t *unit, bool none = false) {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.min = min, f.max = max, f.step = step, f.unit = unit, f.zeroNone = none;
+        return f;
+    };
+    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control, std::vector<Option> options = {}) {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.control = control, f.options = std::move(options);
+        return f;
+    };
+    return {
+        other(L"font", L"字体", L"列出为所有用户安装的字体和导入的字体文件。", L"", Control::Font),
+        number(L"weight", L"字重", L"字体不含所选字重时，使用最接近的字重。", L"400", 100, 900, 50, L"weight"),
+        number(L"size", L"相对大小", L"相对于组件大小。", L"1", 0.05, 2, 0.01, L"times"),
+        other(L"color", L"颜色", L"", L"#FFFFFF", Control::Color),
+        number(L"opacity", L"不透明度", L"", L"1", 0, 1, 0.01, L"percent"),
+        number(L"tracking", L"字距", L"相对于本段文字的字号。", L"0", -0.2, 0.5, 0.005, L"em"),
+        number(L"rise", L"基线偏移", L"相对于本行基线上移的距离，负值下移；相对于组件大小。", L"0", -0.5, 0.5, 0.005, L"em"),
+        number(L"max", L"最大宽度", L"超出时以省略号截断；为 0 时不限制。相对于组件大小。", L"0", 0, 30, 0.1, L"em", true),
+        other(L"figures", L"数字宽度", L"等宽数字在数值变化时宽度保持不变。", L"proportional", Control::Choice, {{L"proportional", L"比例"}, {L"tabular", L"等宽"}}),
+        other(L"style", L"字形", L"", L"normal", Control::Choice, {{L"normal", L"常规"}, {L"italic", L"斜体"}}),
+        other(L"case", L"大小写", L"仅作用于拉丁字母。", L"none", Control::Choice, {{L"none", L"不转换"}, {L"upper", L"全部大写"}, {L"lower", L"全部小写"}}),
+    };
+}
+
+// What a <backdrop/> has besides a format 1 panel's: how its plate is filled, its edge and its shadow. The
+// defaults are a plate of one colour with neither.
+std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
+    auto number = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, double min, double max, double step,
+                     const wchar_t *unit, bool none = false, const wchar_t *option = L"") {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.min = min, f.max = max, f.step = step, f.unit = unit, f.zeroNone = none;
+        if (*option) f.parent = L"fill", f.option = option;
+        return f;
+    };
+    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control, const wchar_t *option = L"") {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback, f.control = control;
+        if (*option) f.parent = L"fill", f.option = option;
+        return f;
+    };
+    PresetField fill = other(L"fill", L"填充",
+                             L"圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
+                             L"color", Control::Choice);
+    fill.options = {{L"acrylic", L"亚克力"}, {L"clear", L"通透玻璃"}, {L"light", L"浅色亚克力"}, {L"color", L"纯色"}, {L"gradient", L"渐变"}, {L"picture", L"图片"}};
+    const std::vector<PresetField> filled = {
+        fill,
+        number(L"tint", L"底色浓度", L"填充为亚克力时，盖在模糊画面上的底色有多浓。", L"0.4", 0, 1, 0.01, L"percent", false, L"acrylic"),
+        other(L"ink", L"浅色卡片文字颜色", L"填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。", L"#16181D", Control::Color, L"light"),
+        other(L"colors", L"渐变颜色", L"渐变的各个颜色及其位置。", L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%", Control::Colors, L"gradient"),
+        number(L"angle", L"渐变角度", L"0 度自下而上，90 度自左向右。", L"135", 0, 360, 1, L"degrees", false, L"gradient"),
+        other(L"picture", L"图片", L"铺满底板。所选图片也会显示在开机登录界面上。", L"", Control::Picture, L"picture"),
+        number(L"picture_blur", L"图片模糊", L"相对于组件大小；为 0 时不模糊。", L"0", 0, 2, 0.01, L"em", true, L"picture"),
+        number(L"picture_dim", L"图片亮度", L"", L"1", 0.1, 1, 0.01, L"percent", false, L"picture"),
+    };
+    std::vector<PresetField> out;
+    for (PresetField &f : had) {
+        const bool shape = f.id == L"shape";
+        // As the built-in components word and measure them.
+        if (f.id == L"radius" || f.id == L"padding_x" || f.id == L"padding_y") f.unit = L"em";
+        if (f.id == L"padding_x") f.detail = L"内容到底板左右边缘的距离，相对于组件大小。";
+        if (f.id == L"padding_y") f.detail = L"内容到底板上下边缘的距离，相对于组件大小。";
+        if (f.id == L"blur") f.detail = L"模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。", f.unit = L"em", f.zeroNone = true;
+        out.push_back(std::move(f));
+        if (shape) out.insert(out.end(), filled.begin(), filled.end());
+    }
+    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
+    out.push_back(number(L"outline", L"描边", L"底板边缘一圈细线的浓度，像玻璃的边。", L"0", 0, 1, 0.01, L"percent"));
+    out.push_back(other(L"outline_color", L"描边颜色", L"", L"#FFFFFF", Control::Color));
+    out.push_back(number(L"outline_width", L"描边粗细", L"相对于组件大小。", L"0.0625", 0.005, 0.3, 0.0025, L"em"));
+    out.push_back(number(L"outline_glow", L"描边发光", L"描边向外的柔光范围，颜色与描边相同；相对于组件大小，为 0 时不发光。", L"0", 0, 2, 0.01, L"em", true));
+    out.push_back(number(L"drop", L"投影", L"底板下方阴影的浓度。", L"0", 0, 1, 0.01, L"percent"));
+    return out;
+}
 
 // UsePreviewStores's source, and what it gives for `folder`.
 std::mutex g_storesLock;
@@ -972,10 +1127,24 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.smoothing = a.Number(L"smoothing", s.smoothing);
     const std::wstring mode = a.String(L"mode", L"bars"), direction = a.String(L"direction", L"up");
     const std::wstring bass = a.String(L"bass", L"left"), gradient = a.String(L"gradient", L"horizontal");
-    s.mode = mode == L"line" ? Mode::Line : mode == L"area" ? Mode::Area : mode == L"ring" ? Mode::Ring : Mode::Bars;
+    s.mode = mode == L"line"     ? Mode::Line
+             : mode == L"area"   ? Mode::Area
+             : mode == L"blocks" ? Mode::Blocks
+             : mode == L"dots"   ? Mode::Dots
+                                 : Mode::Bars;
+    // Format 2's own: round a circle, as `mode="ring"` (bars) has been since before `shape` was.
+    s.ring = mode == L"ring" || a.String(L"shape", L"row") == L"ring";
+    s.cells = (int)std::lround(a.Number(L"cells", (float)s.cells));
+    s.track = a.Number(L"track-opacity", s.track);
+    s.spin = a.Number(L"spin", s.spin);
+    s.waves = (int)std::lround(a.Number(L"waves", (float)s.waves));
+    s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
-    s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
+    s.gradient = gradient == L"vertical" ? Gradient::Vertical
+                 : gradient == L"level"  ? Gradient::Level
+                 : gradient == L"own"    ? Gradient::Own
+                                         : Gradient::Horizontal;
     if (!ParseStops(a.String(L"colors", L"#FFFFFF 0%"), &s.stops)) s.stops = {{0.0f, 0xFFFFFFFF}};
     s.flow = a.Number(L"flow", s.flow);
     s.height = a.Number(L"height", s.height);
@@ -1010,6 +1179,12 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->width = a.Number(L"width", 0.0f);
     panel->height = a.Number(L"height", 0.0f);
     panel->rotate = a.Number(L"rotate", 0.0f);
+    panel->rotateX = a.Number(L"rotate-x", 0.0f);
+    panel->rotateY = a.Number(L"rotate-y", 0.0f);
+    panel->perspective = a.Number(L"perspective", 1.0f);
+    ParsePlane(a.String(L"plane", L"none"), &panel->plane);
+    ParseLie(a.String(L"reflection-plane", L"none"), &panel->reflection.lie);
+    panel->delay = a.Number(L"delay", 0.0f);
     const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
     panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
 }
@@ -1185,10 +1360,21 @@ const AttributeSpec kText2[] = {{L"strike", Type::Bool, 0, 0, false},  {L"lines"
                                 {L"outline-opacity", Type::Number, 0, 1}, {L"glow", Type::Number, 0, 1},
                                 {L"glow-color", Type::Color},           {L"glow-opacity", Type::Number, 0, 1}};
 const AttributeSpec kLine2[] = {{L"opacity", Type::Number, 0, 1}};
-const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
+// A format 2 panel may be far larger than its display and placed far past its edges (skinview.h
+// kPanelLargest): its size and offsets go further than format 1's, whose stay as they were.
+const AttributeSpec kPanel2[] = {{L"size", Type::Number, 1, 200},
+                                 {L"offset-x", Type::Number, -500, 500},
+                                 {L"offset-y", Type::Number, -500, 500},
+                                 {L"layout", Type::Layout},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
                                  {L"rotate", Type::Number, -180, 180},
+                                 {L"rotate-x", Type::Number, -75, 75},
+                                 {L"rotate-y", Type::Number, -75, 75},
+                                 {L"perspective", Type::Number, 0, 3},
+                                 {L"plane", Type::Plane},
+                                 {L"reflection-plane", Type::Lie},
+                                 {L"delay", Type::Number, 0, 60},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
                                  // What the theme page calls the panel among a component's others.
@@ -1226,8 +1412,13 @@ const AttributeSpec kChart[] = {
     {L"fill-opacity", Type::Number, 0, 1},    {L"gap", Type::Number, 0, 0.95},
     {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
     {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
-// A <spectrum>'s own in format 2: a ring among its modes, and the ring's inner circle.
-const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode}, {L"inner", Type::Number, 0, 0.95}};
+// A <spectrum>'s own in format 2: its further modes, a row or a ring, the ring's inner circle and
+// turning, the cells of `blocks`, the track under the bands, and one more way for its gradient.
+const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
+                                    {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
+                                    {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
+                                    {L"waves", Type::Count, 0, 32},       {L"drift", Type::Number, -600, 600},
+                                    {L"gradient", Type::Gradient2}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1336,6 +1527,25 @@ void ReadShadow(const Evaluated &attributes, Shadow *shadow) {
     const xml::Element e = Format2Element(L"shadow", attributes);
     Applied a(NoSkin(), NoValues(), e, L"");
     ReadShadowOwn(a, shadow);
+}
+
+void ReadGlow(const Evaluated &attributes, Glow *glow) {
+    for (const auto &[name, value] : attributes) {
+        double v = 0;
+        const bool number = ParseNumber(value, &v) && std::isfinite(v);
+        if (name == L"strength" && number) glow->strength = (float)std::clamp(v, 0.0, 10.0);
+        else if (name == L"radius" && number) glow->radius = (float)std::clamp(v, 0.02, 2.0);
+        else if (name == L"softness" && number) glow->softness = (float)std::clamp(v, 0.0, 1.0);
+        else if (name == L"spread" && number) glow->spread = (float)std::clamp(v, 0.0, 0.5);
+        else if (name == L"whiten" && number) glow->whiten = (float)std::clamp(v, 0.0, 1.0);
+        else if (name == L"tint" && (value == L"own" || value == L"color")) glow->own = value == L"own";
+        else if (name == L"color") ParseRgba(value, &glow->color);
+    }
+}
+
+bool operator==(const Glow &a, const Glow &b) {
+    return a.strength == b.strength && a.radius == b.radius && a.softness == b.softness && a.spread == b.spread && a.whiten == b.whiten &&
+           a.own == b.own && a.color == b.color;
 }
 
 void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
@@ -1839,9 +2049,12 @@ bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
         double at = 0;
         const std::wstring place = item.substr(item.find_first_not_of(L' ', space), std::wstring::npos);
         if (!ParseRgba(item.substr(0, space), &s.color) || !ParseNumber(place.substr(0, place.size() - 1), &at) || at < 0 ||
-            at > 100 || (!stops.empty() && at / 100.0 < stops.back().at))
+            at > 100)
             return false;
+        // Compared as they are kept: a place given twice, where one colour ends and the next begins, is
+        // the same place both times.
         s.at = (float)(at / 100.0);
+        if (!stops.empty() && s.at < stops.back().at) return false;
         stops.push_back(s);
         if (stops.size() > 8) return false;
         if (end == text.size()) break;
@@ -1966,7 +2179,12 @@ std::vector<Part> Parts(const Skin &skin) {
                 a.options = OptionsOf(o.attribute);
                 part.adjustments.push_back(std::move(a));
             };
-            for (const Offer &o : kOffers) offer(o);
+            for (const Offer &o : kOffers) {
+                const Offer *large = std::find_if(std::begin(kLargeOffers), std::end(kLargeOffers), [&](const Offer &l) {
+                    return std::wstring(o.element) == l.element && std::wstring(o.attribute) == l.attribute;
+                });
+                offer(large != std::end(kLargeOffers) ? *large : o);
+            }
             for (const Offer &o : kBoxOffers) offer(o);
             parts.push_back(std::move(part));
         }
@@ -2133,9 +2351,25 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
             std::replace(id.begin(), id.end(), L'-', L'_');
             add(o, id);
         }
-        if (preset == L"backdrop") add(kBackdropBlur, L"blur");
+        if (preset == L"backdrop") {
+            add(kBackdropBlur, L"blur");
+            return BackdropFields(std::move(out));
+        }
     } else if (preset == L"reflection") {
-        for (const Offer &o : kReflectionOffers) add(o, o.attribute);
+        for (const Offer &o : kReflectionOffers) {
+            add(o, o.attribute);
+            if (out.back().id == L"perspective") out.back().unit = L"percent", out.back().zeroNone = true;
+            if (out.back().id == L"skew") out.back().unit = L"degrees";
+        }
+    } else if (preset == L"glow") {
+        for (const Offer &o : kGlowOffers) add(o, o.attribute);
+        for (PresetField &f : out) {
+            if (f.id == L"strength") f.zeroNone = true;
+            if (f.id == L"radius" || f.id == L"spread") f.unit = L"em", f.zeroNone = f.id == L"spread";
+            if (f.id == L"softness" || f.id == L"whiten") f.unit = L"percent", f.zeroNone = f.id == L"whiten";
+            if (f.id == L"tint") f.options = {{L"own", L"自身颜色"}, {L"color", L"指定颜色"}};
+            if (f.id == L"color") f.parent = L"tint", f.option = L"color";
+        }
     } else if (preset == L"texteffects") {
         for (const Offer &o : kTextEffectOffers) {
             std::wstring id = o.attribute;
@@ -2146,6 +2380,41 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
             out.back().unit = width ? L"em" : o.control == Control::Slider ? L"percent" : L"";
             out.back().zeroNone = width;
         }
+        PresetField gradient;
+        gradient.id = L"gradient", gradient.label = L"渐变", gradient.detail = L"以渐变代替文字的颜色。", gradient.fallback = L"false";
+        gradient.control = Control::Toggle;
+        PresetField colors;
+        colors.id = L"gradient_colors", colors.label = L"渐变颜色", colors.detail = L"渐变的各个颜色及其位置。";
+        colors.fallback = L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%";
+        colors.control = Control::Colors, colors.parent = L"gradient";
+        PresetField angle;
+        angle.id = L"gradient_angle", angle.label = L"渐变角度", angle.detail = L"0 度自下而上，90 度自左向右。", angle.fallback = L"90";
+        angle.min = 0, angle.max = 360, angle.step = 1, angle.unit = L"degrees", angle.parent = L"gradient";
+        PresetField span;
+        span.id = L"gradient_span", span.label = L"渐变范围", span.detail = L"每段文字各用一条渐变，或整个组件共用一条。", span.fallback = L"text";
+        span.control = Control::Choice, span.parent = L"gradient";
+        span.options = {{L"text", L"每段文字"}, {L"panel", L"整个组件"}};
+        out.insert(out.end(), {gradient, colors, angle, span});
+    } else if (preset == L"textstyle") {
+        return TextStyleFields();
+    } else if (preset == L"blend") {
+        PresetField mode;
+        mode.id = L"mode", mode.label = L"混合模式", mode.fallback = L"normal", mode.control = Control::Choice;
+        mode.detail = L"整个组件与下方画面混合的方式。叠加、柔光、滤色适合浅色文字，正片叠底适合深色文字，差值使文字与画面反色。";
+        mode.options = {{L"normal", L"正常"}, {L"overlay", L"叠加"}, {L"soft-light", L"柔光（混合）"}, {L"screen", L"滤色"}, {L"multiply", L"正片叠底"}, {L"difference", L"差值"}};
+        out.push_back(mode);
+    } else if (preset == L"datetime") {
+        PresetField format;
+        format.id = L"format", format.label = L"日期格式", format.fallback = L"auto", format.control = Control::Choice;
+        format.options = {{L"auto", L"跟随时钟设置"}, {L"MM.dd", L"12.07"}, {L"M/d", L"12/7"}, {L"yyyy.MM.dd", L"2026.12.07"}, {L"EEEE", L"星期"}, {L"MMMM", L"月份"}, {L"custom", L"自定义"}};
+        PresetField pattern;
+        pattern.id = L"pattern", pattern.label = L"自定义格式", pattern.fallback = L"MM.dd EEE", pattern.control = Control::Text;
+        pattern.detail = L"yyyy 年，MM 月，MMMM 月份名称，dd 日，EEEE 星期；单引号中的文字原样显示。";
+        pattern.parent = L"format", pattern.option = L"custom";
+        PresetField language;
+        language.id = L"language", language.label = L"语言", language.fallback = L"auto", language.control = Control::Choice;
+        language.options = {{L"auto", L"跟随时钟设置"}, {L"en", L"English"}, {L"zh-Hans", L"简体中文"}, {L"zh-Hant", L"繁體中文"}, {L"ja", L"日本語"}};
+        out.insert(out.end(), {format, pattern, language});
     }
     return out;
 }
@@ -2167,14 +2436,22 @@ bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstr
         r->edge = edge;
         return true;
     }
+    if (attribute == L"turn") {
+        const bool on = value == L"true" || value == L"on";
+        if (!on && value != L"false" && value != L"off") return false;
+        r->turn = on;
+        return true;
+    }
     const Offer *offer = ReflectionOffer(attribute);
     double v = 0;
     if (!offer || offer->control != Control::Slider || !ParseNumber(value, &v) || v < offer->min || v > offer->max) return false;
-    float *field = attribute == L"opacity" ? &r->opacity
-                   : attribute == L"length" ? &r->length
-                   : attribute == L"gap"    ? &r->gap
-                   : attribute == L"angle"  ? &r->angle
-                                            : &r->blur;
+    float *field = attribute == L"opacity"       ? &r->opacity
+                   : attribute == L"length"      ? &r->length
+                   : attribute == L"gap"         ? &r->gap
+                   : attribute == L"angle"       ? &r->angle
+                   : attribute == L"perspective" ? &r->perspective
+                   : attribute == L"skew"        ? &r->skew
+                                                 : &r->blur;
     *field = (float)v;
     return true;
 }
@@ -2262,12 +2539,13 @@ void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std
     g_stores = std::move(source);
 }
 
-bool Parse(std::string_view utf8, Skin *skin, std::wstring *error) {
+bool Parse(std::string_view utf8, Skin *skin, std::wstring *error, bool *unknown) {
     Skin parsed;
     if (!xml::Parse(utf8, &parsed.document, error)) return false;
     Checker checker(&parsed);
     if (!checker.Run()) {
         if (error) *error = checker.error();
+        if (unknown) *unknown = checker.unknown();
         return false;
     }
     *skin = std::move(parsed);
@@ -2400,7 +2678,8 @@ bool Same(const Spectrum &a, const Spectrum &b) {
            a.smoothing == b.smoothing && a.mode == b.mode && a.direction == b.direction && a.bass == b.bass &&
            a.height == b.height && a.gap == b.gap && a.floor == b.floor && a.stroke == b.stroke &&
            a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak &&
-           a.inner == b.inner;
+           a.inner == b.inner && a.ring == b.ring && a.cells == b.cells && a.track == b.track && a.spin == b.spin &&
+           a.waves == b.waves && a.drift == b.drift;
 }
 
 bool Same(const std::vector<Stop> &a, const std::vector<Stop> &b) {
@@ -2456,7 +2735,7 @@ bool Same(const Text &a, const Text &b) {
 }
 
 bool Same(const Panel &a, const Panel &b) {
-    if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size()) return false;
+    if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size() || a.glows != b.glows) return false;
     for (size_t l = 0; l < a.lines.size(); ++l) {
         const Line &x = a.lines[l], &y = b.lines[l];
         if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size() ||
@@ -2476,7 +2755,9 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
+           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.rotateX == b.rotateX && a.rotateY == b.rotateY &&
+           a.perspective == b.perspective && a.plane == b.plane && a.delay == b.delay && a.glass == b.glass &&
+           a.blend == b.blend && Same(a.live, b.live) &&
            a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
 }
 
@@ -2507,12 +2788,13 @@ namespace {
 // `a` and `b` the same, the boxes `apart` keys compared but for how they are turned and faded, and so
 // the words and breaks straight in them, which carry their style (`within`).
 bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bool within = false) {
-    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.button != b.button ||
+    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.button != b.button ||
         a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;
     if (a.svg != b.svg && (!a.svg || !b.svg || !(*a.svg == *b.svg))) return false;
-    if (!Same(a.live, b.live) || a.animations.size() != b.animations.size()) return false;
+    if (a.letters != b.letters && (!a.letters || !b.letters || !(*a.letters == *b.letters))) return false;
+    if (!Same(a.live, b.live) || a.animations.size() != b.animations.size() || a.glows != b.glows) return false;
     for (size_t i = 0; i < a.animations.size(); ++i) {
         const BoxAnimation &x = a.animations[i], &y = b.animations[i];
         if (!Same(x.animation, y.animation) || x.properties != y.properties || x.frames.size() != y.frames.size()) return false;
@@ -2583,6 +2865,19 @@ bool Listens(const Panel &panel) {
 
 bool Listens(const Resolved &skin) {
     return std::any_of(skin.panels.begin(), skin.panels.end(), [](const Panel &p) { return Listens(p); });
+}
+
+Blend BlendOf(const Resolved &skin) {
+    for (const Panel &p : skin.panels)
+        if (p.blend != Blend::Normal) return p.blend;
+    return Blend::Normal;
+}
+
+const wchar_t *CssName(Blend blend) {
+    static const wchar_t *const kNames[] = {L"normal",      L"multiply",   L"screen",     L"overlay",    L"darken",     L"lighten",
+                                            L"color-dodge", L"color-burn", L"hard-light", L"soft-light", L"difference", L"exclusion",
+                                            L"hue",         L"saturation", L"color",      L"luminosity"};
+    return (size_t)blend < std::size(kNames) ? kNames[(size_t)blend] : kNames[0];
 }
 
 bool MovesOnItsOwn(const Panel &panel) {

@@ -96,6 +96,13 @@ std::vector<MonitorInfo> Monitors(size_t n = 3) {
     return all;
 }
 
+// A still that is a whole picture of its own, `w` x `h`, finished.
+void Finish(const std::vector<uint8_t> &bgr, int w, int h, OtherDisplays mode, uint8_t *bgra) {
+    stills::Still still;
+    still.rect = still.canvas = {0, 0, w, h};
+    stills::Finish(bgr, still, mode, bgra);
+}
+
 bool Same(const RECT &a, const RECT &b) { return EqualRect(&a, &b) != FALSE; }
 
 std::vector<uint8_t> ImagePixels() {
@@ -282,7 +289,7 @@ TEST(SoftenedStillsAreSmoothAndDarker) {
     // As it is: the picture's own bytes, opaque.
     std::vector<uint8_t> bgr = {1, 2, 3, 250, 251, 252};
     std::vector<uint8_t> bgra(8, 7);
-    stills::Finish(bgr, 2, 1, OtherDisplays::Picture, bgra.data());
+    Finish(bgr, 2, 1, OtherDisplays::Picture, bgra.data());
     CHECK((bgra == std::vector<uint8_t>{1, 2, 3, 255, 250, 251, 252, 255}));
 
     // The tone: grey goes darker and toward a dark grey, white to about 180 as Windows has it,
@@ -304,7 +311,7 @@ TEST(SoftenedStillsAreSmoothAndDarker) {
         const float source[3] = {100, 150, 200};
         stills::Tone(source, toned);
         bgra.assign((size_t)w * h * 4, 0);
-        stills::Finish(bgr, w, h, OtherDisplays::Blur, bgra.data());
+        Finish(bgr, w, h, OtherDisplays::Blur, bgra.data());
         bool flat = true;
         double sum = 0;
         for (size_t i = 0; flat && i < bgra.size(); i += 4) {
@@ -324,7 +331,7 @@ TEST(SoftenedStillsAreSmoothAndDarker) {
         for (int x = w / 2; x < w; ++x)
             for (int c = 0; c < 3; ++c) bgr[((size_t)y * w + x) * 3 + c] = 255;
     bgra.assign((size_t)w * h * 4, 0);
-    stills::Finish(bgr, w, h, OtherDisplays::Blur, bgra.data());
+    Finish(bgr, w, h, OtherDisplays::Blur, bgra.data());
     const float low = stills::kLift, high = 255.0f * stills::kLevel + stills::kLift, span = high - low;
     const float sigma = stills::kBlurSigma * h, slack = stills::kGrain + 1.0f;
     // The share of the way from the dark side to the light one at x, from the middle row.
@@ -334,6 +341,63 @@ TEST(SoftenedStillsAreSmoothAndDarker) {
     CHECK(at(w / 2 + (int)(2.5f * sigma)) > 0.9f && at(w / 2 - (int)(2.5f * sigma)) < 0.1f);
     CHECK(at(w / 2 + (int)(sigma / 2)) < 0.9f && at(w / 2 - (int)(sigma / 2)) > 0.1f);
     std::vector<uint8_t> again(bgra.size(), 0);
-    stills::Finish(bgr, w, h, OtherDisplays::Blur, again.data());
+    Finish(bgr, w, h, OtherDisplays::Blur, again.data());
     CHECK(again == bgra);
+}
+
+// Spanning, the stills are pieces of one blurred wall: as strong on every display, whatever its height, and
+// running on from one display to the next.
+TEST(StillsOfAWallAreBlurredAsOne) {
+    // The primary, a taller display beside it and a lower one beside that, not level with each other, so
+    // that no edge but the wall's own lies on the blur's grid.
+    const std::vector<MonitorInfo> monitors = {Monitor(L"00000000000000aa", 0, 0, 500, 300, true),
+                                               Monitor(L"00000000000000bb", 500, -61, 733, 459, false),
+                                               Monitor(L"00000000000000cc", 733, 20, 1070, 221, false)};
+    Settings s;
+    s.theme = kThemeImage;
+    s.monitorMode = MonitorMode::Span;
+    const FakeStore store = Store(L"C:\\nowhere\\image.bmp");
+    const std::vector<stills::Still> chosen = stills::Choose(plan::Build(s, monitors, store), OtherDisplays::Blur);
+    CHECK(chosen.size() == 2);
+    if (chosen.size() != 2) return;
+    const RECT wall = chosen[0].canvas;
+    const int w = wall.right - wall.left, h = wall.bottom - wall.top;
+    CHECK(w == 1070 && h == 520);
+    // Stripes and blocks, strong ones at the line where the two meet.
+    const auto pixel = [](LONG x, LONG y, int c) { return (uint8_t)((x / 9 + y / 31 + c) % 3 ? (x * 3 + c * 70) % 256 : 250 * (x > 733)); };
+    const auto picture = [&](const RECT &r) {
+        std::vector<uint8_t> bgr;
+        for (LONG y = r.top; y < r.bottom; ++y)
+            for (LONG x = r.left; x < r.right; ++x)
+                for (int c = 0; c < 3; ++c) bgr.push_back(pixel(x, y - wall.top, c));
+        return bgr;
+    };
+    // The whole wall, by the primary's height.
+    stills::Still all = chosen[0];
+    all.rect = wall;
+    CHECK(Same(stills::Covers(all, OtherDisplays::Blur), wall) && all.wallpaper.blurHeight == 300);
+    std::vector<uint8_t> whole((size_t)w * h * 4);
+    stills::Finish(picture(wall), all, OtherDisplays::Blur, whole.data());
+    for (const stills::Still &still : chosen) {
+        const RECT covers = stills::Covers(still, OtherDisplays::Blur);
+        RECT both{};
+        CHECK(UnionRect(&both, &covers, &still.rect) && Same(both, covers) && UnionRect(&both, &covers, &wall) && Same(both, wall));
+        const int dw = still.rect.right - still.rect.left, dh = still.rect.bottom - still.rect.top;
+        std::vector<uint8_t> bgra((size_t)dw * dh * 4);
+        stills::Finish(picture(covers), still, OtherDisplays::Blur, bgra.data());
+        int most = 0;
+        for (int y = 0; y < dh; ++y)
+            for (int x = 0; x < dw * 4; ++x)
+                most = std::max(most, std::abs(bgra[(size_t)y * dw * 4 + x] -
+                                               whole[((size_t)(y + still.rect.top - wall.top) * w + still.rect.left - wall.left) * 4 + x]));
+        CHECK(most <= 1);  // the last bit of a float
+        // Not blurred: the display's own pixels, no more.
+        CHECK(Same(stills::Covers(still, OtherDisplays::Picture), still.rect));
+        stills::Finish(picture(still.rect), still, OtherDisplays::Picture, bgra.data());
+        CHECK(bgra[0] == pixel(still.rect.left, still.rect.top - wall.top, 0) && bgra[3] == 255);
+    }
+    // A picture on each display: nothing past it, and measured by its own height.
+    s.monitorMode = MonitorMode::Duplicate;
+    for (const stills::Still &still : stills::Choose(plan::Build(s, monitors, store), OtherDisplays::Blur))
+        CHECK(Same(stills::Covers(still, OtherDisplays::Blur), still.rect) && still.wallpaper.blurHeight == 0);
 }

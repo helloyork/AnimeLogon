@@ -47,9 +47,9 @@ bool AddBuiltInForTests(const std::wstring &id, std::string source);
 // Takes away a built-in component AddBuiltInForTests made; any other id is left alone.
 void RemoveBuiltInForTests(const std::wstring &id);
 
-// The keys a built-in component's values were kept under before it was written in format 2, each
-// with the key that value is kept under now: (old, new), in the order they are moved. Empty for a
-// component that has not changed. The spectrum's format 1 settings, its element-by-element
+// The keys a built-in component's values were kept under before it was written in format 2, or
+// before its settings moved to another group, each with the key that value is kept under now: (old,
+// new), in the order they are moved. Empty for a component that has not changed. The spectrum's format 1 settings, its element-by-element
 // adjustments (p1.l1.a1.*), its shadow (p1.s1.*) and how it came in (p1.enter*) are its format 2
 // settings, groups and ready-made groups now.
 const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id);

@@ -25,9 +25,9 @@ inline float Sigma(float percent, int height) { return percent / 100.0f * (float
 int Factor(float sigma);
 
 // Blurs `width` x `height` pixels `stride` bytes apart (3 for B G R, 4 for B G R A, whose fourth
-// byte is left alone), rows one after another with no padding, by `sigma` pixels. Nothing happens
-// for a sigma of zero or less.
-void Apply(uint8_t *pixels, int width, int height, int stride, float sigma);
+// byte is left alone, or with `fourth` blurred as the others are), rows one after another with no
+// padding, by `sigma` pixels, on up to `threads` threads. Nothing happens for a sigma of zero or less.
+void Apply(uint8_t *pixels, int width, int height, int stride, float sigma, int threads = 1, bool fourth = false);
 
 // A rectangle in pixels, right and bottom exclusive.
 struct Box {

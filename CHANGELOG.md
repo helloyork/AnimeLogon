@@ -9,6 +9,173 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.3.0
+
+Released 2026-12-15 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)
+
+### The Editor: wallpapers that move
+
+The Editor is a window of its own for making themes. **Create a wallpaper**, in the theme library or on the **Discover** page, opens it. [animelogon.com](https://animelogon.com) has step-by-step tutorials and the full documentation; **Tutorials** on the Editor's home page and in its **⋯** menu opens them.
+
+#### Projects
+
+- Work is kept as a project, a folder you can back up and copy, in Documents unless you choose another place. Changes are saved as you make them. A project starts from a picture, a video, a PSD file or nothing, or from a theme of your own with **Edit › New project from this theme** in the theme's menu.
+- **Build theme** adds the theme to the theme library; building again replaces the theme built before. A project can also be exported as a theme package (.altheme).
+- A project started from a layered Photoshop file (.psd, .psb) keeps the names, order, visibility, opacity and blend modes of its layers and groups. Masks, clipped layers, text and smart objects come as the pixels the file keeps of them. What cannot be kept, such as adjustment layers and layer styles, is listed when the project opens. RGB and grayscale files with 8 or 16 bits per channel are supported.
+- The home page has three example projects, **Lake**, **Aurora** and **Snowy Forest**, whose layers, masks and effects can all be changed. Everything in them is in the public domain (CC0), so themes made from them can be published.
+
+#### Layers
+
+- Pictures, fills and particles can be added as layers of their own, moved, resized and turned on the stage, and grouped and ordered in the list. Layers and particles have blend modes whose results match Photoshop's.
+- **Cut out** makes a character or another part of a picture a layer of its own and fills the background behind it: click what you want, hold Alt and click what you do not, and correct the rest with a brush and an eraser that keep to the picture's edges.
+- Components can lie between layers: a spectrum behind a character, or petals falling in front of a clock. The theme keeps its layers, and whoever uses it can move components to another place among them.
+- A layer can be attached to a bone or to the mesh of another layer and then moves, turns and bends with it, such as a hairpin with the head.
+
+#### Effects and particles
+
+- **+** over the list of layers adds effects that are ready to use: hair in the wind, water, breathing, light rays, glow, drifting clouds, a slow camera, and particles such as petals, snow, rain and fireflies.
+- **Add effect…** lists every effect by group (motion, distortion, light, filters, particles, camera), each shown moving on the selected layer's own picture. Effects can be searched by name.
+- An effect can be limited to part of the picture, with a ready-made area or a mask you paint. **Mix** sets how much of the effect shows over the picture.
+- Particles can take their size, speed, opacity, angle and spin from a range, lie near and far and out of focus, change along curves over their lives, drift in turbulence and vortices, and use up to eight pictures.
+- Effects, particles, the sway of bones and camera movement can be saved as presets of your own, and exported as files (.alpreset) to share.
+
+#### Bones and shapes
+
+- **Bones** make hair, ribbons and clothes in a picture sway: draw one line along a lock of hair, and the rest of the figure stays still. Wind, joints, weights and the mesh can all be adjusted. **Pose** mode poses single bones and records keyframes.
+- A chain of bones can have **Physics** and follows the body it hangs from, with the presets **Long hair**, **Short hair**, **Scarf** and **Spring**.
+- A layer with bones can have shapes, such as a mouth opening, edited with a deform brush or by its vertices.
+- **Eyes** lets a character close its eyes, blink and look about: draw a box round the eyes, adjust the lines the Editor finds, and choose **Generate**.
+
+#### Timeline
+
+- The timeline plays, steps through and edits keyframes, shown as a **Dope sheet** or as **Curves**, with auto key, snapping, scaling of a selection, and loops that close smoothly.
+- Values that change together can be put in a clip with its own length, repeat and random interval, so that both eyes blink every few seconds.
+- Additive tracks lay keyframes over the motion a value already has. Each track has a weight.
+
+#### Following sound, data and the user
+
+- Most values can follow the sound, the time of day, the battery or the progress of waking, along a curve you can edit.
+- Values and switches can be exposed to whoever uses the theme, and appear under **Wallpaper properties** on the theme's page. Exposed properties can be grouped, ordered, shown on a condition and named in four languages, up to 64 in a theme.
+
+#### Working in the Editor
+
+- **F1** shows every keyboard shortcut. Space plays and pauses, the arrow keys nudge layers, and undo and redo name the step they act on.
+- The lock screen preview shows everything that moves in a project. The time the graphics card takes for each frame and the video memory in use are shown under the stage.
+
+### Importing animated pictures
+
+- Theme packages (.altheme) exported from the Editor can be imported on another PC with all their layers and motion. **Import… › Theme › Animated picture (scene)** creates a theme from a scene file (.alscene).
+- **Settings › Performance** has the quality, video memory limit and particle density of animated pictures.
+
+### Components
+
+#### Added
+
+- A component can be tilted and shown in perspective, or fitted by its four corners to a wall, a screen or another flat surface in the wallpaper. Both are under **Properties › 3D transform** on the component's page. Its shadow, glass and reflection follow, and its buttons and sliders still work.
+- A reflection can turn with its component, slant to a side, change how strongly it shows perspective, and be fitted to the floor.
+- Built-in components can glow: **Properties › Glow** sets the strength, range, softness and color. It is off by default.
+- Built-in components can blend with the wallpaper: set **Blend mode** to **Overlay**, **Soft light**, **Screen**, **Multiply** or **Difference**.
+- **Audio spectrum** and **Ring spectrum** have the new styles **Blocks** and **Dots**. The ring can also be a **Line** or a **Filled line**, rotate by itself, and show a picture of your choice, or nothing, in its center. A gradient can run across each shape by itself.
+- Gradients can be changed to **Bands** with sharp edges, up to five.
+- The background plate can be filled with a picture of your choice, and its border can glow.
+- Clock components can have a **Date format** and a **Language** of their own, whatever the clock settings of the lock screen. The digits of **Clock** can cross-fade when they change.
+- The cover of **Cover card** can be to the right of the text.
+- The entrance of every component can be delayed by 0 to 60 seconds.
+
+#### Changed
+
+- A component can be made larger than the screen, up to four times it each way, and placed partly past the screen's edges. Before, a component set larger than the screen was made smaller and centered; it now appears at the size and place that are set.
+- Components can no longer switch the theme on the lock screen. The theme library and the theme rotation decide which theme is shown.
+- **Content** on a component's page is open at first.
+
+### Theme library, theme page and settings
+
+- In a theme with layers, parts cut out of the wallpaper, such as a character, are shown in front of components. The right side of the theme page starts with an outline of layers and components from front to back; drag a component to move it in the order.
+- Themes in the theme library can be dragged into an order of your own. Favorites still come first, and a theme moves to its new place as soon as it is added to or removed from your favorites.
+- After you change a theme made by someone else, **Restore original version** is at the top of its page.
+- The first step of **Import…** is **Theme**, **Wallpaper Engine** or **Component**. The **New theme** dialog is gone: to make a theme from a wallpaper that is already in the library, choose **Edit › Duplicate…** in a theme's menu and change the wallpaper.
+- Duplicating, renaming, credits, exporting and resetting are now under **Edit** in a theme's menu.
+- **Export theme package…** can export the font files the theme uses along with it.
+- The lock screen can be previewed at an upright 9:16.
+- The settings page has a list of its groups on the left, and **Display language** has a globe icon beside it.
+- **Discover**, at the right end of the top bar, opens the Editor and tells how wallpaper sharing is coming along.
+- The Simplified and Traditional Chinese texts are worded more formally.
+
+### Lock screen and setup
+
+- When the PC starts, AnimeLogon covers the sign-in screen sooner, so the PIN or password box is seen for less time, or not at all.
+- The programs are now always installed in `C:\Program Files\AnimeLogon` (about 60 MB). The drive chosen in the setup program holds the themes, wallpapers, components and what draws web wallpapers. Upgrading moves the programs and leaves everything else on the drive it was on.
+- While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer draws a picture for the next lock screen, so the graphics card is left alone.
+
+### Plug-ins
+
+- A plug-in's picture can have several layers, such as characters and desks, and components can be placed between any two of them. The plug-in has to support it.
+- A plug-in's music and voice play on the device chosen in **Settings › Sound › Output device**. Before, they always played on Windows' default device. The plug-in has to support it.
+- When Windows signs in automatically and goes to the desktop without the lock screen having been used, a plug-in that was working is no longer counted as having failed.
+- The theme of a plug-in whose picture is in front of components no longer turns black on the lock screen when **Blur** is set.
+
+### Fixed
+
+- On an upright display, or another narrower than 16:9, components placed for a landscape display no longer run off the left or right side.
+- With **Span across displays**, every frame of a wallpaper that moves appears on all the displays at once, and while you enter your password the blurred wallpaper on the other displays is blurred equally and runs on across their edges.
+- A web wallpaper that starts with the PC has a minute to show its page. Before, it was counted as failed after 15 seconds.
+- Opening AnimeLogon again right after closing it no longer does nothing. When the WebView2 that shows its windows ends unexpectedly, the window loads again instead of staying empty.
+- Resizing the window no longer restarts a plug-in or a web wallpaper in the preview.
+- Large components that move, such as a spectrum, no longer drop frames in the preview or slow the wallpaper down. Blurred web and plug-in wallpapers move more smoothly. The window no longer stops responding for a moment each minute while the theme library updates its pictures.
+- In the previews on the theme page and in the library, a component placed in front of a spectrum or another moving component is no longer hidden behind it. The lock screen has always drawn them in the right order.
+- The settings window and the Editor no longer use more and more memory the longer they stay open. It grew fastest with a spectrum or another moving component in a preview.
+- Zooming the preview keeps the point under the pointer in place. Pressing Esc while you drag, resize or rotate a component puts it back where it was.
+- The keys for undo, redo and zooming work right after a list, a slider, a switch or the color picker was used.
+- Two colors of a gradient can be dragged to the same place. Before, at some places, the whole gradient went back to its default.
+- The line width settings of **Ring spectrum** and **Performance chart** now have an effect.
+- The background plate takes in the AM/PM of **Clock** and the icon of **Now playing**; a reflection begins at the plate's lower edge; the time of **Word clock** can be read on a light plate.
+- A picture that fills a frame with a border no longer leaves a thin line between them.
+- When the effects of a component are larger than the graphics card can draw, only that part is missing and the other components are still shown.
+- Putting a component's **Rotation** back keeps the component where it is.
+- Importing a font file that a theme was missing shows the theme in that font at once.
+- When a theme package is too large, the message says which file and how large it may be. When a theme package or a component was made for a later version, the message says that AnimeLogon needs to be updated.
+- A message at the bottom of the window no longer takes clicks meant for what is under it.
+
+### For creators
+
+**Components**
+
+- New ready-made groups: `<textstyle>` (every style setting of a piece of text), `<glow/>`, `<blend/>` and `<datetime/>` (date format and language). `extend` can be written on any element that holds text, and `extend:id={condition}` refers to a group only while the condition holds.
+- `<spectrum>` takes `shape="ring"`, the styles `blocks` and `dots`, and the attributes `cells`, `track-opacity`, `spin`, `waves`, `drift` and `gradient="own"`.
+- Panels take the attributes `rotate-x`, `rotate-y`, `perspective`, `plane`, `reflection-plane` and `delay`; `size` goes up to 200, and `offset-x` and `offset-y` from -500 to 500. `<reflection/>` takes `turn`, `perspective` and `skew`.
+- `Time.format(pattern, language, zone)` and `Panel.tilted` are new. `<backdrop around="content">` takes in what stands outside the element.
+- A component can have up to 320 settings instead of 256.
+- `Theme.next()` and `Theme.previous()` are gone. A component whose markup calls them no longer loads, and in a script they are an error.
+- Lengths in `em` in a style sheet go by the element's final font size.
+
+**Scenes**
+
+- The scene format is now 3. It adds a main timeline, clips that keyframes share, keyframes that follow an input, additive keyframes, shapes of a rig, layers attached to bones and meshes, 16 blend modes, `mix` on effects, the water effect `water`, and more particle attributes. Format 2 is still read. Scenes that use what is new need this version. See the [scene reference](skills/animelogon-scenes).
+
+**Plug-ins**
+
+- `<layers>` in `plugin.xml` names the layers of the picture, and the engine says with each frame how far each covers it. The engine reference has a new section, Sound, on how a plug-in's sound follows AnimeLogon's sound settings.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.1 or earlier, also read the upgrade notes of the versions below.
+2. **Plug-ins**: 1.2 refuses a plug-in that uses the new plug-in features, so upgrade AnimeLogon first and then the plug-in. Plug-ins made for 1.2 go on working.
+3. **The programs move to drive C**: If AnimeLogon was installed on another drive, upgrading moves its programs to `C:\Program Files\AnimeLogon`. The theme library stays on the drive it was on. An icon pinned to the taskbar may have to be pinned again.
+4. **Some components may change in size or place**: Components larger than the screen now appear at the size and place that are set. On upright and other narrow displays, components that ran off the left or right side are moved in or made smaller.
+5. **Some third-party components may not load**: Components that switch the theme with `Theme.next()` or `Theme.previous()` need an update.
+6. **Themes made in 1.3 may not import in 1.2**: Themes with layers or animated pictures, or with a 3D transform or an entrance delay set on a component, need 1.3. When you share a theme, ask the other person to upgrade.
+7. **Do not run an earlier setup program over 1.3**: If the theme library is on another drive, AnimeLogon no longer finds it. If that has happened, uninstall AnimeLogon without deleting the themes, then install 1.3 and choose the same drive.
+
+### Known issues
+
+- The programs are not code-signed. If Windows shows "Windows protected your PC", select **More info › Run anyway**.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display, a component made very large, such as a **Ring spectrum** filling the screen, can lower the frame rate, the more so with **Properties › Glow** on and on a modest GPU; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
+
 ## 1.2.1
 
 Released 2026-12-07 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.1)
@@ -361,7 +528,7 @@ A web page can now be a lock screen wallpaper. A Wallpaper Engine web wallpaper 
 ### For creators and developers
 
 #### Component format 2
-- **HTML + CSS**: Each top-level `<div>` is a panel. Layout uses flexbox and inline text. CSS selectors, cascade, inheritance, `var()`, `calc()`, transitions, keyframe animations and enter/exit animations, `backdrop-filter` (including acrylic), `background-clip: text`, `line-clamp` and text scrolling are supported. An unsupported property is reported as an error on its line, with a hint on what to write instead.
+- **ALC (HTML/CSS-like syntax)**: Each top-level `<div>` is a panel. Layout uses flexbox and inline text. CSS selectors, cascade, inheritance, `var()`, `calc()`, transitions, keyframe animations and enter/exit animations, `backdrop-filter` (including acrylic), `background-clip: text`, `line-clamp` and text scrolling are supported. An unsupported property is reported as an error on its line, with a hint on what to write instead.
 - **Template syntax**: `{#if}`, `{#each}`, `{@const}`, `{#key}`, with expressions in Lua syntax. One evaluation has a cost limit, so that one component cannot hang the lock screen.
 - **Scripts**: UI scripts and background scripts (Lua 5.4) each run in a sandbox process with a resource budget. A crash or timeout is written to the log, and after 3 in a row the script is disabled.
 - **Data**: Built-in objects include `Time`, `Battery`, `Media`, `System`, `Network`, `Settings`, `Feed`, `Store`, `Fetch`, `Locale` and `Pointer`. `Time.at(time zone)` reads the time in any time zone. `<store>` and `<var>` declare component data and per-placement variables. `<feed>` declares content that the user fills in on the Component data page, including tokens that are stored encrypted.

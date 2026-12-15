@@ -115,7 +115,7 @@ int wmain(int argc, wchar_t **argv) {
     auto install = [&](const wchar_t *name, auto stage) {
         Shoot<wizard::InstallWizard>(out, name, dark, lang, setup, [&](wizard::InstallWizard &w) {
             w.language = tag;
-            w.targetDir = dir;
+            w.target = {dir, L""};
             stage(w);
         });
     };
@@ -131,7 +131,7 @@ int wmain(int argc, wchar_t **argv) {
     auto fakeDrives = [](wizard::InstallWizard &w) {
         using R = animelogon::library::Refusal;
         const unsigned long long gb = 1024ull * 1024 * 1024;
-        w.drives = {{L'C', L"", L"C:\\Program Files\\AnimeLogon", 212 * gb, 952 * gb, true, R::None, false},
+        w.drives = {{L'C', L"", L"", 212 * gb, 952 * gb, true, R::None, false},
                     {L'D', L"Data", L"D:\\AnimeLogon", 1310 * gb, 1863 * gb, false, R::None, true},
                     {L'E', L"USB", L"E:\\AnimeLogon", 58 * gb, 64 * gb, false, R::Removable, false},
                     {L'F', L"Old disk", L"F:\\AnimeLogon", 120 * gb, 500 * gb, false, R::NoPermissions, false},
@@ -139,7 +139,7 @@ int wmain(int argc, wchar_t **argv) {
         w.drivesKnown = true;
     };
     install(L"2-location", [&](auto &w) { w.page = P::Location; fakeDrives(w); });
-    install(L"2b-location-drive", [&](auto &w) { w.page = P::Location; fakeDrives(w); w.targetDir = L"D:\\AnimeLogon"; });
+    install(L"2b-location-drive", [&](auto &w) { w.page = P::Location; fakeDrives(w); w.target.folder = L"D:\\AnimeLogon"; });
     install(L"3-working", [](auto &w) {
         w.page = P::Working;
         w.fraction = 0.42;
@@ -148,7 +148,7 @@ int wmain(int argc, wchar_t **argv) {
     install(L"4-blocked", [](auto &w) {
         w.page = P::Blocked;
         w.blockers = {{i18n::Tr("check.h264.title"), i18n::Tr("check.h264.detail")},
-                      {i18n::Tr("check.space.title"), i18n::Tr("check.space.detail", {{L"need", L"10 MB"}, {L"free", L"3 MB"}})}};
+                      {i18n::Tr("check.space.title"), i18n::Tr("check.space.detail", {{L"drive", L"C:"}, {L"need", L"50 MB"}, {L"free", L"3 MB"}})}};
     });
     // A setup program with no programs for this processor: an x64-only build run on ARM64.
     install(L"4b-blocked-machine", [](auto &w) {

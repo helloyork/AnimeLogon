@@ -1,4 +1,5 @@
-#include "animelogon/expr.h"
+#include "animelogon/exprtree.h"
+#include "animelogon/timeformat.h"
 
 #include <windows.h>
 
@@ -109,29 +110,7 @@ std::wstring ToText(const Value &value) {
     }
 }
 
-// --- the compiled form ----------------------------------------------------------------------
-
-enum class Op : unsigned char {
-    Const, Name, Index, Call, UserCall, Table,
-    Neg, Not, Len,
-    Add, Sub, Mul, Div, IDiv, Mod, Pow, Concat,
-    Eq, Ne, Lt, Le, Gt, Ge, And, Or,
-};
-
-enum class Builtin {
-    Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate, TimeAt,
-};
-
-struct Node {
-    Op op = Op::Const;
-    int a = -1, b = -1;               // operands; Index: object and key
-    Value constant;                   // Const
-    std::wstring name;                // Name; UserCall: the callee
-    std::vector<int> items;           // Call, UserCall: arguments; Table: values
-    std::vector<std::wstring> keys;   // Table: a field's name, or empty for the next list item
-    Builtin builtin = Builtin::Floor;  // Call
-};
+// --- the compiled form (exprtree.h) -----------------------------------------------------------
 
 Expression::Expression() = default;
 Expression::~Expression() = default;
@@ -170,6 +149,7 @@ const BuiltinInfo kBuiltins[] = {
     {L"tonumber", Builtin::ToNumber, 1, 1},  {L"tween", Builtin::Tween, 1, 2},
     {L"spring", Builtin::Spring, 1, 3},      {L"days", Builtin::Days, 1, 1},
     {L"t", Builtin::Translate, 1, 2},        {L"Time.at", Builtin::TimeAt, 1, 1},
+    {L"Time.format", Builtin::TimeFormat, 0, 3},
 };
 
 const BuiltinInfo *FindBuiltin(const std::wstring &name) {
@@ -289,6 +269,8 @@ public:
         return true;
     }
 
+    bool unknown() const { return unknown_; }  // what failed is a function there is none of
+
 private:
     bool Failed(std::wstring *error) {
         if (error) {
@@ -348,7 +330,8 @@ private:
             if (token_.text.empty()) {
                 if (!wcschr(L"+-*/%^#<>()[]{}.,=:", c)) {
                     token_.text = std::wstring(1, c);
-                    Fail(L"unexpected character '" + token_.text + L"'");
+                    const std::wstring instead = Instead(source_.substr(i));
+                    Fail(instead.empty() ? L"unexpected character '" + token_.text + L"'" : instead);
                     return false;
                 }
                 token_.text = std::wstring(1, c);
@@ -362,6 +345,25 @@ private:
         }
         position_ = i;
         return true;
+    }
+
+    // What to write for the operators of JavaScript and C that an expression, being Lua's, spells
+    // otherwise; empty for any other character.
+    static std::wstring Instead(std::wstring_view rest) {
+        static const struct {
+            const wchar_t *written, *instead;
+        } kOperators[] = {
+            {L"!=", L"\"not equal\" is written ~=, not '!=': a ~= b"},
+            {L"&&", L"\"and\" is written out, not '&&': a and b"},
+            {L"||", L"\"or\" is written out, not '||': a or b"},
+            {L"??", L"\"or\" is written out, not '\?\?': a or b"},
+            {L"!", L"\"not\" is written out, not '!': not a"},
+            {L"?", L"a choice between two values is written with and and or, not '?': condition and a or b"},
+            {L"`", L"words are in \"...\" or '...', joined with ..: \"a \" .. b"},
+        };
+        for (const auto &o : kOperators)
+            if (rest.substr(0, wcslen(o.written)) == o.written) return o.instead;
+        return {};
     }
 
     bool ReadString(size_t *at, std::wstring *out) {
@@ -658,7 +660,10 @@ private:
             node.builtin = info->builtin;
             return Add(std::move(node));
         }
-        if (mode_ != Mode::Action) return Fail(L"unknown function " + path);
+        if (mode_ != Mode::Action) {
+            if (!failed_) unknown_ = true;
+            return Fail(L"unknown function " + path);
+        }
         node.op = Op::UserCall;
         node.name = path;
         return Add(std::move(node));
@@ -670,7 +675,7 @@ private:
     Token token_;
     size_t position_ = 0;
     int depth_ = 0;
-    bool failed_ = false;
+    bool failed_ = false, unknown_ = false;
     std::wstring message_;
     size_t failAt_ = 0;
 };
@@ -786,7 +791,7 @@ bool IsName(std::wstring_view name) {
     return !IsKeyword(name);
 }
 
-bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error) {
+bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error, bool *unknown) {
     if (source.size() > kMaxSource) {
         if (error) *error = L"the expression is too long";
         return false;
@@ -796,7 +801,10 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
     e.mode_ = mode;
     Parser parser(source, mode, &e.nodes_);
     int root = -1;
-    if (!parser.Run(&root, error)) return false;
+    if (!parser.Run(&root, error)) {
+        if (unknown) *unknown = parser.unknown();
+        return false;
+    }
     e.root_ = root;
     auto fail = [&](const wchar_t *what) {
         if (error) *error = what;
@@ -811,7 +819,7 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
         } else if (StaticPath(e.nodes_, root, &path)) {
             e.callee_ = path;  // a function named without arguments: on:press={finish}
         } else {
-            return fail(L"an event handler must call a function, e.g. finish(t) or service.finish(t.id)");
+            return fail(L"an event handler must call a function, e.g. finish(t) or Service.finish(t.id)");
         }
         if (top.op == Op::UserCall ? ContainsOp(e.nodes_, root, Op::UserCall, root) : false)
             return fail(L"an event handler calls one function; its arguments may only use the built-in ones");
@@ -828,6 +836,8 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
         e.paths_.push_back(L"Time.day");
     if (ContainsCall(e.nodes_, root, Builtin::TimeAt) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.at") == e.paths_.end())
         e.paths_.push_back(L"Time.at");
+    if (ContainsCall(e.nodes_, root, Builtin::TimeFormat) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.format") == e.paths_.end())
+        e.paths_.push_back(L"Time.format");
     // tween() and spring() wrap a whole attribute value.
     const Node &top = e.nodes_[root];
     const bool topMotion = mode == Mode::Value && top.op == Op::Call && (top.builtin == Builtin::Tween || top.builtin == Builtin::Spring);
@@ -1155,6 +1165,13 @@ private:
                 return words;
             }
             case Builtin::TimeAt: return scope_.TimeAt(args[0]);
+            case Builtin::TimeFormat: {
+                args.resize(3);
+                // It changes with the seconds only where the pattern writes them.
+                if (Value time; watch_ && scope_.Lookup(L"Time", &time) && time.table())
+                    watch_->Field(time.table(), args[0].type() == Value::Type::String && timeformat::HasSeconds(args[0].string()) ? L"second" : L"minute");
+                return scope_.TimeFormat(args[0], args[1], args[2]);
+            }
         }
         return {};
     }
@@ -1173,6 +1190,7 @@ Value Scope::Translate(const Value &key, const Value &) const {
 }
 
 Value Scope::TimeAt(const Value &) const { return {}; }
+Value Scope::TimeFormat(const Value &, const Value &, const Value &) const { return {}; }
 
 Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget, Watch *watch) {
     if (expression.root_ < 0 || expression.mode_ != Mode::Value) return {};

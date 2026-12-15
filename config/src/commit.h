@@ -5,14 +5,17 @@
 //   --commit-wallpaper <id> <dir>    install a staged wallpaper as wallpapers\<id>
 //   --remove-wallpaper <id>
 //   --commit-component <id> <dir>    install a staged component as components\<id>
+//   --update-component <id> <dir>    the same for a newer version of the installed component <id>,
+//                                    which takes its place and keeps its data (componentdata.h): what
+//                                    was filled in for it, its secrets, what its scripts keep
 //   --remove-component <id>
 //   --commit-theme <id> <dir>        install a staged theme (installed form) as themes\<id>
 //   --remove-theme <id>
 //   --commit-package <dir>           install a staged theme package under new ids
-//   --commit-file <dir> audio|font|image|video|picture
+//   --commit-file <dir> audio|font|image|video|picture|shape
 //                                    keep a staged sound, font file, picture or video for a web
-//                                    wallpaper's page, or picture for a component's <picture> setting,
-//                                    in the library's files\ (files.h)
+//                                    wallpaper's page, picture for a component's <picture> setting, or
+//                                    shape of a theme's layer, in the library's files\ (files.h)
 //   --remove-file <id>               remove a file from files\ (its id is 64 lowercase hex digits)
 //   --commit-plugin <dir>            install a staged plugin as wallpapers\<its id> (plugin.h);
 //                                    a plugin is removed with --remove-wallpaper

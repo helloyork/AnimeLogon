@@ -7,6 +7,8 @@
 // that answered just now: the setup program is asked for its first byte at each place that lists
 // it, in the order the interface language suggests (the mirror first in Chinese), and the first
 // that sends it is the link. Nothing but the program's name and version is sent.
+//
+// The same requests read what the Discover page shows in a version without Steam (DiscoverCheck below).
 #pragma once
 
 #include <windows.h>
@@ -15,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace updates {
 
@@ -77,5 +81,81 @@ private:
 // The person's switch, kept per account in HKCU\Software\AnimeLogon ("CheckForUpdates", 0 for off).
 bool Enabled();
 DWORD SetEnabled(bool on);
+
+// --- the Discover page without Steam ---------------------------------------------------------
+//
+// A version without Steam has no Workshop to show on its Discover page. What the page shows instead
+// is read from discover.json at the root of the repository's master branch, so that it can change
+// without a new release:
+//
+//   {"format": 1,
+//    "text":   {"zh-Hans": "...", "zh-Hant": "...", "en": "...", "ja": "..."},
+//    "link":   "https://store.steampowered.com/app/<id>/AnimeLogon/",
+//    "button": {"zh-Hans": "...", "en": "..."}}
+//
+// One line, and a button that opens `link`; `link` and `button` may be left out, and `text` and
+// `button` may each be one string for every language. The page shows each in its own language
+// (app/web/src/steam/DiscoverElsewhere.tsx).
+//
+// The same file is on GitCode's mirror, for people GitHub is slow or closed to: the GitCode mirror
+// workflow (.github/workflows/gitcode.yml) copies master's discover.json to the default branch there
+// whenever it changes, and checks it every night. The two are asked one after the other, in the
+// order the update check uses (the mirror first in Chinese), and the second only when the first
+// gives no readable answer. Nothing but the program's name and version is sent.
+
+// Whether `url` may be opened from discover.json: https, a host name of letters, digits, dots and
+// hyphens with at most a port after it (no account, which could make it read as another host),
+// printable ASCII only and nothing a browser's command line reads in another way (spaces, quotes,
+// backslashes).
+bool IsDiscoverLink(std::wstring_view url);
+
+// Whether `url` is a page of Steam's store: IsDiscoverLink, on store.steampowered.com exactly, no
+// port. The page then says that wallpapers are shared through Steam.
+bool IsStoreLink(std::wstring_view url);
+
+// What discover.json says.
+struct DiscoverContent {
+    // The line and the button's label, by language tag ("zh-Hans", "en"...); a tag of "" is one
+    // string written for every language. Each is one line, at most kMostDiscoverLine characters.
+    std::vector<std::pair<std::wstring, std::wstring>> text, button;
+    std::wstring link;  // IsDiscoverLink, or empty for no button
+};
+constexpr size_t kMostDiscoverLine = 200;
+
+// Reads discover.json. False when `json` is not one (unreadable, not an object, no format number),
+// so that the next place is asked; true otherwise, with what it says in `content`. A later format
+// than this version reads says nothing to it; so does any member that is not as described above.
+bool ReadDiscover(std::wstring_view json, DiscoverContent *content);
+
+// Where discover.json is read from: GitHub's master branch, and GitCode's copy of it through
+// GitCode's contents API, which answers with the file inside JSON (FromGitCodeContents).
+extern const wchar_t *const kDiscoverUrls[2];
+
+// The file in an answer of GitCode's contents API, {"type": "file", "encoding": "base64",
+// "content": "..."}, or false when `answer` is not one.
+bool FromGitCodeContents(std::wstring_view answer, std::string *file);
+
+struct DiscoverAnswer {
+    bool done = false;
+    DiscoverContent content;
+    std::wstring host;  // the place that answered (github.com, gitcode.com), or empty when none did
+};
+
+// One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
+// answer. GitCode's copy is asked first when `mirrorFirst`. With `file`, that file is read instead of
+// the network (only for testing in the sandbox). Destroying it stops a reading still running at once.
+class DiscoverCheck {
+public:
+    DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring file, HWND window, UINT done);
+    ~DiscoverCheck();
+    DiscoverCheck(const DiscoverCheck &) = delete;
+    DiscoverCheck &operator=(const DiscoverCheck &) = delete;
+
+    DiscoverAnswer answer() const;
+
+private:
+    struct State;
+    std::shared_ptr<State> state_;
+};
 
 }  // namespace updates

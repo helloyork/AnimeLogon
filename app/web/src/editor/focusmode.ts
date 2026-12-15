@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { edit, newGesture } from '../preview';
 import { getState } from '../store';
 import { focusText } from '../focus';
+import { typedInto } from './keyplace';
 import type { Focus } from '../types';
 
 let on = false;
@@ -51,17 +52,20 @@ export function writeFocus(focus: Focus, gesture?: number) {
 // Within a run, each press moves on from where the last one put it, whether or not the native side
 // has answered yet.
 const nudge = { at: 0, gesture: 0, focus: [0.5, 0.5] as Focus };
+// What Esc gives up first: the marker being dragged (FocusMark.tsx).
+let dragged: (() => void) | null = null;
+export const whileDragged = (giveUp: (() => void) | null) => { dragged = giveUp; };
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
-    setFocusing(false);
+    if (dragged) dragged();
+    else setFocusing(false);
     return;
   }
   const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-  const target = e.target as HTMLElement;
-  const tag = (target.tagName || '').toLowerCase();
-  if ((!dx && !dy) || e.altKey || e.ctrlKey || e.metaKey || tag === 'input' || tag === 'textarea' || target.isContentEditable) return;
+  // A slider moves by them itself.
+  if ((!dx && !dy) || e.altKey || e.ctrlKey || e.metaKey || typedInto(e.target) || (e.target as HTMLInputElement).type === 'range') return;
   const t = getState().open;
   if (!t) return;
   e.preventDefault();

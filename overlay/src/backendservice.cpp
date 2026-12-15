@@ -655,7 +655,7 @@ std::vector<backend::Run> BackendService::Runs() const {
             // An installed component's folder; a built-in one's backend comes from the program itself.
             r.directory = ComponentDir(i.component);
             std::wstring why;
-            if (!componentdata::ReadBlock(componentdata::StorePath(i.component), &r.store, &why))
+            if (!componentdata::ReadStore(i.component, &r.store, &why))
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
             r.secrets = SecretsOf(i.component);

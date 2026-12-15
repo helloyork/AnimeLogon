@@ -8,9 +8,10 @@
 // documentation is silent or out of date (the flat names of overloads, the versioned accessors,
 // SteamAPI_InitFlat, the manual dispatch functions, CallbackMsg_t, SteamAPICallCompleted_t and
 // the newer trailing fields of some structures) the declarations follow the generated bindings of
-// the MIT-licensed Steamworks.NET and what is remembered of the SDK. Everything marked "to check"
-// is to be compared with the SDK's steam_api_flat.h, steam_api.h, isteamugc.h and
-// isteamremotestorage.h once there is one; that check is local and not part of CI.
+// the MIT-licensed Steamworks.NET. All of it was compared with the headers and the steam_api64.dll of
+// SDK 1.65 and agrees: every function's type, every structure's layout, every constant. A declaration
+// added here is to be compared the same way (steam/PROTOCOL.md "Checking against the SDK"); that
+// check is local and not part of CI.
 //
 // Every entry point is looked up with GetProcAddress (api.cpp), so a library that lacks one is
 // reported, not crashed on. Everything is x64 Windows only: Valve ships no other Windows build.
@@ -34,6 +35,7 @@ using User = int32_t;              // HSteamUser
 struct UGC;    // ISteamUGC
 struct Users;  // ISteamUser
 struct Apps;   // ISteamApps
+struct Friends;  // ISteamFriends
 
 constexpr APICall kInvalidCall = 0;                // k_uAPICallInvalid
 constexpr QueryHandle kInvalidQuery = ~0ull;       // k_UGCQueryHandleInvalid
@@ -47,7 +49,7 @@ constexpr size_t kChangeNoteMax = 8000;    // k_cchPublishedDocumentChangeDescri
 constexpr size_t kTagListMax = 1024 + 1;   // k_cchTagListMax
 constexpr size_t kFilenameMax = 260;       // k_cchFilenameMax
 constexpr size_t kUrlMax = 256;            // k_cchPublishedFileURLMax
-constexpr size_t kErrMsgMax = 1024;        // SteamErrMsg is char[1024] (to check)
+constexpr size_t kErrMsgMax = 1024;        // SteamErrMsg is char[1024]
 
 // ESteamAPIInitResult, from SteamAPI_InitFlat.
 enum InitResult : int32_t {
@@ -90,6 +92,12 @@ enum Ranking : int32_t {
 
 // EUGCMatchingUGCType: items that can be subscribed to and used, not guides, artwork or videos.
 constexpr int32_t kMatchingItemsReadyToUse = 2;  // k_EUGCMatchingUGCType_Items_ReadyToUse
+
+// EUserUGCList and EUserUGCListSortOrder: which of an account's items a query lists, and in what order.
+constexpr int32_t kUserListPublished = 0;    // k_EUserUGCList_Published
+constexpr int32_t kUserListFavorited = 5;    // k_EUserUGCList_Favorited
+constexpr int32_t kUserSortLastUpdated = 3;  // k_EUserUGCListSortOrder_LastUpdatedDesc
+constexpr int32_t kUserSortAdded = 4;        // k_EUserUGCListSortOrder_SubscriptionDateDesc: the last added first
 
 // EWorkshopFileType of a new item.
 constexpr int32_t kFileTypeCommunity = 0;  // k_EWorkshopFileTypeCommunity
@@ -147,6 +155,7 @@ enum Visibility : int32_t {
 };
 
 // Callback ids (each structure's k_iCallback): the interface's base plus an offset.
+constexpr int32_t kCallPersonaStateChange = 300 + 4;         // PersonaStateChange_t (k_iSteamFriendsCallbacks + 4)
 constexpr int32_t kCallAPICallCompleted = 700 + 3;           // SteamAPICallCompleted_t (k_iSteamUtilsCallbacks + 3)
 constexpr int32_t kCallSubscribeResult = 1300 + 13;          // RemoteStorageSubscribePublishedFileResult_t
 constexpr int32_t kCallUnsubscribeResult = 1300 + 15;        // RemoteStorageUnsubscribePublishedFileResult_t
@@ -155,11 +164,14 @@ constexpr int32_t kCallCreateItemResult = 3400 + 3;          // CreateItemResult
 constexpr int32_t kCallSubmitItemUpdateResult = 3400 + 4;    // SubmitItemUpdateResult_t
 constexpr int32_t kCallItemInstalled = 3400 + 5;             // ItemInstalled_t
 constexpr int32_t kCallDownloadItemResult = 3400 + 6;        // DownloadItemResult_t
+constexpr int32_t kCallFavoriteResult = 3400 + 7;            // UserFavoriteItemsListChanged_t
+constexpr int32_t kCallSetVoteResult = 3400 + 8;             // SetUserItemVoteResult_t
+constexpr int32_t kCallGetVoteResult = 3400 + 9;             // GetUserItemVoteResult_t
+constexpr int32_t kCallDeleteItemResult = 3400 + 17;         // DeleteItemResult_t
 constexpr int32_t kCallSubscribedItemsChanged = 3400 + 18;   // UserSubscribedItemsListChanged_t
 
 // Steam's callback structures are packed to 8 bytes on Windows (VALVE_CALLBACK_PACK_LARGE), which
-// on x64 is the natural alignment of every member here. All layouts are to be checked against the
-// SDK. A newer SDK may add members at the end of a structure: results are read through buffers of
+// on x64 is the natural alignment of every member here. A newer SDK may add members at the end of a structure: results are read through buffers of
 // the size Steam reports (session.cpp), and query details into a buffer with room to spare.
 #pragma pack(push, 8)
 
@@ -234,10 +246,33 @@ struct SubmitItemUpdateResult {
 };
 
 // RemoteStorageSubscribePublishedFileResult_t and RemoteStorageUnsubscribePublishedFileResult_t:
-// the call results of SubscribeItem and UnsubscribeItem.
+// the call results of SubscribeItem and UnsubscribeItem. DeleteItemResult_t, that of DeleteItem, is the same.
 struct SubscriptionResult {
     int32_t result;       // m_eResult
     PublishedFileId id;   // m_nPublishedFileId
+};
+
+// UserFavoriteItemsListChanged_t: the call result of AddItemToFavorites and RemoveItemFromFavorites.
+struct FavoriteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool added;          // m_bWasAddRequest
+};
+
+// SetUserItemVoteResult_t: the call result of SetUserItemVote.
+struct SetVoteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool up;             // m_bVoteUp
+};
+
+// GetUserItemVoteResult_t: the call result of GetUserItemVote.
+struct GetVoteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool up;             // m_bVotedUp
+    bool down;           // m_bVotedDown
+    bool skipped;        // m_bVoteSkipped
 };
 
 // DownloadItemResult_t: posted when a download DownloadItem started has ended.
@@ -260,6 +295,13 @@ struct SubscribedItemsChanged {
     AppId app;  // m_nAppID
 };
 
+// PersonaStateChange_t: something about a person is known or has changed, the name asked for with
+// RequestUserInformation among it.
+struct PersonaStateChange {
+    uint64_t user;     // m_ulSteamID
+    int32_t changed;   // m_nChangeFlags (EPersonaChange)
+};
+
 // SteamParamStringArray_t: the tags given to SetItemTags.
 struct StringArray {
     const char **strings;  // m_ppStrings, UTF-8
@@ -270,6 +312,7 @@ struct StringArray {
 
 static_assert(sizeof(CallbackMsg) == 24, "CallbackMsg_t is 24 bytes on x64");
 static_assert(sizeof(APICallCompleted) == 16, "SteamAPICallCompleted_t is 16 bytes on x64");
+static_assert(sizeof(PersonaStateChange) == 16, "PersonaStateChange_t is 16 bytes on x64");
 static_assert(sizeof(DownloadItemResult) == 24, "DownloadItemResult_t is 24 bytes on x64");
 static_assert(sizeof(SubscriptionResult) == 16, "the subscription results are 16 bytes on x64");
 static_assert(sizeof(CreateItemResult) == 24, "CreateItemResult_t is 24 bytes on x64");
@@ -296,7 +339,11 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
     X(SteamAPI_ManualDispatch_GetAPICallResult,                                                                        \
       bool(steam::Pipe, steam::APICall, void *result, int32_t resultSize, int32_t expectedCallback, bool *failed))     \
     X(SteamAPI_ISteamUser_BLoggedOn, bool(steam::Users *))                                                             \
+    X(SteamAPI_ISteamUser_GetSteamID, uint64_t(steam::Users *))                                                        \
     X(SteamAPI_ISteamApps_BIsSubscribed, bool(steam::Apps *))                                                          \
+    X(SteamAPI_ISteamUGC_CreateQueryUserUGCRequest,                                                                    \
+      steam::QueryHandle(steam::UGC *, uint32_t account, int32_t list, int32_t matching, int32_t order,                \
+                         steam::AppId creator, steam::AppId consumer, uint32_t page))                                  \
     X(SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage,                                                                 \
       steam::QueryHandle(steam::UGC *, int32_t ranking, int32_t matching, steam::AppId creator, steam::AppId consumer, \
                          uint32_t page))                                                                               \
@@ -349,7 +396,9 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
 //   SteamAPI_InitFlat (SDK 1.58 and later) says why it failed; SteamInternal_SteamAPI_Init is what
 //   SteamAPI_InitEx calls inline, given the interface versions to check ("" checks none);
 //   SteamAPI_Init is the plain one of older SDKs. At least one of the three must be there.
-//   Paging by cursor, tags one by one and content descriptors came in later SDKs.
+//   Paging by cursor, tags one by one, content descriptors and deleting an item came in later SDKs.
+//   Without the votes and favourites, only those requests fail.
+//   The names of items' authors come from ISteamFriends; without it they stay unknown.
 #define STEAM_FLAT_OPTIONAL(X)                                                                                        \
     X(SteamAPI_InitFlat, int32_t(char *errMsg))                                                                        \
     X(SteamInternal_SteamAPI_Init, int32_t(const char *interfaceVersions, char *errMsg))                               \
@@ -362,12 +411,19 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
       bool(steam::UGC *, steam::QueryHandle, uint32_t index, uint32_t tag, char *value, uint32_t valueSize))           \
     X(SteamAPI_ISteamUGC_GetQueryUGCContentDescriptors,                                                                \
       uint32_t(steam::UGC *, steam::QueryHandle, uint32_t index, int32_t *descriptors, uint32_t maxCount))             \
+    X(SteamAPI_ISteamFriends_RequestUserInformation, bool(steam::Friends *, uint64_t user, bool nameOnly))             \
+    X(SteamAPI_ISteamFriends_GetFriendPersonaName, const char *(steam::Friends *, uint64_t user))                      \
+    X(SteamAPI_ISteamUGC_SetUserItemVote, steam::APICall(steam::UGC *, steam::PublishedFileId, bool up))               \
+    X(SteamAPI_ISteamUGC_GetUserItemVote, steam::APICall(steam::UGC *, steam::PublishedFileId))                        \
+    X(SteamAPI_ISteamUGC_AddItemToFavorites, steam::APICall(steam::UGC *, steam::AppId, steam::PublishedFileId))       \
+    X(SteamAPI_ISteamUGC_RemoveItemFromFavorites, steam::APICall(steam::UGC *, steam::AppId, steam::PublishedFileId))  \
+    X(SteamAPI_ISteamUGC_DeleteItem, steam::APICall(steam::UGC *, steam::PublishedFileId))                             \
     X(SteamAPI_ISteamUGC_AddContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))            \
     X(SteamAPI_ISteamUGC_RemoveContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))
 
 // The versioned accessors of the interfaces, SteamAPI_<Interface>_v<NNN>: each SDK exports the one
 // for the version it was built with. Tried newest first; the numbers cover the SDKs from 1.4x to
-// those of 2025 (ISteamUGC 021, ISteamUser 023, ISteamApps 008 or 009) and a few beyond. To check.
+// 1.65 (ISteamUGC 021, ISteamUser 023, ISteamApps 009, ISteamFriends 018) and a few beyond.
 namespace steam {
 inline constexpr const char *kUGCAccessors[] = {
     "SteamAPI_SteamUGC_v025", "SteamAPI_SteamUGC_v024", "SteamAPI_SteamUGC_v023", "SteamAPI_SteamUGC_v022",
@@ -378,4 +434,6 @@ inline constexpr const char *kUserAccessors[] = {
     "SteamAPI_SteamUser_v021", "SteamAPI_SteamUser_v020", "SteamAPI_SteamUser_v019"};
 inline constexpr const char *kAppsAccessors[] = {"SteamAPI_SteamApps_v010", "SteamAPI_SteamApps_v009",
                                                  "SteamAPI_SteamApps_v008"};
+inline constexpr const char *kFriendsAccessors[] = {"SteamAPI_SteamFriends_v020", "SteamAPI_SteamFriends_v019",
+                                                    "SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017"};
 }  // namespace steam

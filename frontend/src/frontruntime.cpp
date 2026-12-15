@@ -275,7 +275,7 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     // The parts of AnimeLogon's data it reads, each a global of its own (Battery, Media ...).
     for (const std::wstring &part : alc::DataParts()) Proxy(ToUtf8(part).c_str(), FieldOf(start.data, part));
     data_ = start.data;
-    for (const char *object : {"Screen", "Component", "Theme"}) Proxy(object, EmptyTable());
+    for (const char *object : {"Screen", "Component"}) Proxy(object, EmptyTable());
     Proxy("Session", SessionValue(start.locked, start.user));
     std::string why;
     int main = LUA_NOREF;

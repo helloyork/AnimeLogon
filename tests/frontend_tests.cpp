@@ -27,6 +27,7 @@
 #include "animelogon/luascan.h"
 #include "animelogon/paths.h"
 #include "animelogon/text.h"
+#include "heldfile.h"
 
 using namespace animelogon;
 
@@ -231,7 +232,9 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
     CHECK((std::set<std::wstring>(c->variables.begin(), c->variables.end()) == std::set<std::wstring>{L"page", L"items", L"level"}));
     // What it may call: what <permissions> declares, and what needs nothing declared.
     std::wstring why;
-    CHECK(alc::MayCall(*c, L"System.setVolume", &why) && alc::MayCall(*c, L"Screen.wake", &why) && alc::MayCall(*c, L"Theme.next", &why));
+    CHECK(alc::MayCall(*c, L"System.setVolume", &why) && alc::MayCall(*c, L"Screen.wake", &why) &&
+          alc::MayCall(*c, L"Wallpaper.toggleMute", &why));
+    CHECK(!alc::MayCall(*c, L"Theme.next", &why) && why == L"Theme.next is not a method AnimeLogon has");
     CHECK(!alc::MayCall(*c, L"Media.next", &why) && why == L"Media.next is not declared: add next to <media allow>");
     CHECK(!alc::MayCall(*c, L"System.setBrightness", &why) && why == L"System.setBrightness is not declared: add brightness to <system allow>");
     CHECK(!alc::MayCall(*c, L"System.launch", &why) && why == L"System.launch is not a method AnimeLogon has");
@@ -827,6 +830,34 @@ TEST(FrontendRefusesToRunOutsideItsSandbox) {
     CHECK(code == 2);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+}
+
+// Windows takes its time over frontend.exe, as it may while it starts: a screen that ends meanwhile does
+// not wait for it.
+TEST(FrontendStillBeingMadeDoesNotHoldTheScreensEnd) {
+    const std::wstring dir = Scratch(L"held");
+    const std::string alc = ToUtf8(kMeta + L"<script lang=\"lua\">\nopen = false\n</script>\n<div><p>{open}</p></div>");
+    WriteText(dir + L"\\component.alc", alc);
+    std::wstring why;
+    auto c = std::make_shared<alc::Component>();
+    CHECK(alc::Parse(alc, c.get(), &why) && c->frontend);
+    front::Screen::Options o;
+    o.trusted = false;
+    o.keepDir = dir;
+    o.program = dir + L"\\frontend.exe";
+    CHECK(CopyFileW((paths::ModuleDir() + L"frontend.exe").c_str(), o.program.c_str(), FALSE));
+    {
+        HeldFile held(o.program);
+        CHECK(held.held());
+        front::Screen screen(o);
+        screen.Cover(false, L"", {{4, L"c1", dir, L"i1", L"t1", std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), {}}});
+        CHECK(held.Wanted(10000));
+        const ULONGLONG before = GetTickCount64();
+        screen.End();
+        CHECK(GetTickCount64() - before < 3000);
+        CHECK(held.held());
+    }
+    for (int i = 0; i < 100 && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; ++i, Sleep(50)) RemoveTree(dir);
 }
 
 TEST(FrontendRunsSandboxedForTheScreen) {

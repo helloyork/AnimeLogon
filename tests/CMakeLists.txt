@@ -1,4 +1,4 @@
-add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
+add_executable(animelogon_tests runner.cpp common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
                                theme_tests.cpp resolve_tests.cpp motion_tests.cpp)
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
@@ -48,16 +48,9 @@ target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.
 include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
 target_sources(animelogon_tests PRIVATE gpublur_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/gpublur.cpp)
-foreach(entry IN ITEMS VS Box Gauss Up)
-    string(TOLOWER ${entry} lower)
-    if(entry STREQUAL "VS")
-        set(profile vs_5_0)
-    else()
-        set(profile ps_5_0)
-    endif()
-    animelogon_compile_shader(animelogon_tests ${PROJECT_SOURCE_DIR}/overlay/shaders/blur.hlsl ${entry} ${profile}
-                              g_blur_${lower} blur_${lower}.h)
-endforeach()
+# The shaders are the overlay's, whose presenter draws the layers of themes in layers_tests.cpp.
+include(${PROJECT_SOURCE_DIR}/overlay/shaders/shaders.cmake)
+animelogon_overlay_shaders(animelogon_tests)
 target_sources(animelogon_tests PRIVATE scenegraph_tests.cpp)
 target_sources(animelogon_tests PRIVATE scene_runtime_tests.cpp)
 target_sources(animelogon_tests PRIVATE web_tests.cpp websettings_tests.cpp webimport_tests.cpp)
@@ -102,6 +95,11 @@ target_sources(animelogon_tests PRIVATE display_tests.cpp)
 # Giving way to Windows: the watchdog's rule, the launcher's reading of exit codes and of "Switch
 # user", a pen or a touch waking the screen, and the parked overlay's planning (header-only).
 target_sources(animelogon_tests PRIVATE runtime_tests.cpp)
+# The watchdog's way out: the screen taken off without the stuck main thread, the child processes
+# ended first, and the launcher watching the process go.
+target_sources(animelogon_tests PRIVATE ending_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/screenoff.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/endingwatch.cpp)
+target_link_libraries(animelogon_tests PRIVATE dwmapi)
 # The wallpaper's sound track giving way to other programs' sound, and not to one that only repeats
 # it (header-only).
 target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
@@ -133,8 +131,6 @@ target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 target_sources(animelogon_tests PRIVATE mediaexpect_tests.cpp)
 # Which media session is what plays, and the last track held between two tracks (header-only).
 target_sources(animelogon_tests PRIVATE mediasessions_tests.cpp)
-# Which installed theme a component's theme.next and theme.previous show (header-only).
-target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
@@ -168,10 +164,20 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_common)
 # The strings, read in Simplified Chinese (common_tests.cpp's main), which the tests expect.
 animelogon_locales_rc(test_locales)
 target_sources(animelogon_tests PRIVATE ${test_locales})
-add_test(NAME animelogon_tests COMMAND animelogon_tests)
-# The whole run takes seconds. A test stuck in a graphics driver or in Media Foundation is ended
-# after ten minutes and counts as a failure, rather than holding a CI runner for hours.
-set_tests_properties(animelogon_tests PROPERTIES TIMEOUT 600)
+# The tests run as several processes side by side (ctest --parallel), each with a part of them, the parts
+# about as long as each other (runner.cpp); those that must have the machine to themselves (SERIAL_TEST)
+# run in a process of their own, which ctest starts only with nothing beside it. Run without arguments,
+# the program still runs every test one after another.
+set(ANIMELOGON_TEST_PARTS 8 CACHE STRING "Parts the unit tests are run in, side by side, under ctest")
+foreach(part RANGE 1 ${ANIMELOGON_TEST_PARTS})
+    add_test(NAME animelogon_tests_${part} COMMAND animelogon_tests --part ${part}/${ANIMELOGON_TEST_PARTS})
+    list(APPEND test_parts animelogon_tests_${part})
+endforeach()
+add_test(NAME animelogon_tests_serial COMMAND animelogon_tests --part serial)
+set_tests_properties(animelogon_tests_serial PROPERTIES RUN_SERIAL TRUE)
+# A part takes a minute or two. A test stuck in a graphics driver or in Media Foundation is ended after
+# twenty minutes and counts as a failure, rather than holding a CI runner for hours.
+set_tests_properties(${test_parts} animelogon_tests_serial PROPERTIES TIMEOUT 1200)
 
 # The settings app's elevated commands, importer and exporter, run against scratch directories.
 target_sources(animelogon_tests PRIVATE config_tests.cpp
@@ -194,12 +200,16 @@ add_executable(animelogon_fake_engine fake_engine.cpp)
 target_include_directories(animelogon_fake_engine PRIVATE ${PROJECT_SOURCE_DIR}/common/include)
 target_link_libraries(animelogon_fake_engine PRIVATE d3d11 dxgi)
 target_sources(animelogon_tests PRIVATE pluginhost_tests.cpp)
+# Programs made aside, while Windows takes its time over them.
+target_sources(animelogon_tests PRIVATE making_tests.cpp)
 add_dependencies(animelogon_tests animelogon_fake_engine)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$<TARGET_FILE:animelogon_fake_engine>\"")
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
 # Several music files drawn at random: the format, what is drawn remembered, and one after another.
 target_sources(animelogon_tests PRIVATE music_playlist_tests.cpp)
+# What a scene from someone else may bring, on both sides of the elevation.
+target_sources(animelogon_tests PRIVATE scene_import_tests.cpp)
 # The check an H.264 picture passes before it is copied rather than encoded again.
 target_sources(animelogon_tests PRIVATE h264_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.
@@ -209,6 +219,8 @@ target_sources(animelogon_tests PRIVATE library_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE mfplat mfreadwrite mfuuid ole32 delayimp)
 target_link_options(animelogon_tests PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 
+# Exporting a theme with its font files beside the package, with small fonts made in memory.
+target_sources(animelogon_tests PRIVATE export_fonts_tests.cpp)
 # Exporting a video wallpaper with its sound and importing it again, with Media Foundation for
 # real on a clip made by the test.
 target_sources(animelogon_tests PRIVATE export_sound_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/remux.cpp)
@@ -224,6 +236,33 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/library.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
+# An author's projects: their folders, the edits to a scene, one undo for all of a project, the eyes found on a
+# layer's picture, and building one through the importer and the elevated commands into a sandbox's library.
+target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.cpp sceneedit_tests.cpp eyes_tests.cpp sceneexposed_tests.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/strand.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
+# Layered Photoshop files from anyone, read, decoded and made a project's scene; their deflate streams.
+target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdfile.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdproject.cpp)
+# The examples the Editor offers, as install.exe carries them.
+target_sources(animelogon_tests PRIVATE examples_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/examples.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_EXAMPLES_DIR=L\"${PROJECT_SOURCE_DIR}/res/examples\"")
+# An author's own presets: their file, from anyone, and the folder they are kept in.
+target_sources(animelogon_tests PRIVATE presetstore_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/presetstore.cpp)
+# Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
+target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
+# Answers to the settings page's requests made on a thread of their own.
+target_sources(animelogon_tests PRIVATE answering_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/answering.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.
 target_sources(animelogon_tests PRIVATE updates_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/updates.cpp)
 # The settings app's preview of a web wallpaper, in the sandbox where the CEF runtime is there.
@@ -242,7 +281,8 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 # app lists of what a component coming in can do.
 target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/agentpictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/stagedcapabilities.cpp)
-target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
+target_sources(animelogon_tests PRIVATE framepixels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/framepixels.cpp)
+target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/parts.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livepanels.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
 # The lock-screen preview's components that take input, on the logon screen's own component layer
@@ -280,9 +320,12 @@ endif()
 
 # The library's Steam Workshop items (workshop.ini, an item's folder, its state, what an update may
 # take away with the theme it replaces) and the settings app's cutting of the Steam helper's output
-# into lines. steam/src only for the app id the client starts the helper with.
+# into lines. steam/src for the app id the client starts the helper with and the Workshop's age ratings.
 target_sources(animelogon_tests PRIVATE steam_workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_workshop.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/steam_client.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/steam_client.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/workshop_item.cpp
+                                        workshop_publish_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop_publish.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_STEAM_TAGS=\"${PROJECT_SOURCE_DIR}/steam/tags.json\"")
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/steam/src)
 # The settings app's client of the Steam helper, run against the helper and the stand-in library.
 if(TARGET animelogon_steam)
@@ -306,6 +349,8 @@ target_sources(animelogon_tests PRIVATE parser_tests.cpp alccli_tests.cpp)
 # The language server (parser lsp): what it reads of the skill's reference, of a component being typed, and its answers.
 target_sources(animelogon_tests PRIVATE lsp_tests.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_REFERENCE_DIR=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-components/reference\"")
+# What the parser warns of in a component that reads and then shows nothing.
+target_sources(animelogon_tests PRIVATE slips_tests.cpp)
 # The manifest.json packing writes into an .alcomp, which an import checks.
 target_sources(animelogon_tests PRIVATE manifest_tests.cpp)
 # The place list as it is committed (res/places), searched and asked for the place nearest a point, and
@@ -321,6 +366,10 @@ target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/in
                                         ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
+# The stills of scenes that follow the time of day, drawn over as the scenes come to look otherwise.
+target_sources(animelogon_tests PRIVATE momentstills_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/momentstills.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/scenes.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/bake.cpp)
 # A theme's focal point: the rule every picture of a wallpaper is placed by, the logon screen's
 # mapping, the settings app's pictures and the theme page's edit.
 target_sources(animelogon_tests PRIVATE focus_tests.cpp)
@@ -343,3 +392,48 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 # Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
 # and refused where a component may not read them or writes one out.
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
+# The ready-made groups of a format 2 component: text styles, a backdrop, text effects, and extend.
+target_sources(animelogon_tests PRIVATE alcgroups_tests.cpp)
+# A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
+target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
+# The effect browser's moving thumbnails, drawn by the sandboxed renderer.
+target_sources(animelogon_tests PRIVATE effectthumbs_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/effectthumbs.cpp)
+# The settings app's scene preview, in the sandbox, while its values change.
+target_sources(animelogon_tests PRIVATE scenepreview_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
+# Layers cut out of a theme's wallpaper: the format, the order the person gives them, their shapes in the
+# library and in packages, and a stack of layers and components drawn by the logon screen's presenter, the
+# settings app's pictures and a theme's cover alike.
+target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp)
+target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
+# A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
+# removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).
+target_sources(animelogon_tests PRIVATE gpulost_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE d3d12)
+# A layer bent by bones: its mesh, weights, pose and sway, and the file that keeps them.
+target_sources(animelogon_tests PRIVATE rig_tests.cpp)
+# The same in scenes: the format, the rigs checked, and bent layers drawn.
+target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# What scene.exe holds while it draws imported scenes for long on this machine, when told which.
+target_sources(animelogon_tests PRIVATE scenememory_tests.cpp)
+# Layers attached to a bone or the mesh of another: read, placed, drawn, and kept by the edits of a project's scene.
+target_sources(animelogon_tests PRIVATE sceneattach_tests.cpp)
+# Scene format 3's timeline: the main timeline, clips, keys by an input, automatic eases and additive keys, read,
+# worked out and drawn; and format 2 scenes drawn alike written back as format 3.
+target_sources(animelogon_tests PRIVATE scenetimeline_tests.cpp)
+# What a frame of a scene depends on, each by itself: the frame follows it, and is drawn again for nothing else.
+target_sources(animelogon_tests PRIVATE scenekey_tests.cpp)
+# The keyframe edits of a project's scene: each by itself, undone to the byte, any of them in any order against the scene
+# written and read back, and a theme built of keys moving as the project's scene does.
+target_sources(animelogon_tests PRIVATE scenekeys_tests.cpp)
+# Additive tracks: called, muted, weighed and dragged; and a sway and waves made into keys.
+target_sources(animelogon_tests PRIVATE sceneadditive_tests.cpp)
+# Values that follow an input along a curve: what they come to, and what is left of one whose setting goes.
+target_sources(animelogon_tests PRIVATE sceneresponse_tests.cpp)
+# Bone physics: strands against what is known of pendulums, and the tracks made of them, which follow what they are of.
+target_sources(animelogon_tests PRIVATE scenephysics_tests.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")
+# The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
+target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)
+# An area of a picture painted, picked, changed and cut out.
+target_sources(animelogon_tests PRIVATE paint_tests.cpp)

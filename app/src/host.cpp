@@ -17,10 +17,13 @@
 #include "WebView2EnvironmentOptions.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cwchar>
 #include <optional>
 #include <set>
 #include <cmath>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include "animelogon/autocolor.h"
@@ -48,12 +51,15 @@
 #include "animelogon/theme.h"
 #include "animelogon/version.h"
 
+#include "bodystream.h"
 #include "commit.h"
 #include "componentlogs.h"
 #include "devices.h"
 #include "diagnostics.h"
+#include "examples.h"
 #include "exporter.h"
 #include "fonts.h"
+#include "framepixels.h"
 #include "lockscreen.h"
 #include "machinefeed.h"
 #include "placesearch.h"
@@ -75,7 +81,6 @@ namespace app {
 
 namespace {
 
-constexpr wchar_t kClass[] = L"AnimeLogonApp";
 constexpr wchar_t kOrigin[] = L"https://animelogon.invalid/";
 // The wallpaper store, read-only, so the page can play a video wallpaper itself.
 constexpr wchar_t kWallpaperHost[] = L"wallpapers.animelogon.invalid";
@@ -91,6 +96,7 @@ constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
 constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
 constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has its answer (updates.h)
+constexpr UINT kDiscoverDone = WM_APP + 26;  // discover.json has been read, or could not be (updates.h)
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -313,12 +319,25 @@ std::wstring AccountPicture() {
 }
 
 // Where the window was when it was last closed, so that it opens there again: per person, and apart
-// for a sandbox window. HKCU\Software\AnimeLogon, beside the person's language.
-const wchar_t *PlacementValue() { return paths::Sandbox().empty() ? L"Window" : L"SandboxWindow"; }
+// for a sandbox window and for the Editor. HKCU\Software\AnimeLogon, beside the person's language.
+const wchar_t *PlacementValue(bool editor) {
+    return paths::Sandbox().empty() ? (editor ? L"EditorWindow" : L"Window") : (editor ? L"SandboxEditorWindow" : L"SandboxWindow");
+}
 
-bool LoadPlacement(WINDOWPLACEMENT *wp) {
+// When something was last added to or taken from the themes, wallpapers, components and files here.
+uint64_t StoresStamp() {
+    uint64_t stamp = 0;
+    for (const wchar_t *store : {L"\\themes", L"\\wallpapers", L"\\components", L"\\files"}) {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (GetFileAttributesExW((library::Dir() + store).c_str(), GetFileExInfoStandard, &a))
+            stamp = stamp * 31 + (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime);
+    }
+    return stamp;
+}
+
+bool LoadPlacement(bool editor, WINDOWPLACEMENT *wp) {
     DWORD size = sizeof(*wp);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", PlacementValue(), RRF_RT_REG_BINARY, nullptr, wp, &size) !=
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", PlacementValue(editor), RRF_RT_REG_BINARY, nullptr, wp, &size) !=
             ERROR_SUCCESS ||
         size != sizeof(*wp) || wp->length != sizeof(*wp))
         return false;
@@ -327,13 +346,13 @@ bool LoadPlacement(WINDOWPLACEMENT *wp) {
     return r.right - r.left >= 400 && r.bottom - r.top >= 300 && MonitorFromRect(&r, MONITOR_DEFAULTTONULL) != nullptr;
 }
 
-void SavePlacement(HWND hwnd) {
+void SavePlacement(bool editor, HWND hwnd) {
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (!GetWindowPlacement(hwnd, &wp)) return;
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
-    RegSetValueExW(key, PlacementValue(), 0, REG_BINARY, reinterpret_cast<const BYTE *>(&wp), sizeof(wp));
+    RegSetValueExW(key, PlacementValue(editor), 0, REG_BINARY, reinterpret_cast<const BYTE *>(&wp), sizeof(wp));
     RegCloseKey(key);
 }
 
@@ -412,6 +431,16 @@ std::vector<MonitorInfo> SandboxDisplays() {
     return list;
 }
 
+// How a tilted panel is seen (tilt.h View), in the picture's pixels: its plane (a, b, d, e, g, h), the middle
+// that is told about, how far it is moved.
+void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
+    if (!tilt) return;
+    w.Key(L"tilt").BeginArray();
+    const tilt::Plane &p = tilt->plane;
+    for (const double v : {p.a, p.b, p.d, p.e, p.g, p.h, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
+    w.EndArray();
+}
+
 // One piece of a component's glass for the page (pictures.h Glass), in the picture's pixels: its
 // instance, its box and corners, how visible it is, its filter as CSS.
 void WriteGlass(json::Writer &w, const Glass &g) {
@@ -420,14 +449,40 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
     if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
+    WriteTilt(w, g.tilt);
     w.Member(L"filter", g.filter).EndObject();
 }
 
-// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON.
-std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height) {
+// What covers the components the page draws itself, by instance (Host::Covers); nothing when nothing does.
+void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &covers) {
+    if (covers.empty()) return;
+    w.Key(L"covers").BeginObject();
+    for (const auto &[instance, address] : covers) w.Member(instance, address);
+    w.EndObject();
+}
+
+// Where the wallpaper is divided at its layers (parts.h): into how many `pieces` over the lowest part, and how many of
+// them lie under each component that is shown, its place in `levels`.
+void WriteLevels(json::Writer &w, const Division &division, const theme::Theme &t) {
+    w.Member(L"pieces", (int)division.cuts.size()).Key(L"levels").BeginObject();
+    for (size_t n = 0; division.any() && n < t.components.size(); ++n)
+        if (t.components[n].visible) w.Member(t.components[n].id, (int)division.LevelOf(n));
+    w.EndObject();
+}
+
+// What a picture of one component over nothing is to be laid over the page's wallpaper with, as a header
+// (X-Part-Blend: CSS's mix-blend-mode), where that is not as any picture is.
+std::wstring BlendHeader(skin::Blend blend) {
+    return blend == skin::Blend::Normal ? L"" : std::wstring(L"\r\nX-Part-Blend: ") + skin::CssName(blend);
+}
+
+// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON,
+// and what covers the glass that is under a layer.
+std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height, const std::map<std::wstring, std::wstring> &covers = {}) {
     if (glasses.empty()) return L"";
     json::Writer w;
     w.BeginObject().Member(L"width", (int)width).Member(L"height", (int)height);
+    WriteCovers(w, covers);
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses) WriteGlass(w, g);
     w.EndArray().EndObject();
@@ -460,10 +515,26 @@ void Host::DisplaysChanged() {
     SendEnvironment();
 }
 
-Host::Host() : library_(DiskStores()), pictures_(library_) {
+std::wstring PickPicture(HWND owner) {
+    return PickFile(owner, Filters({{i18n::Tr("filter.pictures"), L"*.jpg;*.jpeg;*.png;*.gif"}}).c_str(), nullptr, false, L"");
+}
+
+std::wstring PickPresets(HWND owner, bool save, const std::wstring &name) {
+    const std::wstring pattern = std::wstring(L"*") + presets::kExtension;
+    return PickFile(owner, Filters({{i18n::Tr("filter.presets"), pattern.c_str()}}).c_str(), presets::kExtension + 1, save, save ? FileNameFor(name) + presets::kExtension : L"");
+}
+
+Host::Host(bool editor) : editor_(editor), library_(projects_), pictures_(library_) {
+    storesStamp_ = StoresStamp();
     monitors_ = Displays();
     card_ = library_.settings().render.gpu;
     gpu::MainDisplayAdapter(&cardDisplay_);
+    live_.DrawAside([this](std::function<void()> job) {
+        Panels().Run(0, [job = std::move(job)] {
+            job();
+            return std::vector<uint8_t>();
+        });
+    });
     // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
     // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
     // in this person's own directory for the next start -- but not by a window run as an administrator,
@@ -472,6 +543,8 @@ Host::Host() : library_(DiskStores()), pictures_(library_) {
 }
 
 Host::~Host() {
+    // The pictures of themes being drawn read what pictures_ keeps, and the components' data (UsePreviewStores).
+    drawing_.reset();
     if (worker_.joinable()) {
         // Closed during an import: the worker stops, and what it staged goes with it.
         cancel_ = true;
@@ -482,13 +555,15 @@ Host::~Host() {
         // Closed during an export: the worker stops where it can, and what it wrote goes.
         exportCancel_ = true;
         exporter_.join();
-        if (exportOk_) DeleteFileW(exportPath_.c_str());
+        DropExport();
     }
     if (previewer_.joinable()) {
         // Closed while a preview was being made: the child stops, and nothing of it is left.
         exportCancel_ = true;
         previewer_.join();
     }
+    StopPublish();
+    StopProject();
     // Closed with the plugin warning open: what waited for it is dropped, nothing installed. So with
     // the confirmation of what components can do.
     for (const PendingPlugin &p : pendingPlugins_) secure::RemoveTree(p.dir);
@@ -515,7 +590,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(ANIMELOGON_ICON_ID));
     wc.hbrBackground = CreateSolidBrush(Frame::Background(dark_));
-    wc.lpszClassName = kClass;
+    wc.lpszClassName = editor_ ? kEditorClass : kAppClass;
     if (!RegisterClassExW(&wc)) return false;
 
     // Sized for the theme page: a preview beside a list. CW_USEDEFAULT keeps the position the
@@ -523,7 +598,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     // it as one (snapping, the system menu, the animations); Frame takes the caption itself away.
     const UINT dpi = GetDpiForSystem();
     const int w = MulDiv(1240, dpi, 96), h = MulDiv(800, dpi, 96);
-    hwnd_ = CreateWindowExW(0, kClass, WindowTitle().c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
+    hwnd_ = CreateWindowExW(0, wc.lpszClassName, (editor_ ? EditorTitle() : WindowTitle()).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
                             nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) return false;
     // The icon asks by WM_COPYDATA, also when this window runs elevated and it does not.
@@ -537,7 +612,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     STARTUPINFOW started{sizeof(started)};
     GetStartupInfoW(&started);
     WINDOWPLACEMENT placement{sizeof(placement)};
-    if (!(started.dwFlags & STARTF_USEPOSITION) && LoadPlacement(&placement)) {
+    if (!(started.dwFlags & STARTF_USEPOSITION) && LoadPlacement(editor_, &placement)) {
         const bool maximised = placement.showCmd == SW_SHOWMAXIMIZED || (placement.flags & WPF_RESTORETOMAXIMIZED);
         placement.showCmd = SW_HIDE;
         SetWindowPlacement(hwnd_, &placement);
@@ -549,7 +624,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     StartWebView();
     SetTimer(hwnd_, kIdleTimer, 500, nullptr);
     // Opening the app brings the icon back, after "退出" in its menu too.
-    if (library_.settings().tray) StartTray();
+    if (!editor_ && library_.settings().tray) StartTray();
     return true;
 }
 
@@ -613,12 +688,26 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_SIZE:
-        if (wp == SIZE_MINIMIZED) scenePreviews_.clear();
+        if (wp == SIZE_MINIMIZED) {
+            scenePreviews_.clear();
+            stage_.Rest();
+        }
         Fit();
         return 0;
     case WM_TIMER:
         if (wp == kBrowserTimer) {
             KillTimer(hwnd_, kBrowserTimer);
+            if (controller_) {
+                // The browser there was has ended (BrowserEnded): the page comes back with what is kept here.
+                StopStage();
+                solo_.clear();
+                scenePreviews_.clear();
+                view_.Reset();
+                controller_.Reset();
+                env_.Reset();
+                ready_ = false;
+                browserAsked_ = 0;
+            }
             StartBrowser();
             return 0;
         }
@@ -637,6 +726,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         live_.Idle();
+        for (auto it = panelMemory_.begin(); it != panelMemory_.end();)
+            it = GetTickCount64() - it->second.used > 5000 ? panelMemory_.erase(it) : std::next(it);
         // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
         // does, and so do a web wallpaper's and a plugin's sound there (WebFrame, the plugin's
         // frames). Told to the page as it changes: its music fades, and it says why it is silent.
@@ -688,11 +779,21 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 library_.RereadSettings();
                 reread = library_.settingsRead();
             }
+            // The other window, or one in another session, brought something into the stores or took
+            // something out. Not while this one waits for a prompt to do so itself: it reads them after.
+            if (!commit::Elevating()) {
+                const uint64_t stores = StoresStamp();
+                reread = reread || stores != storesStamp_;
+                storesStamp_ = stores;
+            }
             if (reread) Reread();
         }
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();) {
-            if (GetTickCount64()-it->second.used > 1500) it=scenePreviews_.erase(it); else ++it;
+            // A scene shown still is asked for nothing until something changes, and draws nothing: it is
+            // kept a while, so that the next change does not wait for its renderer to start.
+            if (GetTickCount64()-it->second.used > (it->second.still ? 30000u : 1500u)) it=scenePreviews_.erase(it); else ++it;
         }
+        if (stage_.Running() && GetTickCount64() - stageFrames_.used > (stageFrames_.still ? 30000u : 1500u)) stage_.Rest();
         // A scene theme's still with its values, drawn by the lock screen after the theme's pictures
         // were drawn from still.bmp: those pictures are fetched again.
         if (const std::vector<std::wstring> drawn = pictures_.Drawn(); !drawn.empty()) {
@@ -708,7 +809,32 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         SendEnvironment();
         return 0;
     case kWarm:
-        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
+        if (library_.settings().components) {
+            const theme::Theme t = library_.Edited(library_.Current());
+            if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+            // This thread's graphics device is made on one of the threads the library's pictures are drawn on (DrawLater):
+            // a tenth to a third of a second, more under load, for which the window did not answer. Once it is there,
+            // the rest is got ready here.
+            auto device = std::make_shared<std::shared_ptr<PreviewDevice>>();
+            const uint64_t id = ++asked_;
+            drawnThen_[id] = [this, device, t] {
+                AdoptPreviewDevice(*device);
+                if (library_.settings().components) pictures_.Warm(t);
+            };
+            drawing_->Run(id, [device] {
+                *device = MakePreviewDevice();
+                return std::vector<uint8_t>();
+            });
+            // Those threads get ready too, each its own renderer and graphics device, which took them a tenth of a
+            // second or more on their first picture.
+            for (int n = 0; n < kDrawingThreads; ++n)
+                if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, 320, 180, Draw::ComponentsOnly, {}, L"", {}))
+                    drawing_->Run(++asked_, [drawing = std::move(drawing)] {
+                        Picture drawn;
+                        drawing(&drawn);
+                        return std::vector<uint8_t>();
+                    });
+        }
         return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
@@ -747,12 +873,38 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kPreviewDone:
         FinishPreview();
         return 0;
+    case kCoverDone:
+        CoverDone(wp != 0, (int)lp);
+        return 0;
+    case kPublishPacked:
+        PublishPacked();
+        return 0;
+    case kProjectProgress:
+        if (importing_ && !projectOp_.empty()) Busy(projectLabel_, (int)wp);
+        return 0;
+    case kProjectDone:
+        if (Hold(msg)) return 0;
+        ProjectDone();
+        return 0;
+    case kRigDone:
+        if (Hold(msg)) return 0;
+        // One held back comes without its number.
+        if (!wp || wp == rigNumber_) FinishRig();
+        return 0;
+    case kAreaDone:
+        if (Hold(msg)) return 0;
+        if (!wp || wp == areaNumber_) FinishArea();
+        return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
         return 0;
     case kUpdateDone:
         if (updateCheck_) update_ = updateCheck_->answer();
         SendEnvironment();
+        return 0;
+    case kDiscoverDone:
+        if (discoverCheck_) discover_ = discoverCheck_->answer();
+        SendDiscover();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
@@ -774,6 +926,34 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kSteamLines:
         OnSteamLines();
         return 0;
+    case kAnswered:
+        Answered(answering_.get());
+        return 0;
+    case kDrawn:
+        Answered(drawing_.get());
+        return 0;
+    case kFramed:
+        Answered(framing_.get());
+        return 0;
+    case kPaneled:
+        Answered(paneling_.get());
+        return 0;
+    case kEffectThumbs:
+        EffectThumbsMade();
+        return 0;
+    case kPresetsRead:
+        PresetsRead();
+        return 0;
+    case kCopied:
+        Copied();
+        return 0;
+    case kSaveFailed:
+        // A project's state written aside (Projects::SaveAside): it is as it was on the disk, and as it is here.
+        Problem(i18n::Tr("project.refused.disk"));
+        return 0;
+    case kWeighed:
+        Weighed();
+        return 0;
     case kPageMessage:
         if (Hold(msg)) return 0;
         if (!inbox_.empty()) {
@@ -786,10 +966,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         // Already waiting for the page: once is enough.
         if (closing_) return 0;
         // Closing cancels an import under way, which may have been converting a video for
-        // minutes, or an export: that is asked first. The question is asked once, however often
+        // minutes, or an export or upload: that is asked first. The question is asked once, however often
         // the window is asked to close while it is up (the installer asks too).
         if (importing_ || exporting_) {
-            if (askingToClose_ || !CloseCancels(!importing_)) return 0;
+            if (askingToClose_ || !CloseCancels()) return 0;
             // Either may have finished while the question was up.
             if (importing_) cancel_ = true;
             if (exporting_) exportCancel_ = true;
@@ -811,9 +991,15 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
+        // So that the log tells a window that was closed from a program that ended.
+        ALOG(L"app: the window is closed");
+        StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
         if (controller_) controller_->Close();
+        // The panels' views go on the thread that draws them, or here once it has ended.
+        live_.Forget();
+        paneling_.reset();
         PostQuitMessage(0);
         return 0;
     }
@@ -846,9 +1032,26 @@ void Host::StartWebView() {
     StartBrowser();
 }
 
+void Host::PageEnded() {
+    if (pageRestarts_.Again(GetTickCount64())) view_->Reload();
+    else ALOG(L"WebView2: the page is not loaded again: it ended more than %d times within a minute", Restarts::kMost);
+}
+
+void Host::BrowserEnded() {
+    if (!browserRestarts_.Again(GetTickCount64())) {
+        ALOG(L"WebView2: the browser is not started again: it ended more than %d times within a minute", Restarts::kMost);
+        return;
+    }
+    // Everything made by it goes, outside its own call.
+    SetTimer(hwnd_, kBrowserTimer, 300, nullptr);
+}
+
 void Host::StartBrowser() {
+    pixelsUnshared_ = false;
     if (!browserAsked_) browserAsked_ = GetTickCount64();
-    const std::wstring profile = paths::UserDataDir() + L"\\WebView2";
+    // The Editor's browser is its own: one profile's windows all have the language and the card the first
+    // of them was started with, which the settings may have changed since.
+    const std::wstring profile = paths::UserDataDir() + (editor_ ? L"\\WebView2-Editor" : L"\\WebView2");
     // The browser's own words -- a date field's placeholders and its calendar, a time field's AM and
     // PM -- in the language the app is shown in, not in Windows' display language: an English
     // interface on a Chinese Windows otherwise shows a date field as "yyyy/mm/日". The browser takes
@@ -965,6 +1168,28 @@ void Host::StartBrowser() {
                                            })
                                            .Get(),
                                        &token);
+                                   // A process of the browser's that ends by itself is written down. The one that runs the
+                                   // page takes the page with it, which is loaded again: what it showed is kept here. So does
+                                   // the browser itself, which is started again.
+                                   view_->add_ProcessFailed(
+                                       Callback<ICoreWebView2ProcessFailedEventHandler>(
+                                           [this](ICoreWebView2 *, ICoreWebView2ProcessFailedEventArgs *args) {
+                                               COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                                               COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+                                               int code = 0;
+                                               args->get_ProcessFailedKind(&kind);
+                                               ComPtr<ICoreWebView2ProcessFailedEventArgs2> more;
+                                               if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&more)))) {
+                                                   more->get_Reason(&reason);
+                                                   more->get_ExitCode(&code);
+                                               }
+                                               ALOG(L"WebView2: a process ended by itself: kind %d, reason %d, code 0x%08X", (int)kind, (int)reason, (unsigned)code);
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) PageEnded();
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) BrowserEnded();
+                                               return S_OK;
+                                           })
+                                           .Get(),
+                                       &token);
                                    view_->add_NavigationStarting(
                                        Callback<ICoreWebView2NavigationStartingEventHandler>(
                                            [](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) {
@@ -987,7 +1212,7 @@ void Host::StartBrowser() {
                                        &token);
                                    Fit();
                                    frame_.Raise();
-                                   view_->Navigate((std::wstring(kOrigin) + L"index.html").c_str());
+                                   view_->Navigate((std::wstring(kOrigin) + (editor_ ? L"index.html?window=editor" : L"index.html")).c_str());
                                    return S_OK;
                                })
                                .Get());
@@ -1038,14 +1263,23 @@ void Host::SendState() {
     named_ = library_.NamedFiles();
     namedKnown_ = true;
     json::Writer w;
-    w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
+    w.BeginObject().Member(L"type", L"state").Member(L"shown", shown_).Member(L"clock", ClockNow(library_.settings().clock));
     w.Key(L"library").BeginObject();
     library_.WriteLibrary(w);
+    // The themes a project may be made of, which the library's menus offer.
+    w.Key(L"forProjects").BeginArray();
+    {
+        const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+        for (const ThemeEntry &e : library_.themes())
+            if (ForProject(e.id, records)) w.String(e.id);
+    }
+    w.EndArray();
     w.EndObject();
     w.Key(L"open");
     library_.WriteOpen(w);
     w.EndObject();
     Send(w);
+    SendProject();
 }
 
 // Answered at once, since the icon waits for the answer; what it asks for is done from the
@@ -1055,7 +1289,17 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         PostMessageW(hwnd_, kReread, 0, 0);
         return true;
     }
-    if (cd.dwData == kAskOpen) {
+    if (cd.dwData == kAskEdit || cd.dwData == kAskShow) {
+        // Each only of the window it is for: projects are made in the Editor, everything else is the other's.
+        if ((cd.dwData == kAskEdit) != editor_ || cd.cbData % sizeof(wchar_t) || cd.cbData > 160 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
+            return false;
+        const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
+        if (editor_ ? !what.empty() && !IsPlainId(what) : !IsShowTarget(what)) return false;
+        reveal_ = what;
+        PostMessageW(hwnd_, kReveal, 0, 0);
+        return true;
+    }
+    if (cd.dwData == kAskOpen && !editor_) {
         // A path, as main.cpp sends it: whole characters, no longer than Windows allows, no NUL.
         if (!cd.cbData || !cd.lpData || cd.cbData % sizeof(wchar_t) || cd.cbData > 32767 * sizeof(wchar_t) ||
             opening_.size() >= kMaxOpening)
@@ -1067,13 +1311,7 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         PostMessageW(hwnd_, kOpen, 0, 0);
         return true;
     }
-    if (cd.dwData != kAskShow || cd.cbData % sizeof(wchar_t) || cd.cbData > 32 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
-        return false;
-    const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
-    if (!IsShowTarget(what)) return false;
-    reveal_ = what;
-    PostMessageW(hwnd_, kReveal, 0, 0);
-    return true;
+    return false;
 }
 
 // Comes forward, and has the page show what the icon asked for once it is there to.
@@ -1081,17 +1319,37 @@ void Host::Reveal() {
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
     SetForegroundWindow(hwnd_);
     if (!ready_ || reveal_.empty()) return;
+    const std::wstring what = std::exchange(reveal_, L"");
+    // A theme made a moment ago in the other window may not have been read here yet.
+    if (editor_ && !library_.Entry(what)) Reread();
+    if (editor_ && !library_.Entry(what)) return;
+    if (editor_) return Edit(what);
+    // Nor one the Editor built.
+    if (what.rfind(L"theme:", 0) == 0 && !library_.Entry(what.substr(6))) Reread();
     json::Writer w;
-    w.BeginObject().Member(L"type", L"show").Member(L"what", reveal_).EndObject();
+    w.BeginObject().Member(L"type", L"show").Member(L"what", what).EndObject();
     Send(w);
-    reveal_.clear();
+}
+
+void Host::Edit(const std::wstring &id) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"edit").Member(L"theme", id).EndObject();
+    Send(w);
 }
 
 // settings.ini changed under the window (the icon put another theme on the logon screen).
 void Host::Reread() {
     library_.Reload();
     FollowCard();
+    // Another language, chosen in the other window.
+    if (const i18n::Lang lang = i18n::Preferred(); lang != i18n::Current()) {
+        i18n::Use(lang);
+        if (ready_) SendEnvironment();
+    }
     Reshow();
+    // The library's Workshop items name the themes installed from them, which may have been given
+    // another name, and so another id, in the Editor.
+    if (!steamShown_.empty()) SendSteamItems();
 }
 
 void Host::Reshow() {
@@ -1132,8 +1390,8 @@ void Host::SendEnvironment() {
     }
     // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
-    // Whether this build takes scenes (the released app keeps them out for now): the settings
-    // that only scenes use are shown when it does.
+    // Whether this build takes scenes: the import of a scene and the settings that only scenes use
+    // are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
     // Whether this build takes web wallpapers: Wallpaper Engine's are offered with its videos when it does.
     w.Member(L"web", staging::kTakesWeb);
@@ -1166,10 +1424,16 @@ void Host::SendEnvironment() {
     w.Member(L"wallpaperEngine", !workshopFolders_.empty());
     // The Steam edition, with the Steam Workshop: the discover page and the Workshop's themes.
     w.Member(L"steam", steam_ != nullptr);
+    // What the Editor offers to begin with, each with its picture at example/<id>.jpg.
+    static const std::vector<examples::Example> kExamples = examples::Installed(examples::Dir());
+    w.Key(L"examples").BeginArray();
+    for (const examples::Example &e : kExamples) w.BeginObject().Member(L"id", e.id).Member(L"photographer", e.photographer).EndObject();
+    w.EndArray();
     // The file types each kind of import takes, which the page lists where it asks for the kind.
     w.Key(L"importable").BeginObject();
     Extensions(w, L"video", importable::kVideos);
     Extensions(w, L"picture", importable::kPictures);
+    Extensions(w, L"scene", importable::kScenes);
     Extensions(w, L"package", importable::kPackages);
     Extensions(w, L"component", importable::kComponents);
     w.EndObject();
@@ -1211,7 +1475,7 @@ void Host::SendEnvironment() {
 void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
-    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
+    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_).Member(L"animated", previewAnimated_);
     // Drawn smaller than the page asked, for a live edit (RenderPreview): only this picture is.
     w.Member(L"reduced", drawnW_ < previewW_);
     // The panels left out of the picture, for the page to draw from frames (livepanels.h).
@@ -1228,12 +1492,26 @@ void Host::SendPreview(int seq) {
             for (float x : b.holdX) w.Number(x);
             for (float y : b.holdY) w.Number(y);
             w.EndArray();
+            w.Member(L"em", (double)b.em);
+            w.Key(L"around").BeginArray();
+            for (float v : {b.around.left, b.around.top, b.around.right, b.around.bottom}) w.Number(v);
+            w.EndArray();
         }
         // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
         // left, top, right and bottom are then all it covers.
-        if (b.rotate != 0.0f) {
+        // A tilted one, the same of it drawn flat, and how that is seen.
+        if (b.rotate != 0.0f || b.tilt) {
             w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
             w.Member(L"rotate", (double)b.rotate);
+            WriteTilt(w, b.tilt);
+        }
+        // Where its reflection is: from where, which way along the edge and out from it, how long and how far
+        // out, and how it lies (tilt.h Lie).
+        if (b.mirrored) {
+            const SkinView::Bound::Mirrored &m = *b.mirrored;
+            w.Key(L"mirror").BeginArray();
+            for (const double v : {m.from.x, m.from.y, m.along.x, m.along.y, m.outward.x, m.outward.y, m.length, m.across, m.lie.s, m.lie.b, m.lie.c}) w.Number(v);
+            w.EndArray();
         }
         w.EndObject();
     }
@@ -1243,6 +1521,16 @@ void Host::SendPreview(int seq) {
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses_) WriteGlass(w, g);
     w.EndArray();
+    // The components that blend with what is under them, and how (CSS's mix-blend-mode): the page blends one
+    // it moves itself.
+    w.Key(L"blends").BeginObject();
+    std::set<std::wstring> blending;
+    for (const Bound &b : bounds_)
+        if (b.blend != skin::Blend::Normal && blending.insert(b.instance).second) w.Member(b.instance, skin::CssName(b.blend));
+    w.EndObject();
+    // What covers the components it draws itself, the glass included (Covers).
+    WriteCovers(w, previewCovers_);
+    WriteLevels(w, previewDivision_, library_.open().empty() ? theme::Theme{} : library_.Edited(library_.open()));
     // Several only when spanning: the displays, in the picture's pixels.
     w.Key(L"screens").BeginArray();
     for (const Screen &s : screens_) {
@@ -1268,17 +1556,17 @@ void Host::Toast(const std::wstring &text, const std::wstring &label, const wcha
     Send(w);
 }
 
-void Host::Problem(const std::wstring &text) {
+void Host::Problem(const std::wstring &text, const std::wstring &title) {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"problem").Member(L"text", text).EndObject();
+    w.BeginObject().Member(L"type", L"problem").Member(L"text", text).Member(L"title", title).EndObject();
     Send(w);
 }
 
-void Host::Busy(const std::wstring &label, int percent) {
+void Host::Busy(const std::wstring &label, int percent, bool cancellable) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"busy");
     if (label.empty()) w.Key(L"label").Null();
-    else w.Member(L"label", label).Member(L"percent", percent);
+    else w.Member(L"label", label).Member(L"percent", percent).Member(L"cancellable", cancellable);
     w.EndObject();
     Send(w);
 }
@@ -1292,6 +1580,7 @@ bool Host::FollowCard(bool displays) {
     cardDisplay_ = display;
     ChooseCardAgain();
     scenePreviews_.clear();
+    stage_.Rest();
     lock_.reset();
     lockKey_.clear();
     return true;
@@ -1324,9 +1613,11 @@ constexpr UINT kLiveWidth = 1280;
 void Host::RenderPreview(bool live) {
     bounds_.clear();
     glasses_.clear();
+    previewCovers_.clear();
     previewBytes_.clear();
+    previewDivision_ = {};
     screens_.clear();
-    previewLayer_ = false;
+    previewLayer_ = previewAnimated_ = false;
     drawnW_ = previewW_;
     drawnH_ = previewH_;
     if (live && drawnW_ > kLiveWidth) {
@@ -1339,26 +1630,70 @@ void Host::RenderPreview(bool live) {
     // A video wallpaper plays in the page itself, under the components drawn here.
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
-    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
+    previewAnimated_ = ProjectAnimated(library_.open());
+    previewDivision_ = Divided(library_.open(), t);
+    // So does one that is divided for the components to lie in (StillFrame).
+    previewLayer_ = previewDivision_.any() || previewAnimated_ || library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
     // out of the picture and the page draws them from frames, as the logon screen draws them
-    // (livepanels.h). Not on a wall of displays, where one component can be drawn on several of them.
-    if (previewMotion_ && screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t);
+    // (livepanels.h); and over a wallpaper the page plays, those that blend with it; and whatever lies
+    // over any of them. Not on a wall of displays, where one component can be drawn on several of them.
+    if (screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t, previewMotion_, previewLayer_, &previewDivision_);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
-    if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
-        previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
+    for (size_t level = 0; level <= previewDivision_.cuts.size(); ++level) {
+        previewBytes_.emplace_back();
+        bool any = level == 0;
+        for (size_t n = 0; n < t.components.size(); ++n) any = any || (t.components[n].visible && previewDivision_.LevelOf(n) == level);
+        // Each level has the components the page is told are there (WriteLevels), by the division drawn here.
+        if (any && pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_, &screens_, L"", nullptr,
+                                   library_.open(), &previewMoving_, &glasses_, true, previewDivision_.any() ? &level : nullptr,
+                                   &previewDivision_))
+            previewBytes_.back() = previewLayer_ ? Png(p) : Bmp(p);
+    }
+    // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
+    if (library_.settings().components) previewCovers_ = Covers(library_.open(), t, previewW_, previewH_, true);
     ++previewRev_;
+}
+
+std::vector<std::wstring> Host::LivePanelsAsked(const std::wstring &id, const theme::Theme &t, const std::wstring &query) const {
+    const bool moving = Param(query, L"moving") == L"1", blending = Param(query, L"blending") == L"1";
+    if (!moving && !blending) return {};
+    const Division division = Divided(id, t);
+    return live_.Panels(t, moving, blending, &division);
+}
+
+Division Host::Divided(const std::wstring &id, const theme::Theme &t) const {
+    if (!library_.settings().components) return {};
+    // With nothing under the lowest layer yet, divided as if there were: one more component under every layer, which
+    // the pieces count as their `over` does, then back to the components there are.
+    if (addingUnder_ && id == library_.open() && !t.layers.empty() && t.layers.front().over == 0) {
+        theme::Theme under = t;
+        for (theme::Layer &l : under.layers) ++l.over;
+        Division d = DivisionOf(library_, id, under);
+        for (Division::Cut &c : d.cuts) c.over = c.over ? c.over - 1 : 0;
+        return d;
+    }
+    return DivisionOf(library_, id, t);
+}
+
+std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
+    std::map<std::wstring, std::wstring> covers;
+    if (t.layers.empty()) return covers;
+    const std::wstring size = Format(L".png?w=%u&h=%u%s&k=", width, height, wall ? L"&wall=1" : L"") + Pictures::CoverKey(t);
+    for (const auto &[instance, lowest] : pictures_.Covered(t))
+        covers[instance] = L"cover/" + themeId + L"/" + std::to_wstring(lowest) + size;
+    return covers;
 }
 
 void Host::Edited(bool ok, bool live, int seq) {
     // The page's controls show the state, so it goes before the picture, which takes longer.
     if (!ok || !live) {
         // Only once settings.ini says so: a refused save names the pictures it did before.
-        if (ok && Save()) MovePictures();
+        // What a project no longer names is not the library's to lose: the project may take it back.
+        if (ok && Save() && (!projects_.open() || library_.open() != projects_.id())) MovePictures();
         SendState();
     }
     if (ok) RenderPreview(live);
@@ -1380,7 +1715,8 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
     *height = PictureHeight(library_.settings(), monitors_, shown, width);
 }
 
-std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin) {
+std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin,
+                            std::wstring *family) {
     const std::wstring signature = library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
     bool web = false;
@@ -1390,9 +1726,9 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     }
     if (plugin) *plugin = plugged;
     // A plugin's program draws at one of a few widths, which the page scales to its own: one that
-    // loads its whole room is not started again for every size the window passes through. So does a
-    // web wallpaper's page.
-    if ((plugged || web) && *width) {
+    // loads its whole room is not started again for every size the window passes through. So do a
+    // web wallpaper's page and a scene's renderer.
+    if (*width) {
         static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
         UINT drawn = kWidths[std::size(kWidths) - 1];
         for (UINT w : kWidths)
@@ -1405,8 +1741,26 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     // play, and one that plays it is a preview of its own.
     lock = lock && plugged;
     audio = audio && (lock || web);
-    return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
-           (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
+    const std::wstring before = id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/"), after = std::wstring(lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
+    if (family) *family = plugged || web ? before + L"*" + after : std::wstring();
+    return before + std::to_wstring(*width) + L"x" + std::to_wstring(*height) + after;
+}
+
+void Host::LetGoAside::operator()(scene::Preview *preview) const {
+    if (!preview) return;
+    // The preview has a graphics device of its own, which nothing else uses once it is let go; its video's
+    // Media Foundation objects are free-threaded, let go in the multithreaded apartment.
+    try {
+        std::thread([preview] {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            delete preview;
+            if (SUCCEEDED(com)) CoUninitialize();
+        }).detach();
+        return;
+    } catch (const std::system_error &) {
+        // No thread to be had: it is waited for here.
+    }
+    delete preview;
 }
 
 bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
@@ -1419,14 +1773,45 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const auto signature=library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
     const UINT asked = width;
-    const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
+    std::wstring family;
+    const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged, &family);
+    // The open project's, whose picture has become a scene: the one being edited, not one of the library's.
+    if (ProjectAnimated(id)) {
+        *bounds = L"[]";
+        return ProjectFrame(width, height, query, time, motion, bytes, headers, pictureBytes);
+    }
+    // The page was resized from the size `was` says: a plugin's program or a web wallpaper's page goes on as
+    // it is, rather than starting again from nothing at this size, as long as the preview keeps its shape.
+    if (const std::wstring was = Param(query, L"was"); !family.empty() && !was.empty() && !scenePreviews_.count(key)) {
+        // "width,height", the height 0 where the page left it to the theme's shape.
+        wchar_t *end = nullptr;
+        const unsigned long w0 = wcstoul(was.c_str(), &end, 10), h0 = *end == L',' ? wcstoul(end + 1, nullptr, 10) : 0;
+        UINT wasWidth = w0 ? (UINT)std::min<unsigned long>(w0, 3840) : 960, wasHeight = (UINT)std::min<unsigned long>(h0, 2400);
+        if (!wasHeight) Shape(id, wasWidth, &wasHeight);
+        const auto it = scenePreviews_.find(SceneKey(id, &wasWidth, &wasHeight, Param(query, L"for") == L"lock", audio));
+        if (it != scenePreviews_.end() && it->second.family == family && it->second.width && it->second.height &&
+            std::abs((double)it->second.height / it->second.width - (double)height / width) <= 0.01) {
+            auto moved = scenePreviews_.extract(it);
+            moved.key() = key;
+            scenePreviews_.insert(std::move(moved));
+        }
+    }
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();++it) if (it->second.used < oldest->second.used) oldest=it;
         scenePreviews_.erase(oldest);
     }
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
+    // It draws at the size it was started at; the page scales its frames to its own.
+    if (!family.empty()) {
+        entry.family = family;
+        if (entry.width && entry.height) width = entry.width, height = entry.height;
+    }
     std::wstring why;
+    *pictureBytes = 0;
+    // A picture with layers by themselves; and a plugin's still, where its engine is not to be started (still=1).
+    if (const Division d = Divided(id, library_.Edited(id)); d.any() && !d.scene && (!d.plugin || Param(query, L"still") == L"1"))
+        return StillFrame(id, width, height, query, &entry, bytes, headers);
     if (plugged)
         return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
                            headers, pictureBytes);
@@ -1437,32 +1822,30 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
         entry.plugin.reset();
-        entry.preview=std::make_unique<scene::Preview>(); entry.signature=signature;
+        entry.preview.reset(new scene::Preview()); entry.signature=signature; entry.sent=false;
+        // Its renderer's process is made aside: what the page asks meanwhile is answered, and the page's
+        // still stays until the renderer has drawn.
+        const ULONGLONG opening = GetTickCount64();
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
-                                          library_.settings().render.quality);
+                                          library_.settings().render.quality, scene::PiecesFor((int)width, (int)height, scene::kMaxPieces), true);
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
+        else if (entry.preview->Arriving()) {
+            entry.opened = opening;
+            ALOG(L"preview: scene %s starts at %ux%u (%llu ms on this thread)", signature.c_str(), width, height, GetTickCount64() - opening);
+        }
+        scenegraph::Document document;
+        entry.hears = library_.LoadScene(id, &document) && scenegraph::ReadsSound(document);
     }
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
-    if (entry.failed || tooSlow || wallpaper.sceneLegacy) {
-        Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
+    if (entry.failed || tooSlow || wallpaper.sceneLegacy || entry.preview->Still()) {
+        if (StillFrame(id, width, height, query, &entry, bytes, headers)) return true;
+        Picture still; const auto look=library_.Edited(id);
+        if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus,ParamSize(query, L"h", 0, 2400) == 0 ? Wall(width, height) : std::vector<Screen>())) *bytes=Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
     }
-    scene::Inputs input;
-    entry.preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
-    bool mediaReady=false; data::Snapshot snapshot; snapshot.media=previewMedia_.Get(library_.settings().media,&mediaReady);
-    if (!mediaReady) return false;
-    snapshot.battery=data::ReadBattery();
-    FILETIME utc{}; GetSystemTimeAsFileTime(&utc);
-    scene::SetData(&input.data,snapshot,((uint64_t)utc.dwHighDateTime<<32)|utc.dwLowDateTime);
-    input.data.time=time;
-    if (!entry.preview->Frame(input,motion,bytes,&why)) {
-        if (entry.preview->Failed(&why)) { entry.failed=true; ALOG(L"preview: scene %s stopped (%s)",wallpaper.id.c_str(),why.c_str()); }
-        return false;
-    }
-    // A scene has no parts to drag: its settings are all the user changes.
-    *bounds=L"[]"; *pictureBytes = bytes->size(); return true;
+    return ScenePicture(id, query, time, motion, &entry, bytes, bounds, headers, pictureBytes);
 }
 
 namespace {
@@ -1500,43 +1883,16 @@ int Numbers(const std::wstring &text, int *out, int most) {
 // A length in ten-thousandths of `whole` pixels, in pixels.
 int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
 
-// PluginFrame's answer when its program has drawn nothing since the frame it sent last: OnResource
-// sends 204 with this header, and the page asks again shortly (media.tsx SceneFrames).
-constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
 // SharedFrame's: the body is JSON saying where in the shared memory the frame is.
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
 
-// The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
-// straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
-// ApplyBrightness's rounding). `opaque` takes every pixel as wholly opaque.
-void Straight(const uint8_t *from, UINT width, const RECT &box, uint8_t *to, float brightness, bool opaque) {
-    uint8_t table[256];
-    for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
-    for (LONG y = box.top; y < box.bottom; ++y) {
-        const uint8_t *p = from + ((size_t)y * width + box.left) * 4;
-        for (LONG x = box.left; x < box.right; ++x, p += 4, to += 4) {
-            const unsigned a = opaque ? 255 : p[3];
-            if (a == 255) {
-                to[0] = table[p[2]];
-                to[1] = table[p[1]];
-                to[2] = table[p[0]];
-            } else if (a) {
-                to[0] = table[std::min(255u, (p[2] * 255u + a / 2) / a)];
-                to[1] = table[std::min(255u, (p[1] * 255u + a / 2) / a)];
-                to[2] = table[std::min(255u, (p[0] * 255u + a / 2) / a)];
-            } else {
-                to[0] = to[1] = to[2] = 0;
-            }
-            to[3] = (uint8_t)a;
-        }
-    }
-}
-
-// Where a part of a frame `width` x `height` goes, in fractions of it, as JSON.
-std::wstring BoxJson(const RECT &r, UINT width, UINT height) {
-    return Format(L"[%.5f,%.5f,%.5f,%.5f]", (double)r.left / width, (double)r.top / height, (double)r.right / width,
-                  (double)r.bottom / height);
-}
+// The header a request for a picture carries when the page takes a large body through shared memory
+// (Host::ShareMemory), and how large a body goes so: below it, a response's body passes quickly enough.
+constexpr const wchar_t *kShareBodyHeader = L"X-Share-Body";
+constexpr size_t kSharedBodyBytes = 1u << 20;
+// A body made here and copied into that memory is copied here when it is smaller than this, about a millisecond's
+// copy, and handed to the page at once; a larger one on a thread of its own, handed over once this thread is free.
+constexpr size_t kCopiedHereBytes = 4u << 20;
 
 }  // namespace
 
@@ -1553,8 +1909,12 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     std::wstring why;
     if (entry->signature != signature) {
         const ULONGLONG used = entry->used;
+        const std::wstring family = entry->family;
         *entry = SceneEntry{};
         entry->used = used;
+        entry->family = family;
+        entry->width = width;
+        entry->height = height;
         entry->signature = signature;
         entry->wallpaper = w;
         entry->given = given;
@@ -1625,6 +1985,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     // screen, the page's sketch alone, as Windows' own screen would show without the program.
     if (entry->failed) {
         if (credential) return false;
+        // In its pieces, where components lie between its layers.
+        if (StillFrame(id, width, height, query, entry, bytes, headers)) return true;
         Picture still;
         const theme::Theme look = library_.Edited(id);
         if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
@@ -1660,7 +2022,11 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         return true;
     }
     entry->sent = true;
-    if (SharedFrame(id, query, *f, credential, entry, bytes, headers)) return true;
+    // Its memory is the program's own until the next call, and is read before this returns.
+    if (SharedFrame(id, query, std::shared_ptr<const plugin::Layers>(std::shared_ptr<void>(), f), credential, entry, headers)) {
+        *bytes = std::exchange(frameAside_, {}).make();
+        return true;
+    }
     const UINT fw = (UINT)f->width, fh = (UINT)f->height;
     const auto box = [&](const RECT &r) {
         return Format(L"%.5f,%.5f,%.5f,%.5f", (double)r.left / fw, (double)r.top / fh, (double)r.right / fw, (double)r.bottom / fh);
@@ -1710,8 +2076,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     std::wstring why;
     if (entry->signature != signature) {
         const ULONGLONG used = entry->used;
+        const std::wstring family = entry->family;
         *entry = SceneEntry{};
         entry->used = used;
+        entry->family = family;
+        entry->width = width;
+        entry->height = height;
         entry->signature = signature;
         entry->wallpaper = w;
         entry->given = given;
@@ -1727,7 +2097,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
             entry->failed = !entry->web->Open(w, entry->webDocument, given, (int)width, (int)height, scale, &why);
         }
         if (entry->failed) ALOG(L"preview: web wallpaper %s could not start (%s)", w.id.c_str(), why.c_str());
-        else ALOG(L"preview: web wallpaper %s draws %ux%u", w.id.c_str(), width, height);
+        else ALOG(L"preview: web wallpaper %s starts at %ux%u", w.id.c_str(), width, height);
     } else if (!entry->failed && entry->given != given) {
         entry->given = given;
         // Other files than web.exe was handed: it starts again with them, from the next frame asked for.
@@ -1801,7 +2171,8 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     }
     // Until the page has drawn, and between its frames, the page asks again shortly; the still shows.
     bool fresh = false;
-    plugin::Layers frame;
+    const auto taken = std::make_shared<plugin::Layers>();
+    plugin::Layers &frame = *taken;
     if (!entry->web->Pixels(&frame.back, &frame.width, &frame.height, &fresh, &why) || !fresh) {
         bytes->clear();
         *headers = kSameFrame;
@@ -1819,7 +2190,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     // Through memory shared with the page, as a plugin's frames go (SharedFrame says why): a frame of a
     // large window's lock-screen preview is some fifteen megabytes, which a resource response and a
     // bitmap's decoding would take several frames' time over.
-    if (SharedFrame(id, query, frame, false, entry, bytes, headers)) {
+    if (SharedFrame(id, query, taken, false, entry, headers)) {
         if (!regionsHeader.empty()) *headers += L"\r\n" + regionsHeader;
         return true;
     }
@@ -1831,65 +2202,170 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
 
 // Tens of megabytes a second do not go well through a resource response, whose stream WebView2
 // reads at a fraction of that rate (a 2560 x 1440 frame and its front took about 70 ms), and a
-// bitmap is then decoded again on the page's side. So a plugin's frames, and a web wallpaper's, go
-// through memory the page shares, made once for the entry and handed to the page with a token; the
-// response only says where in it the frame is, and the page puts the pixels on a canvas as they
-// are. It holds the frame's pixels and after them its front's (a plugin's characters). The page reads it while it handles the response and
-// asks for the next frame only after, and this writes into it only while answering one.
-bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
-                       std::vector<uint8_t> *bytes, std::wstring *headers) {
-    if (entry->unshared || f.width <= 0 || f.height <= 0) return false;
-    const UINT fw = (UINT)f.width, fh = (UINT)f.height;
-    const UINT64 plane = (UINT64)fw * fh * 4;
-    if (!entry->shared || entry->sharedBytes < plane * 2) {
-        ComPtr<ICoreWebView2Environment12> env;
-        ComPtr<ICoreWebView2_17> view;
-        ComPtr<ICoreWebView2SharedBuffer> buffer;
-        BYTE *at = nullptr;
-        const int token = ++sharedTokens_;
-        const std::wstring said = Format(L"{\"sceneFrames\":%d}", token);
-        if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(plane * 2, &buffer)) ||
-            FAILED(buffer->get_Buffer(&at)) || !at ||
-            FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
-            entry->unshared = true;
-            ALOG(L"preview: memory cannot be shared with the page -- frames go as bitmaps");
+// bitmap is then decoded again on the page's side. So a plugin's frames, a web wallpaper's and a
+// scene's go through memory the page shares, made once for the entry and handed to the page with a
+// token; the response only says where in it the frame is, and the page puts the pixels on a canvas as
+// they are. It holds the frame's pixels and after them its front's (a plugin's characters) or a scene's pieces, which
+// the page lays its components between (media.tsx ScenePiece). The page
+// reads it while it handles the response and asks for the next frame only after, and this writes into
+// it only while answering one.
+// What is put there is made of the frame on a thread of its own (framepixels.h), from which the answer comes: at the
+// size of a display it takes some ten milliseconds, sixty times a second, which the window and the components'
+// pictures would wait for.
+bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const std::shared_ptr<const plugin::Layers> &f, bool credential, SceneEntry *entry,
+                       std::wstring *headers, bool looked) {
+    if (entry->unshared || f->width <= 0 || f->height <= 0) return false;
+    const theme::Theme t = library_.Edited(id);
+    FrameLook look;
+    look.brightness = t.brightness;
+    look.blur = t.blur;
+    if (ParamSize(query, L"h", 0, 2400) == 0) look.wall = Wall((UINT)f->width, (UINT)f->height);
+    look.has = looked;
+    look.characters = credential;
+    // A plugin's picture comes whole, and with it how far each of its layers covers it.
+    if (!credential && !f->cover[0].empty()) look.coverings = Divided(id, t).Coverings();
+    const size_t wanted = FrameRoom(*f, look);
+    // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
+    if (entry->shared.size < wanted && !SharePixels(wanted, (size_t)f->width * f->height * 4, &entry->shared)) {
+        entry->unshared = true;
+        return false;
+    }
+    if (!entry->pace || !entry->pace->Of((UINT)f->width, (UINT)f->height)) entry->pace = std::make_shared<Pace>(L"the wallpaper of " + id);
+    frameAside_.pace = entry->pace;
+    frameAside_.width = (UINT)f->width, frameAside_.height = (UINT)f->height;
+    frameAside_.memory = entry->shared;
+    frameAside_.make = [f, look = std::move(look), at = entry->shared.at, token = entry->shared.token] {
+        const std::string said = LayFrame(*f, look, token, at);
+        return std::vector<uint8_t>(said.begin(), said.end());
+    };
+    *headers = kSharedFrame;
+    return true;
+}
+
+bool Host::SharePixels(size_t size, size_t step, SharedBody *out) {
+    if (pixelsUnshared_ || !env_ || !view_) return false;
+    size = (size + step - 1) / step * step;
+    ComPtr<ICoreWebView2Environment12> env;
+    ComPtr<ICoreWebView2_17> view;
+    SharedBody made;
+    made.token = ++sharedTokens_;
+    made.size = size;
+    const std::wstring said = Format(L"{\"sceneFrames\":%d}", made.token);
+    if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(size, &made.buffer)) ||
+        FAILED(made.buffer->get_Buffer(&made.at)) || !made.at ||
+        FAILED(view->PostSharedBufferToScript(made.buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+        pixelsUnshared_ = true;
+        ALOG(L"preview: memory cannot be shared with the page -- frames go as bitmaps");
+        return false;
+    }
+    *out = std::move(made);
+    return true;
+}
+
+bool Host::StillFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes,
+                      std::wstring *headers) {
+    const theme::Theme t = library_.Edited(id);
+    const Division division = Divided(id, t);
+    if (!division.any()) return false;
+    entry->still = true;
+    const std::shared_ptr<const Parts> parts =
+        pictures_.PlacedParts(t, id, division, width, height, ParamSize(query, L"h", 0, 2400) == 0 ? Wall(width, height) : std::vector<Screen>());
+    if (!parts) return false;
+    // The page has it: each change of a component asks for it again.
+    if (entry->stillSent == parts && entry->shared.at && Param(query, L"fresh") != L"1") {
+        const std::string same = "{\"same\":true}";
+        bytes->assign(same.begin(), same.end());
+        *headers = kSharedFrame;
+        return true;
+    }
+    const auto given = std::make_shared<plugin::Layers>();
+    plugin::Layers &f = *given;
+    f.width = (int)width;
+    f.height = (int)height;
+    f.back = parts->back.bgra;
+    for (const Picture &p : parts->pieces) {
+        scene::PiecePixels piece;
+        // Light alone has no cover to be seen by.
+        Picture seen = p;
+        for (size_t i = 0; i < seen.bgra.size(); i += 4) seen.bgra[i + 3] = *std::max_element(&seen.bgra[i], &seen.bgra[i] + 4);
+        piece.area = Visible(seen.bgra.data(), width, height);
+        const size_t row = (size_t)(piece.area.right - piece.area.left) * 4;
+        for (LONG y = piece.area.top; y < piece.area.bottom; ++y) {
+            const uint8_t *from = &p.bgra[((size_t)y * width + piece.area.left) * 4];
+            piece.bgra.insert(piece.bgra.end(), from, from + row);
+        }
+        f.pieces.push_back(std::move(piece));
+    }
+    if (!SharedFrame(id, query, given, false, entry, headers, true)) return false;
+    entry->stillSent = parts;
+    return true;
+}
+
+bool Host::SceneInputs(const std::wstring &id, double time, SceneEntry *entry, scene::Inputs *input) {
+    // What plays is read anew after a while in which nothing asked; until it is known, the scene goes on
+    // with what was known before, and one that has drawn nothing yet waits for it.
+    bool known = false;
+    data::Snapshot snapshot;
+    snapshot.media = previewMedia_.Get(library_.settings().media, &known);
+    if (known) entry->media = snapshot.media;
+    else if (entry->sent) snapshot.media = entry->media;
+    else return false;
+    snapshot.battery = data::ReadBattery();
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    scene::SetData(&input->data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
+    input->data.time = time;
+    const theme::Theme t = library_.Edited(id);
+    input->framing = {t.fit, t.focus};
+    input->pieces = Divided(id, t).Layers();
+    return true;
+}
+
+bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
+                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
+    entry->still = !motion;
+    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
+    scene::Inputs input;
+    if (!SceneInputs(id, time, entry, &input)) {
+        *headers = kSameFrame;
+        return true;
+    }
+    // A picture of the whole wall holds what the scene places by the display on its displays.
+    if (ParamSize(query, L"h", 0, 2400) == 0) input.framing.displays = WallAreas();
+    if (entry->hears && motion) SceneSound(entry, time, false, &input.data);
+    std::wstring why;
+    bool fresh = false;
+    const std::shared_ptr<const plugin::Layers> f = entry->preview->Newest(input, motion, &fresh, &why);
+    // Said once it has drawn: a renderer whose process was made but stopped at once says only that it stopped.
+    if (entry->opened && f) {
+        ALOG(L"preview: scene %s's renderer runs, its first frame %llu ms after it was asked for", entry->wallpaper.id.c_str(),
+             GetTickCount64() - entry->opened);
+        entry->opened = 0;
+    }
+    if (!f) {
+        if (entry->preview->Failed(&why)) {
+            entry->failed = true;
+            ALOG(L"preview: scene %s stopped (%s)", entry->wallpaper.id.c_str(), why.c_str());
             return false;
         }
-        entry->shared = buffer;
-        entry->sharedPixels = at;
-        entry->sharedBytes = plane * 2;
-        entry->sharedToken = token;
+        // Starting: the page asks again shortly, its still showing meanwhile.
+        *headers = kSameFrame;
+        return true;
     }
-    std::wstring json;
-    if (credential) {
-        // The characters over nothing, cut to where they are, for the page to lay over its sketch.
-        const RECT r = Visible(f.back.data(), fw, fh);
-        Straight(f.back.data(), fw, r, entry->sharedPixels, 1.0f, false);
-        json = Format(L"{\"token\":%d,\"width\":%ld,\"height\":%ld,\"box\":", entry->sharedToken, r.right - r.left, r.bottom - r.top) +
-               BoxJson(r, fw, fh) + L",\"front\":null}";
-    } else {
-        // The frame at the theme's brightness and blur, as the logon screen draws it, each display of
-        // a wall on its own (OnResource does as much to a bitmap).
-        const theme::Theme t = library_.Edited(id);
-        const RECT whole{0, 0, (LONG)fw, (LONG)fh};
-        Straight(f.back.data(), fw, whole, entry->sharedPixels, t.brightness, true);
-        const bool shaped = ParamSize(query, L"h", 0, 2400) == 0;
-        BlurWallpaper(entry->sharedPixels, fw, fh, t.blur, shaped ? Wall(fw, fh) : std::vector<Screen>());
-        json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"front\":", entry->sharedToken, fw, fh);
-        if (f.front.empty()) {
-            json += L"null}";
-        } else {
-            // The characters again, alone, for the page to lay over the components: as dark as the
-            // theme's brightness makes the frame under them, and not blurred (presenter.cpp).
-            const RECT r = Visible(f.front.data(), fw, fh);
-            Straight(f.front.data(), fw, r, entry->sharedPixels + plane, t.brightness, false);
-            json += Format(L"{\"offset\":%llu,\"width\":%ld,\"height\":%ld,\"box\":", plane, r.right - r.left, r.bottom - r.top) +
-                    BoxJson(r, fw, fh) + L"}}";
-        }
+    // One sent already is sent again only to a page that asks for a single picture and has it whole.
+    if (!fresh && entry->sent && (motion || !f->current)) {
+        *headers = kSameFrame;
+        return true;
     }
-    const std::string utf8 = ToUtf8(json);
-    bytes->assign(utf8.begin(), utf8.end());
-    *headers = kSharedFrame;
+    entry->sent = true;
+    // A scene has no parts to drag: its settings are all the user changes.
+    *bounds = L"[]";
+    if (!SharedFrame(id, query, f, false, entry, headers)) {
+        *bytes = WholeBitmap(*f);
+        *pictureBytes = bytes->size();
+    }
+    // A single picture drawn before the change it was asked for after: the next is on its way.
+    if (!motion && !f->current) *headers += (headers->empty() ? L"" : L"\r\n") + std::wstring(kMoreFrames);
     return true;
 }
 
@@ -2018,15 +2494,9 @@ void Host::LockInput(const json::Value &m) {
                              device == L"pen" ? LockSession::Device::Pen : device == L"touch" ? LockSession::Device::Touch : LockSession::Device::Mouse,
                              (float)(m[L"x"].Num() * session->width()), (float)(m[L"y"].Num() * session->height()), (int)m[L"wheel"].Num());
     }
-    std::wstring next;
-    if (a.themeStep) {
-        std::vector<std::wstring> ids;
-        for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-        next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-    }
     json::Writer w;
     w.BeginObject().Member(L"type", L"lockInput").Member(L"seq", m[L"seq"].Num()).Member(L"wake", a.wake);
-    w.Member(L"took", a.took).Member(L"theme", next).EndObject();
+    w.Member(L"took", a.took).EndObject();
     Send(w);
 }
 
@@ -2044,8 +2514,19 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         path.resize(q);
     }
 
+    // The page asks for a large picture to come through shared memory (ShareBody) with this header.
+    const auto shareable = [&request] {
+        ComPtr<ICoreWebView2HttpRequestHeaders> asked;
+        BOOL there = FALSE;
+        return SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &there)) && there;
+    };
     std::vector<uint8_t> body;
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
+    std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
+    size_t laterBytes = 0;                         // and how large it will be, when that is known
+    std::function<std::vector<uint8_t>()> drawLater;  // a picture of a theme to be drawn aside (DrawLater)
+    std::wstring drawKey;                             // and which picture it is
+    const Picture *bmp = nullptr;                  // a picture to go as a BMP file, made once it is known how (below)
     std::wstring type;
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
@@ -2094,7 +2575,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         if (PlacesAnswer(places::List::Installed(), path, query, i18n::Tag(i18n::Current()), &text)) body.assign(text.begin(), text.end());
         type = L"application/json";
     } else if (path == L"preview") {
-        body = previewBytes_;
+        // preview?r=&level=: of the components on that level, where the wallpaper is divided.
+        if (const size_t level = (size_t)wcstoul(Param(query, L"level").c_str(), nullptr, 10); level < previewBytes_.size()) body = previewBytes_[level];
         type = previewLayer_ ? L"image/png" : L"image/bmp";
     } else if (path == L"snapshot") {
         // Handed over once: the page keeps what it fetched, and the memory goes with it.
@@ -2127,11 +2609,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
+            // Where the wallpaper is divided, of those on its level: the others stay as they are.
+            const Division division = Divided(library_.open(), t);
+            const size_t level = division.LevelOf(at);
+            // The component itself whole: the page covers it where it moves to (cover/, below).
+            if (what == L"only" && !division.any()) t.layers.clear();
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewMoving_, nullptr, true))
-                body = layer ? Png(p) : Bmp(p);
+                                L"", nullptr, library_.open(), what == L"only" ? nullptr : &previewMoving_, nullptr, true, division.any() ? &level : nullptr)) {
+                if (layer) body = Png(p);
+                else bmp = &p;
+            }
         }
         type = layer ? L"image/png" : L"image/bmp";
     } else if (path.rfind(L"component/", 0) == 0) {
@@ -2177,12 +2666,22 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             Shape(id, w, &h);
             const std::vector<Screen> wall = Wall(w, h);
             const theme::Theme t = library_.Edited(id);
-            // With moving=1, without the panels the page draws from frames over it (moving/<theme>.json).
+            // With moving=1 or blending=1, without the panels the page draws from frames over it
+            // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
-            if (Param(query, L"moving") == L"1" && wall.empty() && library_.settings().components) unseen = live_.Panels(t);
-            if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
-                                &wall, L"", nullptr, id, &unseen))
-                body = Bmp(p);
+            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(id, t, query);
+            const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            // Drawn on a thread of its own (DrawLater); the same picture asked for again meanwhile, as it is at each new
+            // minute, or with the theme changed again, is drawn once, as it is then.
+            if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, w, h, draw, wall, id, unseen)) {
+                drawLater = [drawing = std::move(drawing)] {
+                    Picture drawn;
+                    return drawing(&drawn) ? Bmp(drawn) : std::vector<uint8_t>();
+                };
+                drawKey = path + L"?w=" + std::to_wstring(w) + (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
+            } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", nullptr, id, &unseen)) {
+                bmp = &p;
+            }
         }
         type = L"image/bmp";
     } else if (path.rfind(L"layer/", 0) == 0 && EndsWith(path, L".png")) {
@@ -2195,14 +2694,67 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
-            // With moving=1, as thumb/ leaves them out.
+            // With moving=1 or blending=1, as thumb/ leaves them out.
             std::vector<std::wstring> unseen;
-            if (Param(query, L"moving") == L"1" && wall.empty()) unseen = live_.Panels(t);
+            if (wall.empty()) unseen = LivePanelsAsked(id, t, query);
             std::vector<Glass> glasses;
-            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
+            // With level=, those alone with so many of a divided wallpaper's pieces under them.
+            const std::wstring said = Param(query, L"level");
+            const size_t level = (size_t)wcstoul(said.c_str(), nullptr, 10);
+            const Division levels = Divided(id, t);
+            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, id, &unseen, &glasses, false, said.empty() ? nullptr : &level,
+                                &levels)) {
                 body = Png(p);
-                glassHeader = GlassHeader(glasses, w, h);
+                glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }
+        }
+        type = L"image/png";
+    } else if (path.rfind(L"fx/", 0) == 0 && EndsWith(path, L".jpg")) {
+        // fx/<key>.jpg: a moving thumbnail of the effect browser, once it is drawn (host_effects.cpp).
+        if (const auto kept = effectThumbs_ ? effectThumbs_->Kept(path.substr(3, path.size() - 7)) : nullptr) body = *kept;
+        type = L"image/jpeg";
+    } else if (path.rfind(L"pixels/", 0) == 0 && EndsWith(path, L".png")) {
+        // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
+        body = ProjectThumb(path.substr(7, path.size() - 11));
+        type = L"image/png";
+    } else if (path.rfind(L"pixels/", 0) == 0 && projects_.open()) {
+        // pixels/<name>: the same as it is, four bytes a pixel, B G R A, or one.
+        if (const scenedraft::PixelsRef pixels = projects_.folder()->Get(path.substr(7))) body = pixels->bytes;
+        type = L"application/octet-stream";
+    } else if (path == L"area.bin") {
+        body = AreaBytes(query);
+        type = L"application/octet-stream";
+    } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
+        // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last
+        // sent>.png (host_project.cpp projectRecent).
+        const size_t n = (size_t)wcstoul(path.c_str() + 7, nullptr, 10);
+        if (n < recent_.size() && !secure::ReadFileBytes(recent_[n] + kProjectPicture, &body, 8 * 1024 * 1024)) body.clear();
+        type = L"image/png";
+    } else if (path.rfind(L"example/", 0) == 0 && EndsWith(path, L".jpg")) {
+        // example/<id>.jpg: the small picture of an installed example (examples.h), and nothing else of its folder.
+        body = examples::Card(examples::Dir(), path.substr(8, path.size() - 12));
+        type = L"image/jpeg";
+    } else if (path.rfind(L"cover/", 0) == 0 && EndsWith(path, L".png")) {
+        // What the layers over a component leave to be seen of it, for the page to cover a component it
+        // draws itself: cover/<theme>/<the lowest layer>.png?w=&h=, as Covers names it (`wall`: the
+        // displays the theme spans lie on it as on the stage; `k` is for the page alone).
+        const size_t slash = path.find(L'/', 6);
+        const std::wstring id = slash == std::wstring::npos ? L"" : path.substr(6, slash - 6);
+        if (library_.Entry(id)) {
+            const UINT w = ParamSize(query, L"w", 960, 3840), h = ParamSize(query, L"h", 540, 3840);
+            const std::vector<Screen> wall = Param(query, L"wall") == L"1" ? Wall(w, h) : std::vector<Screen>();
+            if (pictures_.Cover(library_.Edited(id), (size_t)_wtoi(path.c_str() + slash + 1), w, h, wall, &p)) body = Png(p);
+        }
+        type = L"image/png";
+    } else if (path.rfind(L"shape/", 0) == 0 && EndsWith(path, L".png")) {
+        // The shape of one of a theme's layers, as Library::WriteOpen names it: shape/<theme>/<layer>/
+        // <the start of its shape's id>.png?h=<pixels>, white with the shape as its alpha.
+        const size_t a = path.find(L'/', 6), b = a == std::wstring::npos ? a : path.find(L'/', a + 1);
+        const std::wstring id = a == std::wstring::npos ? L"" : path.substr(6, a - 6);
+        if (b != std::wstring::npos && library_.Entry(id)) {
+            const theme::Theme t = library_.Edited(id);
+            const theme::Layer *l = t.FindLayer(path.substr(a + 1, b - a - 1));
+            if (l && pictures_.LayerShape(l->shape, ParamSize(query, L"h", 96, 1080), &p)) body = Png(p);
         }
         type = L"image/png";
     } else if (path.rfind(L"greeting/", 0) == 0 && EndsWith(path, L".wav")) {
@@ -2267,6 +2819,19 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // it, and the messages stay the size they were. The page never reads the library itself.
         body = PictureThumbnail(path.substr(6, path.size() - 10));
         type = L"image/png";
+    } else if (path == L"publish/cover-0.jpg" || path == L"publish/cover-1.jpg") {
+        // The preview picture a theme is to be published with (host_publish.cpp).
+        const bool pictures = path == L"publish/cover-1.jpg";
+        if (covers_[pictures] == Cover::Made) streamed = CoverPath(pictures);
+        type = L"image/jpeg";
+    } else if (path == L"publish/own") {
+        streamed = ownPreview_;
+        type = EndsWith(ownPreview_, L".gif") ? L"image/gif" : EndsWith(ownPreview_, L".png") ? L"image/png" : L"image/jpeg";
+    } else if (path.rfind(L"workshop/", 0) == 0) {
+        // The preview picture among the files of a Workshop item the page was last shown.
+        const auto it = std::find_if(steamShown_.begin(), steamShown_.end(), [&](const SteamShown &s) { return s.item.id == path.substr(9); });
+        if (it != steamShown_.end()) streamed = it->folder.preview;
+        type = EndsWith(streamed, L".gif") ? L"image/gif" : EndsWith(streamed, L".png") ? L"image/png" : L"image/jpeg";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -2284,15 +2849,24 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // and keys -- unless the settings say components take no input.
         const std::wstring id = path.substr(5, path.size() - 5 - 14);
         bool machine = false, network = false, boot = false;
+        Division division;
         json::Writer w;
         w.BeginObject().Key(L"parts").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const theme::Theme t = library_.Edited(id);
             // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
             const RegionalFormat format = UserFormat();
+            // What covers each, as large as its pictures (below).
+            const UINT width = ParamSize(query, L"w", 960, 3840);
+            UINT height = ParamSize(query, L"h", 0, 3840);
+            const bool shaped = height == 0;
+            if (shaped) Shape(id, width, &height);
+            const std::map<std::wstring, std::wstring> covers = Covers(id, t, width, height, shaped);
+            division = Divided(id, t);
             for (const theme::Instance &i : t.components) {
                 skin::Skin skin;
                 if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
+                const auto cover = covers.find(i.id);
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
@@ -2319,16 +2893,21 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                                          : panel.enter == skin::Enter::None ? L"none"
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
-                    w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
+                    // Its entrance waits for the person's delay, then for its own (SkinView's Arrived).
+                    w.Member(L"delay", (double)(panel.delay + panel.enterDelay)).Member(L"duration", (double)panel.enterDuration);
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
-                    w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
+                    w.Member(L"instance", i.id).Member(L"takes", takes);
+                    if (cover != covers.end()) w.Member(L"cover", cover->second);
+                    // How many of a divided wallpaper's `pieces` lie under it.
+                    w.Member(L"level", (int)division.LevelOf((size_t)(&i - t.components.data())));
+                    w.EndObject();
                 }
             }
         }
         LockReads(machine, network, boot);
         bool ready = false;
         LockData(&ready);
-        w.EndArray().Member(L"ready", ready).EndObject();
+        w.EndArray().Member(L"ready", ready).Member(L"pieces", (int)division.cuts.size()).EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -2346,8 +2925,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             std::vector<Glass> glasses;
             const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now, L"", nullptr, &glasses)) {
-                body = Png(p);
+                // Encoded on a thread of its own: a picture of the whole display, though it is mostly
+                // transparent, took 20 ms and more to encode.
+                later = [drawn = std::move(p)] { return Png(drawn); };
                 glassHeader = GlassHeader(glasses, w, h);
+                if (!placed.empty()) liveHeaders = BlendHeader(placed.front().blend);
                 for (const Bound &b : placed)
                     if (b.holds) {
                         wchar_t box[96];
@@ -2363,23 +2945,19 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // A component of the lock-screen preview that takes input, as it is this moment, cut to what it
         // touches: lock/<theme>/live/<instance>.bmp, X-Part-Box saying where. 204 when it is as last
         // sent. X-Live-Moving: it moves on its own, worth asking again soon. What a button held long
-        // enough did comes with it: X-Live-Wake, X-Live-Theme (the theme to show).
+        // enough did comes with it: X-Live-Wake.
         const size_t at = path.find(L"/live/");
         const std::wstring id = path.substr(5, at - 5), instance = path.substr(at + 6, path.size() - at - 6 - 4);
         if (LockSession *session = !IsIconic(hwnd_) ? LockFor(id, query) : nullptr) {
             const LockSession::Answer a = session->Tick();
             if (a.wake) liveHeaders += L"\r\nX-Live-Wake: 1";
-            if (a.themeStep) {
-                std::vector<std::wstring> ids;
-                for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-                const std::wstring next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-                if (!next.empty()) liveHeaders += L"\r\nX-Live-Theme: " + next;
-            }
             RECT where{};
             bool same = false, moving = false;
             int rate = kFpsDisplay;
             std::vector<SkinView::Glass> glass;
-            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass)) {
+            skin::Blend blend = skin::Blend::Normal;
+            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass, &blend)) {
+                liveHeaders += BlendHeader(blend);
                 liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
                 // A step of its cap while it moves; the page asks again sooner after an input.
                 if (moving) liveHeaders += L"\r\nX-Live-Next: " + std::to_wstring(rate > 0 ? std::max(1, 1000 / rate) : 0);
@@ -2390,27 +2968,41 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
         }
         type = L"image/bmp";
     } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
-        // The panels of a theme the page draws from frames over a picture that leaves them out
-        // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
-        // None on a wall of displays, nor where components are not shown.
+        // The panels of a theme the page draws from frames over a picture that leaves them out: with
+        // moving=1 those that move, with blending=1 those that blend with the wallpaper, for one the page
+        // plays (moving/<theme>.json, the pictures asked for with the same), and with either those over
+        // them: {"panels": ["<instance>.p<n>"]}, from the bottom up.
+        // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
+        // have a layer over them (Covers); `pieces` and `levels`: where they lie in a divided wallpaper (WriteLevels).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
         json::Writer w;
+        std::map<std::wstring, std::wstring> covers;
+        Division division;
+        theme::Theme t;
         w.BeginObject().Key(L"panels").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const UINT width = ParamSize(query, L"w", 384, 3840);
             UINT height = 0;
             Shape(id, width, &height);
-            if (Wall(width, height).empty())
-                for (const std::wstring &part : live_.Panels(library_.Edited(id))) w.String(part);
+            t = library_.Edited(id);
+            division = Divided(id, t);
+            if (Wall(width, height).empty()) {
+                const std::vector<std::wstring> panels = LivePanelsAsked(id, t, query);
+                for (const std::wstring &part : panels) w.String(part);
+                if (!panels.empty()) covers = Covers(id, t, width, height, false);
+            }
         }
-        w.EndArray().EndObject();
+        w.EndArray();
+        WriteCovers(w, covers);
+        WriteLevels(w, division, t);
+        w.EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -2422,8 +3014,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // (`library=1`). X-Live-Next: in how many milliseconds the next frame is worth asking for. 204
         // when it is as last sent, unless `fresh=1` (a page's first frame of it), and while the window
         // is minimized, when it is not drawn at all. X-Part-Glass: its glass, which the page draws under it.
+        // X-Part-Blend: what it is laid over the wallpaper with, also with a 204.
         // X-Part-Patch: "left,top,right,bottom" in the frame's pixels, when the picture is only the part
         // of the frame that changed since the last one sent, to be put there over it.
+        // With `shared=1` its pixels go through memory the page keeps, `memory` being the one it has (0: none
+        // yet), and X-Part-Shared says "token,width,height": rows of straight R G B A (PanelLater).
         const size_t slash = path.find(L'/', 7);
         const std::wstring part = slash == std::wstring::npos ? L"" : path.substr(slash + 1, path.size() - slash - 1 - 4);
         const size_t dot = part.rfind(L".p");
@@ -2446,28 +3041,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     }
                     moment = LockMoment{liveLockData_, AccountName()};
                 }
-                RECT where{};
-                bool same = false;
-                int next = kLiveIdleMs;
-                std::vector<SkinView::Glass> glass;
-                RECT patch{};
-                if (h >= 16 && live_.Frame(lock ? L"lock" : library ? L"library" : L"stage", library_.Edited(id), instance, panel, w, h,
-                                           moment ? &*moment : nullptr, !lock && !library, &p, &where,
-                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch)) {
-                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next);
-                    liveSame = same;
-                    // Only the part that changed, where it goes in the frame given last.
-                    if (!same && !IsRectEmpty(&patch))
-                        liveHeaders += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", patch.left, patch.top, patch.right, patch.bottom);
-                    if (!same) {
-                        body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
-                        partBox = Format(L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
-                                         (double)where.right / w, (double)where.bottom / h);
-                        std::vector<Glass> glasses;
-                        for (const SkinView::Glass &g : glass)
-                            glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
-                        glassHeader = GlassHeader(glasses, w, h);
-                    }
+                const std::wstring stream = lock ? L"lock" : library ? L"library" : L"stage";
+                if (h >= 16) {
+                    PanelAsk ask;
+                    ask.draw = live_.Ask(stream, library_.Edited(id), instance, panel, w, h, moment ? &*moment : nullptr, !lock && !library,
+                                         Param(query, L"fresh") == L"1");
+                    ask.instance = instance;
+                    ask.key = stream + L"/" + part;
+                    ask.width = w, ask.height = h;
+                    ask.shared = Param(query, L"shared") == L"1";
+                    ask.body = shareable();
+                    ask.token = _wtoi(Param(query, L"memory").c_str());
+                    if (ask.draw) return PanelLater(args, std::move(ask));
                 }
             }
         }
@@ -2496,22 +3081,50 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
             const LockMoment now{LockData(nullptr), AccountName()};
-            if (pictures_.Theme(t, w, h, full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p,
-                                nullptr, &wall, L"", &now, id))
-                body = Bmp(p);
+            const Draw draw = full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            // The wallpaper alone, which the preview opens with, is placed, darkened and blurred on a
+            // thread of its own: a picture of the whole display held the window for 20 to 60 ms.
+            if (std::function<bool(Picture *)> place = draw == Draw::WallpaperOnly ? pictures_.WallpaperAside(t, w, h, wall, id) : nullptr) {
+                later = [place = std::move(place)] {
+                    Picture placed;
+                    return place(&placed) ? Bmp(placed) : std::vector<uint8_t>();
+                };
+                laterBytes = bitmap::kHeaderBytes + (size_t)w * h * 4;
+            } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", &now, id)) {
+                bmp = &p;
+            }
         }
         type = L"image/bmp";
     }
 
-    ComPtr<IStream> stream;
-    ComPtr<ICoreWebView2WebResourceResponse> response;
-    const std::wstring headers = L"Content-Type: " + type + L"\r\nCache-Control: no-store"+
+    Heading heading;
+    heading.type = type;
+    heading.more = L"\r\nCache-Control: no-store" +
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) +
         (glassHeader.empty() ? L"" : L"\r\nX-Part-Glass: " + glassHeader) + liveHeaders;
-    if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
-    else if (!streamed.empty())
+    heading.shared = shareable();
+    if (frameAside_.make) return FrameLater(args, heading, std::exchange(frameAside_, {}));
+    if (later) return AnswerLater(args, heading, std::move(later), laterBytes);
+    if (drawLater) return DrawLater(args, heading, std::move(drawLater), drawKey);
+    if (bmp) {
+        // Written straight into memory shared with the page where it goes so, and handed over at once: no copy of it
+        // is made after it is drawn.
+        SharedBody shared;
+        const size_t bytes = BmpBytes(*bmp);
+        if (heading.shared && bytes >= kSharedBodyBytes && ShareMemory(bytes, &shared)) {
+            BmpInto(*bmp, shared.at);
+            if (const ComPtr<ICoreWebView2WebResourceResponse> response = SharedResponse(heading, shared)) args->put_Response(response.Get());
+            return HandOver(shared);
+        }
+        body = Bmp(*bmp);
+    }
+    if (!body.empty()) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(std::move(body)));
+    const std::wstring headers = L"Content-Type: " + type + heading.more;
+    ComPtr<IStream> stream;
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
     else if (sceneHeaders == kSameFrame || liveSame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
@@ -2519,18 +3132,311 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     if (response) args->put_Response(response.Get());
 }
 
+void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::shared_ptr<const std::vector<uint8_t>> body) {
+    if (!env_) return;
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    SharedBody shared;
+    if (!body || body->empty()) {
+        env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+    } else if (heading.shared && body->size() >= kSharedBodyBytes && body->size() < kCopiedHereBytes && ShareMemory(body->size(), &shared)) {
+        std::memcpy(shared.at, body->data(), body->size());
+        response = SharedResponse(heading, shared);
+        HandOver(shared);
+    } else if (heading.shared && body->size() >= kSharedBodyBytes && ShareMemory(body->size(), &shared)) {
+        // Copied into the memory on a thread of its own, which goes to the page once it is full: the page waits
+        // for it, whichever of the two comes first. The body is let go of there too.
+        response = SharedResponse(heading, shared);
+        if (!copier_) copier_ = std::make_unique<Answering>(hwnd_, kCopied);
+        const uint64_t id = ++copies_;
+        copying_[id] = shared;
+        copier_->Run(id, [at = shared.at, body = std::move(body)]() mutable {
+            std::memcpy(at, body->data(), body->size());
+            body.reset();
+            return std::vector<uint8_t>();
+        });
+    } else {
+        const std::wstring headers = L"Content-Type: " + heading.type + heading.more;
+        env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::move(body)).Get(), 200, L"OK", headers.c_str(), &response);
+    }
+    if (response) args->put_Response(response.Get());
+}
+
+// A body of several megabytes given as a response's body held the window's thread while WebView2 passed it
+// on to the page, in its own handling of the response on this thread (whatever thread reads the stream):
+// some 30 to 60 ms for a picture of the display. Through memory shared with the page it takes a copy, made
+// on another thread. The page asks for it (native.ts fetchBody), takes the memory by the token the response
+// names, which may come before or after the response, and lets go of it once it has made its own copy; this
+// side lets go of it once it is handed over.
+bool Host::ShareMemory(size_t size, SharedBody *out) {
+    if (bodiesUnshared_ || !env_ || !view_) return false;
+    ComPtr<ICoreWebView2Environment12> env;
+    BYTE *at = nullptr;
+    if (FAILED(env_.As(&env)) || FAILED(env->CreateSharedBuffer(size, &out->buffer)) || FAILED(out->buffer->get_Buffer(&at)) || !at) {
+        *out = {};
+        bodiesUnshared_ = true;
+        ALOG(L"page: memory cannot be shared with the page -- large pictures go as responses' bodies");
+        return false;
+    }
+    out->at = at;
+    out->size = size;
+    out->token = ++sharedTokens_;
+    return true;
+}
+
+ComPtr<ICoreWebView2WebResourceResponse> Host::SharedResponse(const Heading &heading, const SharedBody &body) {
+    // The body is in the memory numbered `token`; the response says so, and what it is.
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    const std::string said = std::to_string(body.token);
+    const std::wstring headers = L"Content-Type: text/plain" + heading.more + Format(L"\r\nX-Shared-Body: %d %zu", body.token, body.size) +
+                                 L"\r\nX-Shared-Type: " + heading.type;
+    env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(said.begin(), said.end())).Get(),
+                                    200, L"OK", headers.c_str(), &response);
+    return response;
+}
+
+void Host::HandOver(const SharedBody &body) {
+    ComPtr<ICoreWebView2_17> view;
+    const std::wstring said = Format(L"{\"body\":%d}", body.token);
+    if (!view_ || FAILED(view_.As(&view)) ||
+        FAILED(view->PostSharedBufferToScript(body.buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+        // The page gives up waiting for it, and shows the picture by its address then.
+        bodiesUnshared_ = true;
+        ALOG(L"page: memory cannot be handed to the page -- large pictures go as responses' bodies");
+    }
+}
+
+void Host::Copied() {
+    if (!copier_) return;
+    for (const auto &[id, done] : copier_->Take()) {
+        const auto it = copying_.find(id);
+        if (it == copying_.end()) continue;
+        HandOver(it->second);
+        copying_.erase(it);
+    }
+}
+
+void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading,
+                       std::function<std::vector<uint8_t>()> make, size_t bytes) {
+    Waiting w;
+    w.args = args;
+    w.heading = heading;
+    if (FAILED(args->GetDeferral(&w.deferral))) {
+        // Answered here, as it was before there was a thread for it.
+        return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(make()));
+    }
+    // The thread that makes the body writes it into memory shared with the page, made here beforehand, when it is
+    // of the size said; one of another size is answered as any other.
+    if (heading.shared && bytes >= kSharedBodyBytes && ShareMemory(bytes, &w.shared)) {
+        w.written = std::make_shared<bool>(false);
+        make = [make = std::move(make), at = w.shared.at, bytes, written = w.written] {
+            std::vector<uint8_t> body = make();
+            if (body.size() != bytes) return body;
+            std::memcpy(at, body.data(), bytes);
+            *written = true;
+            return std::vector<uint8_t>();
+        };
+    }
+    if (!answering_) answering_ = std::make_unique<Answering>(hwnd_, kAnswered);
+    const uint64_t id = ++asked_;
+    waiting_[id] = std::move(w);
+    answering_->Run(id, std::move(make));
+}
+
+void Host::FrameLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, FrameAside frame) {
+    Waiting w;
+    w.args = args;
+    w.heading = heading;
+    w.frame = std::move(frame.memory);
+    if (FAILED(args->GetDeferral(&w.deferral))) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(frame.make()));
+    if (!framing_) framing_ = std::make_unique<Answering>(hwnd_, kFramed);
+    const uint64_t id = ++asked_;
+    const auto took = std::make_shared<double>(0);
+    w.then = [pace = frame.pace, took, asked = Pace::Now(), width = frame.width, height = frame.height] { pace->Frame(width, height, asked, *took); };
+    waiting_[id] = std::move(w);
+    framing_->Run(id, [make = std::move(frame.make), took] {
+        const double from = Pace::Now();
+        std::vector<uint8_t> said = make();
+        *took = Pace::Now() - from;
+        return said;
+    });
+}
+
+// A panel that moves may be as large as the display, sixty times a second: as a response's body each of its frames
+// held the window's thread for some 40 to 100 ms, and the wallpaper's frames with it. It is drawn on a thread of its
+// own and goes through memory shared with the page, which keeps it, as a wallpaper's frames do (SharedFrame); the
+// response says where the frame goes and what it is, and the page puts it on a canvas before it asks for the next.
+void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk ask) {
+    struct Made {
+        LivePanels::Drawn drawn;
+        UINT width = 0, height = 0;   // of what is sent: the whole panel, or the part that changed
+        bool written = false;         // into the memory
+        std::vector<uint8_t> pixels;  // what is sent, as the memory takes it or as a bitmap, when it is not
+        double took = 0;
+    };
+    const auto made = std::make_shared<Made>();
+    PanelMemory &kept = panelMemory_[ask.key];
+    kept.used = GetTickCount64();
+    // The page has none, or another: it was opened again, or its process ended.
+    if (ask.shared && kept.memory.token != ask.token) kept.memory = {};
+    if (!kept.pace) kept.pace = std::make_shared<Pace>(L"panel " + ask.key);
+    const SharedBody memory = kept.memory;
+    const double asked = Pace::Now();
+    const bool shared = ask.shared && !pixelsUnshared_;
+    std::function<void()> draw = [made, draw = std::move(ask.draw), at = memory.at, size = memory.size, shared] {
+        const double from = Pace::Now();
+        made->drawn = draw();
+        const LivePanels::Drawn &d = made->drawn;
+        if (!d.drawn || d.same) return;
+        const Picture &whole = *d.picture;
+        const RECT part = IsRectEmpty(&d.patch) ? RECT{0, 0, (LONG)whole.width, (LONG)whole.height} : d.patch;
+        made->width = (UINT)(part.right - part.left);
+        made->height = (UINT)(part.bottom - part.top);
+        if (!shared) {
+            made->pixels = AlphaBmp(whole.bgra.data(), whole.width, whole.height, part);
+            made->took = Pace::Now() - from;
+            return;
+        }
+        const size_t bytes = (size_t)made->width * made->height * 4;
+        if (!bytes) return;  // nothing of it shows: sent as a bitmap of nothing
+        made->written = at && bytes <= size;
+        // The memory is made by the window's thread, which copies this one frame into it.
+        if (!made->written) made->pixels.resize(bytes);
+        Straight(whole.bgra.data(), whole.width, part, made->written ? at : made->pixels.data(), 1.0f, false);
+        made->took = Pace::Now() - from;
+    };
+    ComPtr<ICoreWebView2Deferral> deferral;
+    // Without one it cannot be answered later: the page asks again.
+    if (FAILED(args->GetDeferral(&deferral))) return;
+    ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request = args;
+    auto answer = [this, request, deferral, made, memory, key = ask.key, instance = ask.instance, width = ask.width, height = ask.height, shared, body = ask.body,
+                   pace = kept.pace, asked] {
+        const LivePanels::Drawn &d = made->drawn;
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        Heading heading;
+        heading.type = L"image/bmp";
+        heading.shared = body;
+        heading.more = L"\r\nCache-Control: no-store\r\nX-Live-Next: " +
+                       std::to_wstring(d.rate > 0 ? Pace::Next(asked, Pace::Now(), d.rate) : d.next) + BlendHeader(d.blend);
+        if (!env_) {
+        } else if (!d.drawn) {
+            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+        } else if (d.same) {
+            env_->CreateWebResourceResponse(nullptr, 204, L"No Content", (L"Content-Type: " + heading.type + heading.more).c_str(), &response);
+        } else {
+            // Only the part that changed, where it goes in the frame given last.
+            if (!IsRectEmpty(&d.patch)) heading.more += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", d.patch.left, d.patch.top, d.patch.right, d.patch.bottom);
+            heading.more += Format(L"\r\nX-Part-Box: %.5f,%.5f,%.5f,%.5f", (double)d.where.left / width, (double)d.where.top / height,
+                                   (double)d.where.right / width, (double)d.where.bottom / height);
+            std::vector<Glass> glasses;
+            for (const SkinView::Glass &g : d.glasses)
+                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
+            if (const std::wstring glass = GlassHeader(glasses, width, height); !glass.empty()) heading.more += L"\r\nX-Part-Glass: " + glass;
+            SharedBody in = memory;
+            if (shared && !made->written && !made->pixels.empty()) {
+                // A panel's reach changes a little as it moves: in steps, so that this is seldom.
+                if (SharePixels(made->pixels.size() + made->pixels.size() / 8, 64 * 1024, &in)) {
+                    std::memcpy(in.at, made->pixels.data(), made->pixels.size());
+                    panelMemory_[key].memory = in;
+                    made->written = true;
+                } else {
+                    // As a bitmap then, this one and those after it, which no longer find memory to be had.
+                    made->drawn.drawn = false;
+                }
+            }
+            if (made->written) {
+                heading.type = L"text/plain";
+                heading.more += Format(L"\r\nX-Part-Shared: %d,%u,%u", in.token, made->width, made->height);
+                made->pixels.assign(1, '1');
+                heading.shared = false;
+            }
+            if (made->drawn.drawn) {
+                if (made->pixels.empty()) made->pixels = AlphaBmp(nullptr, 0, 0, RECT{});
+                Answer(request.Get(), heading, std::make_shared<const std::vector<uint8_t>>(std::move(made->pixels)));
+            } else {
+                env_->CreateWebResourceResponse(nullptr, 503, L"Not Shared", L"", &response);
+            }
+        }
+        if (response) request->put_Response(response.Get());
+        deferral->Complete();
+        if (d.drawn && !d.same) pace->Frame(made->width, made->height, asked, made->took);
+    };
+    const uint64_t id = ++asked_;
+    drawnThen_[id] = std::move(answer);
+    Panels().Run(id, [draw = std::move(draw)] {
+        draw();
+        return std::vector<uint8_t>();
+    });
+}
+
+Answering &Host::Panels() {
+    if (!paneling_) paneling_ = std::make_unique<Answering>(hwnd_, kPaneled);
+    return *paneling_;
+}
+
+void Host::DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
+                     const std::wstring &key) {
+    Waiting w;
+    w.args = args;
+    w.heading = heading;
+    if (FAILED(args->GetDeferral(&w.deferral))) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(make()));
+    // One body may answer several requests: it is shared with the page for each (Answer) once it is made.
+    if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+    const uint64_t id = ++asked_;
+    waiting_[id] = std::move(w);
+    drawing_->Run(id, std::move(make), key);
+}
+
+void Host::Answered(Answering *from) {
+    if (!from) return;
+    for (auto &[id, body] : from->Take()) {
+        if (const auto then = drawnThen_.find(id); then != drawnThen_.end()) {
+            const std::function<void()> next = std::move(then->second);
+            drawnThen_.erase(then);
+            next();
+            continue;
+        }
+        const auto it = waiting_.find(id);
+        if (it == waiting_.end()) continue;
+        Waiting w = std::move(it->second);
+        waiting_.erase(it);
+        if (w.written && *w.written && env_) {
+            if (const ComPtr<ICoreWebView2WebResourceResponse> response = SharedResponse(w.heading, w.shared)) w.args->put_Response(response.Get());
+            HandOver(w.shared);
+        } else {
+            Answer(w.args.Get(), w.heading, body);
+        }
+        w.deferral->Complete();
+        if (w.then) w.then();
+    }
+}
+
 void Host::OnMessage(const json::Value &m) {
     if (m[L"op"].Str() == L"sceneStop") {
         // The entry the same page's frames came from, their size taken as OnResource takes it.
         const auto id=m[L"theme"].Str();
         if (!library_.Entry(id)) return;
+        // Going on at another size, the same renderer is kept until the first frame is asked for at it.
+        if (ProjectAnimated(id)) {
+            if (!m[L"resized"].Bool()) StopStage();
+            return;
+        }
         UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);
         width = width ? std::min<UINT>(width, 3840) : 960;
         if (!height) Shape(id, width, &height);
-        scenePreviews_.erase(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
+        const auto entry = scenePreviews_.find(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
+        // The page goes on at another size, which the same scene most often draws, and which a plugin's
+        // program or a web wallpaper's page goes on drawing at its own size for (SceneFrame); one that is
+        // not asked for a frame again is let go of once nothing has asked it for one in a while (WM_TIMER).
+        if (entry != scenePreviews_.end() && !(m[L"resized"].Bool() && (entry->second.preview || !entry->second.family.empty())))
+            scenePreviews_.erase(entry);
         return;
     }
     const std::wstring op = m[L"op"].Str();
+    // What the other window saved a moment ago is read before anything here changes it.
+    if (ready_ && library_.SettingsChanged()) Reread();
+    if (op == L"effectThumbs") return EffectThumbs(m);
+    if (op.rfind(L"preset", 0) == 0) return OnPresetMessage(op, m);
+    if (OnProjectMessage(op, m)) return;
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
@@ -2555,15 +3461,24 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring instance = m[L"instance"].Str();
 
     if (op == L"ready") {
+        // A page loaded again knows of no project yet.
+        projectSent_.clear();
         SendEnvironment();
         SendState();
         ready_ = true;
-        if (!updateCheck_) CheckForUpdate();
+        if (!editor_ && !updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
     } else if (op == L"canClose") {
         // The page has written what its fields held (WM_CLOSE).
         if (closing_ && !commit::Elevating()) CloseNow();
+    } else if (op == L"editor") {
+        // The Editor, to make a new project of a theme, or as it is.
+        const std::wstring id = m[L"theme"].Str();
+        if (!editor_ && (id.empty() || (IsPlainId(id) && library_.Entry(id)))) ShowEditor(id);
+    } else if (op == L"showMain") {
+        // From the Editor: a page of the app's first window.
+        if (const std::wstring what = m[L"what"].Str(); editor_ && IsShowTarget(what)) ShowApp(what);
     } else if (op == L"refresh") {
         SendState();
     } else if (op == L"open") {
@@ -2585,6 +3500,13 @@ void Host::OnMessage(const json::Value &m) {
         previewMotion_ = m[L"motion"].Bool();
         RenderPreview();
         SendPreview(seq);
+    } else if (op == L"addingUnder") {
+        // The page lists components to add under every layer, or no longer does (Divided).
+        if (const bool on = m[L"on"].Bool(); on != addingUnder_) {
+            addingUnder_ = on;
+            RenderPreview();
+        }
+        SendPreview(seq);
     } else if (op == L"snapshot") {
         Snapshot(seq);
     } else if (op == L"set") {
@@ -2604,7 +3526,10 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"visible") {
         Edited(library_.SetVisible(instance, m[L"on"].Bool()), false, seq);
     } else if (op == L"add") {
-        const std::wstring id = library_.AddInstance(m[L"component"].Str());
+        // On top of the stack, or at place `to` of it from the bottom: one step to undo either way.
+        std::optional<size_t> to;
+        if (!m[L"to"].IsNull()) to = (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0);
+        const std::wstring id = library_.AddInstance(m[L"component"].Str(), to);
         if (!id.empty()) {
             json::Writer w;
             w.BeginObject().Member(L"type", L"added").Member(L"instance", id).EndObject();
@@ -2624,11 +3549,26 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removePart") {
         Edited(library_.RemovePart(instance), false, seq);
-    } else if (op == L"order") {
-        // Every instance of the open theme, in the order to draw them, the one at the bottom first.
-        std::vector<std::wstring> ids;
-        for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
-        Edited(library_.SetOrder(ids), false, seq);
+    } else if (op == L"move") {
+        // An item of the open theme's stack, a component or a layer, to place `to` of it from the bottom,
+        // or as near as it may go. The stack it comes to is answered before the state.
+        const std::wstring item = m[L"item"].Str();
+        const size_t to = (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0);
+        // A layer of the project's scene is moved there, past others too.
+        const bool scenes = library_.stores().LayersPass(library_.open()) && library_.Edited(library_.open()).FindLayer(item);
+        const bool moved = scenes ? projects_.MoveTo(library_, item, to) : library_.MoveTo(item, to);
+        if (scenes && moved && projects_.StackChanged()) ShowStage();
+        const std::vector<std::wstring> stack =
+            library_.open().empty() ? std::vector<std::wstring>() : library_.Edited(library_.open()).Stack();
+        const auto at = std::find(stack.begin(), stack.end(), item);
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"moved").Member(L"item", item);
+        w.Member(L"to", at == stack.end() ? -1 : (int)(at - stack.begin())).Member(L"seq", seq);
+        w.Key(L"stack").BeginArray();
+        for (const std::wstring &id : stack) w.String(id);
+        w.EndArray().EndObject();
+        Send(w);
+        Edited(moved, false, seq);
     } else if (op == L"copyComponents") {
         // The open theme is unchanged, so its picture stays; the targets' pictures follow their
         // revisions in the state.
@@ -2714,10 +3654,14 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.Undo(), false, seq);
     } else if (op == L"redo") {
         Edited(library_.Redo(), false, seq);
+    } else if (op == L"cancel") {
+        library_.Cancel((int)m[L"gesture"].Num());
+        Edited(true, false, seq);
     } else if (op == L"commit") {
         Edited(true, false, seq);
     } else if (op == L"global") {
         const std::wstring key = m[L"key"].Str();
+        if (const int shown = (int)m[L"shown"].Num()) shown_ = shown;
         if (library_.SetGlobal(key, m[L"value"].Str()) && Save() && key == L"tray") {
             if (library_.settings().tray) StartTray();
             else CloseTray();
@@ -2762,8 +3706,6 @@ void Host::OnMessage(const json::Value &m) {
         AddComponentTo(m[L"component"].Str(), m[L"theme"].Str());
     } else if (op == L"componentLog") {
         SendComponentLog(m[L"component"].Str());
-    } else if (op == L"newTheme") {
-        NewTheme(m[L"name"].Str(), m[L"wallpaper"].Str());
     } else if (op == L"copy") {
         CopyTheme(m[L"theme"].Str(), m[L"name"].Str());
     } else if (op == L"rename") {
@@ -2773,8 +3715,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"remove") {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
-        // With `pictures` once the person has said whether the theme's pictures go with it.
-        ExportTheme(m[L"theme"].Str(), m[L"pictures"]);
+        // With `pictures` and `fonts` once the person has said whether the theme's pictures go with it, and
+        // its font files beside it.
+        ExportTheme(m[L"theme"].Str(), m[L"pictures"], m[L"fonts"].Bool());
     } else if (op == L"exportPreview") {
         ExportPreview(m[L"theme"].Str());
     } else if (op == L"switch") {
@@ -2807,6 +3750,12 @@ void Host::OnMessage(const json::Value &m) {
         std::wstring target;
         if (to == L"home") target = project;
         else if (to == L"issues") target = project + L"/issues";
+        // The site's list of the Editor's tutorials. The site is in Chinese, and in English under /en.
+        else if (to == L"tutorials") {
+            const i18n::Lang lang = i18n::Current();
+            const bool chinese = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            target = std::wstring(L"https://animelogon.com") + (chinese ? L"" : L"/en") + L"/docs/create/editor#tutorials";
+        }
         // Every release, where the last check found them answering (GitCode's mirror or GitHub); before
         // any answer, the mirror for Chinese, which is where people GitHub is closed to read.
         else if (to == L"releases") {
@@ -2817,6 +3766,8 @@ void Host::OnMessage(const json::Value &m) {
         // The newer version's setup program, and its release page, at the place that sent it just now.
         else if (to == L"update") target = update_.download;
         else if (to == L"updatePage") target = update_.page;
+        // The Discover page's button: the link discover.json named (checked again: nothing else opens).
+        else if (to == L"discover" && updates::IsDiscoverLink(discover_.content.link)) target = discover_.content.link;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -2836,6 +3787,22 @@ void Host::OnMessage(const json::Value &m) {
         if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
         if (on) CheckForUpdate();
         SendEnvironment();
+    } else if (op == L"discover") {
+        // The Discover page without Steam: discover.json is read the first time, then its answer is
+        // kept for the run. The Steam edition shows the Workshop there instead.
+        if (steam_ || editor_) return;
+        if (discover_.done) SendDiscover();
+        else if (!discoverCheck_) {
+            // In the sandbox, ANIMELOGON_FAKE_DISCOVER may name a file read instead, to try out its states.
+            std::wstring file;
+            wchar_t named[MAX_PATH * 2] = L"";
+            const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
+            if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
+            // GitCode's copy first in Chinese, as the update check asks (CheckForUpdate).
+            const i18n::Lang lang = i18n::Current();
+            const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, mirrorFirst, file, hwnd_, kDiscoverDone);
+        }
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {
             Problem(i18n::Tr("msg.sandbox.uninstall"));
@@ -2855,6 +3822,23 @@ void Host::CheckForUpdate() {
     const i18n::Lang lang = i18n::Current();
     const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
     updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
+}
+
+// Tells the Discover page what discover.json said: its line and its button's label by language, and
+// whether it has a link and whether that is Steam's store; the link itself stays here (op "link").
+void Host::SendDiscover() {
+    const updates::DiscoverContent &c = discover_.content;
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"discoverState").Member(L"host", discover_.host);
+    const auto lines = [&](const wchar_t *key, const std::vector<std::pair<std::wstring, std::wstring>> &of) {
+        w.Key(key).BeginObject();
+        for (const auto &[tag, line] : of) w.Member(tag, line);
+        w.EndObject();
+    };
+    lines(L"text", c.text);
+    lines(L"button", c.button);
+    w.Member(L"link", !c.link.empty()).Member(L"steam", updates::IsStoreLink(c.link)).EndObject();
+    Send(w);
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------
@@ -2882,18 +3866,18 @@ bool Host::RefuseWhileBusy() {
         return true;
     }
     if (!importing_ && !exporting_) return false;
-    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
+    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : publishing_ ? "msg.publish_busy" : "msg.export_busy"));
     return true;
 }
 
 void Host::CloseNow() {
     KillTimer(hwnd_, kCloseTimer);
-    SavePlacement(hwnd_);
+    SavePlacement(editor_, hwnd_);
     DestroyWindow(hwnd_);
 }
 
-bool Host::CloseCancels(bool exporting) {
-    const std::string what = exporting ? "app.close_exporting" : "app.close_importing";
+bool Host::CloseCancels() {
+    const std::string what = importing_ ? "app.close_importing" : publishing_ ? "app.close_publishing" : "app.close_exporting";
     const std::wstring instruction = i18n::Tr(what), detail = i18n::Tr(what + ".detail");
     const std::wstring close = i18n::Tr(what + ".close"), keep = i18n::Tr(what + ".keep");
     constexpr int kClose = 100, kKeep = 101;
@@ -2901,7 +3885,7 @@ bool Host::CloseCancels(bool exporting) {
     TASKDIALOGCONFIG config{};
     config.cbSize = sizeof config;
     config.hwndParent = hwnd_;
-    // Esc and the title bar's close button keep the window, as Keep importing (exporting) does.
+    // Esc and the title bar's close button keep the window, as Keep importing (exporting, uploading) does.
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     config.pszWindowTitle = L"AnimeLogon";
     config.pszMainIcon = TD_WARNING_ICON;
@@ -3093,6 +4077,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
             results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
+                         : j.component ? staging::Component(j.source, j.dir, j.replaces)
                          : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
                          : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
@@ -3116,8 +4101,8 @@ std::wstring Host::ImportLabel() const {
     const ImportJob &j = importJobs_[i];
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
     std::wstring label = i18n::Tr(j.plugin                                             ? "busy.checking_plugin"
-                                  : !importWallpaper_ && EndsWith(j.source, L".altheme") ? "busy.reading"
-                                  : j.web || staging::LooksLikePicture(j.source)       ? "busy.processing"
+                                  : j.component || (!importWallpaper_ && EndsWith(j.source, L".altheme")) ? "busy.reading"
+                                  : j.web || EndsWith(j.source, L".alscene") || staging::LooksLikePicture(j.source) ? "busy.processing"
                                                                                        : "busy.transcoding",
                                   {{L"name", name}});
     if (importJobs_.size() > 1)
@@ -3130,17 +4115,39 @@ void Host::ImportStaged() {
     if (!cancel_.load() && !importWallpaper_) {
         // The themes staged, plugins aside: the components they bring are what may need confirming.
         std::vector<std::wstring> dirs;
+        bool components = true;  // nothing but components, from the Workshop
         for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i)
-            if (importResults_[i].ok && !importJobs_[i].plugin) dirs.push_back(importJobs_[i].dir);
-        if (!dirs.empty() && AskCapabilities(dirs, L"theme", (int)dirs.size())) {
+            if (importResults_[i].ok && !importJobs_[i].plugin) {
+                dirs.push_back(importJobs_[i].dir);
+                components = components && importJobs_[i].component;
+            }
+        if (!dirs.empty() && AskCapabilities(dirs, components ? L"component" : L"theme", (int)dirs.size())) {
             // Still an import under way, so nothing else starts; the bar goes while the page asks.
             pendingThemes_ = true;
             Busy(L"", 0);
-            ALOG(L"import: %zu theme(s) wait for what their components can do to be confirmed", dirs.size());
+            ALOG(L"import: %zu package(s) wait for what their components can do to be confirmed", dirs.size());
             return;
         }
     }
     FinishImport();
+}
+
+int Host::RunGroups(const std::vector<std::wstring> &groups) {
+    int code = commit::kOk;
+    std::wstring args;
+    size_t commands = 0, runs = 0;
+    for (size_t k = 0; k < groups.size() && code == commit::kOk; ++k) {
+        args += (args.empty() ? L"" : L" ") + groups[k];
+        ++commands;
+        const bool last = k + 1 == groups.size();
+        if (last || args.size() + 1 + groups[k + 1].size() > kMaxElevatedArgs) {
+            ALOG(L"import: %zu package(s) on elevated command line %zu", commands, ++runs);
+            code = commit::RunElevated(hwnd_, args);
+            args.clear();
+            commands = 0;
+        }
+    }
+    return code;
 }
 
 void Host::FinishImport() {
@@ -3176,11 +4183,11 @@ void Host::FinishImport() {
             Problem(r.error.empty() ? i18n::Tr("msg.import_failed") : r.error);
         }
     } else {
-        std::vector<size_t> staged, plugins;
+        std::vector<size_t> staged, plugins, components;
         std::wstring problems;  // what could not be staged, a line each
         for (size_t i = 0; i < results.size(); ++i) {
             if (results[i].ok) {
-                (importJobs_[i].plugin ? plugins : staged).push_back(i);
+                (importJobs_[i].plugin ? plugins : importJobs_[i].component ? components : staged).push_back(i);
                 continue;
             }
             const std::wstring why = results[i].error.empty() ? i18n::Tr("msg.import_failed") : results[i].error;
@@ -3193,6 +4200,7 @@ void Host::FinishImport() {
             }
         }
         if (!plugins.empty()) InstallPlugins(plugins, results);
+        if (!components.empty()) InstallComponents(components, results);
         if (!staged.empty()) {
             const std::set<std::wstring> before = InstalledThemeIds();
             // All of them on one prompt, unless they are more than one command line holds. An
@@ -3203,20 +4211,7 @@ void Host::FinishImport() {
                 const ImportJob &j = importJobs_[staged[k]];
                 groups.push_back(L"--commit-package " + commit::Quote(j.dir) + ReplaceCommands(j, reuse));
             }
-            int code = commit::kOk;
-            std::wstring args;
-            size_t commands = 0, runs = 0;
-            for (size_t k = 0; k < groups.size() && code == commit::kOk; ++k) {
-                args += (args.empty() ? L"" : L" ") + groups[k];
-                ++commands;
-                const bool last = k + 1 == groups.size();
-                if (last || args.size() + 1 + groups[k + 1].size() > kMaxElevatedArgs) {
-                    ALOG(L"import: %zu package(s) on elevated command line %zu", commands, ++runs);
-                    code = commit::RunElevated(hwnd_, args);
-                    args.clear();
-                    commands = 0;
-                }
-            }
+            const int code = RunGroups(groups);
             // The new themes are the entries that were not there before.
             std::vector<std::wstring> added;
             for (const std::wstring &id : InstalledThemeIds())
@@ -3243,6 +4238,7 @@ void Host::FinishImport() {
             } else if (importJobs_.size() == 1) {
                 // What was just imported is what the person wants to see next.
                 if (code == commit::kOk) {
+                    // One theme is put in use at once.
                     const bool applied = added.size() == 1 && library_.Apply(added[0], L"all");
                     if (applied) Save();
                     Toast(i18n::Tr(applied ? "msg.imported_applied" : "msg.imported", {{L"name", results[staged[0]].name}}));
@@ -3266,7 +4262,7 @@ void Host::FinishImport() {
             }
         }
         if (!problems.empty())
-            Problem(results.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(results.size() - staged.size())}}) + problems);
+            Problem(results.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(results.size() - staged.size() - components.size())}}) + problems);
     }
     // Best effort; each holds only its own staging. A plugin waiting for its warning keeps its own.
     for (const ImportJob &j : importJobs_)
@@ -4066,9 +5062,23 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
     secure::RemoveTree(dir);
     if (code == commit::kOk) {
         Toast(i18n::Tr("msg.font_set", {{L"name", family}}));
+        // Themes may have named it before it was here, imported without the font files exported beside
+        // them: what was drawn of those in the default font is drawn again.
+        pictures_.ForgetFonts();
+        live_.Forget();
+        const std::map<std::wstring, std::vector<std::wstring>> users = library_.FileUsers();
+        if (const auto named = users.find(id); named != users.end())
+            for (const std::wstring &theme : named->second) library_.Redraw(theme);
         // The state that follows lists the new font beside the value that names it.
-        if (instance.empty()) SendState();
-        else Edited(library_.SetValue(instance, key, id, 0), false, 0);
+        if (!instance.empty()) {
+            Edited(library_.SetValue(instance, key, id, 0), false, 0);
+            return;
+        }
+        if (!library_.open().empty()) {
+            RenderPreview(false);
+            SendPreview(0);
+        }
+        SendState();
         return;
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
@@ -4276,30 +5286,6 @@ Rechosen Host::Rechoose(const std::wstring &ref) {
     return out;
 }
 
-void Host::NewTheme(const std::wstring &name, const std::wstring &wallpaper) {
-    theme::Theme t;
-    t.name = name;
-    // A plugin belongs to the theme it came with (Library::PluginOf).
-    t.wallpaper = IsWallpaperRef(wallpaper) && !library_.IsPlugin(wallpaper) ? wallpaper : std::wstring(kDefaultWallpaper);
-    t.components.push_back({kClockComponent, kClockComponent, true, {}});
-    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
-    {
-        SkinPreview preview;
-        autocolor::ForTheme(preview, &t, FramesOf(t.wallpaper), autocolor::PrimaryShape(),
-                            [this](const std::wstring &component, skin::Skin *s) { return library_.LoadSkin(component, s); });
-    }
-    const std::wstring id = CommitTheme(t);
-    if (id.empty()) return;
-    library_.Reload();
-    library_.Open(id);
-    Toast(i18n::Tr("msg.created", {{L"name", name}}));
-    json::Writer w;
-    w.BeginObject().Member(L"type", L"navigate").Member(L"theme", id).EndObject();
-    Send(w);
-    RenderPreview();
-    SendState();
-}
-
 void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
     // A plugin's theme is the plugin's one theme (Library::PluginOf).
     if (!library_.Entry(id) || !library_.PluginOf(id).empty()) return;
@@ -4348,7 +5334,13 @@ void Host::Rewrite(const std::wstring &id, const theme::Theme &t, const std::wst
     // What other windows saved while the prompt was up is read before the overrides move, so that
     // saving them does not put back what this window read before.
     library_.RereadSettings();
-    if (!ThemeExists(id)) library_.Move(id, added);
+    if (!ThemeExists(id)) {
+        library_.Move(id, added);
+        // The Workshop item it was installed from, or published as, is the new entry's.
+        steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+        if (records.Move(steam_workshop::Kind::Theme, id, added) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+            ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
+    }
     Save();
     library_.Reload();
     Toast(done);
@@ -4391,23 +5383,25 @@ void Host::RemoveTheme(const std::wstring &id) {
     if (gone && steam_ && !steamShown_.empty()) SendSteamItems();
 }
 
-void Host::AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op) {
-    json::Writer w;
-    w.BeginObject().Member(L"type", L"pictures").Member(L"theme", id).Member(L"count", (int)count);
-    w.Member(L"purpose", purpose).Member(L"op", op).EndObject();
-    Send(w);
-}
-
-void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
+void Host::ExportTheme(const std::wstring &id, const json::Value &pictures, bool fonts) {
     if (RefuseWhileBusy()) return;
     const ThemeEntry *e = library_.Entry(id);
     // A package cannot carry a plugin, which comes only as the .alplugin file it was installed from.
     if (!e || !library_.PluginOf(id).empty()) return;
     // The pictures the person chose for its components may be their own photos, or someone else's:
     // whether they go with it is asked each time, and only when the library has any to carry. Without
-    // them their settings go empty in the package (exporter.h).
+    // them their settings go empty in the package (exporter.h). In the same dialog, whether the font
+    // files it uses are copied beside it.
+    const std::vector<files::File> used = exporter::FontsOf(id, library_.settings(), DiskStore());
     if (!pictures.IsBool()) {
-        if (const size_t kept = library_.PicturesKept(id)) return AskPictures(id, kept, L"export", L"export");
+        const size_t kept = library_.PicturesKept(id);
+        if (kept || !used.empty()) {
+            json::Writer w;
+            w.BeginObject().Member(L"type", L"export").Member(L"theme", id).Member(L"pictures", (int)kept);
+            w.Member(L"fonts", !used.empty()).EndObject();
+            Send(w);
+            return;
+        }
     }
     const bool withPictures = pictures.Bool();
     const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;
@@ -4419,19 +5413,19 @@ void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
     // says that it is under way.
     exportPath_ = path;
     exportError_.clear();
+    exportFonts_ = {};
     exportOk_ = false;
     exportCancel_ = false;
     exporting_ = true;
     Busy(i18n::Tr("busy.exporting", {{L"name", name}}), -1);
-    ALOG(L"export: %s to %s%s", id.c_str(), path.c_str(), withPictures ? L", with its pictures" : L"");
+    ALOG(L"export: %s to %s%s%s", id.c_str(), path.c_str(), withPictures ? L", with its pictures" : L"", fonts ? L", its fonts beside it" : L"");
     // The theme as it is now: the settings are copied, and the stores are only read.
-    exporter_ = std::thread([this, id, path, withPictures, settings = library_.settings()] {
+    exporter_ = std::thread([this, id, path, withPictures, fonts, used, settings = library_.settings()] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::wstring error;
         // A cancel stops it between gathering the files (the sound encoded into the video) and packing them.
-        bool ok = exporter::Export(id, settings, DiskStore(), path, &error, withPictures, exportCancel_);
-        // Cancelled after the archive was written: it is not left there either.
-        if (exportCancel_ && ok && DeleteFileW(path.c_str())) ok = false;
+        const bool ok = exporter::Export(id, settings, DiskStore(), path, &error, withPictures, exportCancel_);
+        if (ok && fonts) exportFonts_ = exporter::CopyFonts(used, path, exportCancel_);
         if (SUCCEEDED(co)) CoUninitialize();
         exportError_ = error;
         exportOk_ = ok;
@@ -4444,15 +5438,38 @@ void Host::FinishExport() {
     exporting_ = false;
     Busy(L"", 0);
     if (exportCancel_.load()) {
-        // Cancelled from the busy bar while the archive was being written.
-        if (exportOk_ && DeleteFileW(exportPath_.c_str())) exportOk_ = false;
+        // Cancelled from the busy bar, perhaps after the archive was written: nothing is left there.
+        DropExport();
         ALOG(L"export: cancelled");
         Toast(i18n::Tr("msg.export_cancelled"));
     } else if (exportOk_) {
-        Toast(i18n::Tr("msg.exported", {{L"path", exportPath_}}));
+        const exporter::FontsCopied &f = exportFonts_;
+        ALOG(L"export: done; fonts: %zu copied, %zu failed", f.count, f.failed.size());
+        std::wstring text = i18n::Tr("msg.exported", {{L"path", exportPath_}});
+        if (f.count) {
+            std::wstring folder = exportPath_.substr(0, exportPath_.find_last_of(L"\\/") + 1);
+            if (folder.size() > 3) folder.pop_back();  // C:\ keeps its backslash
+            text = i18n::Tr(f.count == 1 ? "msg.exported_fonts.one" : "msg.exported_fonts", {{L"n", std::to_wstring(f.count)}, {L"folder", folder}});
+        }
+        if (f.failed.empty()) {
+            Toast(text);
+            return;
+        }
+        // Files that could not be written are named in a dialog, which stays until it is read.
+        std::wstring names;
+        for (const std::wstring &n : f.failed) names += (names.empty() ? L"" : i18n::Tr("list.join")) + n;
+        Problem(text + L"\n\n" + i18n::Tr("msg.fonts_failed", {{L"names", names}}), i18n::Tr("msg.exported.title"));
     } else {
         Problem(exportError_.empty() ? i18n::Tr("export.error.failed") : exportError_);
     }
+}
+
+void Host::DropExport() {
+    if (!exportOk_) return;
+    DeleteFileW(exportPath_.c_str());
+    exporter::TakeBack(exportFonts_);
+    exportFonts_ = {};
+    exportOk_ = false;
 }
 
 void Host::ExportDiagnostics() {

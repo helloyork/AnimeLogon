@@ -45,7 +45,9 @@ enum class Preference { None, PowerSaving, HighPerformance };
 // or a value this does not know.
 Preference ParsePreference(std::wstring_view data);
 // The preference a person gave AnimeLogon there, `hive` being HKCU or HKU\<their SID>: the entry for
-// the lock screen's program, else the settings app's, in the install folder or beside this program.
+// the lock screen's program, else the settings app's, in the install folder or beside this program;
+// else the one given while the programs were on the library's drive (library.h), before an update
+// moved them: Windows keeps these by a program's path.
 Preference WindowsPreference(HKEY hive);
 // As the start-up screen remembers it: `none`, `power_saving`, `high_performance`.
 const wchar_t *ToString(Preference p);

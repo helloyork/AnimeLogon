@@ -309,8 +309,13 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
             out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
         return out;
     }();
+    // The ring spectrum: what is in its middle, and the switch that turns it off, were the Content
+    // card's; they open from the Center row of its Properties now.
+    static const Moves ring = {
+        {L"content.middle", L"center.middle"}, {L"content.center", L"center.content"}, {L"content.picture", L"center.picture"}};
     return id == kClockComponent ? clock
            : id == L"spectrum"   ? spectrum
+           : id == L"spectrum_ring" ? ring
            : id == L"countdown"  ? countdown
            : id == L"battery"    ? battery
            : id == L"media"      ? media

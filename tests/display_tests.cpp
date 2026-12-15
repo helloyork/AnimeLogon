@@ -135,6 +135,50 @@ TEST(WakeTransitionMovesTheWallAsOne) {
     CHECK(layout::LeaveOf(side, side, 1.0f, 0.0f).dy == 0.0f);
 }
 
+// Spanning, the windows are drawn into one swap chain the size of the box around the displays;
+// never when each display shows its own picture, nor when it would not fit or would mostly be unseen.
+TEST(SpanningWindowsShareOneSwapChain) {
+    using Rects = std::vector<RECT>;
+    RECT box{};
+    // Whether they share one, and the box is `want` (when given).
+    const auto shares = [&](const Rects &displays, const Rects &canvases, LONG maxSide, const RECT *want = nullptr) {
+        box = {};
+        return layout::Wall(displays, canvases, maxSide, &box) && (!want || EqualRect(&box, want));
+    };
+    const RECT left{0, 0, 1920, 1080}, upright{1920, 0, 3000, 1920}, wall{0, 0, 3000, 1920};
+    const Rects two{left, upright}, spanned{wall, wall};
+    CHECK(shares(two, spanned, 16384, &wall));
+    // 4K beside 1440p: the strip under the smaller is the only part no display shows.
+    const RECT both{0, 0, 6400, 2160};
+    const Rects big{{0, 0, 3840, 2160}, {3840, 0, 6400, 1440}}, bigSpanned{both, both};
+    CHECK(shares(big, bigSpanned, 16384, &both));
+    // A display left of the main one: the box starts where the displays do.
+    const RECT around{-1280, 0, 1920, 1224};
+    const Rects beside{{0, 0, 1920, 1080}, {-1280, 200, 0, 1224}}, besideSpanned{around, around};
+    CHECK(shares(beside, besideSpanned, 16384, &around));
+    // A picture on each display, one display: a chain per window as before.
+    CHECK(!shares(two, two, 16384));
+    const Rects one{left};
+    CHECK(!shares(one, one, 16384));
+    // Mirrored displays, which overlap.
+    const Rects mirrored{left, left};
+    CHECK(!shares(mirrored, mirrored, 16384));
+    const RECT overlapWall{0, 0, 2880, 1080};
+    const Rects overlapping{left, {960, 0, 2880, 1080}}, overlapSpanned{overlapWall, overlapWall};
+    CHECK(!shares(overlapping, overlapSpanned, 16384));
+    // Wider than the device's largest texture (feature level 10: 8192).
+    const RECT three{0, 0, 11520, 2160};
+    const Rects row{{0, 0, 3840, 2160}, {3840, 0, 7680, 2160}, {7680, 0, 11520, 2160}}, rowSpanned{three, three, three};
+    CHECK(!shares(row, rowSpanned, 8192));
+    CHECK(shares(row, rowSpanned, 16384, &three));
+    // Corner to corner: half the box no display shows is still worth one chain; more is not.
+    const RECT diagonal{0, 0, 3840, 2160}, tall{0, 0, 3840, 3240};
+    const Rects corners{{0, 0, 1920, 1080}, {1920, 1080, 3840, 2160}}, cornersSpanned{diagonal, diagonal};
+    CHECK(shares(corners, cornersSpanned, 16384, &diagonal));
+    const Rects apart{{0, 0, 1920, 1080}, {1920, 2160, 3840, 3240}}, apartSpanned{tall, tall};
+    CHECK(!shares(apart, apartSpanned, 16384));
+}
+
 // A display without an area gets no window, and the windows after it still show their own
 // display's picture: each keeps its display's index.
 TEST(WindowsKeepTheirOwnDisplay) {

@@ -16,6 +16,10 @@
 // - `components = false` leaves every instance out;
 // - an instance's values are its sets in theme.xml, then its overrides in settings.ini; values
 //   the component does not take are dropped.
+// - a layer (theme.h) is kept when a component that is shown lies under it; one whose shape does not
+//   load is left out of the stack. Of a scene's own layers, and a plugin's, those are kept that it is divided at
+//   (layers.h Divided), also where every component between two of them is hidden; layers by themselves
+//   are kept in as many pieces.
 // Everything replaced or dropped is reported in `problems`.
 #pragma once
 
@@ -25,6 +29,7 @@
 
 #include "animelogon/files.h"
 #include "animelogon/music.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
@@ -39,6 +44,31 @@ struct ResolvedComponent {
     skin::Values values;  // for skin::Resolve: only values the component takes
 };
 
+// Whether layers can be cut out of this wallpaper: a picture, a video, a web wallpaper, or a scene, where
+// shapes stand still and its own layers move with it. Or a plugin's that says what its picture is made of
+// (plugin.h <layers>). The built-in one has nothing to cut.
+bool TakesLayers(const WallpaperInfo &wallpaper);
+
+// The layers of `theme` that its wallpaper, of this `kind`, is divided at for the components between them
+// (layers.h Divided), from the bottom, by their places among its layers: those of a scene whose nodes at the top
+// level are `nodes`, from the bottom, a plugin's, whose `nodes` are PluginNodes, or a picture's by themselves.
+// `strange` gets the layers the wallpaper does not have in that place.
+std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes,
+                              std::vector<size_t> *strange = nullptr);
+
+// What a plugin's picture is made of, from the bottom, as DividedAt takes it: its lowest part, which has no id,
+// then its layers (wallpaper.h WallpaperInfo::pluginLayers).
+std::vector<std::wstring> PluginNodes(const WallpaperInfo &wallpaper);
+
+struct ResolvedLayer {
+    std::wstring id;
+    std::wstring shape;  // its shape's file (files.h ReadShape); empty for a scene's own, the node `id`, and a plugin's
+    size_t over = 0;     // how many of ResolvedTheme::components lie under it, from the first: at least one
+    // Layers by themselves (theme.h Layer::own): the files of this one and of those over it up to the next that
+    // is kept, from the bottom, to be laid over the components under it as one.
+    std::vector<std::wstring> own;
+};
+
 struct ResolvedTheme {
     std::wstring themeId;  // the theme shown: the one named, or "default" in its place
     std::optional<WallpaperInfo> wallpaper;  // with its file paths; none: nothing behind the components
@@ -50,6 +80,12 @@ struct ResolvedTheme {
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
     float crossfade = 0.0f;          // seconds a video wallpaper's loop crossfades over, 0 for a cut
     skin::Values wallpaperValues;
+    // A scene that places something by the display (scenegraph::PlacesByScreen): its still is drawn for each shape of
+    // display (wallpaper.h SceneStillPath).
+    bool wallpaperByScreen = false;
+    // A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment): where its still stands in
+    // for it, it is one drawn for the moment (wallpaper.h SceneStillPath).
+    scenegraph::Moment wallpaperFollows;
     // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
     // `component_input`.
     bool wallpaperInteractive = false;
@@ -59,6 +95,7 @@ struct ResolvedTheme {
     // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
     music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order
+    std::vector<ResolvedLayer> layers;          // the layers that cover any of them, from the bottom up
     // The displays the components are drawn on. Which display Auto means is the overlay's to find.
     ComponentDisplays componentDisplays = ComponentDisplays::Auto;
 };
@@ -97,6 +134,11 @@ public:
     // LoadPicture).
     virtual bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
         (void)id, (void)picture, (void)why;
+        return false;
+    }
+    // A layer's shape of the library (files.h LoadShapeInfo).
+    virtual bool LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
         return false;
     }
     // Where a still the library keeps is (ThemeOverrides::still): an image (files.h LoadMedia) that is a

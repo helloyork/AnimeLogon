@@ -1,5 +1,6 @@
 #include "animelogon/scenehost.h"
 #include "protocol.h"
+#include "liveupdates.h"
 #include <aclapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -11,6 +12,8 @@
 #include <cstring>
 #include <cmath>
 #include <mutex>
+#include <system_error>
+#include <thread>
 #include "animelogon/bitmap.h"
 #include "animelogon/data.h"
 #include "animelogon/gpu.h"
@@ -46,12 +49,27 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
     c.day = (float)std::clamp(std::isfinite(d.day) ? d.day : 0, 0.0, 1.0);
     c.wake = (float)std::clamp(std::isfinite(d.wake) ? d.wake : 0, 0.0, 1.0);
     c.battery = Fraction(d.battery); c.progress = Fraction(d.progress);
-    for (size_t i = 0; i < 4; ++i) c.audio[i] = (float)std::clamp(std::isfinite(d.audio[i]) ? d.audio[i] : 0, 0.0, 1.0);
+    const auto levels = [](const std::array<double, 4> &from, float *to) {
+        for (size_t i = 0; i < 4; ++i) to[i] = (float)std::clamp(std::isfinite(from[i]) ? from[i] : 0, 0.0, 1.0);
+    };
+    levels(d.audio, c.audio);
+    for (size_t k = 0; k < d.audioSmoothed.size(); ++k) levels(d.audioSmoothed[k], c.audioSmoothed[k]);
     c.month = (uint32_t)std::clamp(d.month, 1, 12);
     c.batteryState = IndexOf(ipc::kBatteryStates, d.batteryState);
     c.powerSource = IndexOf(ipc::kPowerSources, d.powerSource);
     c.mediaState = IndexOf(ipc::kMediaStates, d.mediaState);
+    c.fit = (uint32_t)in.framing.fit;
+    c.focusX = in.framing.focus.x; c.focusY = in.framing.focus.y;
+    c.displayCount = (uint32_t)std::min(in.framing.displays.size(), std::size(c.displays));
+    for (uint32_t i = 0; i < c.displayCount; ++i) {
+        const scenegraph::Area &a = in.framing.displays[i];
+        c.displays[i][0] = (float)a.left; c.displays[i][1] = (float)a.top; c.displays[i][2] = (float)a.right; c.displays[i][3] = (float)a.bottom;
+    }
     std::string text;
+    for (const std::wstring &id : in.pieces) text += ToUtf8(id) + "\n";
+    c.piecesBytes = text.size() <= sizeof(c.pieces) ? (uint32_t)text.size() : 0;
+    memcpy(c.pieces, text.data(), c.piecesBytes);
+    text.clear();
     for (const auto &[k, v] : in.values) text += ToUtf8(k) + "=" + ToUtf8(v) + "\n";
     c.valuesBytes = (uint32_t)std::min(text.size(), sizeof(c.values));
     memcpy(c.values, text.data(), c.valuesBytes);
@@ -60,30 +78,98 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
 struct Host::State {
     HANDLE commandMap = nullptr, inputMap = nullptr, statusMap = nullptr;
     HANDLE outputHandle = nullptr, videoHandle = nullptr;
+    std::vector<HANDLE> given;  // the read-only handles the child inherits, open until it has
+    unsigned long long memoryLimit = 0;
     sandbox::Process child;
     ipc::Command *command = nullptr;
     ipc::Status *status = nullptr;
+    ipc::UpdateSection *updates = nullptr;
     size_t capacity = 0;
     int width = 0, height = 0;
     bool importing = false, received = false;
-    LONG frame = 0;
+    bool measures = false;  // scene.exe times a trial of its own before it draws (Tier::calibrated false)
+    LONG frame = 0, shown = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> shared, copy, video;
     ComPtr<IDXGIKeyedMutex> mutex, videoMutex;
     ComPtr<ID3D11ShaderResourceView> view;
+    // The pieces of the frame in `copy`. Outside what each reaches it is nothing, whatever was there before.
+    struct Piece {
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11ShaderResourceView> view;
+        ComPtr<ID3D11RenderTargetView> target;
+        RECT reach{};
+    };
+    size_t room = 0, pieces = 0;
+    Piece piece[kMaxPieces];
+    // A frame on the side (Host::Sketch): the sequence its inputs were written as, whose frames are never shown, 0 for
+    // none yet; whether it is still to come; and its parts on their way to the processor, with those that are there.
+    struct Side {
+        ComPtr<ID3D11Texture2D> texture;
+        RECT reach{};
+    };
+    LONG side = 0;
+    bool sketching = false;
+    std::vector<Side> sides;
+    std::vector<std::vector<uint8_t>> sketched;
+    size_t taking = 0;  // the one being taken
+    LONG row = 0;       // and how many of its rows have been
+    // Copies the frame in the shared texture, and its pieces, to where the processor can read them.
+    bool TakeSide(const PieceLayout &layout) {
+        const PiecesDrawn drawn = room ? status->pieces : PiecesDrawn{};
+        const size_t count = std::min(drawn.count, room);
+        D3D11_TEXTURE2D_DESC d{}; copy->GetDesc(&d);
+        d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        sides.clear();
+        for (size_t i = 0; i <= count; ++i) {
+            Side one;
+            one.reach = {0, 0, width, height};
+            if (i) one.reach = {std::clamp<LONG>(drawn.reach[i - 1].left, 0, width), std::clamp<LONG>(drawn.reach[i - 1].top, 0, height),
+                                std::clamp<LONG>(drawn.reach[i - 1].right, 0, width), std::clamp<LONG>(drawn.reach[i - 1].bottom, 0, height)};
+            const RECT &r = one.reach;
+            if (r.right > r.left && r.bottom > r.top) {
+                d.Width = (UINT)(r.right - r.left); d.Height = (UINT)(r.bottom - r.top);
+                if (FAILED(device->CreateTexture2D(&d, nullptr, &one.texture))) { sides.clear(); return false; }
+                const POINT at = room ? layout.At(i) : POINT{};
+                const D3D11_BOX box{(UINT)(at.x + r.left), (UINT)(at.y + r.top), 0, (UINT)(at.x + r.right), (UINT)(at.y + r.bottom), 1};
+                context->CopySubresourceRegion(one.texture.Get(), 0, 0, 0, 0, shared.Get(), 0, &box);
+            }
+            sides.push_back(std::move(one));
+        }
+        context->Flush();
+        return true;
+    }
+    bool MakePiece(Piece *p) {
+        D3D11_TEXTURE2D_DESC d{}; copy->GetDesc(&d);
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &p->texture)) || FAILED(device->CreateShaderResourceView(p->texture.Get(), nullptr, &p->view)) ||
+            FAILED(device->CreateRenderTargetView(p->texture.Get(), nullptr, &p->target))) { *p = {}; return false; }
+        const float nothing[4]{};
+        context->ClearRenderTargetView(p->target.Get(), nothing);
+        return true;
+    }
     ~State() {
         if (command) InterlockedExchange(&command->stop, 1);
         child.End(200);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
+        if (updates) UnmapViewOfFile(updates);
         for (HANDLE h : {commandMap, inputMap, statusMap, outputHandle, videoHandle}) if (h) CloseHandle(h);
+        Inherited();
+    }
+    void Inherited() {
+        for (HANDLE h : given) if (h) CloseHandle(h);
+        given.clear();
+    }
+    // scene.exe runs from here on.
+    void Arrived() {
+        ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.id(), memoryLimit >> 20);
+        Inherited();
     }
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
-    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0) {
-        // Importing holds the package's pictures, their decoded pixels and the textures at once.
-        const unsigned long long memoryLimit = (importing ? 2048ull : 1024ull) * 1024 * 1024;
+    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0, bool aside = false) {
+        memoryLimit = updates ? ipc::kLiveMemory : RendererMemoryLimit(width, height, room, measures, importing);
         sandbox::Options o;
         o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
@@ -95,43 +181,83 @@ struct Host::State {
         o.description = L"Isolated scene renderer";
         o.stationPrefix = L"AnimeLogonScene";
         o.desktopPrefix = L"Renderer";
+        o.aside = aside;
         if (!child.Start(o, why)) return false;
-        ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.id(), memoryLimit >> 20);
+        if (!aside) Arrived();
         return true;
     }
 };
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing) {
+    // The allowance for the scene: its pictures, effects and particles, which whoever made the scene chooses, and up to a
+    // 4K display the frames it is asked for. Importing holds the package's pictures, their decoded pixels and the
+    // textures at once.
+    constexpr uint64_t kMiB = 1024 * 1024;
+    const uint64_t scene = (importing ? 2048 : 1024) * kMiB;
+    // On a larger canvas, room besides for the frames, whose size the displays choose: the shared texture of the frame and
+    // its pieces, the video input, the canvas drawn on with a piece and what is under it, a group's or an effect's
+    // picture, and while it times a trial a frame of that as well -- each four bytes a pixel beyond a 4K display's.
+    // The allowance for what the scene itself chooses stays as it is.
+    const uint64_t pixels = (uint64_t)std::max(0, width) * (uint64_t)std::max(0, height), k4K = 3840ull * 2160;
+    if (pixels <= k4K) return scene;
+    const uint64_t surfaces = (1 + room) + 1 + 4 + (measures ? 1 + room : 0);
+    return scene + (pixels - k4K) * 4 * surfaces;
+}
 Host::Host() = default;
-Host::~Host() = default;
-void Host::Stop() { s_.reset(); }
+Host::~Host() { Stop(); }
+void Host::Stop() {
+    if (s_ && s_->child.Arriving()) {
+        try {
+            std::thread([s = std::move(s_)]() mutable { s.reset(); }).detach();
+        } catch (const std::system_error &) {
+            // No thread to be had: it has been waited for here.
+        }
+    }
+    s_.reset();
+}
+Host::Arrival Host::Arrive(std::wstring *why) {
+    if (!s_) return Arrival::Failed;
+    if (!s_->child.Arriving()) return s_->child.process() ? Arrival::Here : Arrival::Failed;
+    switch (s_->child.Arrive(why)) {
+    case sandbox::Process::Arrival::Waiting: return Arrival::Waiting;
+    case sandbox::Process::Arrival::Failed: return Arrival::Failed;
+    default: break;
+    }
+    s_->Arrived();
+    return Arrival::Here;
+}
 bool Host::Start(ID3D11Device *device, const Files &files, int width, int height, const Options &options, std::wstring *why) {
     const bool importing = options.importing;
     const Tier &tier = options.tier;
     Stop();
     if (!device || width <= 0 || height <= 0 || width > 16384 || height > 16384 || (uint64_t)width * height > 64 * 1024 * 1024) return Fail(why, L"invalid scene canvas");
-    const auto input = scenegraph::Pack(files);
-    if (input.empty()) return Fail(why, L"the scene is too large");
+    const size_t room = PiecesFor(width, height, options.room);
+    auto input = options.live ? std::vector<uint8_t>() : scenegraph::Pack(files);
+    if (!options.live && (input.empty() || (!importing && input.size() > scenegraph::kMaxStoredBytes))) return Fail(why, L"the scene is too large");
+    const size_t inputBytes = options.live ? sizeof(ipc::UpdateSection) : input.size();
     auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
-    s->width = width; s->height = height; s->importing = importing;
+    s->width = width; s->height = height; s->importing = importing; s->room = room; s->measures = !tier.calibrated;
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC ad{};
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad))) return Fail(why, L"cannot identify the scene adapter");
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Access().c_str(), SDDL_REVISION_1, &sd, nullptr)) return Fail(why, L"cannot protect scene IPC");
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
-    s->capacity = sizeof(ipc::Status) + (importing ? scenegraph::kMaxBundleBytes : 0);
+    s->capacity = sizeof(ipc::Status) + (importing ? scenegraph::kMaxStoredBytes : 0);
     s->commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
-    s->inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)input.size(), nullptr);
+    s->inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)inputBytes, nullptr);
     s->statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)s->capacity, nullptr);
     if (s->commandMap) s->command = static_cast<ipc::Command *>(MapViewOfFile(s->commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
     if (s->statusMap) s->status = static_cast<ipc::Status *>(MapViewOfFile(s->statusMap, FILE_MAP_ALL_ACCESS, 0, 0, s->capacity));
-    void *p = s->inputMap ? MapViewOfFile(s->inputMap, FILE_MAP_WRITE, 0, 0, input.size()) : nullptr;
+    void *p = s->inputMap ? MapViewOfFile(s->inputMap, FILE_MAP_WRITE, 0, 0, inputBytes) : nullptr;
     bool ok = s->command && s->status && p;
-    if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); }
+    // A new section is all zeros: no update written yet.
+    if (p && options.live) s->updates = static_cast<ipc::UpdateSection *>(p);
+    else if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); std::vector<uint8_t>().swap(input); }
     if (ok) {
         *s->command = ipc::Command{}; *s->status = ipc::Status{};
         s->command->adapter = ad.AdapterLuid; s->command->width = width; s->command->height = height;
-        s->command->inputBytes = (uint32_t)input.size(); s->command->outputBytes = (uint32_t)s->capacity;
-        s->command->importing = importing;
-        s->command->quality = (uint32_t)options.quality;
+        s->command->inputBytes = (uint32_t)inputBytes; s->command->outputBytes = (uint32_t)s->capacity;
+        s->command->importing = options.live ? ipc::kLiveScene : importing ? ipc::kImportScene : 0;
+        s->command->quality = (uint32_t)options.quality; s->command->room = (uint32_t)room;
         s->command->videoMemory = (uint32_t)std::clamp(options.videoMemory, 0, kVideoMemoryMax);
         s->command->particles = (uint32_t)std::clamp(options.particles, kParticlesMin, kParticlesMax);
         s->command->calibrated = tier.calibrated;
@@ -139,8 +265,9 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
         s->command->startScale = std::isfinite(tier.scale) ? std::clamp(tier.scale,.5f,1.f) : 1.f;
         WriteInputs(*s->command, options.initial);
     }
-    auto texture = [&](ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *h, DWORD access) {
-        D3D11_TEXTURE2D_DESC d{}; d.Width = width; d.Height = height; d.MipLevels = d.ArraySize = 1;
+    const PieceLayout layout(width, height, room);
+    auto texture = [&](ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *h, DWORD access, int64_t w, int64_t high) {
+        D3D11_TEXTURE2D_DESC d{}; d.Width = (UINT)w; d.Height = (UINT)high; d.MipLevels = d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
@@ -148,23 +275,27 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
         return SUCCEEDED(device->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(t.As(&resource)) &&
             SUCCEEDED(resource->CreateSharedHandle(&sa, access, nullptr, h)) && SUCCEEDED(t.As(&mutex));
     };
-    ok = ok && texture(s->shared, s->mutex, &s->outputHandle, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE) &&
-               texture(s->video, s->videoMutex, &s->videoHandle, DXGI_SHARED_RESOURCE_READ);
+    ok = ok && texture(s->shared, s->mutex, &s->outputHandle, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, layout.TextureWidth(), layout.TextureHeight()) &&
+               (options.live || texture(s->video, s->videoMutex, &s->videoHandle, DXGI_SHARED_RESOURCE_READ, width, height));
     if (ok) {
-        D3D11_TEXTURE2D_DESC d{}; s->shared->GetDesc(&d); d.MiscFlags = 0;
+        D3D11_TEXTURE2D_DESC d{}; s->shared->GetDesc(&d); d.MiscFlags = 0; d.Width = (UINT)width; d.Height = (UINT)height;
         ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &s->copy)) && SUCCEEDED(device->CreateShaderResourceView(s->copy.Get(), nullptr, &s->view));
     }
     LocalFree(sd);
-    HANDLE command = ReadOnly(s->commandMap), data = ReadOnly(s->inputMap);
-    if (ok && command && data) ok = s->Spawn({command, data, s->statusMap, s->outputHandle, s->videoHandle}, why);
+    s->given = {ReadOnly(s->commandMap), ReadOnly(s->inputMap)};
+    if (ok && s->given[0] && s->given[1]) {
+        std::vector<HANDLE> handles{s->given[0], s->given[1], s->statusMap, s->outputHandle};
+        if (!options.live) handles.push_back(s->videoHandle);
+        ok = s->Spawn(handles, why, options.live ? 1 : 0, options.aside);
+    }
     else { ok = false; Fail(why, L"cannot create scene IPC or textures"); }
-    if (command) CloseHandle(command); if (data) CloseHandle(data);
     if (!ok) return false;
     s_ = std::move(s); return true;
 }
 LONG Host::SetRunning(bool running, const Inputs &in, float fps, bool redraw) {
     if (!s_) return 0;
     auto &c = *s_->command;
+    if (s_->sketching) return c.sequence;
     InterlockedIncrement(&c.sequence);
     WriteInputs(c, in);
     c.fps = std::isfinite(fps) ? std::clamp(fps, 1.f, (float)kRenderFpsMax) : 60.f;
@@ -174,25 +305,131 @@ LONG Host::SetRunning(bool running, const Inputs &in, float fps, bool redraw) {
     return c.sequence;
 }
 LONG Host::FrameSequence() const { return s_ ? s_->frame : 0; }
+bool Host::Sketch(const Inputs &in) {
+    if (!Ready() || s_->sketching || !s_->sides.empty()) return false;
+    auto &c = *s_->command;
+    InterlockedIncrement(&c.sequence);
+    WriteInputs(c, in);
+    InterlockedIncrement(&c.sequence);
+    // A scene at rest draws one frame for it; one that is running draws it as its next.
+    InterlockedExchange(&c.redraw, 1);
+    s_->side = c.sequence; s_->sketching = true;
+    return true;
+}
+Host::Sketched Host::TakeSketch(std::vector<std::vector<uint8_t>> *parts) {
+    if (!s_) return Sketched::None;
+    auto &s = *s_;
+    if (s.sketching) return Sketched::Waiting;
+    if (s.sides.empty()) return Sketched::None;
+    auto &side = s.sides[s.taking];
+    const RECT &r = side.reach;
+    if (s.sketched.size() == s.taking) s.sketched.emplace_back((size_t)s.width * s.height * 4);
+    if (side.texture) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = s.context->Map(side.texture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return Sketched::Waiting;
+        if (FAILED(hr)) { DropSketch(); return Sketched::None; }
+        const size_t line = (size_t)(r.right - r.left) * 4;
+        // 8 MB are copied in two or three milliseconds.
+        for (size_t taken = 0; s.row < r.bottom - r.top && taken < (8u << 20); ++s.row, taken += line)
+            memcpy(s.sketched.back().data() + ((size_t)(r.top + s.row) * s.width + r.left) * 4, (const uint8_t *)m.pData + (size_t)s.row * m.RowPitch, line);
+        s.context->Unmap(side.texture.Get(), 0);
+        if (s.row < r.bottom - r.top) return Sketched::Waiting;
+        side.texture.Reset();
+    }
+    s.row = 0;
+    if (++s.taking < s.sides.size()) return Sketched::Waiting;
+    *parts = std::move(s.sketched);
+    DropSketch();
+    return Sketched::Here;
+}
+void Host::DropSketch() {
+    if (!s_) return;
+    // Its sequence stays: a frame of it may still come, and is not to be shown.
+    s_->sketching = false; s_->sides.clear(); s_->sketched.clear(); s_->taking = 0; s_->row = 0;
+}
 bool Host::Poll() {
     if (!s_ || s_->mutex->AcquireSync(1, 0) != S_OK) return false;
-    s_->context->CopyResource(s_->copy.Get(), s_->shared.Get()); s_->context->Flush();
-    s_->frame = s_->status->sequence;
-    s_->mutex->ReleaseSync(0); s_->received = true; return true;
+    auto &s = *s_;
+    const PieceLayout layout(s.width, s.height, s.room);
+    if (s.side && s.status->sequence == s.side) {
+        if (s.sketching && !s.TakeSide(layout)) DropSketch();
+        s.sketching = false;
+        s.mutex->ReleaseSync(0); return false;
+    }
+    if (!s.room) s.context->CopyResource(s.copy.Get(), s.shared.Get());
+    else {
+        // Read once, and held to what there is: the child can write anything there.
+        const PiecesDrawn drawn = s.status->pieces;
+        size_t count = std::min(drawn.count, s.room);
+        for (size_t i = 0; i < count; ++i) if (!s.piece[i].texture && !s.MakePiece(&s.piece[i])) {
+            // Never a frame without what belongs over it: the one before stays.
+            s.mutex->ReleaseSync(0); return false;
+        }
+        const auto take = [&](size_t part, const RECT &r, ID3D11Texture2D *to) {
+            const POINT at = layout.At(part);
+            const D3D11_BOX box{(UINT)(at.x + r.left), (UINT)(at.y + r.top), 0, (UINT)(at.x + r.right), (UINT)(at.y + r.bottom), 1};
+            s.context->CopySubresourceRegion(to, 0, (UINT)r.left, (UINT)r.top, 0, s.shared.Get(), 0, &box);
+        };
+        take(0, {0, 0, s.width, s.height}, s.copy.Get());
+        for (size_t i = 0; i < count; ++i) {
+            const RECT r{std::clamp<LONG>(drawn.reach[i].left, 0, s.width), std::clamp<LONG>(drawn.reach[i].top, 0, s.height),
+                         std::clamp<LONG>(drawn.reach[i].right, 0, s.width), std::clamp<LONG>(drawn.reach[i].bottom, 0, s.height)};
+            const bool any = r.right > r.left && r.bottom > r.top;
+            const RECT &was = s.piece[i].reach;
+            const bool had = was.right > was.left;
+            if (had && !(any && r.left <= was.left && r.top <= was.top && r.right >= was.right && r.bottom >= was.bottom)) {
+                const float nothing[4]{};
+                s.context->ClearRenderTargetView(s.piece[i].target.Get(), nothing);
+            }
+            if (any) take(i + 1, r, s.piece[i].texture.Get());
+            s.piece[i].reach = any ? r : RECT{};
+        }
+        s.pieces = count;
+    }
+    s.context->Flush();
+    s.frame = s.status->sequence; s.shown = s.status->shown;
+    s.mutex->ReleaseSync(0); s.received = true; return true;
 }
 bool Host::Ready() const { return s_ && s_->received && s_->status->state == 2; }
 bool Host::Failed(std::wstring *why) const {
     if (!s_) { Fail(why, L"renderer is unavailable"); return true; }
-    if (WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
-        DWORD code = 0; GetExitCodeProcess(s_->child.process(), &code); Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
-    }
+    if (s_->child.Arriving()) return false;
+    if (!s_->child.process()) { Fail(why, L"renderer could not start"); return true; }
+    // Its exit code is known as soon as it is being ended; the process itself is over only once each of
+    // its threads has run to its end, which on a busy PC takes seconds.
+    DWORD code = STILL_ACTIVE;
+    const bool gone =
+        (GetExitCodeProcess(s_->child.process(), &code) && code != STILL_ACTIVE) || WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0;
+    // A renderer that gives up writes why into the status, which stays mapped here after it has gone, and
+    // then returns: what it said goes before its exit code, which says only that it gave up. Read after
+    // the exit code, so that one that said it and went in between is not taken for one that said nothing.
+    // The text is written before the state (main.cpp fail), and copied before it is used.
+    std::wstring said;
     if (s_->status->state < 0) {
-        const std::wstring error(s_->status->error, wcsnlen_s(s_->status->error, std::size(s_->status->error)));
-        Fail(why, error.empty() ? L"renderer rejected the scene" : error); return true;
+        wchar_t error[std::size(ipc::Status{}.error)];
+        memcpy(error, s_->status->error, sizeof(error));
+        said.assign(error, wcsnlen_s(error, std::size(error)));
+        if (said.empty()) said = L"renderer rejected the scene";
+    } else if (gone) {
+        // Gone without a word: ended from outside, crashed, or out of memory before it could say.
+        said = Format(L"renderer exited (0x%08X)", code);
+    } else {
+        return false;
     }
-    return false;
+    // Memory refused at the job's limit fails whatever wanted it, under whatever name.
+    const unsigned long long peak = s_->child.PeakMemory(), limit = s_->memoryLimit;
+    if (limit && peak + limit / 32 >= limit) said += Format(L" (at its memory limit: %llu of %llu MiB)", peak >> 20, limit >> 20);
+    Fail(why, said);
+    return true;
 }
 ID3D11ShaderResourceView *Host::View() const { return s_ && s_->received ? s_->view.Get() : nullptr; }
+size_t Host::Pieces() const { return s_ && s_->received ? s_->pieces : 0; }
+ID3D11ShaderResourceView *Host::Piece(size_t i, RECT *reach) const {
+    if (i >= Pieces()) return nullptr;
+    if (reach) *reach = s_->piece[i].reach;
+    return s_->piece[i].view.Get();
+}
 int Host::width() const { return s_ ? s_->width : 0; }
 int Host::height() const { return s_ ? s_->height : 0; }
 bool Host::Normalized(Files *files, std::wstring *why) const {
@@ -204,18 +441,19 @@ bool Host::Normalized(Files *files, std::wstring *why) const {
     const std::vector<uint8_t> snapshot(p, p + n);
     return scenegraph::Unpack(snapshot.data(), snapshot.size(), files, why);
 }
-std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
-    if (!s_ || !s_->received) { Fail(why, L"no scene frame"); return {}; }
+std::vector<uint8_t> Host::Bitmap(std::wstring *why, size_t part) const {
+    if (!s_ || !s_->received || part > s_->pieces) { Fail(why, L"no scene frame"); return {}; }
+    ID3D11Texture2D *const from = part ? s_->piece[part - 1].texture.Get() : s_->copy.Get();
     D3D11_TEXTURE2D_DESC d{}; s_->copy->GetDesc(&d); d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> t;
     if (FAILED(s_->device->CreateTexture2D(&d, nullptr, &t))) return {};
-    s_->context->CopyResource(t.Get(), s_->copy.Get());
+    s_->context->CopyResource(t.Get(), from);
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(s_->context->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
     std::vector<uint8_t> pixels((size_t)s_->width * s_->height * 4);
     for (int y = 0; y < s_->height; ++y) memcpy(pixels.data() + (size_t)y * s_->width * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)s_->width * 4);
     s_->context->Unmap(t.Get(), 0);
-    return bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
+    return part ? bitmap::BuildPiece(s_->width, s_->height, pixels.data(), pixels.size()) : bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
 }
 float Host::Milliseconds() const { return s_ ? s_->status->milliseconds : 0; }
 bool Host::Profile(Tier *tier) const {
@@ -225,8 +463,14 @@ bool Host::Profile(Tier *tier) const {
     *tier = {true,(int)fps,scale}; return true;
 }
 uint64_t Host::TextureBytes() const { return s_ ? s_->status->textureBytes : 0; }
+DWORD Host::ProcessId() const { return s_ ? s_->child.id() : 0; }
+unsigned long long Host::PeakMemory() const { return s_ ? s_->child.PeakMemory() : 0; }
+unsigned long long Host::MemoryLimit() const { return s_ ? s_->memoryLimit : 0; }
+ipc::UpdateSection *Host::Updates() const { return s_ ? s_->updates : nullptr; }
+const ipc::Status *Host::Said() const { return s_ ? s_->status : nullptr; }
+LONG Host::ShownUpdate() const { return s_ ? s_->shown : 0; }
 bool Host::UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw) {
-    if (!s_ || s_->videoMutex->AcquireSync(0, 0) != S_OK) return false;
+    if (!s_ || !s_->videoMutex || s_->videoMutex->AcquireSync(0, 0) != S_OK) return false;
     draw(s_->video.Get()); s_->context->Flush();
     InterlockedIncrement(&s_->command->videoSequence);
     return s_->videoMutex->ReleaseSync(1) == S_OK;
@@ -343,9 +587,9 @@ bool LoadFiles(const std::wstring &dir, bool trusted, Files *files, scenegraph::
         if (name == L"video.mp4" || scenegraph::IsSoundFile(name)) continue;
         const auto ext = name.substr(name.find_last_of(L'.'));
         const size_t limit = ext == L".hlsl" ? scenegraph::kMaxShaderBytes : ext == L".dxbc" ? scenegraph::kMaxCompiledBytes :
-            ext == L".json" ? scenegraph::kMaxLottieBytes : scenegraph::kMaxBundleBytes;
+            ext == L".json" ? scenegraph::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : scenegraph::kMaxStoredBytes;
         if (!read(name, limit)) return false;
-        if ((total += out.back().bytes.size()) > scenegraph::kMaxBundleBytes) return Fail(why, L"scene files exceed the size limit");
+        if ((total += out.back().bytes.size()) > scenegraph::kMaxStoredBytes) return Fail(why, L"scene files exceed the size limit");
     }
     *files = std::move(out); return true;
 }

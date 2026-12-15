@@ -1,0 +1,87 @@
+/* The curve editor (editor/CurveCanvas.tsx): a canvas of curves, and a line of numbers for the key selected. In the
+   timeline (editor/CurveView.tsx) both stay under the ruler while the tracks' names go under it; in a particle
+   emitter's properties (editor/LifeCurves.tsx) the canvas is a box of its own. */
+.curves { position: relative; min-width: 0; }
+.curves > canvas { display: block; outline: none; touch-action: none; }
+.curves > canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.curve-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; font-size: 12px; }
+.curve-fields[aria-disabled] .curve-field, .curve-field.off { opacity: .5; pointer-events: none; }
+.curve-field { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.curve-label { color: var(--text-3); }
+
+/* In the timeline: the numbers under the ruler, the curves under them. */
+.time-keys > .time-fields { position: sticky; top: 28px; z-index: 3; flex-wrap: nowrap; height: 34px; padding: 0 var(--s2); overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-keys > .curves { position: sticky; z-index: 1; }
+.time-name.undrawn { color: var(--text-3); }
+.time-views { margin-left: var(--s2); }
+.time-views > .seg > button { padding: 0 10px; }
+
+/* A particle emitter's curves over a life. */
+.life-curve { display: flex; flex-direction: column; gap: var(--s2); }
+.life-curve > .curves { height: 136px; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.life-curve > .curves.band { height: 56px; }
+.life-curve > .curve-fields { gap: 4px 10px; }
+.life-curve-tools { display: flex; align-items: center; gap: var(--s2); }
+/* A value's curve along the input it follows, in the popover of what it is bound to, which is wider for it. */
+.bind-pop:has(.response) { width: 400px; }
+.response > .life-curve { grid-column: 1 / -1; min-width: 0; }
+.response > .life-curve > .curves { height: 176px; background: var(--bg-stage); }
+.response .curve-fields { flex-wrap: nowrap; }
+.response .key-ease { flex: 1; min-width: 0; }
+.response .key-ease > .select { width: 100%; }
+.response .curve-fields input { max-width: 6ch; }
+.response .pmain > .field:not(.num) { flex: none; width: 68px; }
+
+/* Clips (editor/ClipBar.tsx): over the tracks' names, what the timeline shows; with a clip open, the ruler and the names'
+   head have its colour (`--clip`). */
+.time-names-head { display: flex; align-items: center; gap: 2px; }
+.time-names-head > .grow { flex: 1; min-width: 0; }
+.time-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.time-search > svg { flex: none; color: var(--text-3); }
+.time-search > input { flex: 1; min-width: 0; height: 22px; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: 12px; outline: none; }
+.time-search > input::-webkit-search-cancel-button { display: none; }
+.time-search > .btn.icon { flex: none; width: 22px; min-width: 22px; height: 22px; }
+.time-names-head > .btn.icon { flex: none; width: 22px; min-width: 22px; height: 22px; }
+.timeline:not(.in-clip) .time-names-head > .clip-menu { margin-right: calc(-1 * var(--s1)); }
+.timeline.in-clip .time-names-head { padding: 0 var(--s1); background: color-mix(in srgb, var(--clip), var(--surface-1) 84%); box-shadow: inset 0 2px 0 var(--clip); }
+.timeline.in-clip .time-ruler > .time-strip { background: color-mix(in srgb, var(--clip), var(--surface-1) 90%); box-shadow: inset 0 2px 0 var(--clip); }
+/* An input's highest is at the ruler's very end: what it is called stands before it. */
+.time-ruler .at-end { translate: calc(-50% + 10px) 0; }
+.clip-now { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-1); font: inherit; font-size: 12px; font-weight: 600; }
+.clip-now:hover { background: var(--surface-hover); }
+.clip-now > svg { flex: none; color: var(--text-3); }
+.clip-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--clip); }
+.menu .clip-dot { margin-right: var(--s2); }
+.time-name .clip-tag { max-width: 45%; overflow: hidden; border: 0; background: color-mix(in srgb, var(--clip), transparent 72%); color: var(--text-1); font-family: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.time-name .clip-tag:hover { background: color-mix(in srgb, var(--clip), transparent 52%); }
+.time-name .tag + .tag { margin-left: 2px; }
+.clip-gap { display: flex; align-items: center; gap: var(--s2); }
+.clip-foot { display: flex; justify-content: flex-end; margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+
+/* An additive track: its two switches on the timeline and in the panel, its name typed over, and what takes what is done
+   on the stage. */
+.track-switches { flex: none; display: flex; gap: 2px; margin-left: auto; }
+.track-switch { width: 16px; height: 16px; padding: 0; border: 1px solid var(--border-strong); border-radius: 3px; background: none; color: var(--text-3); font: 600 10px/14px var(--font); text-align: center; cursor: pointer; }
+.track-switch:hover { color: var(--text-1); background: var(--surface-hover); }
+.track-switch.mute.on { border-color: transparent; background: #b4552d; color: #fff; }
+.track-switch.solo.on { border-color: transparent; background: #d9a62e; color: #1c1500; }
+.track-switch:focus-visible, .track-target:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.time-name.muted > .ellipsis { color: var(--text-3); }
+.time-name .clip-tag + .track-switches { margin-left: 4px; }
+.time-name .target { color: var(--accent); }
+.track-name-input { flex: 1; min-width: 40px; height: 20px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--bg); color: var(--text-1); font: inherit; font-size: 12px; outline: none; }
+.added-tracks { grid-column: 1 / -1; display: grid; gap: var(--s2); padding: 2px 0 var(--s1) 6px; border-left: 2px solid var(--border-strong); }
+.added-track { display: grid; gap: 4px; }
+.added-track.muted > .props { opacity: .55; }
+.added-head { display: flex; align-items: center; gap: 4px; height: 24px; color: var(--text-1); font-size: 12px; }
+.added-head > .ellipsis { flex: 0 1 auto; min-width: 0; }
+.track-target { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--text-3); cursor: pointer; }
+.track-target > svg { width: 14px; height: 14px; }
+.track-target:hover { background: var(--surface-hover); color: var(--text-1); }
+.track-target.on { background: color-mix(in srgb, var(--accent), transparent 80%); color: var(--accent); }
+.added-total { display: flex; justify-content: space-between; gap: var(--s2); padding: 0 4px 0 20px; color: var(--text-2); font-size: 12px; line-height: 20px; }
+.pose-target { min-width: 88px; max-width: 160px; }
+.time-name .clip-tag.small { width: 14px; height: 14px; margin-left: 2px; padding: 0; background: color-mix(in srgb, var(--clip), transparent 30%); }
+.time-name .clip-tag.small + .track-switches { margin-left: auto; padding-left: 4px; }
+.bind-gap { flex: none; width: 22px; margin-right: -2px; }

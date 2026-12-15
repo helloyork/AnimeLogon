@@ -43,7 +43,7 @@ constexpr size_t kMaxImportDepth = 8;      // files imported through one another
 constexpr size_t kMaxNodes = 4096;        // markup nodes
 constexpr int kMaxDepth = 32;             // markup nesting
 constexpr size_t kMaxExpressions = 4096;
-constexpr size_t kMaxSettings = 256;  // in groups and ready-made groups too
+constexpr size_t kMaxSettings = 320;  // in groups and ready-made groups too
 constexpr size_t kMaxGroups = 32;     // groups and ready-made groups
 constexpr size_t kMaxLabel = 80;
 
@@ -94,11 +94,16 @@ struct Setting {
     // default={Settings...}: the key of the setting of the same kind whose value in effect it takes
     // while the placement keeps none of its own. Empty for a default written out.
     std::wstring follows;
+    // A field of a ready-made group as AnimeLogon gives it, in AnimeLogon's words; not one a component
+    // writes in the group itself.
+    bool readyMade = false;
 };
 
-// A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/> or <backdrop/>.
+// A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/>, <backdrop/>,
+// <texteffects/>, <textstyle/>, <blend/> (how a panel is laid over what is under it) or <datetime/> (the date's
+// format and the language of the whole component, in place of the clock settings'; no element names it in extend).
 // None for a <group> the author writes, whose settings mean what the author makes of them.
-enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects };
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle, Blend, DateTime, Glow };
 
 struct Group {
     std::wstring id;
@@ -106,10 +111,28 @@ struct Group {
     Preset preset = Preset::None;
     bool properties = false;  // written in <properties>: a row of the Properties card
     std::wstring toggle;      // toggle={Settings...}: the key of the switch its row or card carries; empty for none
+    // A ready-made group's fields the person is not offered: those its `without` names that the tag gives a
+    // value, and what only the author sets (a backdrop's recolors, glow-reach, sheen and around). Each has the value
+    // written, or follows the setting whose key is `follows`.
+    struct Fixed {
+        std::wstring field, value, follows;
+    };
+    std::vector<Fixed> fixed;
+    // <textstyle show="...">: it has a switch of its own, <group>.show, without which what extends it is not
+    // there at all.
+    bool shows = false;
+    // A <backdrop/> that writes its fill: one that does not is drawn as before there was one, a glow with a
+    // blur as a plate.
+    bool filled = false;
 };
 
 // The tag of a ready-made group ("animation"...); empty for None.
 const wchar_t *PresetName(Preset preset);
+// Whether `tag` is a ready-made group's, and whether any element that holds words may extend it: a text
+// style, text effects, a backdrop, a glow. The others are a panel's. A <spectrum>, an <img>, an <svg>
+// and a <chart> may extend a glow alone.
+bool IsReadyMade(const std::wstring &tag);
+bool ForAnyElement(const std::wstring &tag);
 // The settings of a ready-made group as setting ids, each with the attribute it is drawn as: an
 // animation's effect, delay and duration are a panel's enter, enter-delay and enter-duration, and a
 // backdrop's padding_x its padding-x. Ranges, defaults and options are skin::PresetFields'.
@@ -213,6 +236,9 @@ constexpr size_t kMaxPlaceName = 128;   // characters of a place's name
 // carry fields it does not declare (a backend keeps a remote id there); those are not checked here.
 // `why` says what is wrong, naming the module.
 bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstring *why);
+// What of `value`, kept for a module of this name by an earlier version of the component, this one takes:
+// all of it, a list without the items it does not take and those beyond its most, or nil.
+expr::Value FittingValue(const FeedModule &module, const expr::Value &value);
 // The module of `feed` whose id is `id`; null for none (a note has none).
 const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id);
 // A store block (componentdata.h) of the modules' samples, by their ids: what the component library
@@ -274,10 +300,10 @@ struct Attribute {
 };
 
 // on:press, bind:value, hover:opacity, pressed:scale, pending:opacity, transition:fade, in:rise,
-// out:zoom; and for HTML elements class:name={...} and style:property={...}. `value.name` is what
-// follows the colon.
+// out:zoom; and for HTML elements class:name={...}, style:property={...} and extend:id={...}. `value.name`
+// is what follows the colon.
 struct Directive {
-    enum class Kind { On, Bind, Hover, Pressed, Pending, Transition, In, Out, Class, Style } kind = Kind::On;
+    enum class Kind { On, Bind, Hover, Pressed, Pending, Transition, In, Out, Class, Style, Extend } kind = Kind::On;
     Attribute value;
     bool hasValue = false;
 };
@@ -639,8 +665,19 @@ struct Component {
 // that setting's value in effect when this one takes it, else the setting's default.
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
 // The table expressions read as Settings for such a placement: each setting at the top level by its
-// id, each group as a table of its settings by their own ids, every value as EffectiveText says.
+// id, each group as a table of its settings by their own ids, every value as EffectiveText says -- but
+// for the colours a light plate's ink takes the place of (Recolored).
 expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values);
+// The values of a ready-made group in effect, by the attribute each is written as (PresetAttribute): its
+// settings', and those the person is not offered (Group::fixed).
+std::vector<std::pair<std::wstring, std::wstring>> ReadyMadeValues(const Component &component, const std::map<std::wstring, std::wstring> &values,
+                                                                   const Group &group);
+// Whether the switch a ready-made group's row has is on; true for one without.
+bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::wstring> &values, const Group &group);
+// While a <backdrop recolors={Settings.color}> shows its light plate: the colours read as the plate's ink
+// instead, by key, each with the ink. They are the setting it names and every other <color> with the same
+// value, but for those of a ready-made shadow, reflection, text effects and backdrop.
+std::map<std::wstring, std::wstring> Recolored(const Component &component, const std::map<std::wstring, std::wstring> &values);
 // The library ids the <picture> settings of a placement hold, as its Settings table (SettingsTable)
 // has them, in the order the settings are written; each once.
 std::vector<std::wstring> PicturesOf(const Component &component, const expr::Value &settings);
@@ -658,8 +695,9 @@ inline bool HasBackend(const Component &component) { return component.backend.ha
 //   Component.nextPage(), .previousPage(), .setPage(n)                     n from 1 to <meta pages>
 //   System.setVolume(v), .stepVolume(d), .toggleMute(), .setBrightness(v), .stepBrightness(d)
 //   Media.play(), .pause(), .toggle(), .next(), .previous(), .seek(seconds), .setProgress(v), .stepProgress(d)
-//   Wallpaper.setVolume(v), .stepVolume(d), .toggleMute(), .toggle(), .pause(), .play()
-//   Theme.next(), Theme.previous()
+//   Wallpaper.setVolume(v), .stepVolume(d), .toggleMute()
+// None of them chooses what the screen shows -- another theme, or the wallpaper held still: which
+// theme is up is AnimeLogon's to say (the settings, the rotation), not a component's.
 // A level v is from 0 to 1 and a step d from -1 to 1 (not 0), as the values the markup reads; seek
 // moves -3600 to 3600 seconds (not 0). Each stands for one of the lock screen's actions (IsAction),
 // which is what the screen carries out: Media.pause() is media.pause, System.setVolume(0.4) is
@@ -674,7 +712,7 @@ int MethodArgs(std::wstring_view callee);
 // the arguments are not ones it takes.
 bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &args, int pages, std::wstring *action);
 // Whether `component` may call the method `callee`: what <permissions> must declare for it is
-// declared (Screen, Component, Wallpaper and Theme need nothing). `why` names what to declare.
+// declared (Screen, Component and Wallpaper need nothing). `why` names what to declare.
 bool MayCall(const Component &component, std::wstring_view callee, std::wstring *why);
 // Whether `component` may have the lock screen carry out `action` for its frontend script: one of the
 // screen's actions whose method it may call.
@@ -694,9 +732,8 @@ bool ScriptBind(const std::wstring &action, const expr::Value &current, std::wst
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
 // out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
-// system actions (SystemAction); the media actions (MediaAction); the wallpaper actions
-// (WallpaperAction); and theme.next and theme.previous, which show another installed theme for as
-// long as the screen is up.
+// system actions (SystemAction); the media actions (MediaAction); and the wallpaper actions
+// (WallpaperAction).
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and
@@ -755,9 +792,10 @@ int PageAfter(const std::wstring &action, int page, int pages);
 std::vector<const Node *> PanelNodes(const std::vector<Node> &markup);
 
 // The values a user may give a component's panels on the theme page: p<n>.anchor, .offset-x,
-// .offset-y, .margin and .rotate, .size unless the panel says resize="none", and .width and .height
-// where it says resize="free"; n counts the panels from 1 as Component::panels does. True when `key` is
-// one, with the panel's place in `panels` (from 0) and the attribute.
+// .offset-y, .margin, .rotate, .rotate-x, .rotate-y, .perspective, .plane, .reflection-plane and .delay, .size unless the panel says
+// resize="none", and .width and .height where it says resize="free"; n counts the panels from 1
+// as Component::panels does. True when `key` is one, with the panel's place in `panels` (from 0) and the
+// attribute.
 bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel = nullptr,
                  std::wstring *attribute = nullptr);
 
@@ -905,11 +943,35 @@ Imports ImportsFrom(const std::wstring &dir, bool trusted);
 
 // Where component.alc went wrong, for an editor to mark: the file (empty for component.alc itself,
 // "feed.alc" for a file it imports), the line and the column there (from 1; the column counts UTF-16
-// code units, as editors do; 0 when not known), and what went wrong, without the place.
+// code units, as editors do; 0 when not known), and what went wrong, without the place. `unknown`
+// when it is an element, attribute, setting, function or property this version does not know, which a
+// later one may: the component is then perhaps not wrong but newer.
 struct ParseFailure {
     std::wstring file;
     int line = 0, column = 0;
     std::wstring message;
+    bool unknown = false;
+};
+
+// Where something is written: `file` empty for component.alc itself, or one it imports; line and
+// column from 1, 0 when not known.
+struct WrittenAt {
+    std::wstring file;
+    int line = 0, column = 0;
+};
+
+// What a component's files say that Component does not keep.
+struct Written {
+    std::vector<WrittenAt> expressions;  // where each of Component::expressions starts, at its '{'
+    // Where each line of the text read is from, every import in place: line N, as Node::line and
+    // css::Declaration::line count them, is lines[N - 1]. No column.
+    std::vector<WrittenAt> lines;
+    // Each <number> setting by its key: where it is, and which of its range it writes.
+    struct Number {
+        WrittenAt at;
+        bool min = false, max = false, step = false;
+    };
+    std::map<std::wstring, Number> numbers;
 };
 
 // Reads component.alc. On failure `error` says what and on which line: "line 12: ..." for
@@ -918,8 +980,9 @@ struct ParseFailure {
 // imported holds whole elements, nests at most kMaxImportDepth deep and never imports itself, and
 // component.alc and every file it imports hold at most kMaxBytes together. `expanded` gets the
 // text as read, every import in place, as UTF-8: what a sandbox reads again without the files.
-// `failure` gets the place apart from the words, with its column.
+// `failure` gets the place apart from the words, with its column. `written` gets where what was read
+// stands in the files, for what is said of it afterwards.
 bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports = {}, std::string *expanded = nullptr,
-           ParseFailure *failure = nullptr);
+           ParseFailure *failure = nullptr, Written *written = nullptr);
 
 }  // namespace animelogon::alc

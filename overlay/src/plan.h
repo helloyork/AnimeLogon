@@ -22,6 +22,7 @@
 #include "animelogon/blur.h"
 #include "animelogon/monitors.h"
 #include "animelogon/resolve.h"
+#include "animelogon/scenestage.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 
@@ -43,17 +44,35 @@ enum class Source {
     Web,
 };
 
+// A piece of the wallpaper that covers the components under it (animelogon/layers.h). Of a scene's own layers
+// these are the ones it is divided at: each stands for what is drawn from it up to the next. A plugin's are the
+// layers of its engine's picture (plugin.h <layers>), likewise.
+struct Layer {
+    // Its shape's file, empty for a scene's own layer. Of layers by themselves, what names them together.
+    std::wstring shape;
+    size_t over = 0;     // how many of Display::components lie under it, from the first
+    std::wstring node;   // a scene's own layer: its id there; a plugin's: its id in plugin.xml
+    int channel = -1;    // a plugin's: the channel of its picture's cover that is its own (pluginipc.h Command::layerCount)
+    std::vector<std::wstring> own;  // layers by themselves: their files, from the bottom, laid over as one
+};
+
 struct Wallpaper {
     Source source = Source::None;
     std::wstring id;         // the wallpaper's id; "default" for the gradient
     // video.mp4 or image.bmp, found administrators-only by LoadWallpaper; a scene's still: still.bmp,
     // or `ownStill` once the overlay has drawn it. Images are held on the device by it.
     std::wstring path;
+    int width = 0, height = 0;  // the picture's own size, as wallpaper.ini has it
     std::wstring audioPath;  // a video's audio.wav, when it has sound
     std::wstring sceneDir, videoPath;
     animelogon::skin::Values values;
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
+    // The size a scene's own still and its still in parts are drawn at: the scene's own, or for a scene that places
+    // something by the display (scenegraph::PlacesByScreen) or follows the moment (`momentStill`) the display's shape
+    // with as many pixels, drawn fitted as the theme says (`stillFramed`), as the scene itself is on the display.
+    int stillWidth = 0, stillHeight = 0;
+    bool stillFramed = false;
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
     // A web wallpaper's web.pak, the page in it, and its settings.xml; whether the theme lets it take
     // clicks (resolve.h ResolvedTheme::wallpaperInteractive).
@@ -62,14 +81,29 @@ struct Wallpaper {
     // A plugin's still in the light its engine's first frame starts at (plugin.h <scene cover>): the
     // light the screen is covered with it in, here and on the other displays, as its engine draws it.
     float coverGain = 1.0f, coverOffset = 0.0f;
+    // A plugin's picture has layers: how many plugin.xml lists, how far they cover the still that shows
+    // (wallpaper.h PluginStillCovers), and whether that is there.
+    int pluginLayers = 0;
+    std::vector<std::wstring> stillCovers;
+    bool hasStillCover = false;
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
     // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A web
     // wallpaper's: its page drawn with them (WebStillPath), which webstills.h draws. A
     // plugin's: the still its engine draws for the room it has queued for the theme's next screen
     // (PluginStillPath), which pluginstills.h has drawn.
     std::wstring ownStill;
+    bool hasOwnStill = false;  // a scene's: it is there
+    // A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment): its still as the scene
+    // looks now, with the theme's values, at the display's shape (`stillFramed`), kept so by momentstills.h. It is what
+    // `path` and `stillParts` name once it is there; `ownStill` is then only for the library, which shows the scene at the
+    // moment its author chose, and stands in until it is. Empty for any other scene.
+    std::wstring momentStill;
+    animelogon::scenegraph::Moment follows;
     animelogon::Scaling fit = animelogon::Scaling::Fill;
     animelogon::Focus focus;  // what fill keeps in view (placement.h)
+    // Spanning a wall whose displays leave a corner of it that nobody sees, where they are on it
+    // (scenegraph::WallDisplays): what a scene places by the display there is held on a display.
+    std::vector<animelogon::scenegraph::Area> wall;
     // How bright it is drawn (settings.h kBrightness): the theme's, whatever stands in for it.
     float brightness = animelogon::kBrightness;
     float blur = 0.0f;  // as a percentage of the display's height (blur.h)
@@ -80,6 +114,26 @@ struct Wallpaper {
     // A video's crossfade back to its start, in seconds (looping.h); 0 for a cut. Scenes loop their
     // video as they say.
     float crossfade = 0.0f;
+    std::vector<Layer> layers;  // cut out of it, those that cover any component, from the bottom up
+    // A scene divided at its own layers: its still divided so (wallpaper.h SceneStillParts), which scenestills.h
+    // draws, and whether it is there.
+    std::vector<std::wstring> stillParts;
+    bool hasStillParts = false;
+
+    // Whether it is drawn in pieces, the components between them: a scene, or a picture whose layers are there
+    // by themselves.
+    bool Divided() const { return DividedScene() || OwnLayers(); }
+    bool DividedScene() const { return source == Source::Scene && !layers.empty() && !layers.front().node.empty(); }
+    // A plugin's, shown again over the components where its layers cover them.
+    bool Covering() const { return source == Source::Plugin && !layers.empty(); }
+    bool OwnLayers() const { return source == Source::Image && !layers.empty() && !layers.front().own.empty(); }
+    // How a scene lies on its canvas.
+    animelogon::scenegraph::Framing Framing() const { return {fit, focus, wall}; }
+    std::vector<std::wstring> Pieces() const {
+        std::vector<std::wstring> ids;
+        if (DividedScene()) for (const Layer &l : layers) ids.push_back(l.node);
+        return ids;
+    }
 };
 
 // The blur's standard deviation in pixels on a display `displayHeight` tall (blur.h).
@@ -134,10 +188,6 @@ struct Music {
     float crossfade = 0.0f;
 
     bool Plays() const { return !path.empty() || !tracks.empty(); }
-    // Whether `o` sounds the same, whichever theme it is of.
-    bool SameAs(const Music &o) const {
-        return soundTrack == o.soundTrack && path == o.path && tracks == o.tracks && volume == o.volume && crossfade == o.crossfade;
-    }
 };
 
 struct Plan {
@@ -155,6 +205,10 @@ struct Plan {
 
 Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::MonitorInfo> &monitors,
            const animelogon::ThemeStore &store);
+
+// The size a still of a scene that places something by the display is drawn at for `canvas`: the canvas's shape,
+// with about as many pixels as the scene's own size has (Wallpaper::stillWidth).
+void StillShape(const RECT &canvas, int sceneWidth, int sceneHeight, int *width, int *height);
 
 // One line for the log: the display, its theme, the wallpaper's kind and id, and how many
 // components it has.

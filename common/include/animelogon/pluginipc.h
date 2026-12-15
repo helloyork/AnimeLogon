@@ -16,9 +16,11 @@
 // overwritten: the engine skips drawing rather than block its own loop.
 //
 // Back is the whole picture; front is only the characters, for the components to go between the
-// two (Status::front says whether this frame has one).
+// two (Status::front says whether this frame has one). For a plugin whose plugin.xml has <layers>, front
+// carries instead how far each of them covers each pixel of back (Command::layerCount), and AnimeLogon
+// shows back itself again there, over the components under the layer.
 //
-// Host mode has a third texture, the furniture (Command::furniture), going the other way: AnimeLogon
+// Host mode has another texture, the furniture (Command::furniture), going the other way: AnimeLogon
 // draws its components into it when the screen is woken, and the engine draws them into its own
 // picture from then on, so that they stay while the plugin's picture does and leave with it.
 //
@@ -71,7 +73,16 @@ struct Rect {
     int32_t x = 0, y = 0, w = 0, h = 0;
 };
 
+// The layers of the engine's picture (plugin.xml <layers>): their cover is in as many textures as it takes, a
+// channel for each (Command::layerCount).
+constexpr uint32_t kCoverChannels = 4, kCovers = 2, kLayerSlots = kCovers * kCoverChannels;
+constexpr uint32_t CoversOf(uint32_t layers) { return (layers + kCoverChannels - 1) / kCoverChannels; }
+// After the path of --still-out: where the still's cover is written, the lowest four layers' and the rest's.
+constexpr const wchar_t *kCoverSuffixes[kCovers] = {L".cover", L".cover2"};
+
 constexpr uint32_t kValuesMax = 16384;
+// Command::soundDevice, in characters with its ending 0. An endpoint id is about 55 characters.
+constexpr uint32_t kSoundDeviceMax = 256;
 
 // A part of the theme's (plugin.xml <part>), as Command::parts carries it.
 constexpr uint32_t kPartSlots = 8;
@@ -136,27 +147,84 @@ struct Command {
     uint32_t partCount = 0;
     uint32_t partsReserved = 0;
     Part parts[kPartSlots]{};
+    // The engine's sound: `soundLevel`, `voiceLevel` and `soundDevice` below, and `audio` above for a
+    // preview. AnimeLogon decides whether a plugin is heard, how loud and where, as it decides for its
+    // own sound, and each of these fields carries one of its sound settings (settings.ini, whose keys are
+    // public) as AnimeLogon applies it; the engine's own settings decide what it plays, and how loud its
+    // voice and its music are against each other. The levels are worked out by AnimeLogon -- its volume,
+    // its switch, giving way to other programs -- so the engine only multiplies by them, and a change to
+    // how they are worked out is made in AnimeLogon alone. Each was added at the end, so an engine finds
+    // it only where `size` reaches it; with one missing, from an older AnimeLogon, the engine does as
+    // the field says. Every AnimeLogon that runs plugins (1.2.0 on) has both levels.
+    //
     // How loud the engine's own sound -- its music and the rest, and its voice too while `voiceLevel` is
-    // not there -- may be, in thousandths of what its own settings make it. Host: as AnimeLogon's sound
-    // settings have it, 0 with its sound switched off and its volume otherwise. Host and preview (a
-    // preview started with `audio`): falling to 0 while another program makes sound on the output and
-    // coming back once that has stopped (settings.ini `video_audio_yield`). It moves over fractions of a
-    // second, as a fade, and the engine applies it as it reads it, every frame. Written by itself. Added
-    // at the end, so `size` tells an engine whether it is there; 1000 until AnimeLogon first writes it,
-    // and in prepare mode.
+    // not there -- may be, in thousandths of what its own settings make it: settings.ini `audio`,
+    // `audio_volume` and `video_audio_yield`. Host: 0 with AnimeLogon's sound switched off and its volume
+    // otherwise. Host and preview (a preview started with `audio`): falling to 0 while another program
+    // makes sound on the output and coming back once that has stopped. It moves over fractions of a
+    // second, as a fade, and the engine applies it as it reads it, every frame. Written by itself. 1000
+    // until AnimeLogon first writes it, and in prepare mode.
     volatile LONG soundLevel = 1000;
     uint32_t soundReserved = 0;
     // How loud a voice -- a character speaking -- may be, in thousandths of what the engine's own
-    // settings make it: as `soundLevel`, but never falling for another program's sound. A voice is not
-    // background: the person hears it over whatever else plays, which only the music gives way to.
-    // Host: 0 with AnimeLogon's sound switched off and its volume otherwise; preview: 1000. Written by
-    // itself. Added at the end, so `size` tells an engine whether it is there; an engine that finds it
-    // missing applies `soundLevel` to its voice as well.
+    // settings make it: as `soundLevel`, but never falling for another program's sound (settings.ini
+    // `audio` and `audio_volume`). A voice is not background: the person hears it over whatever else
+    // plays, which only the music gives way to. Host: 0 with AnimeLogon's sound switched off and its
+    // volume otherwise; preview: 1000. Written by itself. An engine that finds it missing applies
+    // `soundLevel` to its voice as well.
     volatile LONG voiceLevel = 1000;
     uint32_t voiceReserved = 0;
+    // Host: the output device chosen in AnimeLogon's sound settings, settings.ini `audio_device` as it
+    // stands: the endpoint id Windows gives it (IMMDevice::GetId), ending in 0; empty when none is chosen
+    // (`auto`). The engine's sound -- its music and its voice -- goes there while it is connected, as
+    // AnimeLogon's own does, so that a person who chose speakers hears the plugin from the speakers.
+    // While it is not connected, and when it is empty, the engine plays where it would by itself (the
+    // signed-in person's default output). Written once, before the engine starts; empty in preview and
+    // prepare, where nothing is chosen for the engine. Missing, from AnimeLogon 1.2.1 or older, the
+    // engine in host mode may read `audio_device` from %ProgramData%\AnimeLogon\settings.ini itself
+    // (UTF-8 `key = value` lines, `#` or `;` beginning a comment; `auto`, or no such line, is none),
+    // which is what this field would say: an engine that follows the setting then follows it under that
+    // AnimeLogon too.
+    wchar_t soundDevice[kSoundDeviceMax]{};
+    // The layers plugin.xml lists (<layers>), for the components that lie under them: 0, or how many it
+    // lists when AnimeLogon wants their cover with each frame. Fixed for the run. In host mode it is wanted
+    // only when a component lies under a layer, as it takes the engine work and nothing else needs it; in
+    // prepare mode and in a preview always.
+    //
+    // The cover is how much of each pixel of back, as it is seen, belongs to a layer or to one over it:
+    // channel k of the front texture -- R for the lowest layer in plugin.xml, then G, B and A -- is layer k
+    // and those over it together, 0 to 255, never more than the channel before it; 0 in the channels past
+    // layerCount. So a character behind a desk is in R wherever either is seen, and the desk alone in G;
+    // where the desk hides the character nothing of the character counts. It covers what lies on the lock
+    // screen with the frame it comes with, light and all, so what only adds light is no part of it. The
+    // engine draws it into front, under the same keys, and says 2 in Status::front; a frame without one
+    // says 0, and then the components lie over everything.
+    //
+    // With more than four layers the fifth and those after it are in the channels of `cover2` likewise, a texture
+    // as front is, under the same keys: its R is never more than front's A. Status::front speaks for both.
+    //
+    // The still has a cover too, in prepare mode and where host mode writes a fresh one: a bitmap as the
+    // still is, laid out and sized alike, whose B, G, R and A are the channels above, at the path of
+    // --still-out with `.cover` after it, and with more than four layers another with `.cover2` after it. They
+    // are put in place before the still is.
+    uint32_t layerCount = 0;
+    uint32_t layersReserved = 0;
+    // Host: the components under each layer and over the one below it, as `furniture` carries those over
+    // all the layers: handles of the same kind, handed over and taken the same way, at the same wake; 0
+    // where no component lies. With layerCount 0 they are all 0, and `furniture` carries every component.
+    // The engine draws those of `under[k]` into its picture where its layer k and those over it leave the
+    // picture free -- each pixel of them times 1 minus what layer k's channel of the cover says at that
+    // moment -- from the lowest up, then `furniture`. Status::furniture speaks for all of them.
+    uint64_t under[kLayerSlots]{};
+    // The cover of the fifth layer and those after it (layerCount): the value of an inheritable handle of a
+    // texture as front is, in the handle list but not on the command line. 0 with four layers or fewer, and in
+    // prepare mode, where the engine writes files.
+    uint64_t cover2 = 0;
 };
-static_assert(sizeof(Command) == 17160 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
-                  offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152,
+static_assert(sizeof(Command) == 17752 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+                  offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
+                  offsetof(Command, soundDevice) == 17160 && offsetof(Command, layerCount) == 17672 && offsetof(Command, under) == 17680 &&
+                  offsetof(Command, cover2) == 17744,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.
@@ -166,7 +234,9 @@ struct Status {
     volatile LONG state = kStarting;
     volatile LONG frames = 0;        // frames released to AnimeLogon (key 1)
     volatile LONG heartbeat = 0;     // moved on by the engine's frame thread, at least once a second
-    volatile LONG front = 0;         // 1: the frame just released has a front layer
+    // What front holds with the frame just released: 0 nothing, 1 a front layer, 2 the cover of plugin.xml's
+    // layers (Command::layerCount).
+    volatile LONG front = 0;
     volatile LONG roomRevision = 0;  // prepare: moved on whenever the next screen's picture changes
     volatile LONG wakeSeen = 0;      // host: the Command::wake value acted on
     uint64_t tookOverTick = 0;       // host: GetTickCount64 when kTookOver was set

@@ -4,7 +4,7 @@
 
 Components are what sits over a theme's wallpaper: a clock, the date, the battery, the music playing, tasks, the weather. This reference describes the component format (format 2) and how to write, debug and publish components.
 
-AnimeLogon's built-in components use nothing but the public format this reference describes, and make good starting points: `parser builtin` lists them all, and `parser builtin clock` prints the clock's `component.alc`. Their source files are in the `common/components/` folder of the AnimeLogon repository.
+AnimeLogon's built-in components use nothing but the public format this reference describes, and make good starting points: `parser builtin` lists them all, and `parser builtin clock` prints the clock's `component.alc` (`--lang en` with its words in English alone). Their source files are in the `common/components/` folder of the AnimeLogon repository.
 
 > Components in AnimeLogon 1.0's format (`component.xml`) can still be imported and used. Write new components in format 2, as described here.
 
@@ -75,7 +75,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - [Quick start](#quick-start): write a first clock component and try it in AnimeLogon.
 - [Examples](#examples): from a simple clock to a complete component that talks to Home Assistant.
-- [Markup and styles](#markup): panels written with HTML elements and CSS, and where a component sits on the screen.
+- [Markup and styles](#markup): panels written in ALC (HTML/CSS-like syntax), and where a component sits on the screen.
 - [CSS reference](css.md): the CSS properties, values and selectors a component may use.
 - [Data](#data): what settings, the Component data page, the store and variables are each for.
 
@@ -163,7 +163,7 @@ A sandbox is an AnimeLogon window that works on separate data: importing there n
    & "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test
    ```
 
-   Where AnimeLogon is installed on another drive, use the path it is installed in.
+   Where AnimeLogon 1.2.1 or earlier is installed on another drive, use the path it is installed in.
 2. In Components, select Import… and choose `component.alc` in the `corner-clock` folder.
 3. In Themes, select Customize on a theme, then Add component under Components, and add Corner clock.
 4. The preview shows the component. Select it to change Show seconds and Color on the right, or drag the panel to move and resize it.
@@ -368,7 +368,7 @@ The exceptions: the markup's attributes and CSS properties are written as in HTM
 
 ## Markup and styles
 
-The markup follows the declarations and describes what the component shows on the lock screen. It is written with HTML elements and styled with CSS: in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
+The markup follows the declarations and describes what the component shows on the lock screen. It is written in ALC (HTML/CSS-like syntax). Styles go in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
 
 ```svelte
 <div anchor="bottom-left" size="9" class="clock">
@@ -394,18 +394,24 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | Attribute | Value | Default | Description |
 |---|---|---|---|
 | `anchor` | `top-left` `top` `top-right` `left` `center` `right` `bottom-left` `bottom` `bottom-right` | `top` | Where on the screen the panel is placed. |
-| `size` | 1 to 50 | `10` | The panel's font size, in percent of the screen's height; see [Units](#markup-units). |
+| `size` | 1 to 200 | `10` | The panel's font size, in percent of the screen's height; see [Units](#markup-units). The person can make a panel as large as four screens each way; see [Where the person puts it](#markup-placement). |
 | `margin` | 0 to 40 | `7` | Distance from the screen edges the anchor is next to, in percent of the screen's shorter side. |
-| `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
-| `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
+| `offset-x` | -500 to 500 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
+| `offset-y` | -500 to 500 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
 | `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the point of its box its anchor holds, or counterclockwise when negative. |
+| `rotate-y` | -75 to 75 | `0` | Degrees the panel is tilted about a vertical axis, seen in perspective: its right side goes away from the viewer, or its left side when negative. See [Tilt](#markup-tilt). |
+| `rotate-x` | -75 to 75 | `0` | Degrees the panel is tilted about a horizontal axis, seen in perspective: its top goes away from the viewer, or its bottom when negative. |
+| `perspective` | 0 to 3 | `1` | How much larger the nearer parts of a tilted panel look. At `0` its far side is as large as its near side. |
+| `plane` | `none` or 6 numbers | `none` | The plane the panel lies on, in place of `rotate-y`, `rotate-x` and `perspective`. See [Fitting the corners](#markup-plane). |
+| `reflection-plane` | `none` or 3 numbers | `none` | The plane its reflection lies on, in place of the reflection's `angle`, `perspective` and `skew`. See [Fitting the corners](#markup-plane). |
+| `delay` | 0 to 60 | `0` | Seconds after the wallpaper appears before anything of the panel's entrance begins: its `enter-delay` counts from then, and its CSS animations start then. See [Where the person puts it](#markup-placement). |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
 | `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
 | `resize` | `scale` `none` `free` | `scale` | How the person may resize the panel in the theme editor; see [Where the person puts it](#markup-placement). |
 | `width`, `height` | em | — | With `resize="free"`, the box the person resizes. |
 | `label` | 1 to 40 characters | — | The panel's name in the theme editor. Words, never an expression. |
-| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (shadow, reflection, backdrop, entrance, text effects); see [Settings](#settings-extend). |
+| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (text style, text effects, background plate, shadow, glow, reflection, entrance); see [Settings](#settings-extend). |
 
 A panel is placed by its anchor, margin and offsets, which the person can change. So a panel takes no CSS that would move it: `position: absolute`, the offsets such as `top` and `left`, and `margin`. `position: relative` does not move it and may be written: it makes the panel the box its absolutely positioned elements are placed in.
 
@@ -455,8 +461,8 @@ Styles are written four ways, which may be mixed:
 
 | Written | What it does |
 |---|---|
-| `style="..."` | The element's own style. It may hold expressions: `style="width: {Battery.level * 100}%"`. |
-| `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:color={Settings.ink}`. |
+| `style="..."` | The element's own style. It may hold expressions, each with its unit after it: `style="font-size: {Settings.size}em; color: {Settings.ink}"`. See [expressions](#expressions-expressions) for one without a value. |
+| `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:width={Battery.percent .. "%"}`. |
 | `class:name={condition}` | Gives the element the class while the condition holds: `class:low={Battery.percent < 20}`. |
 | `<style>` | The sheet, at the end of the file, one for the component. The sheet is static: it holds no expressions. |
 
@@ -481,18 +487,18 @@ The properties and values AnimeLogon takes, and what it does not, are in the [CS
 
 ### Words
 
-The font, size, weight, colour, letter spacing and the rest of the words are CSS.
+The font, size, weight, colour, letter spacing and the rest of the words are CSS. For the person to adjust a text, declare the ready-made `<textstyle>` and name it in the element's `extend`, with none of that CSS to write; see [Settings](#settings-textstyle).
 
 ```css
 .time { font-family: "Segoe UI Variable Display"; font-size: 2em; font-weight: 600; letter-spacing: -0.02em; }
 ```
 
-- **Fonts.** The lock screen can use only fonts installed for all users. A font file imported into AnimeLogon is named by the SHA-256 of its contents (lowercase hexadecimal) instead of a family name. Without a font, or with one the computer does not have, Segoe UI Variable Display or Segoe UI is used.
+- **Fonts.** The lock screen can use only fonts installed for all users. A font file imported into AnimeLogon is named by the SHA-256 of its contents (lowercase hexadecimal) instead of a family name. Such a name may begin with a digit, which CSS takes only in quotes: write the value of a `<font>` setting in quotes, `font-family: '{Settings.font}'`. Without a font, or with one the computer does not have, Segoe UI Variable Display or Segoe UI is used.
 - **Icons.** `font-family: "Segoe Fluent Icons"` (Segoe MDL2 Assets on Windows 10), written as a character reference such as `&#xE95F;`, or as `"\u{E95F}"` in an expression.
 - **Line height.** A line's box is as tall as in a browser. For words whose box runs from the top of their capitals to their baseline, close to the letters, write `text-box: trim-both cap alphabetic`.
 - **Cutting short.** With `overflow: hidden`, `white-space: nowrap` and `text-overflow: ellipsis`, words wider than their box end in an ellipsis; `line-clamp: 3` shows three lines at most. `text-overflow: -al-marquee` scrolls them round in their box; see [Motion](#motion-marquee).
-- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow.
-- **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md).
+- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow. For the person to set both, declare the ready-made `<texteffects/>`; see [Settings](#settings-texteffects).
+- **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md). `<texteffects/>` offers a gradient too, for the person to turn on and adjust.
 
 <a id="markup-shadow-backdrop"></a>
 
@@ -507,7 +513,7 @@ Shadows and backdrops are CSS:
 | A plate with round corners | `background`, `border-radius` and `padding`. |
 | A soft glow | A `::before` placed behind what the panel holds, its background a `radial-gradient()`. |
 
-For the person to adjust a shadow or a backdrop under Properties, declare the ready-made `<shadow/>` or `<backdrop/>` group in `<settings>` and name it in the panel's `extend`; see [Settings](#settings-ready-made).
+For the person to adjust a shadow or a backdrop under Properties, declare the ready-made `<shadow/>` or `<backdrop/>` group in `<settings>` and name it in the panel's `extend`; see [Settings](#settings-backdrop). Acrylic, a gradient, a picture as the plate and an edge that glows are all in `<backdrop/>`, with nothing to write yourself.
 
 <a id="markup-layout"></a>
 
@@ -541,11 +547,14 @@ The functions of `transform` apply right to left: `rotate(30deg) translateY(-1.4
 
 ### Where the person puts it
 
-Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin, size and rotation. What they set wins over what the markup writes, an expression included.
+Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin, size, rotation and entrance delay. What they set wins over what the markup writes, an expression included.
 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
-- Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is mirrored straight down, beyond the lowest point of the turned panel, unless its `turn` is on ([Reflection](#settings-reflection)). `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel can be tilted (`rotate-y`, `rotate-x`, `perspective`), as it can be rotated; see [Tilt](#markup-tilt). The person can also lay it on a flat surface in the wallpaper by its corners; see [Fitting the corners](#markup-plane).
+- At the size your component gives it, a panel wider than the space between its margins (one with a spectrum: wider than the screen) is drawn smaller to fit, such as one with a long title, or a frame on a narrower screen. The person can make it larger than that and larger than the screen, up to four times the screen each way, and place it partly past the screen's edges, which cut it off: a quarter of it stays on the screen in each direction, or a quarter of the screen where the panel is longer than the screen. Larger than that, it is drawn smaller to fit. A tilted panel with a spectrum may be up to four times as wide as the screen at any size, as it is seen narrower than it is. A panel as long as the screen (`width: 100vw`) is centred on it. On a screen taller than wide, a panel stays within its margins across it (one with a spectrum within the screen's width), and is drawn smaller to fit.
+- Any panel's entrance can be delayed (`delay`); a component cannot prevent it. During the delay nothing of the panel shows; then it comes in by its `enter-delay`, `enter` and `enter-duration`, and its CSS animations (`animation`) start, as if the panel were drawn for the first time then. The theme page's previews and stills show the panel as it is once it has come in.
 
 `resize` says how the person may resize a panel:
 
@@ -555,7 +564,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 | `none` | It can only be moved; its size stays as the markup writes it. |
 | `free` | As `scale`, and dragging an edge changes the box's width or height. The panel's `width` and `height` attributes are the box's size to begin with (em). |
 
-A panel whose box may change should place what it holds by the box rather than stretch it. What a panel holds can read its box in em as `Panel.width` and `Panel.height`, 0 for a panel without a box to resize.
+A panel whose box may change should place what it holds by the box rather than stretch it. What a panel holds can read its box in em as `Panel.width` and `Panel.height`, 0 for a panel without a box to resize. Whether the panel is tilted is `Panel.tilted`.
 
 ```svelte
 <div anchor="bottom" size="4" resize="free" width="8" height="1" class="bar">
@@ -567,6 +576,36 @@ A panel whose box may change should place what it holds by the box rather than s
   .fill { height: 0.12em; border-radius: 0.06em; background: #FFFFFF; }
 </style>
 ```
+
+<a id="markup-tilt"></a>
+
+#### Tilt
+
+`rotate-y` and `rotate-x` tilt the whole panel, which is then seen in perspective. The person can tilt any panel on the theme page, under **Properties › 3D transform**; what the markup writes is where it starts:
+
+```html
+<div anchor="left" size="8" rotate-y="25">
+  <p>{Time.format("H:mm")}</p>
+</div>
+```
+
+- The panel is turned by `rotate` first, in its own plane, and then tilted, as CSS's `perspective() rotateX() rotateY()` would about the middle of its box. The point its anchor holds stays where it is.
+- Each panel is seen from straight in front of its own middle, so it looks the same wherever it is placed. At a `perspective` of `1` the eye is 12 em away, at `2` half as far; it never comes so near that a part of the panel is enlarged more than three times.
+- Panels are drawn in their order, each whole: however two of them are tilted, one never cuts into the other.
+- Everything in the panel is tilted with it: shadows, glass, backdrop, spectra and its reflection, which lies in the panel's own plane. Buttons and sliders are pressed and dragged where they are seen.
+- A tilted panel is seen narrower or lower than it is, so what keeps to the screen while it is flat can go further once it is tilted: `width: min(60rem, {Panel.tilted and 400 or 100}vw)`.
+- Only a whole panel is tilted. `rotateX()`, `rotateY()` and `perspective` in the CSS of an element inside it are not supported.
+
+<a id="markup-plane"></a>
+
+##### Fitting the corners
+
+Under **Properties › 3D transform** the person can choose **Corners** for **Set by** and then drag each of the panel's four corners in the preview, or those of its plate where it has the ready-made one, so that the panel lies on a wall, a screen or another flat surface in the wallpaper. The theme page writes the result to `plane`, and to `reflection-plane` when **Fit reflection** is on and the two far corners of the reflection are dragged. The two are rarely written by hand.
+
+- `plane` is `a b d e g h`. From the point the panel's anchor holds, in em, what lies at (x, y) on the panel is seen at ((a·x + b·y) / w, (d·x + e·y) / w), where w = 1 + g·x + h·y.
+- What is kept is the plane, not where the four corners are: when what the panel holds gets wider or taller, it goes on along the same plane and is not stretched. The size, position and rotation can still be set on their own; the panel turns within that plane.
+- `reflection-plane` is `s b c`. From the middle of the edge the reflection appears beyond, in em, what is at u along the edge and d beyond it is seen at (u + s·d) / w along it and b·d / w beyond it, where w = 1 + c·d. The edge itself always stays against the panel.
+- No part of the panel is enlarged without limit: where what it holds would come too near the viewer, the perspective is made weaker.
 
 <a id="markup-glass"></a>
 
@@ -587,9 +626,11 @@ A panel whose box may change should place what it holds by the box rather than s
 
 The glass is cut to the element's border box, every corner rounded as its top left one is; it fades in and out with its panel, not with the element's own `opacity`. The built-in cover card is an acrylic card by default, a place to start from.
 
-`mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel.
+`mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper, its reflection too; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel. For the person to choose how a panel is blended, declare the ready-made `<blend/>` and name it in the panel's `extend`; see [Settings](#settings-ready-made).
 
-Both act on the wallpaper and on panels drawn before. In the settings app, a preview over a picture wallpaper is as the lock screen shows it; a video, scene or web wallpaper plays in the page, drawn apart from the components: the page draws the glass over the wallpaper as it plays, with the same filters, and a panel's blending with the wallpaper does not show in such a preview.
+A panel's glass is drawn first, as without blending, and the rest of the panel is blended over it.
+
+Both act on the wallpaper and on panels drawn before, and previews in the settings app show them as the lock screen does. Over a video, a scene or a web page, which the preview plays itself, a panel that is blended is drawn over those that are not, whatever their order; where a theme spans several displays, it is shown there without blending.
 
 <a id="graphics"></a>
 
@@ -776,7 +817,7 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 ### spectrum
 
-`<spectrum>` shows the spectrum of the sound playing. Its box is sized by CSS's `width` and `height`: its height is the bands' greatest height, and one wider than the screen is drawn as wide as the screen. Without a gradient it is drawn in CSS's `color`.
+`<spectrum>` shows the spectrum of the sound playing. Its box is sized by CSS's `width` and `height`: its height is the bands' greatest height, and one wider than the screen is drawn as wide as the screen, or on a tilted panel up to four times as wide. Without a gradient it is drawn in CSS's `color`.
 
 ```svelte
 <spectrum bands="48" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 12em; height: 1em"/>
@@ -784,30 +825,37 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 | Attribute | Value | Default | Description |
 |---|---|---|---|
-| `mode` | `bars` `line` `area` `ring` | `bars` | Bars, a line across the bands' tops, the area under it, or bars round a circle (see below). |
+| `mode` | `bars` `blocks` `dots` `line` `area` `ring` | `bars` | Bars, bars split into cells, a dot at each band's tip, a line across the bands' tops, or the area under it. `ring` is bars round a circle, as `shape="ring"` with `bars`. |
+| `shape` | `row` `ring` | `row` | The bands side by side, or round a circle (see below). |
 | `direction` | `up` `down` `both` | `up` | Where the bands grow: up, down, or both ways from the middle. In a ring, `up` is out from the inner circle, `down` in from the outer one, and `both` both ways from between them. |
-| `inner` | 0 to 0.95 | `0.5` | A ring's inner radius, as a share of its outer one (`ring` only). |
+| `inner` | 0 to 0.95 | `0.5` | A ring's inner radius, as a share of its outer one (rings only). |
+| `cells` | whole number, 2 to 64 | `12` | How many cells `blocks` splits a band's whole reach into; both ways, on both sides together. A band at rest lights one. |
+| `track-opacity` | 0 to 1 | `0` | Opacity of each band's whole reach, drawn under it in its colours, times the element's; with `blocks`, of the cells not lit. 0 draws none. |
+| `spin` | −600 to 600 | `0` | Seconds a ring takes to turn once: clockwise, or anticlockwise below 0. 0 holds it still. |
+| `waves` | whole number, 0 to 32 | `0` | How many crests a ring's `line` or `area` has: one even wave round it, its crests all swelling together with how loud the whole sound is. 0 follows the bands themselves. |
+| `drift` | −600 to 600 | `0` | Seconds the wave of `waves` takes to travel once round the ring: clockwise, or anticlockwise below 0. 0 holds it still. |
 | `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
 | `bands` | whole number, 4 to 128 | `64` | How many bands. |
-| `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. |
-| `radius` | 0 to 0.5 | `0.5` | A bar's corners, as a share of its width. |
-| `stroke` | 0.005 to 1 | `0.06` | The line's width in em, for `line` and `area`. |
+| `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. With `blocks`, the cells are as far apart, but never less than 15% or more than 35% of their pitch. |
+| `radius` | 0 to 0.5 | `0.5` | A bar's or a cell's corners, as a share of its width. |
+| `stroke` | 0.005 to 1 | `0.06` | The line's width in em, for `line`. |
 | `floor` | 0 to 1 | `0.05` | The bands' height in silence, as a share of the box's height. |
 | `colors` | stops | — | A gradient's colours, 1 to 8. Left out, CSS's `color`. |
 | `flow` | 0 to 60 | `0` | Seconds the colours take to flow along the gradient and back. 0 holds them still. |
-| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's height. |
+| `gradient` | `horizontal` `vertical` `level` `own` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. With `own`, each shape has the whole gradient however high it is: a bar from its foot to its tip, a dot over itself, an area from where the bands start to its edge, and a line across its own width, starting on the side the bands start from. |
 | `idle-opacity` | 0 to 1 | `1` | Opacity in silence, times the element's. 0 hides it in silence. |
-| `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars. 0 shows none. |
+| `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars: a short bar, the cell there with `blocks`, a dot with `dots`. 0 shows none. |
 | `sensitivity` | 0.05 to 10 | `1` | How high quiet sound reaches. |
 | `smoothing` | 0 to 0.99 | `0.5` | How slowly the bands rise and fall. |
 | `low`, `high` | Hz | `40`, `16000` | The lowest and highest frequency shown. |
 
 **Stops** are written as comma-separated "colour position" pairs, such as `"#8FD3FF 0%, #F3A6FF 100%"`.
 
-**A ring.** `mode="ring"` sets the bars round a circle: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bars reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius` and `peak` are as for bars. With `gradient="vertical"` the colours run along each bar from its foot to its tip, with `horizontal` from the box's left to its right, and with `level` each bar takes the colour of its height.
+**A ring.** `shape="ring"` sets the bands round a circle, in any `mode`: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bands reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius`, `cells`, `track-opacity` and `peak` are as in a row. A dot is as wide as a band would be on the circle halfway between the two. `line` is a closed line round the ring as far out as the bands reach, smoothed across neighbouring bands (both ways, a second as far in), and `area` fills between it and the circle the bands start from (both ways, between the two lines). With `waves`, the line is instead one even wave with that many crests, a crest at the top, out and in about a circle a quarter of the distance between the circles out (both ways, a quarter either side of the circle between). All the crests swell and settle together with how loud the whole sound is: the bands' levels read as amplitude rather than decibels and averaged, from a gentle wave at rest to a quarter of the distance either way, so that ordinary loudness keeps it gentle and a beat swells it. `drift` turns the wave round the ring; like `spin`, it stops while the component holds still. With `gradient="vertical"` the colours run along each band from its foot to its tip, round the centre for a line or an area; with `horizontal` from the box's left to its right; and with `level` each bar or dot takes the colour of its height. `spin` turns the whole ring; it stops while the component holds still. `mode="ring"`, written before there was `shape`, is `shape="ring"` with bars.
 
 ```svelte
-<spectrum mode="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
+<spectrum shape="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
+<spectrum shape="ring" mode="area" direction="both" spin="40" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
 ```
 
 <a id="expressions"></a>
@@ -823,12 +871,22 @@ A `{…}` in the markup is an expression, written as the expression part of Lua 
 - Values: numbers, strings, `true`, `false`, `nil`, tables `{1, 2, x = 3}`
 - Fields: `a.b`, `a[1]`
 - Operators: `+ - * / // % ^`, concatenation `..`, comparison `== ~= < <= > >=`, `and`, `or`, `not`, length `#`
+- Not equal is `~=`, not `!=`; `and`, `or` and `not` stand for `&&`, `||` and `!`; and `condition and a or b` chooses between two values, as `condition ? a : b` does in JavaScript
 
 ```svelte
 <p>{Battery.percent and Battery.percent .. "%" or "No battery"}</p>
 ```
 
 **`nil`.** Data without a value is `nil`. `nil` in arithmetic or concatenation gives `nil`, and `nil` draws nothing: `{wx.current.temperature_2m .. "°"}` shows nothing until there is a temperature. Fall back with `or`: `{Battery.percent or "--"}%`.
+
+**`nil` in a style.** In a `style="..."`, one expression without a value leaves out the whole attribute, its other declarations too, and so does a value its property does not take, such as a length without a unit. Give the expression a value to fall back on, or write the declaration apart with `style:property={…}`, which leaves out only itself:
+
+```svelte
+<p style="width: {Battery.percent or 0}%; color: #FF8080">…</p>
+<p style:width={Battery.percent .. "%"} style="color: #FF8080">…</p>
+```
+
+`parser check` warns of both; see [Developing and debugging](#tools-parser).
 
 AnimeLogon evaluates expressions itself, with a bound on the work one evaluation may do; see [Limits of one evaluation](#expressions-limits).
 
@@ -851,6 +909,7 @@ AnimeLogon evaluates expressions itself, with a bound on the work one evaluation
 | `days(date)` | Days from today to a date written `YYYY-MM-DD`: 0 on the day, negative once it is past, `nil` for anything that is not a date. |
 | `t(key, args)` | The component's words in the lock screen language, `args` filling in placeholders; see [Translation](#translation-t). |
 | `Time.at(zone)` | The time in a time zone now; see [Runtime data](#runtime-data-time-zones). |
+| `Time.format(pattern, language, zone)` | The date and time written by a pattern such as `"MM.dd"`; see [Runtime data](#runtime-data-time-format). |
 | `tween(value, seconds)`, `spring(value, stiffness, damping)` | When an element's words are one such number, it counts its way to each new value; see [Motion](#motion-counting). For attributes and styles that ease, use CSS's `transition`. |
 
 `days()` goes well with a `<date>` setting and `t()` in a countdown, the component's [tables](#translation-plurals) giving each language's words and plural forms:
@@ -940,7 +999,7 @@ The limits of CSS are in the [CSS reference](css.md).
 
 AnimeLogon works a component out again, and draws it, when what it read the last time it was worked out changes:
 
-- Each minute; each second if the last time read `Time.second`, or the `second` of a `Time.at(…)`.
+- Each minute; each second if the last time read `Time.second`, the `second` of a `Time.at(…)`, or wrote seconds with `Time.format(…)`.
 - Each second while music plays, if the last time read where playback is.
 - When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network or the keyboard the last time read changes; when its Feed or its store changes.
 - When a reading of how busy the machine is (`System.cpu` and the rest) the last time read moves, at most each second. Each second if it read `System.uptime`, which is as of each evaluation; `System.restart` only when it changes itself.
@@ -961,6 +1020,8 @@ Format 2 elements can move on their own. The lock screen draws them as they move
 ### Entrance
 
 When the lock screen appears, each panel comes in as its `enter`, `enter-delay` and `enter-duration` say; see [Markup and styles](#markup-panel). Declare the ready-made `<animation/>` group in `<settings>` and name it in the panel's `extend`, and the person can change all three under Entrance in the theme editor; see [Settings](#settings-ready-made).
+
+The person can also delay any panel's entrance (the panel's `delay`): until the delay is over nothing of the panel shows, and then it comes in as those three say, and its CSS animations start then. See [Where the person puts it](#markup-placement).
 
 <a id="motion-transition"></a>
 
@@ -1145,7 +1206,7 @@ Not only buttons: as on a web page, any element drawn as a box of its own answer
 - There is no pointer move event and no double click. Only the main pointer counts (the left mouse button, a pen, a finger); the right and middle buttons wake the lock screen as before.
 - When the person turns off Interactive lock screen content, pointer events do not fire and `Pointer` is always `nil`.
 
-**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above; on a panel the person has rotated, on its box as if it were not turned. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
+**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above; on a panel the person has rotated, on its box as if it were not turned, and on a tilted one, at the point of the box seen under the pointer. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
 
 ```svelte
 <meta format="2" name="Glow"/>
@@ -1186,12 +1247,12 @@ A very large panel, one filling the screen for instance, reads `Pointer` nearly 
 | `Media.seek(s)` | Moves on `s` seconds, or back when negative (-3600 to 3600). | `seek` |
 | `Media.setProgress(v)`, `Media.stepProgress(d)` | Moves to `v` of the track (0 to 1), or on or back by `d`. | `progress` |
 | `Wallpaper.setVolume(v)`, `Wallpaper.stepVolume(d)`, `Wallpaper.toggleMute()` | Sets the theme's background music's volume, turns it up or down, or mutes it. | — |
-| `Theme.next()`, `Theme.previous()` | Shows the next or previous installed theme: the favorites first, then the rest as the theme library lists them, going round. | — |
 
 - A method that needs a declaration does not exist without it in `<permissions>`: in the markup it is refused at import, and called from a script it is an error on that line. See [Permissions and the install confirmation](#permissions).
 - The system volume is that of the output device the signed-in person uses (when nobody is signed in, the one used last). The brightness is the built-in screen's: on a computer without one, such as a desktop with monitors, the brightness methods do nothing and `System.brightness` is `nil`.
 - The media methods act on what `Media` shows: what plays through Windows' media controls in the session of the person who locked the computer. They work only on that person's lock screen, never on the sign-in screen at startup. The component shows what was asked at once, playing or paused or the new place in the track, until what plays answers a moment later.
-- The background music's volume is a share of what the theme and the settings give it, never louder. The music's level and the theme shown last as long as the lock screen is up: nothing is saved, and the next lock screen shows what the app says. `Theme.next()` and `Theme.previous()` pass over themes whose wallpaper a plug-in provides, and do nothing while one is shown.
+- The background music's volume is a share of what the theme and the settings give it, never louder. It lasts as long as the lock screen is up: nothing is saved, and the next lock screen plays as the app says.
+- A component cannot show another theme or hold the wallpaper still: which theme the lock screen shows is the AnimeLogon app's to say, through the person's choice and the theme rotation.
 - From the interface script, each placement calls built-in methods at most 10 times a second.
 
 <a id="interaction-pages"></a>
@@ -1335,7 +1396,7 @@ Where a panel is and how large need no declaration; the theme editor always offe
 
 <div anchor="top" size="10" extend="animation shadow" class="clock"
      style="--shade: {Settings.shade and Settings.strength or 0}">
-  <p style:font-family={Settings.font ~= "" and Settings.font or nil} style:color={Settings.color}>{Time.text}</p>
+  <p style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil} style:color={Settings.color}>{Time.text}</p>
   {#if Settings.content.date}
     <p style:color={Settings.date.color} style:font-size={Settings.date.size .. "em"}>{Time.date}</p>
   {/if}
@@ -1354,14 +1415,14 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 
 | Element | Value in expressions | Attributes |
 |---|---|---|
-| `<number>` | a number | `min`, `max`, `step`; `unit`, `zero` (below) |
+| `<number>` | a number | `min`, `max`, `step`: without them the slider goes from 0 to 100 in steps of 1, so write all three, such as `min="0" max="1" step="0.01"`; `unit`, `zero` (below) |
 | `<toggle>` | `true` or `false` | children: the settings shown under it |
 | `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children, each of which may hold settings shown while it is chosen; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
-| `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); the page shows a gradient editor | `default` is required |
+| `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); two at the same place, as in `"#FF4D8D 50%, #35C4FF 50%"`, make a sharp edge there, and a list of only such edges is bands. The page shows an editor for gradients and bands | `default` is required |
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
-| `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
+| `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256, so CSS takes the value in quotes: `style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil}` | |
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
 | `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src` or a CSS background image's `url()`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
 
@@ -1401,7 +1462,7 @@ Every setting has:
 - `detail`: words that explain it, if needed.
 - `default`: its default value (all but a `<picture>`, which has none).
 
-`label` and `detail` are shown as written, whatever language the app is in: write them in your audience's language.
+Write `label` and `detail` in the component's source language; other languages take theirs from the string tables, see [Translation](#translation).
 
 **A default that follows another setting.** `default={Settings.color}` (or `{Settings.group.id}`) makes a setting follow another setting of the same kind: until the person sets it, it has that setting's value, and putting it back to its default makes it follow again. So a date's color can follow the component's color and still be set apart. Settings may follow in chains, but never in a loop.
 
@@ -1431,9 +1492,9 @@ Every setting has:
 
 **Groups.** `<group id="…" label="…">` holds settings. `toggle={Settings…}` names the switch the group's row (or card) carries, which usually also decides in the markup whether that part is drawn.
 
-**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention ready-made shadows, reflections and backdrops go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
+**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention the ready-made groups other than `<animation/>` go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
 
-At most 256 settings (those in groups and ready-made groups included) and 32 groups.
+At most 320 settings (those in groups and ready-made groups included; 256 in AnimeLogon 1.2 and earlier) and 32 groups.
 
 **Settings and data.** A setting belongs to one placement in one theme. What should be the same whichever theme or screen the component is placed in, such as a list of tasks or a home town, belongs on the Component data page instead; see [Data](#data). One `id` is never both a setting and a Feed module.
 
@@ -1496,24 +1557,198 @@ A place's value is a table:
 
 ### Ready-made groups
 
-A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them: a panel that names it in `extend` is drawn with its values.
+A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them: an element that names it in `extend` is drawn with its values, without any CSS for them. AnimeLogon names its settings on the page, in the person's own language.
 
-Each is written as an empty element whose attributes are its settings' defaults, written out or following another setting (`color={Settings.color}`). Its `id` is its tag unless it gives another, and its `label` the page's own name for it unless it gives one. Its values are read as any group's: `Settings.shadow.opacity`, `Settings.backdrop.padding_x`.
+Here is a whole component. The time and the date each have a page of text settings, the date can be turned off, and the background, the shadow and a gradient can be adjusted under Properties:
 
-| Element | Its settings, with their defaults | On a panel that names it |
+```svelte
+<meta format="2" name="Time and date" category="time"/>
+
+<settings>
+  <font id="font" label="Font"/>
+  <color id="color" label="Color" default="#FFFFFF"/>
+  <properties>
+    <textstyle id="time" label="Time" font={Settings.font} color={Settings.color} weight="600" figures="tabular"/>
+    <textstyle id="date" label="Date" show="true" font={Settings.font} color={Settings.color} size="0.36" opacity="0.8"/>
+    <texteffects/>
+    <backdrop/>
+    <shadow blur="0.08" opacity="0.3" y="0.02"/>
+  </properties>
+</settings>
+
+<div anchor="top" size="10" extend="texteffects backdrop shadow">
+  <p extend="time">{Time.text}</p>
+  <p extend="date">{Time.date}</p>
+</div>
+```
+
+The attributes of a ready-made group are its settings' defaults, written out or following another setting (`color={Settings.color}`). Its `id` is its tag unless it gives another, and its `label` the page's own name for it unless it gives one; only `<textstyle>` must give both. Its values are read as any group's, with `_` in an expression where the attribute has `-`: `Settings.shadow.opacity`, `Settings.backdrop.padding_x`.
+
+| Element | Its settings, with their defaults | On an element that names it |
 |---|---|---|
-| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. |
+| `<textstyle>` | see [Text styles](#settings-textstyle) | The font, size, color and the rest of one text. |
+| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. In the theme editor's Entrance card, Delay is the panel's `delay` (see [Where the person puts it](#markup-placement)); this group's `delay`, the component's own wait, is not listed beside it unless the person changed it before. |
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
-| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
-| `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A glow behind what the panel holds, or a plate round it; `blur` frosts what is under a plate. |
+| `<glow/>` | `strength` (1), `radius` (0.3 em), `softness` (0.5), `spread` (0 em), `whiten` (0), `tint` (`own` or `color`; `own`), `color` (`#FFFFFF`) | Light round all it draws; see [Glow](#settings-glow). |
+| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `turn` (`false`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `perspective` (1), `skew` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
+| `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
+| `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
+| `<blend/>` | `mode` (`normal`, `overlay`, `soft-light`, `screen`, `multiply` or `difference`; `normal`) | How the panel is laid over the wallpaper: its `mix-blend-mode`. |
+| `<datetime/>` | see [Date and language](#settings-datetime) | Named by no element: it is for the whole component. |
 
-A component may also write a group of its own instead and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`; in place of `<backdrop/>`, a plate's CSS written with the settings' values; see [Markup and styles](#markup-shadow-backdrop).
+**The component's own CSS wins.** What a ready-made group gives is below the style sheet and the element's `style`. For an element that differs from its text style in one thing, write that one thing: `<p extend="date" style="font-weight: 700">`.
+
+**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `<glow/>`; `<blend/>`; `<datetime/>`; `Time.format()`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
+
+**Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
+
+<a id="settings-textstyle"></a>
+
+### Text styles
+
+`<textstyle id="…" label="…">` holds all the settings for how one text looks. Write one for each text of the component that is to be adjusted on its own, each with an `id` and a `label`; several elements may name the same one.
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `font` | a font family | the component's default font | The font. |
+| `weight` | 100 to 900 | `400` | The font's weight. |
+| `size` | 0.05 to 2 | `1` | The font size, relative to the panel's. |
+| `color` | a color | `#FFFFFF` | The color. |
+| `opacity` | 0 to 1 | `1` | The opacity. |
+| `tracking` | -0.2 to 0.5 | `0` | The space between letters, relative to this text's font size. |
+| `rise` | -0.5 to 0.5 | `0` | How far it is raised in its line, or lowered when negative, relative to the panel's font size. |
+| `max` | 0 to 30 | `0` | The most it may be wide, relative to the panel's font size. Longer text stays on one line and is cut short with an ellipsis; 0 is no limit. |
+| `figures` | `proportional` `tabular` | `proportional` | The width of digits; with `tabular` it stays the same as a number changes. |
+| `style` | `normal` `italic` | `normal` | Upright or italic. |
+| `case` | `none` `upper` `lower` | `none` | Capitals or small letters, for Latin letters. |
+
+A few more say what the page offers:
+
+| Attribute | Description |
+|---|---|
+| `show="true"` or `show="false"` | Gives the text a switch, Show, and says whether it is on to begin with. While it is off, the elements that name the style are not there, as if written in an `{#if}`. Read as `Settings.<id>.show`. |
+| `toggle={Settings…}` | Shows a switch there is already on the text's row. Whether the text is shown is still for the markup to say. Not together with `show`. |
+| `without="max case"` | Settings not offered, apart by spaces. They are not on the page and have no key. One whose attribute is written keeps that value, which may follow another setting; for one whose attribute is not, the element keeps what its own CSS gives. |
+
+**Declaring a setting again.** A setting written in the `<textstyle>` with the name of one of these attributes takes the place of the ready-made one, to change its range, its name or its options. It must be of the same kind.
+
+**Settings of your own.** Any other setting written in the `<textstyle>` comes after the ready-made ones, for the component's own use.
+
+```svelte
+<settings>
+  <properties>
+    <textstyle id="quote" label="Quote" weight="300" without="rise case">
+      <number id="size" label="Relative size" default="3" min="0.2" max="8" step="0.1" unit="times"/>
+      <number id="gap" label="Space above" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+    </textstyle>
+  </properties>
+</settings>
+
+<div anchor="center" size="4">
+  <p extend="quote" style="margin-top: {Settings.quote.gap}rem">…</p>
+</div>
+```
+
+<a id="settings-texteffects"></a>
+
+### Text effects
+
+`<texteffects/>` applies to all the words in the element that names it. As a rule the panel names it, and any component with words can offer it.
+
+| Attribute | Default | Description |
+|---|---|---|
+| `outline`, `outline-color`, `outline-opacity` | `0`, `#000000`, `1` | The outline's width (0 to 0.5 em), color and opacity. |
+| `glow`, `glow-color`, `glow-opacity` | `0`, `#FFFFFF`, `0.8` | How far the glow reaches (0 to 1 em), its color and opacity. |
+| `gradient` | `false` | Whether a gradient takes the place of the text's color. |
+| `gradient-colors`, `gradient-angle` | `#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%`, `90` | The gradient's stops and angle; 0 degrees runs from bottom to top, 90 from left to right. |
+| `gradient-span` | `text` | `text`: each text has a gradient of its own; `panel`: all the words in the element that names `<texteffects/>` share one. |
+
+- A text is an element that names a `<textstyle>`; without one, the block the words are written in.
+- Words whose own CSS sets `-webkit-text-stroke` or `text-shadow` keep their own outline or glow.
+- The gradient takes the place of the text's color. An element that names a `<textstyle>` and whose own CSS sets `color` as well keeps that color, such as an "overdue" in the accent color; so does a part of a text that is given a `color` of its own. The `currentColor` that graphics and borders use is not affected.
+
+<a id="settings-backdrop"></a>
+
+### Background plate
+
+`<backdrop/>` draws a glow or a plate behind the element that names it. Its opacity is 0 by default, so a component that writes `<backdrop/>` shows no background until the person turns it up.
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `opacity` | 0 to 1 | `0` | The opacity of all of it. |
+| `shape` | `glow` `plate` | `glow` | A glow that fades out all round, or a plate with round corners. All that follows but `color` is for a plate. |
+| `fill` | see below | `color` | How the plate is filled. |
+| `color` | a color | `#000000` | The base color, and the glow's. |
+| `radius` | 0 to 2 | `0.35` | Its corners (em). |
+| `padding-x`, `padding-y` | 0 to 3 | `0.6`, `0.4` | From the content to the plate's edge (em). The plate takes no room and moves nothing. |
+| `blur` | 0 to 2 | `0` | Blurs what is under the plate (em). |
+| `saturation` | 1 to 3 | `1.6` | How vivid what is blurred is, with the three fills that are glass. |
+| `outline` | 0 to 1 | `0` | How strong the line round the plate's edge is. |
+| `outline-color`, `outline-width` | a color, 0.005 to 0.3 | `#FFFFFF`, `0.0625` | That line's color and thickness (em). |
+| `outline-glow` | 0 to 2 | `0` | How far that line glows outward (em). |
+| `drop` | 0 to 1 | `0` | How dark the shadow under the plate is. |
+
+| `fill` | The plate | Settings shown while it is chosen |
+|---|---|---|
+| `acrylic` | What is under it, blurred, with the base color over it | `tint`: how strong the base color is, `0.4` by default |
+| `clear` | Glass that is almost transparent | |
+| `light` | Milky glass | `ink`: the color of dark text on it, `#16181D` by default; see `recolors` below |
+| `color` | The base color | |
+| `gradient` | A gradient | `colors`, `angle`: its stops and its angle, `135` degrees by default |
+| `picture` | A picture the person chooses | `picture`: the picture; `picture-blur`, `picture-dim`: its blur (em) and brightness, `0` and `1` by default. The base color until one is chosen |
+
+`acrylic`, `clear` and `light` need a `blur`: `<backdrop opacity="1" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.14" drop="0.3"/>` is the card of the built-in components.
+
+`toggle`, `without`, declaring a setting again and settings of your own work as in a [text style](#settings-textstyle), except that there is no background while the switch `toggle` names is off. A `fill` declared again can leave out fills and add options of its own; an option AnimeLogon does not know is drawn as `color`, and the component puts its own content on the plate (`position: absolute; z-index: -1`).
+
+These are the author's alone and are not on the page:
+
+| Attribute | Description |
+|---|---|
+| `recolors={Settings.color}` | Gives the text the `ink` color while the plate is light; see below. |
+| `glow-reach="0.4 0.3 1.5"` | How far a glow goes past the content: a share of its height, a share of its width, and em on top. |
+| `sheen="0.07"` | How strong the light on the top of the plate is, 0 to 1. By default it depends on the fill; `color`, `gradient` and `picture` have none. |
+| `around="content"` | Makes the plate wider where something the element holds stands out beside it, on that side alone, such as an AM/PM placed past the time with `position: absolute`. Nothing else moves. `box`, the default, goes round the element's own box. |
+
+**Text on a light plate.** White text cannot be read on a light plate. With `recolors={Settings.color}`, `Settings.color` reads as the `ink` color whenever the plate is on and its fill is `light`; the markup, the styles and the text styles that follow it need nothing more.
+
+**Every other color setting with the same value as `Settings.color` changes with it**, whether it follows `Settings.color` or happens to be set to the same color. So a date and a progress bar that follow the component's color turn dark together, and what is set to another color stays as it is. The colors of the ready-made shadow, reflection, text effects and background plate are not affected. For a text that must always keep its own color, write the color in its style instead of taking it from a setting: `<p extend="title" style="color: #FFFFFF">`.
+
+<a id="settings-datetime"></a>
+
+### Date and language
+
+`<datetime/>` lets the person give one component a date format and a language of its own, whatever the clock settings say: 12.07, or Monday on a Chinese lock screen. It is written once, in `<settings>`, and no `extend` names it.
+
+```svelte
+<settings>
+  <datetime/>
+</settings>
+
+<div anchor="top" size="4">{Time.date}</div>
+```
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `format` | `auto` `MM.dd` `M/d` `yyyy.MM.dd` `EEEE` `MMMM` `custom` | `auto` | What `Time.date` is written by. `auto` is the clock settings' date style. |
+| `pattern` | a [pattern](#runtime-data-time-format) | `MM.dd EEE` | The pattern for `custom`. While it is empty, the date is as with `auto`. |
+| `language` | `auto` `en` `zh-Hans` `zh-Hant` `ja` | `auto` | The component's language. `auto` is the lock screen's. |
+
+- `Time.date` follows the format, and so does `Time.format()` without a pattern.
+- All the component's words follow the language: `Time.date`, `Time.long`, `Time.dayname`, `Time.monthname`, `Time.ampm`, `Time.language`, `Locale`, [`t()`](#translation-t) and the names of places. Whether the clock has 12 or 24 hours stays as the clock settings say.
+- A component that puts its date together from `Time.month` and `Time.day` does not follow the format. Use `Time.date` where `Settings.datetime.format ~= "auto"`, or leave the format out: `<datetime without="format pattern"/>` has the language alone.
 
 <a id="settings-extend"></a>
 
 ### extend
 
-`extend` is written on a panel (a `<div>` at the top): the ids of ready-made groups, apart by spaces, each once, at most 8.
+`extend` lists the ids of the ready-made groups an element is drawn with, apart by spaces, each once, at most 8.
+
+| Written on | May name |
+|---|---|
+| A panel (a `<div>` at the top) | Every ready-made group but `<datetime/>` |
+| `<div>`, `<p>`, `<span>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<small>`, `<button>` in a panel | `<textstyle>`, `<texteffects/>`, `<backdrop/>`, `<glow/>` |
+| `<spectrum>`, `<img>`, `<svg>`, `<chart>` in a panel | `<glow/>` |
 
 ```svelte
 <settings>
@@ -1526,10 +1761,46 @@ A component may also write a group of its own instead and put its values into th
 <div anchor="bottom" size="8" extend="near far">…</div>
 ```
 
+`extend:<id>={condition}` names a group only while the condition holds: `<p extend="task" extend:late={task.overdue}>`.
+
 - It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
-- Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
-- A panel comes in one way: it names at most one `<animation/>`.
-- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no panel names is drawn with by none, and `parser` notes it.
+- `extend="…"` names at most one `<textstyle>`. With `extend:<id>={condition}` an element can name others, which go over the ones before while their conditions hold; what such a style does not say (left out with `without`, and no attribute written) stays as the ones before have it.
+- An inline element (such as a `<span>`) that names a background plate, a glow, or a text style with a most width, is laid out as an `inline-block`.
+- Shadows add up in the order named, 4 at most, and so do glows. They are apart from any `filter` or `box-shadow` in the sheet.
+- A panel comes in one way and is blended one way: it names at most one `<animation/>` and one `<blend/>`.
+- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no element names is drawn with by none, and `parser` notes it.
+
+<a id="settings-glow"></a>
+
+### Glow
+
+`<glow/>` draws light round what names it: a whole panel, or one element of it. The light follows the outlines of the words, pictures and graphics, in their own colors or in one you choose, and lies behind them. Declare it in `<settings>` (in `<properties>`, as a rule) and name it in an `extend`; the person adjusts it under Properties. The built-in components write `<glow strength="0"/>`, so that nothing glows until the person turns the strength up.
+
+```svelte
+<settings>
+  <properties>
+    <glow strength="2" radius="0.5"/>
+  </properties>
+</settings>
+
+<div anchor="center" size="12">
+  <spectrum shape="ring" mode="line" extend="glow" style="width: 3rem; height: 3rem"/>
+</div>
+```
+
+| Setting | Values | Default | Description |
+|---|---|---|---|
+| `strength` | 0 to 10 | `1` | How dense the light is. 1 is a soft glow; from about 3 it is nearly solid close by, and keeps its colors. 0 draws none. |
+| `radius` | 0.02 to 2 | `0.3` | How far the light reaches (em). |
+| `softness` | 0 to 1 | `0.5` | 0 keeps the light close by; 1 spreads it evenly over the whole radius. |
+| `spread` | 0 to 0.5 | `0` | Grows what glows by that much before it is blurred, which thickens the glow of thin lines and small text (em). |
+| `whiten` | 0 to 1 | `0` | How far what glows, and the light close to it, turns white, as a neon tube does: the brighter its color the more, and black not at all. What shows a picture keeps its own colors, and only the light turns white. 0 keeps the colors. |
+| `tint` | `own` `color` | `own` | The colors of what glows, or `color` for all of it. |
+| `color` | a color | `#FFFFFF` | That one color. |
+
+- On a panel, all its words and graphics glow, but not the background plate under them. On an element, that element and what it holds. To have only a spectrum glow, name the glow on the `<spectrum>`.
+- The light takes no room and no presses, and a panel's shadows are not cast by the light of the panel or of a spectrum. It fades with what it is on, by its `opacity` and by a spectrum's `idle-opacity`.
+- A glow is worked out again each time what it is on is drawn. Round a spectrum or an element that keeps changing, that is every frame: name it there only if it is meant to glow.
 
 <a id="settings-reflection"></a>
 
@@ -1550,10 +1821,13 @@ A panel can stand on glass, mirrored beyond one edge of its box and fading away 
 | Setting | Default | Description |
 |---|---|---|
 | `edge` | `none` | The edge of the box the reflection appears beyond: `bottom`, `top`, `left` or `right` (the box around a plate backdrop, if there is one). `none` draws none. |
+| `turn` | `false` | For a panel that is turned: `true` mirrors it beyond its own edge, so that the reflection turns with it. With `false` it is mirrored beyond that side of the box around the turned panel, straight down, up or to a side of the screen, so that the reflection leans the other way, as in still water. |
 | `opacity` | `0.4` | 0 to 1: its opacity right at the edge. |
 | `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
 | `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
-| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the floor in front of the panel or the other wall at a corner; negative folds it away. |
+| `perspective` | `1` | 0 to 3: how strongly a folded reflection shows perspective, the parts nearer the viewer larger. `0` is none: the far end is as wide as the near one, and the reflection is only shorter. However strong it is, the far end is at most 5 times as wide. |
+| `skew` | `0` | -60 to 60 degrees: slants it to a side, as with light from the side; it stays joined to the edge. Positive goes right beyond the top or bottom edge, and down beyond the left or right one; with `turn` on, as the panel itself has them. |
 | `blur` | `0` | 0 to 0.5 em: softens it. |
 
 The reflection shows all the panel draws, its backdrop and shadows too, but not the blur of frosted glass. It is not part of the panel's box, so it neither moves the panel nor takes presses. Only panels that name it have one: to mirror only a spectrum, give the words above it a panel of their own without `extend`. A short, wide panel such as a spectrum reflects best.
@@ -1754,8 +2028,40 @@ The built-in objects give the system's live data. Components read them and never
 | `language` | The lock screen language, such as `zh-CN`, `ja-JP` or `en-US`; the same as `Locale.language`. A component's own words are shown with [t()](#translation-t). |
 | `offset` | This computer's offset from UTC, in minutes, such as `480` for UTC+8. |
 | `at(zone)` | A function: the time in a time zone now; see [Other time zones](#runtime-data-time-zones). |
+| `format(pattern, language, zone)` | A function: the date and time written by a pattern; see [Dates by a pattern](#runtime-data-time-format). |
 
-Fields of words are in the lock screen language: Chinese, Japanese or English.
+Fields of words are in the lock screen language: Chinese, Japanese or English. With a [`<datetime/>`](#settings-datetime) they are in the language the person chose for the component, and `date` is in the format chosen there.
+
+<a id="runtime-data-time-format"></a>
+
+#### Dates by a pattern
+
+`Time.format(pattern, language, zone)` writes the date and time as the pattern says. AnimeLogon 1.2 and earlier do not import a component that uses it.
+
+```svelte
+<p>{Time.format("MM.dd")}</p>                          <!-- 12.07 -->
+<p>{Time.format("EEEE", "en")}</p>                     <!-- Monday, also on a Chinese lock screen -->
+<p>{Time.format("HH:mm", nil, "Asia/Tokyo")}</p>       <!-- the time in Tokyo -->
+<p>{Time.format("d MMMM 'at' h:mm a", "en")}</p>       <!-- 7 December at 9:05 PM -->
+```
+
+| In the pattern | Gives |
+|---|---|
+| `yyyy`, `yy` | 2026, 26 |
+| `MMMM`, `MMM`, `MM`, `M` | December, Dec, 12, 12; in January, `MM` gives 01 and `M` gives 1 |
+| `dd`, `d` | 07, 7 |
+| `EEEE`, `EEE` | Monday, Mon |
+| `HH`, `H` | The hour from 0 to 23, with two digits or as it is |
+| `hh`, `h` | The hour from 1 to 12, with two digits or as it is |
+| `mm`, `m`, `ss`, `s` | Minutes and seconds, with two digits or as they are |
+| `a` | AM or PM, in the language |
+| `'words'` | The words as they are; `''` is a quote |
+
+- Everything that is not a letter from A to Z stands as it is written: `yyyy年M月d日` needs no quotes. `alc check` warns of letters that are none of these.
+- `language` is a language tag such as `en`, `ja` or `zh-Hant`. Left out, it is the component's.
+- `zone` is a time zone, as for `Time.at`; one Windows does not know gives `nil`. Left out, it is this computer's.
+- Without a pattern it gives the date as `Time.date` does, in the language given.
+- A pattern has at most 128 characters. One with seconds in it works the component out once a second.
 
 <a id="runtime-data-time-zones"></a>
 
@@ -1790,7 +2096,7 @@ A component that reads only the hours and minutes is worked out once a minute, o
 | `Battery.state` | `none`, `charging`, `discharging`, or `plugged` (on mains power and not charging: full, or held by a charge limit). |
 | `Battery.remaining`, `Battery.remainingLong` | Time left as words: `h:mm`, or written out in hours and minutes. |
 | `Battery.status` | Words saying it is charging or plugged in, while on mains power; `nil` on battery or without one. |
-| `Battery.glyph` | An icon character for the charge and whether it charges; draw it with `font="Segoe Fluent Icons"`. |
+| `Battery.glyph` | An icon character for the charge and whether it charges; draw it with `font-family: "Segoe Fluent Icons"`. |
 | `Power.source` | `none` (Windows cannot tell), `battery`, or `mains` (plugged in, or a computer without a battery). |
 | `Power.status` | Words saying whether it runs on AC power or on battery; `nil` when Windows cannot tell. |
 
@@ -1859,6 +2165,7 @@ What plays, from Windows' media controls in the session of the person who locked
 | `Wallpaper.volume`, `Wallpaper.mute` | The theme's background music's volume (0 to 1, of what the theme and the settings give it) and whether it is muted, while the theme has background music. |
 | `Component.page`, `Component.pages` | This placement's page and how many there are; see [Buttons, sliders and keys](#interaction-pages). |
 | `Panel.width`, `Panel.height` | The width and height of the box of the panel it is in, in em; 0 where the panel is as large as what it holds. Read only inside a panel. |
+| `Panel.tilted` | Whether the panel it is in is tilted, by angles or by its corners ([Tilt](#markup-tilt)). Read only inside a panel. |
 | `Pointer.x`, `Pointer.y` | Where the pointer is on the box of the panel it is in, 0 to 1 with 0, 0 at the top left. `Pointer` is `nil` while the pointer is not over the panel; see [Pointer events](#interaction-pointer). Read only inside a panel. |
 
 <a id="runtime-data-private-data"></a>
@@ -2169,7 +2476,7 @@ Rules:
 
 - The arguments are the values as the component shows them. The last argument, `caller`, is the placement that called: `{id, theme, display, settings}`.
 - What the function returns is the answer; `return nil, "why"` is a failure.
-- While the call is out, the button and what it holds take their `pending:` attributes. The answer arrives after what the call changed in the Feed and the store, so the component already shows the new data when the button lets go of `pending:`.
+- While the call is out, the button takes the sheet's `:state(pending)` styles (`button:state(pending) { opacity: 0.5; }`). The answer arrives after what the call changed in the Feed and the store, so the component already shows the new data when the button lets go of them.
 - A call waits up to 3 seconds for a background script that is still starting, then up to 10 seconds for its answer.
 - It fails with `unavailable` (no background script runs, it stopped, or the person's session is not there), `timeout` (it took too long), `undefined` (there is no such function) or `error` (the function failed).
 - The markup reads `Service.ready`, `true` while the background script runs.
@@ -2677,7 +2984,7 @@ The words of `allow` are apart by spaces, each once.
 
 **Private data.** `Media`, `User.picture`, `Notifications`, `Calendar` and `Focus` come from the session of the person who locked the computer. They must be declared even when only the markup reads them; undeclared, those objects are empty.
 
-**Methods that need no declaration.** The methods of `Screen`, `Component`, `Wallpaper` and `Theme` need no declaration and are not on the install confirmation; see [Built-in methods](#interaction-methods).
+**Methods that need no declaration.** The methods of `Screen`, `Component` and `Wallpaper` need no declaration and are not on the install confirmation; see [Built-in methods](#interaction-methods).
 
 <a id="permissions-other"></a>
 
@@ -3042,7 +3349,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
-  - a panel's place, size and rotation: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+  - a panel's place, size, rotation, tilt and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.rotate-y`, `p1.rotate-x`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
@@ -3061,7 +3368,7 @@ evening\
 parser pack evening Evening.altheme
 ```
 
-An `.altheme` is a zip file whose entries are stored without compression. `parser check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
+An `.altheme` is a zip file whose entries are stored without compression. For its wallpaper, background music, layers and fonts, see [Theme package format](theme-package.md). `parser check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
 
 <a id="tools"></a>
 
@@ -3118,7 +3425,7 @@ alc app                                                      # packs it and open
 
 `parser` is installed with AnimeLogon from 1.1 on, as `parser.exe` in its install folder, and alc runs that one. The commands below call it `parser`; run it by its path in the install folder, for instance `& "$env:ProgramFiles\AnimeLogon\parser.exe" check my-component`.
 
-`skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer; such a build has a `parser` of its own as well. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+`skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer; such a build has a `parser` of its own as well. [Building AnimeLogon](https://github.com/helloyork/AnimeLogon/blob/develop/documentation/building.md) in its repository says how; the programs end up in `build\x64\bin\Release\`:
 
 ```powershell
 git clone https://github.com/helloyork/AnimeLogon.git
@@ -3140,15 +3447,33 @@ parser pack my-component my-component.alcomp  # checked, then packed
 parser check theme-folder                     # a theme package's folder
 parser pack theme-folder out.altheme
 parser builtin clock                          # a built-in component's component.alc, to start from
+parser builtin clock --lang en                # the same with its words in English alone, half as long
 parser templates                              # the templates a new project can start from
 parser template clock my-clock                # the clock template, written into the folder my-clock
 ```
 
 - What begins with a dot in a folder (`.alc\`, `.git\`, `.gitignore` and the like) is neither checked nor packed, and the same folder always packs into the same bytes.
 - Every command takes `--json`, for editors and scripts to read what it says.
-- It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. A `segment` naming a part the image does not have is an error.
+- It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. It warns of a `segment` naming a part the image does not have.
 - It prints the component's [install confirmation](#permissions-confirmation).
 - It notes things to look at: a ready-made group outside `<properties>`, a ready-made group no panel names, functions the markup calls that a script does not seem to define, and the like.
+- It warns of what is accepted and then shows nothing, or not what was meant: a value in a style that its property never takes, such as a length without a unit; an expression in a `style="..."` that can be `nil`, `true` or `false`; a font's name without quotes; a field an object does not have, such as `{Time.txt}`; a picture that is not in `assets/`; a `<number>` whose slider moves in steps too large for its default. Each warning says what to write instead.
+
+<a id="tools-templates"></a>
+
+#### Templates
+
+`alc new <folder> --template <name>`, or `parser template <name> <folder>`, starts a component from one of these:
+
+| Template | What it is |
+|---|---|
+| `minimal` | Words of the person's own in a colour they pick: the smallest start. |
+| `clock` | The time and date in a corner, with settings for the seconds, the colour and the corner. |
+| `adjustable-clock` | The time and date, each with a text style of its own, and text effects, a shadow and a background plate: the ready-made groups. |
+| `picture-ring` | A picture the person chooses, with the sound that plays as bars around it. |
+| `todo` | Tasks filled in on the Component data page and ticked on the lock screen, with a background script. |
+| `weather` | The temperature from a public weather service, with a `<fetch>` and no script. |
+| `theme` | A theme package's folder. |
 
 <a id="tools-skin-preview"></a>
 
@@ -3561,7 +3886,7 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-media` | Playing, pausing and seeking |
 | `format2-cover` | The album cover and the account picture cut to circles |
 | `format2-details` | More shown when space is pressed |
-| `format2-wallpaper` | Switching theme and setting the background music's volume |
+| `format2-wallpaper` | Muting the background music and setting its volume |
 | `format2-chime` | A chime on the hour and a click on a button |
 | `format2-system` | The processor, memory and network, with a chart of the last minute |
 | `format2-reflection` | A spectrum with a reflection |
@@ -3574,4 +3899,4 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-weather` | The weather from a background script, with an optional token |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
 
-The built-in components are good references too: `parser builtin` lists them all, and `parser builtin <id>` (`parser builtin clock`, for one) prints its `component.alc`.
+The built-in components are good references too: `parser builtin` lists them all, and `parser builtin <id>` (`parser builtin clock`, for one) prints its `component.alc`; `--lang en` prints it with its words in English alone.

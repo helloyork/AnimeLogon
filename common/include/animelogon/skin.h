@@ -27,6 +27,7 @@
 #include "animelogon/css.h"
 #include "animelogon/data.h"
 #include "animelogon/expr.h"
+#include "animelogon/tilt.h"
 #include "animelogon/xml.h"
 
 namespace animelogon {
@@ -112,7 +113,9 @@ struct Skin {
 // Values by setting id. Missing or unusable values fall back to the setting's default.
 using Values = std::map<std::wstring, std::wstring>;
 
-bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
+// `unknown` gets whether what is wrong is an element, attribute, setting or format this version does not
+// know, which a later one may.
+bool Parse(std::string_view utf8, Skin *skin, std::wstring *error, bool *unknown = nullptr);
 // A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
 // kinds (a text or a place as Text, a switch with "on" and "off", a picture as Picture), and the
 // component itself.
@@ -144,7 +147,8 @@ bool IsSettingId(const std::wstring &id);
 // element's name and the attribute's, as in p1.l1.t1.weight, and wins over the skin's own
 // value for that attribute.
 
-enum class Control { Slider, Choice, Color, Font, Toggle, Colors };
+// Plane: a panel's `plane` or `reflection-plane`, set by dragging corners on the theme page.
+enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture, Text, Plane };
 
 struct Adjustment {
     std::wstring key;  // e.g. p1.l1.t1.weight
@@ -185,9 +189,12 @@ struct PresetField {
     // unit the same value has on a format 1 panel.
     std::wstring unit;
     bool zeroNone = false;
+    // The field it is shown under: a switch, while it is on, or a choice, while `option` is chosen; empty for
+    // one shown on its own.
+    std::wstring parent, option;
 };
-// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop or
-// texteffects -- in the order offered; empty for any other word.
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects, textstyle,
+// blend or datetime -- in the order offered, one shown under another after it; empty for any other word.
 std::vector<PresetField> PresetFields(const std::wstring &preset);
 
 // --- a component's reflection ------------------------------------------------------------
@@ -196,19 +203,35 @@ std::vector<PresetField> PresetFields(const std::wstring &preset);
 // the mirror image starts at `gap` em beyond the edge, as strong as `opacity` there, and fades out
 // over `length` of the panel's extent across that edge. `angle` folds it about the edge in
 // perspective, as far as 75 degrees: towards the viewer (positive, like the other wall at a corner)
-// or away (negative, like a floor going back). `blur` softens it, em. A panel that names a
-// <reflection/> ready-made group in its `extend` (alc.h) is drawn with that group's values.
+// or away (negative, like a floor going back); `perspective` is how much of it shows, 1 as from an
+// eye 12 em away, 0 none: folded, then, it is only shorter, and its far end as wide as its near one.
+// `skew` slants it, its far end to a side, by that many degrees as seen on the display, as far as 60:
+// to the right, or downwards beyond a left or right edge, when positive. `blur` softens it, em. Of a panel that is turned
+// (Panel::rotate), the edges are those of the box around it as it is drawn, so that it is mirrored
+// straight down, up or to a side of the display and leans the other way; with `turn` they are the
+// panel's own, and its reflection turns with it. A panel that names a <reflection/> ready-made group
+// in its `extend` (alc.h) is drawn with that group's values. `lie`, the panel's own (`reflection-plane`,
+// alc::IsPlacement), is how it lies in place of its angle, perspective and skew, a person having laid its
+// far corners on something in the wallpaper; its `c` is per em.
 enum class Edge { None, Bottom, Top, Left, Right };
 struct Reflection {
     Edge edge = Edge::None;
-    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, blur = 0.0f;
+    bool turn = false;
+    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, perspective = 1.0f, skew = 0.0f, blur = 0.0f;
+    std::optional<tilt::Lie> lie;
     bool operator==(const Reflection &o) const {
-        return edge == o.edge && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle && blur == o.blur;
+        return edge == o.edge && turn == o.turn && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle &&
+               perspective == o.perspective && skew == o.skew && blur == o.blur && lie == o.lie;
     }
     bool operator!=(const Reflection &o) const { return !(*this == o); }
 };
+// A panel's `plane` ("none", or tilt::Plane's a b d e g h) and `reflection-plane` ("none", or tilt::Lie's
+// s b c); false, and `out` unchanged, for anything else: one that is seen from behind or edge on, or so much
+// larger or nearer than any corner could be dragged to. None is nothing.
+bool ParsePlane(const std::wstring &text, std::optional<tilt::Plane> *out);
+bool ParseLie(const std::wstring &text, std::optional<tilt::Lie> *out);
 // Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
-// the rest are numbers in their ranges.
+// turn a switch's (true, false, on, off); the rest are numbers in their ranges.
 bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
 // Sets one attribute of `r` from a value IsReflectionValue takes; false, and `r` unchanged, if it
 // does not take it.
@@ -225,9 +248,10 @@ enum class Case { None, Upper, Lower };
 // rounded corners around it.
 enum class Shape { Glow, Plate };
 
-// How a spectrum draws its bands: as bars, as a line through their tops, as the area under
-// that line, or (format 2's alone) as bars round a circle.
-enum class Mode { Bars, Line, Area, Ring };
+// How a spectrum draws its bands: as bars, as a line through their tops, or as the area under
+// that line; format 2's alone, as bars split into cells or as a dot at each band's tip. Format 2
+// sets them in a row or round a circle (Spectrum::ring).
+enum class Mode { Bars, Line, Area, Blocks, Dots };
 // Which way the bands reach from where they start: up from the bottom, down from the top, or
 // both ways from the middle. In a ring, up is outwards from its inner circle and down inwards
 // from its outer one.
@@ -236,8 +260,9 @@ enum class Direction { Up, Down, Both };
 enum class Bass { Left, Right, Middle };
 // How a spectrum's colours lie: from its left end to its right, from where the bands start to where
 // they reach, or each bar in the one colour its height reads off the gradient (a line or an area,
-// which has no bars, as Vertical).
-enum class Gradient { Horizontal, Vertical, Level };
+// which has no bars, as Vertical). Format 2 also: the whole gradient over each thing drawn, however
+// high it is -- a bar, a dot or the area from its foot to its top, a line across its own width.
+enum class Gradient { Horizontal, Vertical, Level, Own };
 
 // A colour at a place along a gradient, `at` from 0 to 1.
 struct Stop {
@@ -335,6 +360,20 @@ struct Spectrum {
     float idleOpacity = 1.0f;  // while nothing is heard, times the opacity
     float peak = 0.0f;         // the opacity of a mark held above each bar, times the opacity
     float inner = 0.5f;        // a ring's inner circle, as a share of its outer one (its box's)
+    // Format 2's own. `ring`: the bands round a circle in place of a row. `cells`: how many cells
+    // `Blocks` splits a band's whole reach into. `track`: the opacity, times the opacity, of each
+    // band's whole reach drawn under it (bars and dots) or of its cells not lit (blocks); 0 none.
+    // `spin`: seconds a ring takes to turn once, clockwise, or anticlockwise below 0; 0 still.
+    // `waves`: how many crests a ring's line (or area) has, one even wave round it whose crests all
+    // swell together with how loud the whole sound is; 0 follows the bands themselves. `drift`:
+    // seconds the wave takes to travel once round the ring, clockwise, or anticlockwise below 0; 0
+    // still.
+    bool ring = false;
+    int cells = 12;
+    float track = 0.0f;
+    float spin = 0.0f;
+    int waves = 0;
+    float drift = 0.0f;
 };
 
 // A text, a bar or a spectrum: what a line holds, in order.
@@ -459,6 +498,25 @@ struct Shadow {
     uint32_t color = 0xFF000000;
 };
 
+// A glow (format 2's ready-made <glow/>): what glows, grown by `spread` em, blurred in layers that reach
+// out to `radius` em and added up, drawn behind it in its own colours or all in `color`. `strength` is
+// how dense the light is: the higher, the further out it stays near solid; 0 draws none. `softness`,
+// 0 to 1: from light that stays by what glows to light spread out evenly to the radius. `whiten`, 0 to
+// 1: how far it turns white where it is densest, as a bright light does.
+struct Glow {
+    float strength = 1.0f, radius = 0.3f, spread = 0.0f, softness = 0.5f, whiten = 0.0f;  // radius and spread in em
+    bool own = true;                                      // its own colours; false: `color`
+    uint32_t color = 0xFFFFFFFF;
+};
+constexpr size_t kMaxGlows = 4;  // glows of one panel, or of one element
+// The <glow/>'s values by its attributes' names (strength, radius, softness, spread, whiten, tint, color); a value that
+// is not one of them leaves that one as it was.
+void ReadGlow(const std::vector<std::pair<std::wstring, std::wstring>> &attributes, Glow *glow);
+bool operator==(const Glow &a, const Glow &b);
+inline bool operator!=(const Glow &a, const Glow &b) { return !(a == b); }
+// How far past what glows its light reaches, em: what is drawn for it must have that much room.
+inline float GlowReach(const Glow &g) { return g.strength > 0.0f ? g.radius + g.spread : 0.0f; }
+
 // --- format 2's boxes ------------------------------------------------------------------------
 //
 // A format 2 component written with HTML elements and CSS (alc.h) is evaluated into one tree of
@@ -515,7 +573,8 @@ struct Box {
     enum class Kind : uint8_t { Element, Text, Break };
     Kind kind = Kind::Element;
     // Element: div, p, span, b, strong, i, em, s, small, img, button, input, svg, spectrum, chart;
-    // ::before and ::after for the boxes those make.
+    // ::before and ::after for the boxes those make; ::backdrop, ::edge and ::sheen for those of a
+    // ready-made backdrop.
     std::wstring tag;
     // Element: its computed style. Text and Break: their parent's.
     css::Style style;
@@ -529,6 +588,16 @@ struct Box {
     std::shared_ptr<const Svg> svg;
     // input type="range": how full it is, 0..1; negative while the value is not known.
     float fraction = -1.0f;
+    // A part of a ready-made backdrop: painted before its holder's own background, and not cut by what
+    // the holder clips.
+    bool behind = false;
+    // Of a plate: it is as much wider than its insets say, on each side, as what its holder holds stands out there.
+    bool encloses = false;
+    // Of those, a plate the panel's reflection is mirrored beyond, as it is beyond the panel's own.
+    bool mirrors = false;
+    // The gradient that fills the words in it which take one (css::Style::inked), over its border box,
+    // its end colours going on past it. Words take that of the nearest box that has one.
+    std::shared_ptr<const css::Gradient> letters;
     // What it carries besides its look: its key, the attributes that ease, its way in and out.
     Live live;
     // Its <button> or <input>, by its place in Resolved::buttons; -1 for none. An element with
@@ -538,6 +607,8 @@ struct Box {
     bool pointer = false;
     // The animations it plays (animation-name), resolved against its own style.
     std::vector<BoxAnimation> animations;
+    // The glows of the <glow/> ready-made groups it extends: it and all it holds glowing.
+    std::vector<Glow> glows;
     // A text whose words are one number in tween() or spring(): the number, and its decimals.
     bool counts = false;
     double number = 0.0;
@@ -559,6 +630,8 @@ struct Panel {
     Align align = Align::Auto;
     std::vector<Line> lines;
     std::vector<Shadow> shadows;
+    // Format 2: its glows, from the <glow/> ready-made groups it extends, all it draws glowing.
+    std::vector<Glow> glows;
     float backdrop = 0.0f;  // opacity of what is behind the panel's ink
     uint32_t backdropColor = 0xFF000000;
     Shape backdropShape = Shape::Glow;
@@ -581,6 +654,23 @@ struct Panel {
     // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
     // not turned, so turning it never moves it.
     float rotate = 0.0f;
+    // Format 2: how the whole panel, its reflection too, is tilted once it is turned, which a person can
+    // always set (alc::IsPlacement): degrees about a level line, its top going away from the viewer when
+    // positive, and about an upright one, its right going away; and how strongly that shows perspective, 1
+    // as from an eye 12 em away, 0 none. It is drawn flat and seen from an eye of its own (tilt.h).
+    float rotateX = 0.0f, rotateY = 0.0f, perspective = 1.0f;
+    // Or, in place of those three, the plane it is seen on (tilt::Plane, about the point its anchor holds, its
+    // g and h per em), which a person gives it by its four corners.
+    std::optional<tilt::Plane> plane;
+    bool Tilted() const { return plane || rotateX != 0.0f || rotateY != 0.0f; }
+    // Format 2: seconds the panel waits, from the moment the wallpaper is up, before anything of its
+    // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
+    // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.
+    float delay = 0.0f;
+    // Format 2: how many times as large as the component's markup makes it a theme or a person has made
+    // the panel -- by its size, and by its width where it may be resized freely. 1 when no larger. One
+    // made larger may run past the display; what does not fit at its own size is drawn smaller (SkinView).
+    float grown = 1.0f;
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;
@@ -649,6 +739,8 @@ struct Resolved {
     std::vector<Panel> panels;
     std::vector<Button> buttons;
     std::vector<Sound> sounds;
+    // The locale its words are in, where the component has a language of its own (<datetime/>); empty for the clock's.
+    std::wstring language;
     // A format 2 component's images (alcrender.h), for the images its panels show.
     std::shared_ptr<const alc::Images> images;
     // The pictures from data its images show (alc::IsDataPicture), by the value their src has.
@@ -700,6 +792,11 @@ bool Listens(const Resolved &skin);
 // are not counted, as they move only when what the panel shows changes; nor are animated images,
 // which a picture of one moment shows at their poster (SkinView::SetPosters).
 bool MovesOnItsOwn(const Panel &panel);
+// What `skin` is laid over what is under it with: its first panel's that blends. A picture of it alone
+// over nothing has nothing to blend with: whoever lays that over a picture blends it there.
+Blend BlendOf(const Resolved &skin);
+// A blend as CSS's mix-blend-mode names it.
+const wchar_t *CssName(Blend blend);
 // How opaque what a panel draws behind its words is: format 1's backdrop; in a panel written with
 // HTML elements, the most opaque box its top-level <div> paints below its content (positioned at a
 // negative z-index), such as a plate or glow drawn by ::before.

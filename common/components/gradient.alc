@@ -26,6 +26,7 @@
     <option value="linear" label="线性"/>
   </choice>
 
+  <blend/>
   <animation/>
 </settings>
 
@@ -37,7 +38,7 @@
      size="10"
      margin="0"
      resize="none"
-     extend="animation"
+     extend="animation blend"
      class="band {edge}"
      class:smooth={Settings.curve == 'smooth'}
      style="opacity: {Settings.strength}; --c: {sub(Settings.color, 1, 7)}; width: {across and 100 or Settings.reach * 100}vw; height: {across and Settings.reach * 100 or 100}vh">

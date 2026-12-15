@@ -3,6 +3,8 @@
 #include <atomic>
 
 #include "animelogon/gpu.h"
+#include "animelogon/gpulost.h"
+#include "animelogon/log.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -11,13 +13,34 @@ namespace {
 
 std::atomic<long> g_chosen{0};
 
+// This thread's device, while anybody holds it.
+thread_local std::weak_ptr<PreviewDevice> t_held;
+
 }  // namespace
 
-bool PreviewDevice::Stale() const { return chosen != g_chosen.load() || device->GetDeviceRemovedReason() != S_OK; }
+bool PreviewDevice::Stale() const {
+    if (chosen != g_chosen.load()) return true;
+    const HRESULT removed = device->GetDeviceRemovedReason();
+    if (removed == S_OK) return false;
+    // Said once for the device, however many of those holding it ask.
+    if (!told.exchange(true))
+        ALOG(L"preview: the graphics device is lost; its removed reason is %s -- another is made",
+             gpu::RemovedReason(removed).c_str());
+    return true;
+}
 
 std::shared_ptr<PreviewDevice> SharedPreviewDevice() {
-    thread_local std::weak_ptr<PreviewDevice> held;
-    if (std::shared_ptr<PreviewDevice> made = held.lock(); made && !made->Stale()) return made;
+    if (std::shared_ptr<PreviewDevice> made = t_held.lock(); made && !made->Stale()) return made;
+    std::shared_ptr<PreviewDevice> made = MakePreviewDevice();
+    if (made) t_held = made;
+    return made;
+}
+
+void AdoptPreviewDevice(const std::shared_ptr<PreviewDevice> &device) {
+    if (device && !device->Stale()) t_held = device;
+}
+
+std::shared_ptr<PreviewDevice> MakePreviewDevice() {
     auto made = std::make_shared<PreviewDevice>();
     // Read before the card is: one chosen meanwhile leaves this device stale rather than
     // used on the old one.
@@ -29,7 +52,6 @@ std::shared_ptr<PreviewDevice> SharedPreviewDevice() {
                                  reinterpret_cast<void **>(made->factory.GetAddressOf()))) ||
         FAILED(made->factory->CreateDevice(dxgi.Get(), &made->d2d)))
         return nullptr;
-    held = made;
     return made;
 }
 

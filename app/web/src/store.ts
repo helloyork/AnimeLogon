@@ -4,36 +4,55 @@
 import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
 import { list, setLang, t, tn, type Key } from './i18n';
-import { listen, send } from './native';
-import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { componentLayerUrl, EDITOR, listen, send } from './native';
+import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview, setValues } from './preview';
 import { onSnapshot } from './editor/eyedropper';
+import { previewTook } from './editor/exposed';
+import { thumbMade } from './editor/fxthumbs';
+import { keysAt } from './editor/keying';
+import { presetAnswered, setPresetPictures, setPresets } from './editor/ownpresets';
 import { flushDrafts } from './feed/drafts';
-import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, ThemePage, Workshop } from './types';
+import { arranged } from './library/arrange';
+import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setEyesFound, setEyesReach, setHit, setOffsets, setWeights } from './editor/scene';
+import type { PublishForm } from './steam/publish';
+import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
 export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'plugins';
 
 export interface Selection {
-  inst: string | null;  // an instance id, or 'wallpaper' for a scene's layers
-  part: string | null;  // p1, or p1.l1.t1
+  // An instance's id, a layer's, 'wallpaper' for what the wallpaper draws, or THEME_SETTINGS. With none, what
+  // is under them all is shown: the theme in the first window, its background in the Editor.
+  // A layer of a project's animated picture goes by its own id too (editor/scene.ts).
+  inst: string | null;
+  part: string | null;  // p1, or p1.l1.t1; of a picture's layer, one of its effects
 }
 
+// The settings of a project's theme as a whole, in the Editor's list; not an id an instance can have.
+export const THEME_SETTINGS = '#theme';
+
 export type Dialog = { id: number } & (
-  | { kind: 'problem'; text: string }
+  | { kind: 'problem'; text: string; title?: string }
   | { kind: 'monitor'; theme: string }
-  | { kind: 'name'; title: string; value: string; action: string; run: (name: string) => void }
+  | { kind: 'name'; title: string; value: string; action: string; free?: boolean; run: (name: string) => void }  // `free`: no administrator is asked
   | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
-  | { kind: 'newTheme' }
+  | { kind: 'presets' }  // the author's own presets: to rename, delete, export and import (dialogs/Presets.tsx)
+  | { kind: 'shortcuts' }  // the Editor's keys (dialogs/Shortcuts.tsx)
   | { kind: 'wallpaper' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
   | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
-  | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
+  | { kind: 'import' }  // what to import
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
-  | { kind: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }  // whether a theme's pictures go with it
+  | { kind: 'export'; theme: string; pictures: number; fonts: boolean }  // whether a theme's or the project's pictures are exported with it, and a theme's fonts beside it
+  // A theme or component of the person's, to the Steam Workshop, or with '' an item's details; `form` and
+  // `error` after an upload that failed.
+  | { kind: 'publish'; source: string; form?: PublishForm; error?: string }
+  | { kind: 'publishComponent' }  // which component to publish
+  | { kind: 'age' }  // the date of birth, before mature Workshop items are shown
   | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
@@ -41,6 +60,9 @@ export interface State {
   env: Environment;
   lib: Library | null;
   open: OpenTheme | null;
+  project: Project | null;          // the Editor's: the project whose theme is open
+  recent: RecentProject[] | null;   // the projects opened before, the last first; null until asked for
+  moved: number;                    // the last move of the stack the native side has made (stacking.tsx)
   clock: string;                    // the clock as the logon screen words it now
   view: 'library' | 'theme' | 'rotation';
   rotationList: number;             // on the rotation's page: the list whose settings are shown
@@ -49,9 +71,12 @@ export interface State {
   // Which page of the open theme the stage shows and the panel lists: the lock screen, or the
   // sign-in screen of a theme that has something there (pagesOf).
   themePage: ThemePage;
+  also: string[];                   // layers of a project's picture selected beside sel.inst
+  inGroup: string | null;           // the group of it that was gone into: what is in it is picked by itself
+  stageWhy: string;                 // why the picture on the stage is not the newest, or empty
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
-  busy: { label: string; percent: number } | null;
+  busy: { label: string; percent: number; cancellable: boolean } | null;
   diagnosing: boolean;              // the diagnostics are being written (settings page)
   noVideo: boolean;                 // a video would not play here: stills from now on
   tick: number;                     // the minute, so pictures with a clock are fetched again
@@ -75,22 +100,31 @@ export interface State {
   // On a theme's page, the panel lists the components to add in place of the adjustments; the one
   // pointed at in that list shows, faded, on the stage where it would go.
   adding: boolean;
+  addUnder: boolean;                // it goes under every layer, rather than on top
   addHover: string | null;
+  // In the Editor, the effect browser is there in place of the adjustments (editor/EffectBrowser.tsx).
+  browsing: boolean;
   // The logs and last crash of the component whose details are open, as the native side last read
   // them (asked for with the op componentLog when the details open).
   componentLog: ComponentLog | null;
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, examples: [], importable: { video: [], picture: [], scene: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
   lib: null,
   open: null,
+  project: null,
+  recent: null,
+  moved: 0,
   clock: '',
   view: 'library',
   rotationList: 0,
   tab: 'mine',
   sel: { inst: null, part: null },
   themePage: 'lock',
+  also: [],
+  inGroup: null,
+  stageWhy: '',
   screen: 0,
   hover: null,
   busy: null,
@@ -106,7 +140,9 @@ let state: State = {
   feedFocus: null,
   feedTheme: null,
   adding: false,
+  addUnder: false,
   addHover: null,
+  browsing: false,
   componentLog: null,
 };
 const listeners = new Set<() => void>();
@@ -116,15 +152,15 @@ export function setState(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const f of listeners) f();
 }
-const subscribe = (f: () => void) => {
+export const subscribe = (f: () => void) => {
   listeners.add(f);
   return () => { listeners.delete(f); };
 };
-export const useStore = () => useSyncExternalStore(subscribe, getState);
+export const useStore = () => useSyncExternalStore(subscribe, getState, getState);
 
 /* --- toasts: shown by the Toaster in App --- */
 // A toast's button: its label, and the message it sends the native side.
-export interface ToastAction { label: string; op: string }
+export interface ToastAction { label: string; op: string; args?: Record<string, unknown> }
 const toastListeners = new Set<(text: string, action?: ToastAction) => void>();
 export const onToast = (f: (text: string, action?: ToastAction) => void) => {
   toastListeners.add(f);
@@ -162,7 +198,19 @@ export function closeDialog(id: number) {
 }
 
 /* --- what the library says --- */
-export const themeOf = (id: string) => state.lib?.themes.find(t => t.id === id);
+// The open project's theme is among the native side's, as its page works as any theme's does; it is kept
+// apart here, so that no list of themes has it. A state may name it before the project is known, or after
+// it was closed: every project known here is kept in mind.
+const projects = new Set<string>();
+let projectTheme: ThemeEntry | undefined;
+function installed(lib: Library): Library {
+  projectTheme = lib.themes.find(t => projects.has(t.id));
+  return projectTheme ? { ...lib, themes: lib.themes.filter(t => !projects.has(t.id)) } : lib;
+}
+export const themeOf = (id: string) => state.lib?.themes.find(t => t.id === id) ?? (projectTheme?.id === id ? projectTheme : undefined);
+// A theme whose arrangement is someone else's, as far as this computer knows: it came from the Workshop or
+// with a plugin, or names an author. A Wallpaper Engine wallpaper names one too, but only its picture is theirs.
+export const byOthers = (t: ThemeEntry) => !t.builtIn && (!state.lib?.forProjects.includes(t.id) || (!!t.author && !t.credit.workshop));
 export const perMonitor = () => state.lib?.settings.monitorMode === 'per-monitor';
 export const spanning = () => state.lib?.settings.monitorMode === 'span' && state.env.monitors.length > 1;
 export function mainMonitor(): Monitor {
@@ -219,11 +267,6 @@ const KINDS: Record<string, Parameters<typeof t>[0]> = {
   scene: 'kind.scene', video: 'kind.video', image: 'kind.image', plugin: 'kind.plugin', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
 };
 export const kindName = (k: string) => (KINDS[k] ? t(KINDS[k]) : '');
-export function ratioLabel(w: number, h: number) {
-  const known = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3], [3, 2]], r = w / h;
-  const best = known.reduce((a, b) => (Math.abs(b[0] / b[1] - r) < Math.abs(a[0] / a[1] - r) ? b : a));
-  return best[0] + ':' + best[1];
-}
 
 /* --- the open theme --- */
 export function instOf(id: string | null): Instance | SceneControls | undefined {
@@ -231,6 +274,7 @@ export function instOf(id: string | null): Instance | SceneControls | undefined 
   if (!t || !id) return undefined;
   return id === 'wallpaper' ? t.wallpaper.scene : t.instances.find(i => i.id === id);
 }
+export const layerOf = (id: string | null): ThemeLayer | undefined => state.open?.layers.find(l => l.id === id);
 export const multiPanel = (id: string | null) => {
   const i = instOf(id);
   return !!i && (i.panels ?? 1) > 1;
@@ -246,16 +290,21 @@ export const panelOf = (sel: Selection) =>
 export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */
-// A theme's page sits under the library's: the library's tab stays chosen while it is open.
+// The Editor, to make a new project of theme `id`, or as it is.
+export const openEditor = (id = '') => send('editor', { theme: id });
+// The theme library, from the Editor.
+export const showLibrary = () => send('showMain', { what: 'library' });
+// A theme's page is the first window's, under the library's tab.
 export function openTheme(id: string) {
+  if (EDITOR) return send('showMain', { what: 'theme:' + id });
   resetPreview();
-  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null });
+  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null, browsing: false });
   send('open', { theme: id, seq: ++pv.seq });
 }
-// Back to the list of themes, closing the open one.
+// Back to the library, closing the open theme.
 export function leaveTheme() {
   send('close');
-  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null });
+  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null, browsing: false });
 }
 
 /* --- the pages of a theme --- */
@@ -279,18 +328,29 @@ export function showPage(page: ThemePage) {
   if (page === state.themePage || !pagesOf().includes(page)) return;
   // The marks of the program's parts are those of the frame shown, which is the other page's now.
   pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper');
-  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
+  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null, browsing: false });
 }
 
 /* --- adding components on a theme's page --- */
 // Where a component dropped on the stage is to go, in fractions of the stage, until the native side
 // says which instance it became.
-let dropAt: { x: number; y: number } | null = null;
+// One added under every layer of a project's picture: which component, and the gesture its adding is, which its
+// place set after is part of, so that they are one step to undo (placeUnder).
+let dropAt: { x: number; y: number } | null = null, under = '', underGesture = 0;
 export function addComponent(component: string, at?: { x: number; y: number }) {
   dropAt = at ?? null;
-  send('add', { component, seq: ++pv.seq });
+  under = state.addUnder && !at && state.project ? component : '';
+  underGesture = under ? newGesture() : 0;
+  send('add', { component, ...(state.addUnder ? { to: 0 } : {}), ...(underGesture ? { gesture: underGesture } : {}), seq: ++pv.seq });
   setState({ adding: false, addHover: null });
 }
+// The list of components to add, for one on top of the others or with `under` one under every layer.
+export function startAdding(under = false) {
+  underPlaces.clear();
+  setState({ adding: true, addUnder: under, addHover: null, browsing: false });
+}
+// The effect browser, for an effect on the layer selected.
+export const startBrowsing = () => setState({ browsing: true, adding: false, addHover: null });
 // The new instance's first panel, centred on where it was dropped: its offsets are percentages of
 // the display from the anchor (editor/geometry.ts).
 function placeDropped(instance: string) {
@@ -302,31 +362,177 @@ function placeDropped(instance: string) {
   endGesture();
 }
 
-/* --- the order the open theme's components are drawn in --- */
+// Where a component added under every layer of a project's picture goes, as the list shows it while it is pointed at
+// (Canvas.tsx) and as it is placed once added: where its own settings put it, unless the layers would hide most of it
+// there. Then, of some places across the picture, the nearest where they cover some of it and leave most to be seen,
+// so that it is seen to be under them; where none does, the one they cover least. Its middle `from` and `to`, in
+// fractions of the stage, and how many of nine points of it they cover there. Found once for each component while the
+// list is open.
+export interface UnderPlace { from: { x: number; y: number }; to: { x: number; y: number }; covered: number }
+const underPlaces = new Map<string, Promise<UnderPlace | null>>();
+export function underPlace(component: string): Promise<UnderPlace | null> {
+  let place = underPlaces.get(component);
+  if (!place) underPlaces.set(component, (place = findUnderPlace(component)));
+  return place;
+}
+// Most of nine points of it that the layers may cover where it is still seen well enough.
+const LEAVES_SEEN = 4;
+async function findUnderPlace(component: string): Promise<UnderPlace | null> {
+  const width = pv.width, height = pv.height;
+  if (!width || !height) return null;
+  // What it draws by itself where it places itself on the stage (native.ts componentLayerUrl), as a box.
+  const box = await drawnBox(componentLayerUrl(component, width, height, state.tick));
+  if (!box) return null;
+  const w = box.right - box.left, h = box.bottom - box.top, from = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+  // How many of nine points of it a layer other than the background is over, or a component, centred at `c`.
+  const others = pv.bounds.filter(b => b.instance !== 'wallpaper');
+  const covered = async (c: { x: number; y: number }) => {
+    const points = [0.15, 0.5, 0.85].flatMap(v => [0.15, 0.5, 0.85].map(u => ({ x: c.x + (u - 0.5) * w, y: c.y + (v - 0.5) * h })));
+    const tops = await Promise.all(points.map(q => askHit(q.x, q.y)));
+    return points.filter((q, i) => (tops[i][0] && !isGround(tops[i][0]))
+      || others.some(b => q.x * width >= b.left && q.x * width <= b.right && q.y * height >= b.top && q.y * height <= b.bottom)).length;
+  };
+  const here = await covered(from);
+  if (here <= LEAVES_SEEN) return { from, to: from, covered: here };
+  // Some places across and down the picture, inside it with a little room.
+  const span = (size: number, n: number) => Array.from({ length: n }, (_, i) => (size >= 0.9 ? 0.5 : 0.03 + size / 2 + ((0.94 - size) * i) / (n - 1)));
+  const places = span(h, 3).flatMap(y => span(w, 5).map(x => ({ x, y })));
+  const counts = await Promise.all(places.map(covered));
+  const far = (a: { x: number; y: number }) => Math.hypot(a.x - from.x, a.y - from.y);
+  const partly = (n: number) => n > 0 && n <= LEAVES_SEEN;
+  let best = -1;
+  places.forEach((c, i) => {
+    if (best < 0) best = i;
+    else if (partly(counts[i]) !== partly(counts[best])) { if (partly(counts[i])) best = i; }
+    else if (partly(counts[i]) ? far(c) < far(places[best]) : counts[i] < counts[best] || (counts[i] === counts[best] && far(c) < far(places[best]))) best = i;
+  });
+  return counts[best] < here ? { from, to: places[best], covered: counts[best] } : { from, to: from, covered: here };
+}
+// The box of what is not transparent in a picture, in fractions of it; null for none.
+async function drawnBox(url: string): Promise<{ left: number; top: number; right: number; bottom: number } | null> {
+  try {
+    const picture = await createImageBitmap(await (await fetch(url)).blob());
+    // A quarter of its size is near enough.
+    const w = Math.max(1, Math.round(picture.width / 4)), h = Math.max(1, Math.round(picture.height / 4));
+    const g = new OffscreenCanvas(w, h).getContext('2d')!;
+    g.drawImage(picture, 0, 0, w, h);
+    picture.close();
+    const a = g.getImageData(0, 0, w, h).data;
+    let left = w, top = h, right = -1, bottom = -1;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        if (a[(y * w + x) * 4 + 3] > 8) {
+          if (x < left) left = x;
+          if (x > right) right = x;
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+        }
+    return right < 0 ? null : { left: left / w, top: top / h, right: (right + 1) / w, bottom: (bottom + 1) / h };
+  } catch {
+    return null;
+  }
+}
+// The component just added under every layer goes to `to`, the middle of it in fractions of the stage, in the gesture it
+// was added in: one step with its adding, called that.
+export function moveAddedUnder(instance: string, to: { x: number; y: number }) {
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  setValues(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(to.x), 'p1.offset-y': pct(to.y) }, underGesture);
+}
+// The component just added there is placed so, and it is said whether it was moved and whether the layers cover it.
+async function placeUnder(instance: string) {
+  const component = under;
+  under = '';
+  if (!component) return;
+  const place = await underPlace(component);
+  // The state that has it comes after the word that it was added; gone meanwhile, by undo, it is left alone.
+  const there = () => !!state.open?.instances.some(i => i.id === instance);
+  for (let i = 0; i < 80 && !there(); i++) await new Promise(r => setTimeout(r, 50));
+  if (!place || !there()) return;
+  const moved = place.to !== place.from;
+  if (moved) moveAddedUnder(instance, place.to);
+  toast(t(moved ? 'layers.added_under_moved' : place.covered ? 'layers.added_under_hidden' : 'layers.added_under'));
+}
+
+/* --- the order the open theme's components and layers are drawn in --- */
 // The open theme's instances come from the bottom up: a later one is drawn over an earlier one.
 export const stackIndex = (id: string) => state.open?.instances.findIndex(i => i.id === id) ?? -1;
-// The open theme's instances drawn in the order `ids` gives, from the bottom up: every one of them once.
-export const setOrder = (ids: string[]) => send('order', { instances: ids, seq: ++pv.seq });
+export const stackItem = (id: string | null): StackItem | undefined => state.open?.stack.find(i => i.id === id);
+// Moves an item of the stack to place `to` of it, counted from the bottom. Where it may go is the native
+// side's to say (types.ts StackItem). Returns the move's number, which `moved` comes to once it is made.
+export function moveTo(id: string, to: number) {
+  send('move', { item: id, to, seq: ++pv.seq });
+  return pv.seq;
+}
 export type Restack = 'front' | 'forward' | 'backward' | 'back';
-// The order `how` gives instance `id`, from the bottom up, or null where it would stay where it is.
-// A step forward or backward goes past the next component drawn there, past any hidden ones on the
-// way; with none drawn there it goes to that end.
-export function restacked(id: string, how: Restack): string[] | null {
-  const list = state.open?.instances ?? [];
-  const at = list.findIndex(i => i.id === id), last = list.length - 1;
-  if (at < 0 || ((how === 'front' || how === 'forward') && at === last) || ((how === 'back' || how === 'backward') && at === 0)) return null;
-  const drawn = (n: number) => list[n].visible && !list[n].missing;
-  let to = how === 'front' ? last : 0;
-  if (how === 'forward') for (let n = at + 1; n <= last; n++) if (drawn(n)) { to = n; break; }
-  if (how === 'forward' && to === 0) to = last;
-  if (how === 'backward') for (let n = at - 1; n >= 0; n--) if (drawn(n)) { to = n; break; }
-  const ids = list.map(i => i.id).filter(x => x !== id);
-  ids.splice(to, 0, id);
-  return ids;
+// The place `how` takes an item to, or null where it would stay where it is.
+export function placeFor(id: string, how: Restack): number | null {
+  const item = stackItem(id);
+  if (!item) return null;
+  if (how === 'forward' || how === 'backward') return item[how];
+  return item[how === 'front' ? 'forward' : 'backward'] === null ? null : how === 'front' ? item.highest : item.lowest;
 }
 export function restack(id: string, how: Restack) {
-  const ids = restacked(id, how);
-  if (ids) setOrder(ids);
+  const to = placeFor(id, how);
+  if (to !== null) moveTo(id, to);
+}
+
+/* --- projects, in the Editor --- */
+export const askRecent = () => send('projectRecent');
+// What is done with one of those opened before, none of them open here; the list comes again after each.
+export const renameRecent = (p: RecentProject) =>
+  openDialog({ kind: 'name', title: t('dialog.rename_project.title'), value: p.name, action: t('dialog.rename.action'), free: true, run: name => send('projectListRename', { folder: p.folder, name }) });
+export const showRecent = (p: RecentProject) => send('projectListShow', { folder: p.folder });
+export function removeRecent(p: RecentProject) {
+  send('projectListRemove', { folder: p.folder });
+  toast(t('projects.removed', { name: p.name }));
+}
+// Where a new project goes: a folder of its own in Documents, or with `choose` one the person picks each
+// time. Kept in the page's own storage.
+const CHOOSE = 'projects.choose';
+export function choosesFolder(): boolean {
+  try {
+    return localStorage.getItem(CHOOSE) === 'yes';
+  } catch {
+    return false;
+  }
+}
+export function setChoosesFolder(on: boolean) {
+  try {
+    localStorage.setItem(CHOOSE, on ? 'yes' : 'no');
+  } catch { /* for this time only */ }
+}
+// A new project of a picture or a video the person picks, of nothing, or of an installed theme of theirs.
+// It opens in place of the one open, which is saved.
+export const newProject = (from: 'picture' | 'video' | 'empty' | 'theme', theme = '') => send('projectNew', { from, theme, choose: choosesFolder() });
+// One of an example, called as the example is.
+export const newFromExample = (example: string) => send('projectNew', { from: 'example', example, choose: choosesFolder() });
+// One opened before, or without `folder` one the person picks.
+export const openProject = (folder?: string) => send('projectOpen', folder ? { folder } : {});
+export const closeProject = () => send('projectClose');
+export const buildProject = () => send('projectBuild');
+// Opens the publish dialog for it (steam/state.ts).
+export const publishProject = () => send('projectPublish');
+// Its theme, written to a file the person names: whether the pictures they chose for its components go
+// with it is asked first, as when a theme is exported.
+export function writeProject() {
+  const count = (state.open?.instances ?? []).flatMap(i => i.settings ?? []).filter(st => st.kind === 'picture' && st.value).length;
+  if (count && state.project) openDialog({ kind: 'export', theme: state.project.id, pictures: count, fonts: false });
+  else send('projectExport', { pictures: false });
+}
+export function renameProject() {
+  const p = state.project;
+  if (p) openDialog({ kind: 'name', title: t('dialog.rename_project.title'), value: p.name, action: t('dialog.rename.action'), free: true, run: name => send('projectRename', { name }) });
+}
+// Asked for from the library. What is open is saved as it is, but can no longer be undone: that is asked.
+function projectOfTheme(id: string) {
+  if (state.lock) setState({ lock: null });
+  const now = state.project;
+  if (!now) return newProject('theme', id);
+  openDialog({
+    kind: 'confirm', title: t('dialog.project_of.title', { name: themeOf(id)?.name ?? '' }), action: t('dialog.project_of.action'),
+    body: [t('dialog.project_of.body', { name: now.name })],
+    run: () => newProject('theme', id),
+  });
 }
 // The rotation's page sits under the library's too, opened at list `list` (0 the main list, n the
 // n-th period), the one in force unless said.
@@ -339,10 +545,13 @@ export function openRotation(list = state.lib?.settings.rotation.active ?? 0) {
 // Goes to the settings and points out the sound setting that keeps something from being heard. The
 // theme open on its page stays open under the library's tab.
 export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
+  if (EDITOR) return send('showMain', { what });
   setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
 }
 
 export function setTab(tab: Tab) {
+  // The Editor has none of the other pages: they come up in the first window.
+  if (EDITOR && tab !== 'mine') return send('showMain', { what: tab });
   // The Feed page, locked by an administrator, opens only in a window with an administrator's
   // rights: this one asks to open itself again with them, and stays where it is if that is refused.
   if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
@@ -350,12 +559,55 @@ export function setTab(tab: Tab) {
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
   setState({ tab, hover: null });
 }
-export function select(inst: string | null, part: string | null = null) {
-  setState({ sel: { inst, part } });
+// The background of a project's picture is what is selected when nothing is.
+export function select(inst: string | null, part: string | null = null, also: string[] = []) {
+  setState({ sel: { inst: !part && isGround(inst) ? null : inst, part }, also });
 }
+// While a layer or a slider is dragged, the project comes with each step: the stage shows those, and the page, which
+// is drawn whole for each, takes the latest a few times a second. What ends the drag is taken at once.
+let steps = 0, later = 0, latest: Project | null = null;
+export function duringSteps(on: boolean) {
+  steps += on ? 1 : -1;
+}
+const STEP_MS = 120;
+function takeProject(project: Project | null) {
+  if (steps && project && state.project?.id === project.id) {
+    latest = project;
+    later ||= window.setTimeout(() => { later = 0; if (latest) showProject(latest); }, STEP_MS);
+    return;
+  }
+  showProject(project);
+}
+function showProject(project: Project | null) {
+  clearTimeout(later);
+  later = 0;
+  latest = null;
+  if (project) projects.add(project.id);
+  const lib = state.lib && installed({ ...state.lib, themes: projectTheme ? [...state.lib.themes, projectTheme] : state.lib.themes });
+  // What is selected of its picture may have gone with the edit, or with a step undone.
+  const was = state.project?.scene ?? null, now = project?.scene ?? null, at = findLayer(state.sel.inst, now);
+  const gone = state.sel.inst === CAMERA ? !now?.camera.motions.length : !!findLayer(state.sel.inst, was) && !at;
+  const also = state.also.filter(id => findLayer(id, now));
+  const lost = !!at && !!state.sel.part && !effectOf(at.layer, state.sel.part) && !chainOf(at.layer, state.sel.part, now);
+  const before = state.project;
+  // Its page is shown while there is one.
+  setState({
+    project, lib, view: project ? 'theme' : 'library', also: gone ? [] : also,
+    inGroup: findLayer(state.inGroup, now) ? state.inGroup : null,
+    // Filling the picture again, the lowest layer is the background, which is selected when nothing is.
+    ...(gone || (at && !state.sel.part && now!.layers[0].id === at.layer.id && at.layer.attributes.full === 'true') ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
+    ...(project ? {} : { adding: false, addHover: null, browsing: false, hover: null, stageWhy: '' }),
+  });
+  keysAt(before, project);
+}
+
+// Who waits for the answer to one of the project's messages, by its number; it says then what there is to say.
+const answers = new Map<number, (a: ProjectAnswer) => void>();
+export const onProjectAnswer = (seq: number, f: (a: ProjectAnswer) => void) => { answers.set(seq, f); };
 // Back, as a window's back button, Alt+Left or the mouse's back button go: up one level of where one
 // is (a part to its component, a component to the theme's list), out of a theme's page to the
-// library, and from the settings or the discover page back to the page left for them. Nothing while a dialog or the
+// library, and from the settings or the discover page back to the page left for them. In the Editor, whose
+// list is always there, from a component out of the project. Nothing while a dialog or the
 // lock-screen preview is over the page: Esc closes those.
 export function goBack() {
   if (state.dialogs.length || state.lock || state.setup) return;
@@ -363,15 +615,50 @@ export function goBack() {
   if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
   if (state.adding) return setState({ adding: false, addHover: null });
+  if (state.browsing) return setState({ browsing: false });
   const { inst, part } = state.sel;
   if (part) return select(inst === 'wallpaper' ? null : inst, null);
+  if (state.project) return closeProject();
   if (inst) return select(null);
   leaveTheme();
 }
 
+/* --- what shows at once --- */
+// The order of the themes and the favourites are shown before the native side has them, so each such change is
+// numbered, and what it says comes with the number of the last it had. What it said before it had them all keeps
+// those two as they are shown here.
+let shown = 0;
+const globalShown = (key: string, value: string | boolean) => send('global', { key, value: String(value), shown: ++shown });
+function asShown(lib: Library, had: number): Library {
+  if (had >= shown || !state.lib) return lib;
+  const themes = new Map(lib.themes.map(th => [th.id, th]));
+  return {
+    ...lib,
+    themes: arranged([...themes.keys()], state.lib.themes.map(th => th.id)).map(id => themes.get(id)!),
+    settings: { ...lib.settings, favorites: state.lib.settings.favorites.filter(id => themes.has(id)) },
+  };
+}
+
+/* --- the order of the library --- */
+// The themes of `group`, some of the library's, come to be in that order among the places they have.
+export function arrangeThemes(group: string[]) {
+  const { lib } = state;
+  if (!lib) return;
+  const themes = new Map(lib.themes.map(th => [th.id, th])), ids = arranged([...themes.keys()], group);
+  setState({ lib: { ...lib, themes: ids.map(id => themes.get(id)!) } });
+  globalShown('themeOrder', ids.join(','));
+}
+
 /* --- favourites --- */
 export const isFavorite = (id: string) => !!state.lib?.settings.favorites.includes(id);
-export const setFavorite = (id: string, on: boolean) => global('favorite.' + id, on);
+export function setFavorite(id: string, on: boolean) {
+  const { lib } = state;
+  if (lib) {
+    const others = lib.settings.favorites.filter(f => f !== id);
+    setState({ lib: { ...lib, settings: { ...lib.settings, favorites: on ? [...others, id] : others } } });
+  }
+  globalShown('favorite.' + id, on);
+}
 // Themes as they are offered to choose from: the favourites first, each group in the order given.
 // `favorites` defaults to the favourites as they are now.
 export function favoritesFirst<T extends { id: string }>(themes: T[], favorites = state.lib?.settings.favorites ?? []): T[] {
@@ -500,8 +787,9 @@ export function creditFlow(id: string) {
 export function resetFlow(id: string) {
   const th = themeOf(id);
   if (!th) return;
+  const others = byOthers(th);
   openDialog({
-    kind: 'confirm', title: t('dialog.reset.title'), action: t('dialog.reset.action'),
+    kind: 'confirm', title: t(others ? 'theme.restore' : 'dialog.reset.title'), action: t(others ? 'dialog.restore.action' : 'dialog.reset.action'),
     body: [t('dialog.reset.body', { name: th.name })],
     run: () => {
       if (state.open?.id === id) send('reset', { seq: ++pv.seq });
@@ -562,6 +850,7 @@ export function libraryTheme() {
 // The component's card on the Feed page, from a theme's page: that theme is chosen in the page's
 // list, and the theme stays open under the library.
 export function openFeed(component: string) {
+  if (EDITOR) return send('showMain', { what: state.open ? `feed:${component}:${state.open.id}` : 'feed' });
   setTab('feed');
   setState({ feedFocus: { component }, ...(state.open ? { feedTheme: state.open.id } : {}) });
 }
@@ -585,8 +874,9 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 // everything again in it.
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
-// `updatePage` are the newer version's setup program and release page, where the check found them.
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics') => send('link', { to });
+// `updatePage` are the newer version's setup program and release page, where the check found them;
+// `store` is AnimeLogon's page in Steam's store, as discover.json names it (the Discover page without Steam).
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'discover' | 'tutorials') => send('link', { to });
 // The check for a newer version, on or off; turned on, it asks now.
 export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,
@@ -595,17 +885,10 @@ export function workshopFlow(wallpaper: boolean) {
   send('workshop');
   openDialog({ kind: 'workshop', wallpaper });
 }
-// Bringing something in as a new theme: first what it is, then the file dialog for that kind
-// (app/src/importable.h) or Wallpaper Engine's wallpapers. Opened from another dialog, that one
-// stays under it until a kind is chosen, so Cancel goes back to it.
-export const importFlow = (from?: number) => openDialog({ kind: 'import', from });
-// The kind chosen: the dialog it was asked from closes, and the file dialog or Wallpaper Engine's
-// wallpapers follow.
-export function importKind(kind: ImportKind | 'workshop', from?: number) {
-  if (from !== undefined) closeDialog(from);
-  if (kind === 'workshop') workshopFlow(false);
-  else send('import', { kind });
-}
+// Bringing something in: first what it is (dialogs/Import.tsx), then, for a new theme from a file, the file dialog for that
+// kind (app/src/importable.h).
+export const importFlow = () => openDialog({ kind: 'import' });
+export const importKind = (kind: ImportKind) => send('import', { kind });
 
 // A web wallpaper from a folder the person picks (app/src/host.cpp ImportWebFolder), as a new theme
 // that takes clicks on the logon screen when `interactive`.
@@ -644,11 +927,14 @@ function receive(m: FromNative) {
       break;
     }
     case 'state': {
-      const patch: Partial<State> = { lib: m.library, open: m.open, clock: m.clock };
+      // The Editor: another project's theme, whose page starts afresh (App.tsx).
+      const other = EDITOR && m.open?.id !== state.open?.id;
+      if (other) resetPreview();
+      const patch: Partial<State> = { lib: asShown(installed(m.library), m.shown), open: m.open, clock: m.clock };
       if (state.view === 'theme' && !m.open) patch.view = 'library';
       const inst = state.sel.inst;
-      if (inst && m.open && !(inst === 'wallpaper' ? m.open.wallpaper.scene : m.open.instances.find(i => i.id === inst)))
-        patch.sel = { inst: null, part: null };
+      const there = (o: OpenTheme) => inst === THEME_SETTINGS || (inst === 'wallpaper' ? !!o.wallpaper.scene : o.stack.some(i => i.id === inst) || !!findLayer(inst) || (inst === CAMERA && !!state.project?.scene?.camera.motions.length));
+      if (other || (inst && m.open && !there(m.open))) patch.sel = { inst: null, part: null };
       // A page the theme no longer has anything on (its plugin updated, say): back to the lock screen.
       if (state.themePage !== 'lock' && !pagesOf(m.open).includes(state.themePage)) {
         patch.themePage = 'lock';
@@ -661,15 +947,53 @@ function receive(m: FromNative) {
     case 'snapshot': void onSnapshot(m); break;
     case 'toast': toast(m.text, m.action); break;
     case 'diagnostics': setState({ diagnosing: m.busy }); break;
-    case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
-    case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
-    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
+    case 'problem': openDialog({ kind: 'problem', text: m.text, title: m.title }); break;
+    case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0, cancellable: m.cancellable ?? true } : null }); break;
+    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); void placeUnder(m.instance); break;
     case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;
+    case 'edit': projectOfTheme(m.theme); break;
+    // The order it came to shows at once; the state that follows says where each may go now.
+    case 'moved': {
+      const open = state.open, byId = new Map(open?.stack.map(i => [i.id, i]));
+      const stack = m.stack.map(id => byId.get(id)).filter((i): i is StackItem => !!i);
+      setState({ moved: m.seq, ...(open && stack.length === open.stack.length ? { open: { ...open, stack } } : {}) });
+      break;
+    }
+    case 'project': takeProject(m.project); break;
+    case 'projectRecent': setState({ recent: m.projects }); break;
+    case 'projectCatalog': setCatalog(m); break;
+    case 'effectThumb': thumbMade(m); break;
+    case 'presets': setPresets(m); break;
+    case 'presetAnswer': presetAnswered(m); break;
+    case 'presetPictures': setPresetPictures(m); break;
+    case 'projectHit': setHit(m); break;
+    case 'projectWeights': setWeights(m); break;
+    case 'projectOffsets': setOffsets(m); break;
+    case 'projectEyes': setEyesFound(m); break;
+    case 'projectEyesReach': setEyesReach(m); break;
+    case 'projectArea': setArea(m); break;
+    case 'projectStage': setState({ stageWhy: m.why }); break;
+    case 'projectTry': previewTook(m.settings); break;
+    case 'projectAnswer': {
+      // What ended a drag without changing more than its last step did sends no project: the latest is taken now, so
+      // that whoever waited for the answer has the scene as it is.
+      if (!steps && latest) showProject(latest);
+      const waits = answers.get(m.seq);
+      answers.delete(m.seq);
+      if (waits) {
+        waits(m);
+        break;
+      }
+      if (m.why) openDialog({ kind: 'problem', text: m.why });
+      else if (m.ok && m.op === 'projectBuild') toast(t('project.built', { name: state.project?.name ?? '' }), { label: t('project.built.show'), op: 'showMain', args: { what: 'library' } });
+      else if (m.ok && m.op === 'projectExport') toast(t('project.written', { name: state.project?.name ?? '' }));
+      break;
+    }
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
-    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count, purpose: m.purpose, op: m.op }); break;
+    case 'export': openDialog({ kind: 'export', theme: m.theme, pictures: m.pictures, fonts: m.fonts }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });
@@ -704,9 +1028,24 @@ function receive(m: FromNative) {
 // Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
 // Or a component package was (.alcomp), which is imported into the component library: there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components') {
+// Or the Editor sends the person to something that is this window's: a component's data, the
+// component library, a sound setting, the library, a theme's page.
+function show(what: string) {
   if (state.setup) return;
-  if (what === 'feed') return setTab('feed');
+  const [page, component, theme] = what.split(':');
+  if (page === 'feed') {
+    setTab('feed');
+    // A project is no theme of this list: the component's card is at a theme that holds it, if any does.
+    const at = themeOf(theme) ? theme : state.lib?.components.find(c => c.id === component)?.users[0] ?? FEED_OTHER;
+    if (component) setState({ feedFocus: { component }, feedTheme: at });
+    return;
+  }
+  if (page === 'theme') {
+    setState({ lock: null, hover: null });
+    if (themeOf(component)) openTheme(component);
+    return;
+  }
+  if (what === 'sound' || what === 'video-sound' || what === 'greeting-sound') return showSoundSettings(what);
   if (what === 'components') return setTab('components');
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.

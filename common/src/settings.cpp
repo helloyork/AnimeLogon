@@ -259,14 +259,14 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         return true;
     }
     if (what == L"order") {
-        // Instance ids, each once, at most as many as a theme holds; none at all is no order.
+        // Ids of instances and layers, each once, at most as many as a theme holds; none at all is no order.
         std::vector<std::wstring> ids;
         for (size_t at = 0; at <= value.size();) {
             size_t comma = value.find(L',', at);
             if (comma == std::wstring_view::npos) comma = value.size();
             const std::wstring id(value.substr(at, comma - at));
             if (!theme::IsInstanceId(id) || std::find(ids.begin(), ids.end(), id) != ids.end() ||
-                ids.size() == theme::kMaxInstances)
+                ids.size() == theme::kMaxInstances + theme::kMaxSceneLayers)
                 return false;
             ids.push_back(id);
             at = comma + 1;
@@ -701,6 +701,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseThemeList(value, kRecentMax, &s.recent);
         } else if (key == L"favorites") {
             ok = ParseThemeList(value, kFavoritesMax, &s.favorites);
+        } else if (key == L"theme_order") {
+            ok = ParseThemeList(value, kThemeOrderMax, &s.themeOrder);
         } else if (key == L"disabled_plugins") {
             ok = ParsePluginList(value, kDisabledPluginsMax, &s.disabledPlugins);
         } else if (key == L"standalone_components") {
@@ -867,6 +869,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";
     out += L"favorites = " + JoinThemeList(s.favorites, kFavoritesMax) + L"\r\n";
+    out += L"theme_order = " + JoinThemeList(s.themeOrder, kThemeOrderMax) + L"\r\n";
     out += L"disabled_plugins = " + JoinThemeList(s.disabledPlugins, kDisabledPluginsMax) + L"\r\n";
     out += L"standalone_components = " + JoinThemeList(s.standaloneComponents, kStandaloneComponentsMax) + L"\r\n";
     out += L"rotation = " + std::wstring(s.rotation ? L"true" : L"false") + L"\r\n";

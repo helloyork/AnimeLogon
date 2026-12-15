@@ -25,3 +25,8 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .45);
 }
 .focus-at { flex: 1 1 auto; min-width: 0; color: var(--text-2); font-size: 12px; }
+
+/* The shape of a layer the list points at (editor/LayerMark.tsx), cut at the display's edges. */
+.layer-mark { position: absolute; inset: 0; z-index: 3; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.layer-mark > svg { position: absolute; }
+.layer-mark > img { position: absolute; max-width: none; }

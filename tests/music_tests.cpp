@@ -148,7 +148,7 @@ TEST(MusicInTheThemeFormat) {
     // A format after this one asks for a newer AnimeLogon.
     bool newer = false;
     std::wstring why;
-    CHECK(!theme::Parse(ThemeText("3", ""), theme::Form::Installed, &t, &why, &newer) && newer);
+    CHECK(!theme::Parse(ThemeText("4", ""), theme::Form::Installed, &t, &why, &newer) && newer);
 }
 
 TEST(MusicRefsBetweenPackageAndLibrary) {

@@ -3,8 +3,9 @@
 // its own, at the size the page shows the preview. Its frames come back as bitmaps, and the page's
 // pointer and the theme's values go to it, with the library's files its file properties name.
 //
-// Nothing here waits for web.exe: it starts in the background, and ending it, which takes up to two
-// seconds (web::Host::Stop), happens on a thread of its own.
+// Nothing here waits for web.exe: it is started on a thread of its own -- its device, its directory and
+// the process -- and so is ending it, which takes up to two seconds (web::Host::Stop). Until it has
+// started, the preview has no frame to give and has not failed.
 #pragma once
 
 #include <d3d11.h>
@@ -12,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -37,7 +39,8 @@ public:
 
     // Starts web.exe on the web wallpaper `wallpaper`, whose settings are `document`, at `width` x
     // `height` device pixels, `scale` of them to a CSS pixel, with `values` given to its properties.
-    // False, saying why, when it cannot be started.
+    // False, saying why, when it cannot be started at all; what goes wrong while it starts, on its own
+    // thread, Failed says later.
     bool Open(const animelogon::WallpaperInfo &wallpaper, const animelogon::websettings::Document &document,
               const animelogon::websettings::Values &values, int width, int height, float scale, std::wstring *why);
     // The theme's values now: the properties whose value changed are given to the page. False when they
@@ -77,13 +80,31 @@ public:
     // The last frame the page drew, as a canonical bitmap (bitmap.h): what the preview shows now.
     bool Still(std::vector<uint8_t> *bitmap, std::wstring *why) const;
     bool paused() const { return paused_; }
-    bool open() const { return host_ != nullptr; }
+    bool open() const { return host_ != nullptr || opening_ != nullptr; }
 
 private:
     struct Sound;
+    // web.exe being started on a thread of its own, and what that thread made, once it is done.
+    struct Opening {
+        std::mutex mutex;
+        bool done = false;
+        bool abandoned = false;  // closed meanwhile: the thread ends what it made
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        std::unique_ptr<animelogon::web::Host> host;
+        std::unique_ptr<animelogon::web::PageStorage> storage;
+        std::wstring scratch;
+        std::wstring why;
+    };
 
     void Close();
     void Quiet();
+    // Takes what the thread made once it is done: web.exe and its device, or why it did not start.
+    void Settle();
+    // Gives the page the properties whose value `now` differs from `was`.
+    void Give(const animelogon::websettings::Values &was, const animelogon::websettings::Values &now);
+    // Ends web.exe, its storage, device and directory on a thread of its own.
+    static void End(std::unique_ptr<animelogon::web::Host> host, std::unique_ptr<animelogon::web::PageStorage> storage,
+                    Microsoft::WRL::ComPtr<ID3D11Device> device, std::wstring scratch);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::unique_ptr<animelogon::web::Host> host_;
@@ -93,7 +114,9 @@ private:
     std::wstring scratch_;
     animelogon::websettings::Document document_;
     animelogon::websettings::Values values_;
+    animelogon::websettings::Values startedValues_;  // what web.exe is started with, until it has started
     animelogon::web::Files files_;  // what web.exe was handed
+    std::shared_ptr<Opening> opening_;
     int width_ = 0, height_ = 0;
     float scale_ = 1;
     unsigned long long started_ = 0;

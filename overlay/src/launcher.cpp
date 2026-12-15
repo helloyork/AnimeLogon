@@ -11,7 +11,10 @@
 #include <wtsapi32.h>
 
 #include <atomic>
+#include <mutex>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include "animelogon/instance.h"
@@ -22,6 +25,7 @@
 
 #include "backendservice.h"
 #include "componentdata.h"
+#include "endingwatch.h"
 #include "events.h"
 #include "livedata.h"
 #include "namespaces.h"
@@ -39,6 +43,8 @@ HANDLE g_stopEvent = nullptr;
 HANDLE g_goingDownEvent = nullptr;
 // Raised by an overlay parked dismissed (events.h), read when the console moves to another session.
 HANDLE g_dismissedEvent = nullptr;
+// Raised by an overlay whose watchdog is ending it (events.h): its ending is watched (endingwatch.h).
+HANDLE g_endingEvent = nullptr;
 // Set by the service handler after a resume from sleep or hibernation, handled by Supervise.
 std::atomic<bool> g_resumed{false};
 // Set once the settings app or uninstaller has asked for the sign-in background back.
@@ -76,6 +82,8 @@ void CreateEvents() {
     ResetEvent(g_goingDownEvent);
     g_dismissedEvent = events::Create(events::kDismissed);
     ResetEvent(g_dismissedEvent);
+    g_endingEvent = events::Create(events::kEnding);
+    ResetEvent(g_endingEvent);
 }
 
 void SetState(DWORD state, DWORD wait = 0) {
@@ -93,7 +101,8 @@ void SetState(DWORD state, DWORD wait = 0) {
     if (g_statusHandle) SetServiceStatus(g_statusHandle, &g_status);
 }
 
-DWORD FindWinlogon(DWORD session) {
+// The process called `name` in `session`, 0 when there is none.
+DWORD FindInSession(const wchar_t *name, DWORD session) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W pe{};
@@ -101,7 +110,7 @@ DWORD FindWinlogon(DWORD session) {
     DWORD found = 0;
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (_wcsicmp(pe.szExeFile, L"winlogon.exe") != 0) continue;
+            if (_wcsicmp(pe.szExeFile, name) != 0) continue;
             DWORD sid = 0;
             if (ProcessIdToSessionId(pe.th32ProcessID, &sid) && sid == session) {
                 found = pe.th32ProcessID;
@@ -111,6 +120,29 @@ DWORD FindWinlogon(DWORD session) {
     }
     CloseHandle(snap);
     return found;
+}
+
+DWORD FindWinlogon(DWORD session) { return FindInSession(L"winlogon.exe", session); }
+
+// Logs how long Windows had been up, and its logon screen with it, when this process started. Windows
+// puts the logon screen up without waiting for services, and nothing covers it before this one starts.
+void LogStart() {
+    FILETIME started{}, ended{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &started, &ended, &kernel, &user)) return;
+    const auto ticks = [](const FILETIME &t) { return (LONGLONG)(((ULONGLONG)t.dwHighDateTime << 32) | t.dwLowDateTime); };
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const double up = GetTickCount64() / 1000.0 - (ticks(now) - ticks(started)) / 1e7;
+    const DWORD session = WTSGetActiveConsoleSessionId();
+    const DWORD pid = session != 0xFFFFFFFF ? FindInSession(L"LogonUI.exe", session) : 0;
+    HANDLE logon = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    FILETIME shown{};
+    if (logon && GetProcessTimes(logon, &shown, &ended, &kernel, &user))
+        ALOG(L"launcher: started %.1f s after Windows, %.1f s after its logon screen (LogonUI.exe) in session %lu", up,
+             (ticks(started) - ticks(shown)) / 1e7, session);
+    else
+        ALOG(L"launcher: started %.1f s after Windows, with no logon screen up", up);
+    if (logon) CloseHandle(logon);
 }
 
 // Puts back the lock screen picture of everyone signed in -- at the console or not -- which only
@@ -221,7 +253,19 @@ HANDLE SpawnOverlay(DWORD session, bool dismissed, bool hadUser) {
 // leaves those of its components' and wallpapers' sandboxes. Profiles of processes still running
 // (this service's own backends, a new overlay) stay.
 void SweepSandboxes(const wchar_t *when) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> hold(one);
     if (const int n = animelogon::sandbox::SweepLeftovers()) ALOG(L"launcher: %d sandbox profiles left behind deleted %s", n, when);
+}
+
+// The same without waiting: while Windows starts, deleting one profile has been seen to take twenty
+// seconds, which no overlay may wait for.
+void SweepSandboxesAside(const wchar_t *when) {
+    try {
+        std::thread(SweepSandboxes, when).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: the next sweep finds them.
+    }
 }
 
 // Keeps one overlay alive in the console session. Returns when the stop event is set.
@@ -231,7 +275,8 @@ void Supervise() {
         ALOG(L"launcher: another supervisor is already running -- exiting");
         return;
     }
-    SweepSandboxes(L"at start");
+    LogStart();
+    SweepSandboxesAside(L"at start");
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
     ULONGLONG nextTry = 0;
@@ -285,6 +330,9 @@ void Supervise() {
     QueryUnbiasedInterruptTime(&lastUnbiased);
     // When the going-down flag went up, to lower one the pre-shutdown phase never followed.
     ULONGLONG goingDownSince = 0;
+    // An overlay its watchdog is ending, looked at until it has gone, and when it last was.
+    endingwatch::Watch ending;
+    ULONGLONG endingLookedAt = 0;
 
     while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
         const DWORD session = WTSGetActiveConsoleSessionId();
@@ -379,7 +427,24 @@ void Supervise() {
             CloseHandle(child);
             child = nullptr;
             nextTry = 0;
-            SweepSandboxes(L"after the overlay of the session left behind was ended");
+            if (ending.Ending()) ALOG(L"%s", ending.Ended(GetTickCount64()).c_str());
+            SweepSandboxesAside(L"after the overlay of the session left behind was ended");
+        }
+        // The overlay's watchdog is ending it. Nothing of it is left to say how that goes, and Windows
+        // may take long over it: it is looked at until it has gone (endingwatch.h).
+        if (child && g_endingEvent && WaitForSingleObject(g_endingEvent, 0) == WAIT_OBJECT_0) {
+            ResetEvent(g_endingEvent);
+            if (!ending.Ending()) {
+                const DWORD pid = GetProcessId(child);
+                ALOG(L"%s", ending.Begin(pid, now, endingwatch::LookAt(pid)).c_str());
+                endingLookedAt = now;
+            }
+        }
+        if (child && ending.Ending() && now - endingLookedAt >= endingwatch::Watch::kLookMs &&
+            WaitForSingleObject(child, 0) != WAIT_OBJECT_0) {
+            endingLookedAt = now;
+            const std::wstring line = ending.Observe(now, endingwatch::LookAt(ending.Pid()));
+            if (!line.empty()) ALOG(L"%s", line.c_str());
         }
         if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
             const ULONGLONG lived = now - spawnedAt;
@@ -392,9 +457,10 @@ void Supervise() {
             dismissed = overlayexit::StartsDismissed(code, dismissed);
             ALOG(L"launcher: overlay exited (%lu, 0x%08lX) after %llu ms -- %s", code, code, lived,
                  overlayexit::Describe(verdict));
+            if (ending.Ending()) ALOG(L"%s", ending.Ended(now).c_str());
             CloseHandle(child);
             child = nullptr;
-            SweepSandboxes(L"after the overlay exited");
+            SweepSandboxesAside(L"after the overlay exited");
             // A child that exits quickly and repeatedly is a broken build: back off.
             backoff = lived < 3000 ? (backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 1000) : 0;
             nextTry = now + backoff;
@@ -406,6 +472,7 @@ void Supervise() {
             if (paused) ALOG(L"launcher: paused -- not starting the overlay");
         }
         if (!child && !paused && session != 0xFFFFFFFF && now >= nextTry && !record.EmptiedInPlace()) {
+            if (g_endingEvent) ResetEvent(g_endingEvent);
             child = SpawnOverlay(session, dismissed, record.HadUser());
             childSession = child ? session : 0xFFFFFFFF;
             spawnedAt = now;
@@ -512,6 +579,10 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     if (g_dismissedEvent) {
         CloseHandle(g_dismissedEvent);
         g_dismissedEvent = nullptr;
+    }
+    if (g_endingEvent) {
+        CloseHandle(g_endingEvent);
+        g_endingEvent = nullptr;
     }
     SetState(SERVICE_STOPPED);
 }

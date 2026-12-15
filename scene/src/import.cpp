@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include "animelogon/bitmap.h"
 #include "animelogon/text.h"
@@ -43,7 +44,7 @@ struct Opened {
     UINT width = 0, height = 0;
 };
 bool Open(const std::vector<uint8_t> &bytes, Opened *o, std::wstring *why) {
-    if (bytes.empty() || bytes.size() > 256ull * 1024 * 1024) return Fail(why, L"picture is empty or too large");
+    if (bytes.empty() || bytes.size() > sg::kMaxPictureBytes) return Fail(why, L"picture is empty or too large");
     GUID container{};
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&o->factory))) ||
         FAILED(o->factory->CreateStream(&o->stream)) ||
@@ -201,7 +202,7 @@ uint64_t LevelBytes(const std::vector<uint8_t> &tex) {
 }
 }  // namespace
 
-bool Import(ID3D11Device *device, const Files &package, Files *library, std::wstring *why, int screenWidth, int screenHeight) {
+bool Import(ID3D11Device *device, Files package, Files *library, std::wstring *why, int screenWidth, int screenHeight) {
     const File *xml = sg::Find(package, L"scene.xml");
     sg::Document d;
     if (!xml || !sg::Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), sg::Mode::Package, &d, why)) return false;
@@ -238,6 +239,26 @@ bool Import(ID3D11Device *device, const Files &package, Files *library, std::wst
             }
         }
     }
+    sg::Rigs rigs;
+    if (!sg::ReadRigs(d, [&](const std::wstring &file, std::vector<uint8_t> *bytes) {
+            const File *f = sg::Find(package, file);
+            if (f) *bytes = f->bytes;
+            return f != nullptr;
+        }, &rigs, why)) return false;
+    // A mesh over a picture of another shape would bend it askew.
+    std::function<bool(const sg::Node &)> shaped = [&](const sg::Node &n) {
+        const auto *id = n.Find(L"rig"), *source = n.Find(L"source");
+        const sg::Asset *a = id && source ? d.FindAsset(*source) : nullptr;
+        if (const auto it = a ? sizes.find(a->files.front()) : sizes.end(); it != sizes.end() && it->second.w > 0 && it->second.h > 0) {
+            const rig::Mesh &mesh = rigs.at(*id)->mesh;
+            const double side = std::max(it->second.w, it->second.h), off = 0.005 * rig::kUnits;
+            if (std::abs(mesh.width - rig::kUnits * it->second.w / side) > off || std::abs(mesh.height - rig::kUnits * it->second.h / side) > off)
+                return Fail(why, Format(L"line %d: the rig %s was made for a picture of another shape", n.line, id->c_str()));
+        }
+        for (const auto &c : n.children) if (!shaped(c)) return false;
+        return true;
+    };
+    for (const auto &n : d.nodes) if (!shaped(n)) return false;
     // A 4K screen, and this PC's largest when it is larger.
     std::vector<sg::Size> screens{{3840, 2160}};
     if (screenWidth > 0 && screenHeight > 0) screens.push_back({(double)screenWidth, (double)screenHeight});
@@ -246,6 +267,18 @@ bool Import(ID3D11Device *device, const Files &package, Files *library, std::wst
         return it == sizes.end() ? sg::Size{} : it->second;
     }, screens);
 
+    // A file goes as soon as the last picture of it is made: the files of a large scene, its textures and the
+    // picture being made would not fit the memory this process may have.
+    std::map<std::wstring, int> uses;
+    for (const auto &a : d.assets) for (const auto &file : a.files) ++uses[file];
+    const auto used = [&](const std::wstring &file) {
+        std::vector<uint8_t> bytes;
+        for (auto &f : package) if (f.name == file) {
+            if (--uses[file]) bytes = f.bytes;
+            else bytes = std::move(f.bytes);
+        }
+        return bytes;
+    };
     size_t next = 0;
     Files out;
     uint64_t textureBytes = 0;
@@ -261,10 +294,10 @@ bool Import(ID3D11Device *device, const Files &package, Files *library, std::wst
             if (!fits) return Fail(why, file + L" is the wrong kind of texture");
             // A mask lies over its node's whole box, so it is always kept whole.
             if (a.kind == sg::AssetKind::Mask && !info.Whole()) return Fail(why, file + L" is the wrong kind of texture");
-            tex = f->bytes;
+            tex = used(file);
         } else {
             Pixels p;
-            if (!Decode(f->bytes, &p, why)) return Fail(why, file + L": " + *why);
+            if (!Decode(used(file), &p, why)) return Fail(why, file + L": " + *why);
             const TextureKind kind = a.kind == sg::AssetKind::Mask ? TextureKind::Mask : a.exact ? TextureKind::Exact : TextureKind::Color;
             if (kind == TextureKind::Mask) {
                 if (!EncodeTexture(device, p.bgra.data(), p.width, p.height, (size_t)p.width * 4, kind, &tex, why)) return Fail(why, file + L": " + *why);
@@ -305,6 +338,11 @@ bool Import(ID3D11Device *device, const Files &package, Files *library, std::wst
             const File *f = sg::Find(package, file);
             if (!f || f->bytes.size() > sg::kMaxLottieBytes) return Fail(why, L"missing or too large Lottie file " + file);
             out.push_back({stored, f->bytes});  // checked above
+            break;
+        }
+        case sg::AssetKind::Rig: {
+            const auto &[file, stored] = names[next++];
+            out.push_back({stored, sg::Find(package, file)->bytes});  // checked above
             break;
         }
         case sg::AssetKind::Sound:

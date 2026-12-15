@@ -34,6 +34,7 @@
 
 #include "fonts.h"
 #include "recovery.h"
+#include "slips.h"
 
 namespace animelogon::checker {
 namespace fs = std::filesystem;
@@ -161,6 +162,7 @@ struct Contents {
     std::map<std::string, std::vector<uint8_t>> fonts;      // fonts/<sha256>.<format>, by entry name
     std::map<std::string, std::vector<uint8_t>> pictures;   // pictures/<library id>.png, by entry name
     std::set<std::string> greeting;                         // greeting/<name>.<ext>, by entry name
+    std::map<std::string, std::vector<uint8_t>> shapes;     // layers/<name>.png, by entry name
 };
 
 bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
@@ -169,7 +171,8 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (IsAuthorsOwn(e.path())) continue;
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music") {
+            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music" &&
+                name != L"layers") {
                 r->Error(name + L"\\", name + L"\\ is not part of a theme package");
                 continue;
             }
@@ -194,7 +197,7 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             r->Error(wide, wide + L" is not part of a theme package (names are lowercase: theme.xml, "
                                   L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext> or music/<name>.<ext>, "
                                   L"greeting/<name>.<ext>, "
-                                  L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, preview.png)");
+                                  L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, layers/<name>.png, preview.png)");
             continue;
         }
         if (kind == package::Kind::Greeting) {
@@ -211,6 +214,11 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             std::string bytes;
             if (!ReadFile(path, package::kMaxPictureBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 256 MB");
             else c->pictures[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+        }
+        if (kind == package::Kind::Layer) {
+            std::string bytes;
+            if (!ReadFile(path, package::kMaxLayerBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 64 MB");
+            else c->shapes[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
         }
         if (kind == package::Kind::Wallpaper) {
             if (!c->wallpaper.empty()) r->Error(wide, L"more than one wallpaper file");
@@ -263,6 +271,11 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
             if (!reader.Read(e, package::kMaxPictureBytes, &bytes, &why)) r->Error(wide, why);
             else c->pictures[e.name] = std::move(bytes);
         }
+        if (e.kind == package::Kind::Layer) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, package::kMaxLayerBytes, &bytes, &why)) r->Error(wide, why);
+            else c->shapes[e.name] = std::move(bytes);
+        }
         if (e.kind == package::Kind::Component && theme::IsPackageFormat2Ref(wide)) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, package::kMaxPackedComponentBytes, &bytes, &why)) r->Error(wide, why);
@@ -293,8 +306,6 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
         r->Error(L"theme.xml", newer ? L"its format is newer than this version of AnimeLogon reads" : why);
         return;
     }
-    if (t.wallpaper == L"wallpaper.alscene")
-        r->Note(L"theme.xml", L"theme.xml names a scene wallpaper, which this version of AnimeLogon does not import");
 
     const bool namesWallpaper = theme::IsPackageWallpaperRef(t.wallpaper);
     if (namesWallpaper && c.wallpaper.empty()) r->Error(L"theme.xml", L"theme.xml names " + t.wallpaper + L", which is missing");
@@ -365,8 +376,30 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
             r->Note(L"theme.xml", L"theme.xml names the library file " + id + L", which the package does not carry: a PC whose "
                                    L"library lacks it draws that text in the default font, or shows no picture there");
 
+    // The layers' shapes: exactly those its <layer>s name, each a picture Windows decodes.
+    const std::vector<std::wstring> namedFiles = theme::PackageFiles(t);
+    for (const std::wstring &file : namedFiles) {
+        if (!theme::IsPackageShapeRef(file)) continue;
+        const auto found = c.shapes.find(ToUtf8(file));
+        if (found == c.shapes.end()) {
+            r->Error(L"theme.xml", L"theme.xml names " + file + L", which is missing");
+            continue;
+        }
+        files::Shape shape;
+        std::vector<uint8_t> kept;
+        std::wstring problem;
+        if (image::DecodeShape(found->second.data(), found->second.size(), &kept, nullptr, &shape, &problem) != image::Status::Ok)
+            r->Error(file, file + L" is not a picture Windows decodes: " + problem);
+        else r->Note(file, file + Format(L" is a shape of %dx%d, laid over the whole of the wallpaper", shape.width, shape.height));
+    }
+    for (const auto &[name, bytes] : c.shapes)
+        if (std::find(namedFiles.begin(), namedFiles.end(), FromUtf8(name)) == namedFiles.end())
+            r->Error(FromUtf8(name), FromUtf8(name) + L" is not used: no <layer> of theme.xml names it");
+    if (!t.layers.empty() && !namesWallpaper)
+        r->Note(L"theme.xml", L"its layers are not drawn: the wallpaper \"" + t.wallpaper + L"\" takes none");
+
     std::vector<std::wstring> named;
-    for (const std::wstring &file : theme::PackageFiles(t))
+    for (const std::wstring &file : namedFiles)
         if (theme::IsPackageComponentRef(file)) named.push_back(file);
     for (const auto &[name, bytes] : c.xml)
         if (name != "theme.xml" && std::find(named.begin(), named.end(), FromUtf8(name)) == named.end())
@@ -434,7 +467,8 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
                 r->Error(L"theme.xml", L"component \"" + i.id + L"\" sets " + key + L"=\"" + value + L"\", which " + i.ref +
                                            L" does not take (it would be ignored)");
     }
-    *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size());
+    *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size()) +
+               (t.layers.empty() ? std::wstring() : Format(L", %zu layer(s)", t.layers.size()));
 }
 
 // --- format 2 components ----------------------------------------------------------------------
@@ -537,6 +571,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     };
     Recovery recovery;
     std::shared_ptr<alc::Component> c;
+    alc::Written places;
     std::vector<Diagnostic> refused;
     int refusals = 0;
     for (int reading = 0;; ++reading) {
@@ -545,7 +580,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         alc::ParseFailure failure;
         const auto main = setAside.find(L"component.alc");
         const std::string text = main != setAside.end() ? ToUtf8(main->second) : std::string(alcFile->second.begin(), alcFile->second.end());
-        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure)) {
+        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure, &places)) {
             c = std::move(read);
             break;
         }
@@ -583,6 +618,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     if (!c) return;
     if (!recovery.any()) {
         CheckReadComponent(files, c, r, summary);
+        FindSlips(*c, places, [&files](const std::wstring &name) { return files.count(ToUtf8(name)) > 0; }, r);
         if (out) *out = c;
         return;
     }
@@ -644,17 +680,12 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
         }
         decoded.emplace(wide, std::move(a));
     }
-    // Images the markup names outright must be there; a name built from data is checked when drawn.
-    // Sounds are always named outright.
+    // Sounds, which are always named outright, must be there (images: slips.h).
     bool plays = false;
     std::function<void(const std::vector<alc::Node> &)> scan = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
-            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
-                if (const alc::Attribute *src = n.Find(L"src");
-                    src && src->kind == alc::Attribute::Kind::Literal && !files.count(ToUtf8(src->literal)))
-                    r->Error(L"component.alc", L"<image src=\"" + src->literal + L"\"> names an asset that is not there");
-            // A part named outright must be one the image has; a still image plays nothing.
-            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
+            // A part named outright that the image does not have, or a still image's, plays nothing.
+            if (n.kind == alc::Node::Kind::Element && n.name == L"img")
                 if (const alc::Attribute *src = n.Find(L"src"), *segment = n.Find(L"segment");
                     src && segment && src->kind == alc::Attribute::Kind::Literal && segment->kind == alc::Attribute::Kind::Literal)
                     if (const auto image = decoded.find(src->literal); image != decoded.end()) {
@@ -663,10 +694,10 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
                         const bool named = std::any_of(image->second.segments.begin(), image->second.segments.end(),
                                                        [&](const alc::Segment &p) { return p.name == s.name; });
                         if (image->second.frames.size() < 2)
-                            r->Note(L"component.alc", L"<image src=\"" + src->literal + L"\"> is a still image: its segment plays nothing");
+                            r->Note(L"component.alc", L"<img src=\"" + src->literal + L"\"> is a still image: its segment plays nothing");
                         else if (s.kind == skin::Segment::Kind::Name && !named)
-                            r->Error(L"component.alc", L"<image src=\"" + src->literal + L"\" segment=\"" + segment->literal +
-                                                           L"\">: the image has no part of that name");
+                            r->Warning(L"component.alc", L"<img src=\"" + src->literal + L"\" segment=\"" + segment->literal +
+                                                             L"\">: the image has no part of that name");
                     }
             if (n.kind == alc::Node::Kind::Element && (n.name == L"sound" || n.name == L"button"))
                 if (const alc::Attribute *a = n.Find(n.name == L"sound" ? L"src" : L"sound"); a && a->kind == alc::Attribute::Kind::Literal) {
@@ -681,16 +712,17 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
     };
     scan(c->markup);
     // Ready-made groups: by convention in <properties>, where every component's shadows and
-    // reflections are found in the same place; and named by a panel's extend, without which
+    // reflections are found in the same place; and named by an element's extend, without which
     // AnimeLogon draws nothing with them and only the component's own markup reads them.
     std::set<std::wstring> extended;
     std::function<void(const std::vector<alc::Node> &)> extends = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
-            const bool panel = n.name == L"div";
-            if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element && panel ? n.Find(L"extend") : nullptr) {
+            if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element ? n.Find(L"extend") : nullptr) {
                 std::wistringstream words(x->literal);
                 for (std::wstring id; words >> id;) extended.insert(id);
             }
+            for (const alc::Directive &d : n.directives)
+                if (d.kind == alc::Directive::Kind::Extend) extended.insert(d.value.name);
             extends(n.children);
             for (const auto &b : n.branches) extends(b);
             extends(n.otherwise);
@@ -701,11 +733,12 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
         if (g.preset == alc::Preset::None) continue;
         const std::wstring tag =
             L"<" + std::wstring(alc::PresetName(g.preset)) + (g.id != alc::PresetName(g.preset) ? L" id=\"" + g.id + L"\"" : L"") + L"/>";
-        if (!g.properties && g.preset != alc::Preset::Animation)
-            r->Note(L"component.alc", tag + L" is outside <properties>: ready-made shadows, reflections and backdrops go in <properties> by "
+        if (g.preset == alc::Preset::DateTime) continue;  // for the whole component: no element names it
+        if (!g.properties && g.preset != alc::Preset::Animation && g.preset != alc::Preset::Blend)
+            r->Note(L"component.alc", tag + L" is outside <properties>: ready-made groups but <animation/>, <blend/> and <datetime/> go in <properties> by "
                                             L"convention, so that they show under Properties as every component's do");
         if (!extended.count(g.id))
-            r->Warning(L"component.alc", tag + L" is named by no panel's extend: AnimeLogon draws nothing with it, and only the "
+            r->Warning(L"component.alc", tag + L" is named by no element's extend: AnimeLogon draws nothing with it, and only the "
                                                L"component's markup reads it");
     }
     // The component library: its kind, and the picture it shows in place of drawing it.

@@ -689,3 +689,161 @@ TEST(PlanTakesTheSceneStillDrawnWithTheThemesValues) {
     p = plan::Build(tinted, Monitors(1), store);
     CHECK(p.displays[0].wallpaper.path == p.displays[0].wallpaper.ownStill && StillToDraw(p, {}) == nullptr);
 }
+
+// A scene that follows the time of day stands in for itself as it looks now, in a file that only such a scene has; the
+// one with its theme's values is then the library's.
+TEST(PlanTakesTheSceneStillOfTheMomentWhereTheSceneFollowsIt) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plan-moment-" + RandomHex(6) + L".xml";
+    const auto write = [&](const std::string &body) {
+        const std::string xml = "<scene format=\"2\" name=\"S\"><settings><color id=\"tint\" label=\"Tint\" default=\"#ff0000\"/></settings>" + body + "</scene>";
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD n = 0;
+        CHECK(file != INVALID_HANDLE_VALUE && WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+        CloseHandle(file);
+    };
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+    struct Pictures : FakeStore {
+        std::set<std::wstring> drawn;
+        bool HasPicture(const std::wstring &p) const override { return drawn.count(p) != 0; }
+    } store;
+    static_cast<FakeStore &>(store) = Store();
+    const std::wstring scene = L"4444444444444444";
+    WallpaperInfo w;
+    w.id = scene;
+    w.kind = WallpaperKind::Scene;
+    w.width = 1920;
+    w.height = 1080;
+    w.scenePath = path;
+    w.imagePath = L"C:\\ProgramData\\AnimeLogon\\wallpapers\\" + scene + L"\\still.bmp";
+    store.wallpapers[scene] = w;
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>";
+    const Settings plain = ParseSettings(L"theme = " + kThemeT + L"\n");
+    const Settings tinted = ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.tint = #00ff00\n");
+    const std::string still = "<fill color=\"$tint\"/>", follows = "<fill color=\"$tint\"><drive property=\"opacity\" by=\"clock.day\" from=\"0\" to=\"1\"/></fill>";
+
+    // One that does not follow it has the files it always had.
+    write(still);
+    plan::Plan p = plan::Build(tinted, Monitors(1), store);
+    const std::wstring own = SceneStillPath(kThemeT, scene, {{L"tint", L"#00ff00"}});
+    CHECK(!p.displays[0].wallpaper.follows && p.displays[0].wallpaper.momentStill.empty() && p.displays[0].wallpaper.ownStill == own);
+    CHECK(!p.displays[0].wallpaper.stillFramed && plan::Build(plain, Monitors(1), store).displays[0].wallpaper.ownStill.empty());
+
+    // One that does: its own, without values too, at the display's shape.
+    write(follows);
+    StillKind kind = StillKind::Parts;
+    p = plan::Build(plain, Monitors(1), store);
+    const std::wstring moment = p.displays[0].wallpaper.momentStill;
+    CHECK(p.displays[0].wallpaper.follows.scene && moment.find(L"\\stills\\" + kThemeT + L"-") != std::wstring::npos);
+    CHECK(p.displays[0].wallpaper.stillFramed && p.displays[0].wallpaper.ownStill.empty() && p.displays[0].wallpaper.path == w.imagePath);
+    CHECK(StillToDraw(p, {}, &kind) == &p.displays[0].wallpaper && kind == StillKind::Moment && !StillToDraw(p, {moment}, &kind));
+    store.drawn.insert(moment);
+    p = plan::Build(plain, Monitors(1), store);
+    CHECK(p.displays[0].wallpaper.path == moment && !StillToDraw(p, {}, &kind));
+    CHECK(StillToDraw(p, {}, &kind, {moment}) && kind == StillKind::Moment && !StillToDraw(p, {moment}, &kind, {moment}));
+
+    // With values both, the one of the moment first; the other, under the name the library knows, stands in until it is there.
+    p = plan::Build(tinted, Monitors(1), store);
+    const std::wstring tintedMoment = p.displays[0].wallpaper.momentStill;
+    CHECK(tintedMoment != moment && tintedMoment != own && p.displays[0].wallpaper.ownStill == own && p.displays[0].wallpaper.path == w.imagePath);
+    CHECK(StillToDraw(p, {}, &kind) && kind == StillKind::Moment);
+    store.drawn.insert(own);
+    p = plan::Build(tinted, Monitors(1), store);
+    CHECK(p.displays[0].wallpaper.path == own && StillToDraw(p, {}, &kind) && kind == StillKind::Moment);
+    store.drawn.insert(tintedMoment);
+    store.drawn.erase(own);
+    p = plan::Build(tinted, Monitors(1), store);
+    CHECK(p.displays[0].wallpaper.path == tintedMoment && StillToDraw(p, {}, &kind) && kind == StillKind::Own);
+
+    // One that is placed by the display besides: the library draws its own then.
+    write(follows + "<fill id=\"tag\" color=\"#FF2020\" anchor=\"top-right\" space=\"screen\" width=\"16\" height=\"9\" x=\"-5\" y=\"5\"/>");
+    p = plan::Build(tinted, Monitors(1), store);
+    CHECK(!p.displays[0].wallpaper.momentStill.empty() && p.displays[0].wallpaper.ownStill.empty());
+}
+
+// A scene that places something by the display is right only at the shape it is drawn for, so its still is drawn for
+// each display's shape, fitted as the theme says, even with no values; one that places nothing so keeps still.bmp.
+TEST(PlanDrawsTheStillOfASceneThatPlacesByTheDisplayForEachShape) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plan-screen-" + RandomHex(6) + L".xml";
+    const std::string xml = "<scene format=\"2\" name=\"S\"><assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets>"
+        "<layer source=\"sky\" full=\"true\"/>"
+        "<fill id=\"tag\" color=\"#FF2020\" anchor=\"top-right\" space=\"screen\" width=\"16\" height=\"9\" x=\"-5\" y=\"5\"/></scene>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+
+    struct Pictures : FakeStore {
+        std::set<std::wstring> drawn;
+        bool HasPicture(const std::wstring &p) const override { return drawn.count(p) != 0; }
+    } store;
+    static_cast<FakeStore &>(store) = Store();
+    const std::wstring scene = L"4444444444444444";
+    WallpaperInfo w;
+    w.id = scene;
+    w.kind = WallpaperKind::Scene;
+    w.width = 1920;
+    w.height = 1080;
+    w.scenePath = path;
+    w.imagePath = L"C:\\ProgramData\\AnimeLogon\\wallpapers\\" + scene + L"\\still.bmp";
+    store.wallpapers[scene] = w;
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>";
+
+    // A wide display and a tall one beside it.
+    const std::vector<MonitorInfo> two{Monitor(L"00000000000000aa", 0, 0, 2560, 1080, true), Monitor(L"00000000000000bb", 2560, 0, 3640, 1920, false)};
+    const Settings plain = ParseSettings(L"theme = " + kThemeT + L"\n");
+    plan::Plan p = plan::Build(plain, two, store);
+    CHECK(p.displays.size() == 2);
+    if (p.displays.size() != 2) return;
+    const plan::Wallpaper &wide = p.displays[0].wallpaper, &tall = p.displays[1].wallpaper;
+    CHECK(!wide.ownStill.empty() && !tall.ownStill.empty() && wide.ownStill != tall.ownStill);
+    CHECK(wide.ownStill != SceneStillPath(kThemeT, scene, {{L"x", L"1"}}) && wide.ownStill.find(L"\\stills\\" + kThemeT + L"-") != std::wstring::npos);
+    // The display's shape, with about as many pixels as the scene: drawn fitted, as on the display.
+    CHECK(wide.stillFramed && tall.stillFramed && tall.stillWidth == 1080 && tall.stillHeight == 1920);
+    CHECK(std::abs((double)wide.stillWidth / wide.stillHeight - 2560.0 / 1080) < 0.002 && std::abs(wide.stillWidth * wide.stillHeight - 1920 * 1080) < 4000);
+    // Each is drawn, until it is, with still.bmp in its place.
+    CHECK(wide.path == w.imagePath && StillToDraw(p, {}) == &wide && StillToDraw(p, {wide.ownStill}) == &tall);
+    store.drawn.insert(wide.ownStill);
+    store.drawn.insert(tall.ownStill);
+    p = plan::Build(plain, two, store);
+    CHECK(p.displays[0].wallpaper.path == p.displays[0].wallpaper.ownStill && p.displays[1].wallpaper.path == p.displays[1].wallpaper.ownStill);
+    CHECK(StillToDraw(p, {}) == nullptr);
+    // Another fit is another picture.
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fit\"/></theme>";
+    CHECK(plan::Build(plain, two, store).displays[0].wallpaper.ownStill != p.displays[0].wallpaper.ownStill);
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>";
+
+    // Spanning, a wall whose displays cover the box round them says nothing of where they are; an L of three, with a
+    // corner nobody sees, gives the scene its displays (the primary first) and is another picture than the full grid.
+    const Settings span = ParseSettings(L"theme = " + kThemeT + L"\nmonitor_mode = span\n");
+    const plan::Plan row = plan::Build(span, {Monitor(L"00000000000000aa", 0, 0, 1920, 1080, true), Monitor(L"00000000000000bb", 1920, 0, 3840, 1080, false)}, store);
+    CHECK(row.displays.size() == 2 && row.displays[0].wallpaper.wall.empty() && row.displays[0].wallpaper.Framing().displays.empty());
+    // The wide display beside the tall one leaves the corner under it to nobody.
+    CHECK(plan::Build(span, two, store).displays[0].wallpaper.wall.size() == 2);
+    const std::vector<MonitorInfo> l{Monitor(L"00000000000000aa", 1920, 0, 3840, 1080, true), Monitor(L"00000000000000bb", 0, 0, 1920, 1080, false),
+                                     Monitor(L"00000000000000cc", 0, 1080, 1920, 2160, false)};
+    std::vector<MonitorInfo> grid = l;
+    grid.push_back(Monitor(L"00000000000000dd", 1920, 1080, 3840, 2160, false));
+    const plan::Plan onL = plan::Build(span, l, store), onGrid = plan::Build(span, grid, store);
+    CHECK(onL.displays.size() == 3 && onGrid.displays.size() == 4);
+    if (onL.displays.size() != 3 || onGrid.displays.size() != 4) return;
+    const plan::Wallpaper &lw = onL.displays[2].wallpaper;
+    CHECK((lw.wall.size() == 3 && lw.wall[0] == scenegraph::Area{.5, 0, 1, .5} && lw.wall[1] == scenegraph::Area{0, 0, .5, .5}));
+    CHECK(lw.Framing().displays == lw.wall && onL.displays[0].wallpaper.wall == lw.wall && onGrid.displays[0].wallpaper.wall.empty());
+    CHECK(lw.stillWidth == onGrid.displays[0].wallpaper.stillWidth && !lw.ownStill.empty() && lw.ownStill != onGrid.displays[0].wallpaper.ownStill);
+
+    // Placing nothing by the display: still.bmp at every shape, as before.
+    const std::string staged = "<scene format=\"2\" name=\"S\"><assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets>"
+        "<layer source=\"sky\" full=\"true\"/><fill id=\"tag\" color=\"#FF2020\" width=\"16\" height=\"9\"/></scene>";
+    file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE && WriteFile(file, staged.data(), (DWORD)staged.size(), &n, nullptr) && n == staged.size());
+    CloseHandle(file);
+    p = plan::Build(plain, two, store);
+    CHECK(p.displays[1].wallpaper.ownStill.empty() && !p.displays[1].wallpaper.stillFramed && p.displays[1].wallpaper.stillWidth == 1920);
+}

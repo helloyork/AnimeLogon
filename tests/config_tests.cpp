@@ -41,6 +41,7 @@
 #include "exporter.h"
 #include "format1_builtins.h"
 #include "h264_fixture.h"
+#include "junction.h"
 #include "sceneimport.h"
 #include "scratch.h"
 #include "staging.h"
@@ -101,31 +102,6 @@ size_t CountEntries(const std::wstring &dir) {
     } while (FindNextFileW(f, &fd));
     FindClose(f);
     return n;
-}
-
-// A junction at `link` pointing at the directory `target`. Unprivileged accounts may make these.
-bool MakeJunction(const std::wstring &link, const std::wstring &target) {
-    if (!CreateDirectoryW(link.c_str(), nullptr)) return false;
-    HANDLE h = CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    const std::wstring sub = L"\\??\\" + target;
-    const std::wstring print = target;
-    std::vector<uint8_t> buf(8 + 8 + (sub.size() + 1 + print.size() + 1) * 2);
-    auto put16 = [&](size_t at, size_t v) { buf[at] = (uint8_t)v, buf[at + 1] = (uint8_t)(v >> 8); };
-    const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
-    std::memcpy(buf.data(), &tag, 4);
-    put16(4, buf.size() - 8);
-    put16(8, 0);
-    put16(10, sub.size() * 2);
-    put16(12, (sub.size() + 1) * 2);
-    put16(14, print.size() * 2);
-    std::memcpy(buf.data() + 16, sub.c_str(), (sub.size() + 1) * 2);
-    std::memcpy(buf.data() + 16 + (sub.size() + 1) * 2, print.c_str(), (print.size() + 1) * 2);
-    DWORD got = 0;
-    const bool ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), (DWORD)buf.size(), nullptr, 0, &got, nullptr);
-    CloseHandle(h);
-    return ok;
 }
 
 using scratch::PlainTarget;
@@ -855,7 +831,7 @@ TEST(ImportPackageChecksAndStages) {
                .empty());
     CHECK(!error(Package(PackageTheme(L"default", {}), {{"wallpaper.png", L"", png}})).empty());
     // A newer format asks for a newer AnimeLogon.
-    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"3\" name=\"Later\"/>")}};
+    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"4\" name=\"Later\"/>")}};
     std::vector<uint8_t> newerZip;
     package::WriteToMemory(newer, &newerZip, nullptr);
     CHECK(error(newerZip).find(L"新版") != std::wstring::npos);
@@ -1074,6 +1050,49 @@ TEST(CommitSceneTakesItsSounds) {
     CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",wav));
     CHECK(WriteAll(wallpaper+L"\\sounds\\extra.wav",wav));
     CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    secure::RemoveTree(root);
+}
+
+// A scene's rigs go into the library under rigs\ once they have been read whole on this side too, with the
+// bones the scene names.
+TEST(CommitSceneChecksItsRigs) {
+    const auto root = ScratchDir(), dir = ImportDir(root);
+    const auto wallpaper = dir + L"\\wallpaper";
+    CHECK(paths::CreateDirectories(wallpaper+L"\\rigs") && paths::CreateDirectories(wallpaper+L"\\textures"));
+    const auto scene = [](const std::string &bone) {
+        return "<scene format=\"2\" name=\"bent\"><assets><image id=\"a\" file=\"textures/a.tex\"/><rig id=\"r\" file=\"rigs/r.rig\"/></assets>"
+               "<layer source=\"a\" rig=\"r\"><bone id=\"" + bone + "\"><sway/></bone></layer></scene>";
+    };
+    texture::Info ti; ti.format = texture::Format::Bc7; ti.width = ti.height = ti.usedWidth = ti.usedHeight = 4;
+    ti.levels = 1; ti.premultiplied = true;
+    std::vector<uint8_t> tex = texture::Header(ti);
+    tex.resize(texture::Layout(ti).back().offset + texture::Layout(ti).back().bytes, 0x5A);
+    CHECK(WriteAll(wallpaper+L"\\textures\\a.tex",tex) && WriteAll(wallpaper+L"\\scene.xml",scene("hair")));
+    rig::Rig r;
+    r.mesh = {rig::kUnits,rig::kUnits,{{0,0},{9000,0},{0,9000}},{0,1,2}};
+    r.bones = {{L"hair",-1,0,0,100,100}};
+    r.bindings.resize(3);
+    for (auto &b : r.bindings) b.weight[0] = rig::kWholeWeight;
+    const std::vector<uint8_t> file = rig::Write(r);
+    CHECK(!file.empty() && WriteAll(wallpaper+L"\\rigs\\r.rig",file));
+    const std::vector<uint8_t> pixels(2*2*4,255);
+    CHECK(WriteAll(wallpaper+L"\\still.bmp",bitmap::Build(2,2,pixels.data(),pixels.size())));
+    WallpaperInfo info; info.kind = WallpaperKind::Scene; info.name = L"bent"; info.width = info.height = 2;
+    CHECK(WriteAll(wallpaper+L"\\wallpaper.ini",ToUtf8(SerializeWallpaperInfo(info))));
+    theme::Theme t; t.name = L"bent"; t.wallpaper = L"wallpaper.alscene";
+    CHECK(WriteAll(dir+L"\\theme.xml",theme::Normalize(t)));
+    scratch::PlainTarget target(root+L"\\store"); store::PackageResult result;
+    CHECK(store::CommitPackage(target,dir,&result) == commit::kOk);
+    CHECK(ReadAll(store::In(target,WallpaperDir(result.wallpaperId))+L"\\rigs\\r.rig") == file);
+    // A bone the rig does not have; a rig cut short, changed, missing; a file nobody names.
+    CHECK(WriteAll(wallpaper+L"\\scene.xml",scene("tail")) && store::CommitPackage(target,dir) == commit::kFailed);
+    CHECK(WriteAll(wallpaper+L"\\scene.xml",scene("hair")));
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",std::vector<uint8_t>(file.begin(),file.end()-1)) && store::CommitPackage(target,dir) == commit::kFailed);
+    std::vector<uint8_t> other = file; other.back() = 0xFF;
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",other) && store::CommitPackage(target,dir) == commit::kFailed);
+    DeleteFileW((wallpaper+L"\\rigs\\r.rig").c_str());
+    CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",file) && WriteAll(wallpaper+L"\\rigs\\more.rig",file) && store::CommitPackage(target,dir) == commit::kFailed);
     secure::RemoveTree(root);
 }
 
@@ -1661,10 +1680,19 @@ TEST(ImportFormat2Component) {
     // line of its own, as the developer tools print it, for the component's author.
     const std::wstring wrong = scratch + L"\\wrong";
     paths::CreateDirectories(wrong);
-    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement/>\n"));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement>\n"));
+    const staging::Result newer = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<div align=\"nosuchvalue\">a</div>\n"));
     const staging::Result misread = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
     const std::wstring said = i18n::Tr("component.error.markup") + L"\n";
-    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"nosuchelement") != std::wstring::npos);
+    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"align") != std::wstring::npos);
+    // What this version does not know may come with a later one: the sentence says so, the detail after it.
+    const std::wstring later = i18n::Tr("component.error.newer") + L"\n";
+    CHECK(!newer.ok && newer.error.compare(0, later.size(), later) == 0 && newer.error.find(L"nosuchelement") != std::wstring::npos);
+    const std::wstring old = wrong + L"\\old.xml";
+    WriteAll(old, std::string("<component format=\"1\" name=\"x\"><panel><line><text value=\"a\" sparkle=\"1\"/></line></panel></component>"));
+    const staging::Result first = staging::Component(old, ImportDir(scratch));
+    CHECK(!first.ok && first.error.compare(0, later.size(), later) == 0);
     items.push_back(ManifestFor(alcText));
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;
@@ -1678,6 +1706,68 @@ TEST(ImportFormat2Component) {
     // A theme package's names are not a component archive's, nor the other way round.
     items.push_back({"theme.xml", L"", Bytes("<theme format=\"1\" name=\"x\"/>")});
     CHECK(!package::WriteToMemory(items, &zip, &why));
+    secure::RemoveTree(scratch);
+}
+
+TEST(AnUpdatedComponentKeepsItsData) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src);
+    auto version = [&](const char *name) {
+        WriteAll(src + L"\\component.alc", std::string("<meta format=\"2\" name=\"") + name + "\"/>\n<div><span>1</span></div>\n");
+        const std::wstring dir = ImportDir(scratch);
+        CHECK(staging::Component(src + L"\\component.alc", dir).ok);
+        return dir;
+    };
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    auto says = [&](const char *name) { return Text(ReadAll(installed + L"\\component.alc")).find(name) != std::string::npos; };
+    auto whole = [&] {
+        for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data", L"pictures\\00000000000000aa.bmp"})
+            if (Text(ReadAll(installed + L"\\" + name)) != ToUtf8(name)) return false;
+        return !Exists(installed + L".new") && !Exists(installed + L".old");
+    };
+    // Only what is installed is updated.
+    CHECK(store::UpdateComponent(t, kIdA, version("One")) == commit::kFailed && !Exists(installed));
+    CHECK(store::UpdateComponent(t, L"clock", version("One")) == commit::kBadArgs);
+    CHECK(store::CommitComponent(t, kIdA, version("One")) == commit::kOk);
+    // Without data there is nothing to carry.
+    CHECK(store::UpdateComponent(t, kIdA, version("Two")) == commit::kOk && says("Two") && !Exists(installed + L"\\store.data"));
+    CreateDirectoryW((installed + L"\\pictures").c_str(), nullptr);
+    for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data", L"pictures\\00000000000000aa.bmp"})
+        WriteAll(installed + L"\\" + name, ToUtf8(name));
+    WriteAll(installed + L"\\stale.txt", std::string("x"));
+    CHECK(store::UpdateComponent(t, kIdA, version("Three")) == commit::kOk && says("Three") && whole());
+    CHECK(!Exists(installed + L"\\stale.txt"));  // the rest is the old version's
+    // One that cannot be written leaves what was there.
+    t.FailWritesOf(L"component.alc");
+    CHECK(store::UpdateComponent(t, kIdA, version("Four")) == commit::kFailed && says("Three") && whole());
+    t.FailWritesOf(nullptr);
+    // Nor does one whose installed version is in use for longer than it waits.
+    {
+        const HANDLE held = CreateFileW((installed + L"\\component.alc").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE);
+        CHECK(store::UpdateComponent(t, kIdA, version("Four")) == commit::kFailed);
+        CloseHandle(held);
+        CHECK(says("Three") && whole());
+    }
+    // Cut short with the old version's files moved out: its data never left, and another update repairs it.
+    CHECK(CreateDirectoryW((installed + L".old").c_str(), nullptr) && MoveFileW((installed + L"\\component.alc").c_str(), (installed + L".old\\component.alc").c_str()));
+    CHECK(store::UpdateComponent(t, kIdA, version("Five")) == commit::kOk && says("Five") && whole());
+    // The data's files are never opened, moved or written: only the service may.
+    {
+        std::vector<HANDLE> held;
+        for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data"})
+            held.push_back(CreateFileW((installed + L"\\" + name).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr));
+        CHECK(std::none_of(held.begin(), held.end(), [](HANDLE h) { return h == INVALID_HANDLE_VALUE; }));
+        CHECK(store::UpdateComponent(t, kIdA, version("Held")) == commit::kOk && says("Held"));
+        for (HANDLE h : held) CloseHandle(h);
+        CHECK(whole());
+    }
+    // As the window asks for it.
+    std::vector<commit::Command> commands;
+    CHECK(commit::Parse({L"--update-component", kIdA, version("Six")}, &commands) == commit::kOk && commands.size() == 1);
+    CHECK(commit::Execute(commands[0], t) == commit::kOk && says("Six") && whole());
     secure::RemoveTree(scratch);
 }
 

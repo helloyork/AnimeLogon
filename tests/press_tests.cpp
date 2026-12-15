@@ -271,6 +271,31 @@ TEST(PressSliderSetsWhereThePointerIsAlongIt) {
     CHECK(r.Up(Device::Pen, {60, 150}, std::nullopt) == kNothing);
 }
 
+TEST(PressSliderOfATiltedPanelIsSetWhereThePointerIsOnIt) {
+    // Its right end goes away from the viewer: half way along the track is seen right of the middle between
+    // its ends, and the pointer there sets a half.
+    using animelogon::tilt::Point;
+    const animelogon::tilt::View view{animelogon::tilt::Angled(0.0, 60.0, 300.0), {200.0, 50.0}, {}};
+    Hit s = Slider();
+    s.fromX = 100.0f, s.toX = 300.0f, s.fromY = s.toY = 50.0f;
+    s.tilt = view;
+    const Point from = view.On().At(100.0, 50.0), half = view.On().At(200.0, 50.0), to = view.On().At(300.0, 50.0);
+    CHECK(half.x - from.x > (to.x - half.x) * 1.5);
+    Router r;
+    CHECK(r.Down(Device::Mouse, {(LONG)std::lround(half.x), 50}, s, kDisplay, 0.0) == Does(L"system.volume.set:50"));
+    CHECK(r.Move(Device::Mouse, {(LONG)std::lround(to.x) + 5, 50}, std::nullopt) == Does(L"system.volume.set:100"));
+    CHECK(r.Move(Device::Mouse, {(LONG)std::lround(from.x) - 5, 50}, std::nullopt) == Does(L"system.volume.set:0"));
+    // Dragged on, past where the panel's plane runs out of sight: still its far end.
+    CHECK(r.Move(Device::Mouse, {900, 50}, std::nullopt) == Does(L"system.volume.set:100"));
+    CHECK(r.Up(Device::Mouse, {0, 0}, std::nullopt) == kNothing);
+
+    // On a display that is not the first, the points and the panel lie as much further on.
+    Hit moved = s;
+    moved.Shift(1000.0f, 200.0f);
+    const Point p = moved.On({(LONG)std::lround(half.x) + 1000, 250});
+    CHECK(std::fabs(p.x - 1200.0) < 2.0 && std::fabs(p.y - 250.0) < 0.5);
+}
+
 TEST(PressSliderNearTheBottomEdgeStillLetsASwipeWake) {
     Hit s = Slider();
     s.fromY = s.toY = 780.0f;

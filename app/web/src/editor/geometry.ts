@@ -5,7 +5,16 @@
 // (boxview.cpp), which therefore stays where the anchor and offsets put it.
 import { pv } from '../preview';
 import { instOf, stackIndex } from '../store';
+import { about, FLAT, flatAbout, laidOn, lieText, lieTo, longAs, mirrored, planeText, seenAbout, seenAlong, tiltOf, type Mirror, type Point, type Tilt } from '../tilt';
 import type { Adjustment, Bound } from '../types';
+import { edgeRange as edgeOf, largestAlong, OFFSET_LIMIT, scaleLimits, STAYS_ON, type Kind } from './keepon';
+
+export { STAYS_ON };
+
+// What a box on the stage is, for the rules it is placed by (keepon.ts).
+const kindOf = (g: Geometry): Kind => (g.part ? 'part' : g.big ? 'large' : 'panel');
+// Where the near edge of the panel's box `size` long may lie along a display from `start`, `length` long.
+export const edgeRange = (g: Geometry, size: number, start: number, length: number) => edgeOf(size, start, length, kindOf(g), g.px);
 
 export const ANCHORS = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 
@@ -69,11 +78,40 @@ export function unionOf(bs: Bound[]) {
     { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
 }
 
+// A panel's box as it is drawn, before it is turned about its middle and tilted (tilt.ts): of one turned or
+// tilted its frame, put where its middle is seen.
+export function boxOf(b: Bound) {
+  if (!b.frame) return b;
+  const [left, top, right, bottom] = b.frame, { x, y } = movedIn(b);
+  return { left: left + x, top: top + y, right: right + x, bottom: bottom + y };
+}
+// How far the middle of a tilted panel is seen from where it is drawn flat.
+const movedIn = (b: Bound) => ({ x: b.tilt?.[8] ?? 0, y: b.tilt?.[9] ?? 0 });
+// The same with the plate behind the panel taken in: the box whose corners lay it on a plane.
+export function aroundOf(b: Bound, k: number): Rect {
+  if (!b.around) return rectOf(boxOf(b), k);
+  const [left, top, right, bottom] = b.around, { x, y } = movedIn(b);
+  return rectOf({ left: left + x, top: top + y, right: right + x, bottom: bottom + y }, k);
+}
+export const tiltIn = (b: Bound, k: number): Tilt | null =>
+  (b.tilt ? { a: b.tilt[0], b: b.tilt[1], d: b.tilt[2], e: b.tilt[3], g: b.tilt[4] / k, h: b.tilt[5] / k } : null);
+// Where a panel's reflection is on the stage, drawn flat as its box is (boxOf); none when it has none.
+export function mirrorIn(b: Bound, k: number): Mirror | null {
+  if (!b.mirror) return null;
+  const [x, y, ax, ay, ox, oy, length, across, s, lb, c] = b.mirror, m = movedIn(b);
+  return { from: { x: (x + m.x) * k, y: (y + m.y) * k }, along: { x: ax, y: ay }, outward: { x: ox, y: oy }, length: length * k, across: across * k, lie: { s, b: lb, c: c / k } };
+}
+export const middleOf = (r: Rect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+
 // The display a mark is placed on, in the stage's pixels: one of the wall's when spanning, else all of it.
 export function frameOf(b: Bound | undefined, k: number, stage: { width: number; height: number }): Rect {
   const s = b && b.instance !== 'wallpaper' ? pv.screens[b.screen] : undefined;
   return s ? { left: s.left * k, top: s.top * k, width: (s.right - s.left) * k, height: (s.bottom - s.top) * k } : { left: 0, top: 0, width: stage.width, height: stage.height };
 }
+
+// Whether a panel's corners, or its reflection's far ones, lay it on a plane.
+export const isLaid = (instId: string, pk: string) => !['', 'none'].includes(valueOf(instId, pk + '.plane'));
+export const isReflectionLaid = (instId: string, pk: string) => !['', 'none'].includes(valueOf(instId, pk + '.reflection-plane'));
 
 export interface Geometry {
   f: Rect;          // the panel's display
@@ -85,8 +123,16 @@ export interface Geometry {
   r: Rect;          // the panel: all it covers, turned or not
   // A turned panel's box as if it were not turned, which turned `turn` degrees clockwise about its
   // own middle is the panel as drawn (Bound.frame, rotate); `r` itself, and 0, for one not turned.
+  // A tilted panel's is its box drawn flat, put where its middle is seen, and `tilt` how it is seen.
   fr: Rect;
+  around: Rect;  // the same with the plate behind it (aroundOf)
   turn: number;
+  tilt: Tilt | null;
+  // Whether its corners lay it on a plane (p1.plane), which is then told about the point it is held by: what moves
+  // that point in the box sets the plane too (laidAt). Its em, and where its reflection is, drawn flat as `fr`.
+  laid: boolean;
+  em: number;
+  mirror: Mirror | null;
   ox: number;       // its offsets, in percent
   oy: number;
   bx: number;       // the anchor point
@@ -104,17 +150,25 @@ export interface Geometry {
   // and running off its bottom edge is what one is made for, so it is not centred on the display
   // when it is larger, it may be sized past it, and its offsets go to ±100 (plugin.h).
   part: boolean;
+  // A format 2 component's panel, which may be up to LARGEST times its display (keepon.ts); a format 1
+  // panel keeps within its display's width.
+  big: boolean;
+  // How far its offsets go, in percent: a format 1 panel's ±50, a format 2 panel's ±OFFSET_LIMIT, a
+  // plugin's part's ±100.
+  limit: number;
+  // The stage's pixels to one of the picture's (k), within which a box is as long as its display.
+  px: number;
 }
 
-// How far a box's offsets go, in percent: a panel's ±50, a plugin's part's ±100.
-export const offsetLimit = (g: Geometry) => (g.part ? 100 : 50);
+// How far a box's offsets go, in percent (Geometry.limit).
+export const offsetLimit = (g: Geometry) => g.limit;
 
 export function geometry(instId: string, pk: string, k: number, stage: { width: number; height: number }, screen: number, step = 0.1): Geometry | null {
   const b = boundOf(instId, pk, screen);
   if (!b || !instOf(instId)) return null;
   const f = frameOf(b, k, stage), r = rectOf(b, k), W = f.width, H = f.height;
-  const turn = b.rotate && b.frame ? b.rotate : 0;
-  const fr = turn ? rectOf({ left: b.frame![0], top: b.frame![1], right: b.frame![2], bottom: b.frame![3] }, k) : r;
+  const turn = b.rotate && b.frame ? b.rotate : 0, tilt = tiltIn(b, k);
+  const fr = turn || tilt ? rectOf(boxOf(b), k) : r;
   const anchor = valueOf(instId, pk + '.anchor');
   let idx = Math.max(0, ANCHORS.indexOf(anchor));
   // A plugin's part its program places itself has no anchor yet: it is held by the one nearest its
@@ -125,11 +179,18 @@ export function geometry(instId: string, pk: string, k: number, stage: { width: 
   }
   const col = idx % 3, row = Math.floor(idx / 3);
   const part = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
+  const owner = instId !== 'wallpaper' ? instOf(instId) : undefined;
+  const big = !part && !!owner && 'format2' in owner && !!owner.format2;
   const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
-  const hx = b.hold ? b.hold.slice(0, 3).map(v => v * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
-  const hy = b.hold ? b.hold.slice(3, 6).map(v => v * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
+  const hx = b.hold ? b.hold.slice(0, 3).map(v => (v + movedIn(b).x) * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
+  const hy = b.hold ? b.hold.slice(3, 6).map(v => (v + movedIn(b).y) * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
   const g: Geometry = {
-    f, W, H, M, col, row, r, fr, turn, hx, hy, part, step,
+    f, W, H, M, col, row, r, fr, around: aroundOf(b, k), turn, tilt, hx, hy, part, step, big,
+    laid: isLaid(instId, pk),
+    em: b.em ? b.em * k : ((+valueOf(instId, pk + '.size') || 10) / 100) * H,
+    mirror: mirrorIn(b, k),
+    limit: part ? 100 : big ? OFFSET_LIMIT : 50,
+    px: k,
     ox: +valueOf(instId, pk + '.offset-x') || 0,
     oy: +valueOf(instId, pk + '.offset-y') || 0,
     bx: f.left + [M, W / 2, W - M][col],
@@ -152,33 +213,22 @@ export const KEEP_STEP = 0.01;
 const floorTo = (v: number, step: number) => roundTo(Math.floor(v / step + 1e-6) * step, step);
 const ceilTo = (v: number, step: number) => roundTo(Math.ceil(v / step - 1e-6) * step, step);
 
-// Where the point a panel would be held by at a column and row is on the stage: for a turned panel,
-// the point of its box as if not turned, turned with the box about its middle.
+// Where a point of a panel's box as it is drawn is on the stage: turned with the box about its middle to
+// `turn` degrees, and seen at `tilt`.
+export function pointOn(r: Rect, turn: number, tilt: Tilt | null, x: number, y: number) {
+  const m = middleOf(r);
+  return seenAbout(tilt, m, turnPoint(x, y, m.x, m.y, turn));
+}
+const placed = (g: Geometry, x: number, y: number, turn = g.turn, tilt = g.tilt) => pointOn(g.fr, turn, tilt, x, y);
+// Where the point a panel would be held by at a column and row is on the stage: for a turned or tilted panel,
+// the point of its box as it is drawn, turned and tilted with the box. (Tilted, it is moved so that the point it
+// is held by stays where it would be drawn flat: held by another, so that that one does.)
 export function holdAt(g: Geometry, col: number, row: number) {
-  const x = g.hx[col], y = g.hy[row];
-  return g.turn ? turnPoint(x, y, g.fr.left + g.fr.width / 2, g.fr.top + g.fr.height / 2, g.turn) : { x, y };
+  return placed(g, g.hx[col], g.hy[row]);
 }
 
 const anchorX = (g: Geometry, col: number) => g.f.left + [g.M, g.W / 2, g.W - g.M][col];
 const anchorY = (g: Geometry, row: number) => g.f.top + [g.M, g.H / 2, g.H - g.M][row];
-
-// A panel may hang past the edges of its display, cut off there as the logon screen cuts it, but
-// at least this much of its box stays on the display in each direction, so it is never lost and
-// can always be grabbed back. The native side keeps the same rule (skinview.h kPanelStaysOn), so
-// the stage shows where the logon screen will put a panel.
-export const STAYS_ON = 0.25;
-
-// Where the near edge (left or top) of a box `size` long may lie on a display that starts at
-// `start` and is `length` long: from three quarters of the box before the start to a quarter of
-// it before the end. A box at least as long as the display is centred on it, unless `centres` is
-// false (a plugin's part: Geometry.part).
-export function edgeRange(size: number, start: number, length: number, centres = true): [number, number] {
-  if (centres && size >= length) {
-    const mid = start + (length - size) / 2;
-    return [mid, mid];
-  }
-  return [start - (1 - STAYS_ON) * size, start + length - STAYS_ON * size];
-}
 
 // Whether part of a panel's box is past its display's edges, so not on the stage's picture.
 export function hangsOff(g: Geometry) {
@@ -187,18 +237,18 @@ export function hangsOff(g: Geometry) {
 }
 
 // How far a panel's offsets may go, in percent, when it is placed by the given column and row:
-// as far as keeps a quarter of its box on its display, within the offsets' own ±50. The native
-// side stops a panel there in any case (skinview.cpp), so past these an offset would change
+// as far as keeps a quarter of it on its display (edgeRange), within the offsets' own limit. The
+// native side stops a panel there in any case (skinview.cpp), so past these an offset would change
 // nothing on the screen.
 export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
   const { f, W, H, r } = g;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Where the box's left and top edges may go, and how far each is from the point it is held by.
-  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
+  const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
   const held = holdAt(g, col, row), left = held.x - r.left, above = held.y - r.top, n = offsetLimit(g);
   const span = (lo: number, hi: number): [number, number] => {
     if (hi - lo < 1e-9) {
-      const mid = clamp(roundTo(lo, g.step), -n, n);  // larger than the display: centred
+      const mid = clamp(roundTo(lo, g.step), -n, n);  // as long as the display: centred
       return [mid, mid];
     }
     const a = clamp(ceilTo(lo, g.step), -n, n), b = clamp(floorTo(hi, g.step), -n, n);
@@ -232,14 +282,14 @@ const SNAP = 6;  // how near, in stage pixels, a panel has to come to a line to 
 
 // Where a panel dragged by (dx, dy) lands, said the way the sliders say it: the nearest of the
 // nine anchors and an offset from it. It may go past the display's edges until only a quarter of
-// its box is left on (edgeRange). Unless `free`, it snaps when the point it would be held by comes
+// it is left on (edgeRange). Unless `free`, it snaps when the point it would be held by comes
 // near an anchor's line (the offset is then exactly zero, which puts that point on the anchor, not
 // the middle of its box), when an edge comes near the display's edge -- so an edge stops flush
 // with it first, and dragging on carries it past -- or when an edge or its middle comes near
 // another panel's.
 export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: boolean; others?: Rect[] } = {}) {
   const { f, W, H, r } = g;
-  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
+  const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
   const keepX = (d: number) => clamp(d, l0 - r.left, l1 - r.left);
   const keepY = (d: number) => clamp(d, t0 - r.top, t1 - r.top);
   dx = keepX(dx);
@@ -278,7 +328,8 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
     }
   }
   const L0 = r.left + dx, T0 = r.top + dy, fx = L0 + r.width / 2 - f.left, fy = T0 + r.height / 2 - f.top;
-  const col = fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
+  // One laid on a plane stays held by the point that is told about.
+  const col = g.laid ? g.col : fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = g.laid ? g.row : fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Held at another anchor, a turned panel turns about another point of its box; that point is
   // where it is drawn now, so held there it is drawn where it is.
@@ -297,7 +348,7 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
 
 // Where a panel is, as the panel beside the stage says it: its middle, in percent of its
 // display's width and height from the left and top edges, and how far that can go with a quarter
-// of the box still on the display (below 0 or above 100 when the panel hangs past an edge). The
+// of it still on the display (below 0 or above 100 when the panel hangs past an edge). The
 // middle is the point the panel is held by when it is centred (the
 // middle of its lines without a marker that hangs beside them, such as AM/PM), so a clock
 // snapped to the display's middle reads 50. It is reckoned from the stored offsets, not the
@@ -310,12 +361,12 @@ export function centreOf(g: Geometry) {
   const { f, W, H, r } = g, m = middle(g), held = holdAt(g, 1, 1);
   // From where the box's near edge may go (edgeRange) and how far the middle is from that edge.
   const span = ([e0, e1]: [number, number], before: number, start: number, size: number): [number, number] => {
-    if (e1 - e0 < 1e-9) return [50, 50];  // larger than the display: centred
+    if (e1 - e0 < 1e-9) return [50, 50];  // as long as the display: centred
     const lo = ((e0 + before - start) / size) * 100, hi = ((e1 + before - start) / size) * 100;
     return [ceilTo(lo, g.step), floorTo(hi, g.step)];
   };
-  const [x0, x1] = span(edgeRange(r.width, f.left, W, !g.part), held.x - r.left, f.left, W);
-  const [y0, y1] = span(edgeRange(r.height, f.top, H, !g.part), held.y - r.top, f.top, H);
+  const [x0, x1] = span(edgeRange(g, r.width, f.left, W), held.x - r.left, f.left, W);
+  const [y0, y1] = span(edgeRange(g, r.height, f.top, H), held.y - r.top, f.top, H);
   return { x: roundTo(((m.x - f.left) / W) * 100, g.step), y: roundTo(((m.y - f.top) / H) * 100, g.step), x0, x1, y0, y1 };
 }
 // Where the middle is after the panel has been moved by (dx, dy), or scaled about a point.
@@ -339,40 +390,31 @@ export function turnPoint(x: number, y: number, cx: number, cy: number, deg: num
   const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
   return { x: cx + (x - cx) * c - (y - cy) * s, y: cy + (x - cx) * s + (y - cy) * c };
 }
-// Where a corner of a panel's box ('nw', 'ne', 'sw', 'se') is on the stage, turned as the panel is.
+// Where a corner of a panel's box ('nw', 'ne', 'sw', 'se') is on the stage, turned and tilted as the panel is.
 export function cornerOf(g: Geometry, name: string) {
   const { fr } = g;
-  return turnPoint(name.includes('w') ? fr.left : fr.left + fr.width, name.includes('n') ? fr.top : fr.top + fr.height,
-    fr.left + fr.width / 2, fr.top + fr.height / 2, g.turn);
+  return placed(g, name.includes('w') ? fr.left : fr.left + fr.width, name.includes('n') ? fr.top : fr.top + fr.height);
 }
+// A box's four corners, clockwise from its top left, turned and tilted as it is; or those of another box, `of`,
+// that goes with it.
+export const quadOf = (r: Rect, turn: number, tilt: Tilt | null, of = r) =>
+  [[of.left, of.top], [of.left + of.width, of.top], [of.left + of.width, of.top + of.height], [of.left, of.top + of.height]].map(([x, y]) => pointOn(r, turn, tilt, x, y));
 // A panel resized from a corner of its box grows away from the opposite corner, which stays where
 // it is -- turned with the panel, where it is turned. The native side scales a panel about the point
 // it is held by, so the offsets move that point to where scaling about the corner takes it.
 export function fixedCorner(g: Geometry, handle: string) {
   return cornerOf(g, (handle.includes('n') ? 's' : 'n') + (handle.includes('w') ? 'e' : 'w'));
 }
-// The smallest and largest scales about a point `o` that keep a quarter of all the panel covers on
-// its display in each direction (edgeRange), and it shorter than the display, which would centre it.
+// The smallest and largest scales about a point `o` that keep all the panel covers on its display as
+// edgeRange says, and it no larger than the native side draws it at its size (keepon.ts largestAlong).
 // The point itself may be past an edge: shrinking towards it could then take the box off the display.
 export function scaleRange(g: Geometry, o: { x: number; y: number }): [number, number] {
   const { f, W, H, r } = g;
-  let least = 0, most = Infinity;
-  // That c1 * s + c0 stays at or above 0.
-  const keep = (c1: number, c0: number) => {
-    if (c1 > 0) least = Math.max(least, -c0 / c1);
-    else if (c1 < 0) most = Math.min(most, -c0 / c1);
-  };
-  // Along one direction: what it covers runs from `lo`, `n` long, and is scaled about `at`, so its
-  // near edge goes to at + (lo - at) * s; `start` and `length` are the display's.
-  const along = (lo: number, n: number, at: number, start: number, length: number) => {
-    if (!n) return;
-    if (!g.part) most = Math.min(most, length / n);
-    keep(lo - at + (1 - STAYS_ON) * n, at - start);  // a quarter of it past the display's start
-    keep(-(lo - at + STAYS_ON * n), start + length - at);  // and before its end
-  };
-  along(r.left, r.width, o.x, f.left, W);
-  along(r.top, r.height, o.y, f.top, H);
-  return [least, most];
+  const kind = kindOf(g);
+  return scaleLimits([
+    { lo: r.left, n: r.width, at: o.x, start: f.left, length: W, most: largestAlong(kind, true, W, H) },
+    { lo: r.top, n: r.height, at: o.y, start: f.top, length: H, most: largestAlong(kind, false, W, H) },
+  ], kind, g.px);
 }
 export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, scale: number) {
   const shown = shownOffset(g);
@@ -383,12 +425,105 @@ export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, sca
 // The offsets that keep a panel's middle where it is as it is turned to `turn` degrees. It turns
 // about the point its anchor holds, so that point goes round the middle by the change of turn and
 // the offsets follow it; a panel held by its middle keeps its offsets.
-export function offsetsTurnedTo(g: Geometry, turn: number) {
-  const mx = g.fr.left + g.fr.width / 2, my = g.fr.top + g.fr.height / 2;
-  const p = turnPoint(g.rx, g.ry, mx, my, turn - g.turn), shown = shownOffset(g), n = offsetLimit(g);
+// On a plane its corners lay it on, which that point then is elsewhere on, the plane follows as well.
+export const offsetsTurnedTo = (g: Geometry, turn: number): { ox: number; oy: number; plane?: string } =>
+  (g.laid ? laidAt(g, heldIn(g, turn)) : offsetsHeldAt(g, placed(g, g.hx[g.col], g.hy[g.row], turn)));
+// The offsets that put the point a panel is held by at `p`.
+export function offsetsHeldAt(g: Geometry, p: { x: number; y: number }) {
+  const shown = shownOffset(g), n = offsetLimit(g);
   if (Math.hypot(p.x - g.rx, p.y - g.ry) < 1e-3) return shown;
   return { ox: clamp(roundTo(shown.ox + ((p.x - g.rx) / g.W) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((p.y - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
 }
+// The point a panel is held by, of its box drawn flat once it is turned `turn` degrees.
+const heldIn = (g: Geometry, turn = g.turn): Point => {
+  const m = middleOf(g.fr);
+  return turnPoint(g.hx[g.col], g.hy[g.row], m.x, m.y, turn);
+};
+// What sets a panel that lies on the plane it is seen on now, held by the point `held` of its box drawn flat.
+export function laidAt(g: Geometry, held = heldIn(g)) {
+  const m = middleOf(g.fr), tilt = g.tilt ?? FLAT;
+  return { plane: planeText(about(tilt, { x: held.x - m.x, y: held.y - m.y }), g.em), ...offsetsHeldAt(g, seenAbout(tilt, m, held)) };
+}
+// The plane of a panel laid on one, told about the point it would be held by at another anchor.
+export const planeHeldAt = (g: Geometry, anchor: string) => {
+  const i = Math.max(0, ANCHORS.indexOf(anchor));
+  return laidAt(g, heldIn({ ...g, col: i % 3, row: Math.floor(i / 3) })).plane;
+};
+// Where the corners that lay a panel on a plane are on the stage, clockwise from its top left.
+export const planeCorners = (g: Geometry, tilt = g.tilt) => quadOf(g.fr, g.turn, tilt, g.around);
+// A panel laid with its corners, clockwise from its top left, at `to` on the stage: what sets that, its box drawn
+// flat put where its middle is then seen, and how it is seen. Null where it cannot lie so (tilt.ts laidOn).
+export function cornersTo(g: Geometry, to: Point[]) {
+  const held = heldIn(g), m = middleOf(g.fr), on = laidOn(planeCorners(g, null), to, held);
+  if (!on) return null;
+  const o = { x: m.x - held.x, y: m.y - held.y }, at = seenAbout(on.plane, { x: 0, y: 0 }, o);
+  const dx = on.at.x + at.x - m.x, dy = on.at.y + at.y - m.y;
+  return {
+    plane: planeText(on.plane, g.em), ...offsetsHeldAt(g, on.at), tilt: about(on.plane, o),
+    box: { ...g.fr, left: g.fr.left + dx, top: g.fr.top + dy },
+  };
+}
+// The corners a panel's reflection is seen with: its edge's start and end, then its far ones at the end and the start.
+export const mirrorQuad = (m: Mirror, fr: Rect, tilt: Tilt | null) => mirrored(m).map(p => seenAbout(tilt, middleOf(fr), p));
+// Its reflection with the far corner at the edge's start (0) or end (1) at `p` on the stage.
+export function farCornerTo(g: Geometry, which: number, p: Point) {
+  const lie = g.mirror && lieTo(g.mirror, which, flatAbout(g.tilt, middleOf(g.fr), p));
+  return lie && { lie, text: lieText(lie, g.em) };
+}
+// The same as a panel is tilted: seen at `x` and `y` degrees and `perspective` (p1.rotate-x and the rest), its
+// middle stays where it is.
+export function offsetsTiltedTo(g: Geometry, size: number, x: number, y: number, perspective: number) {
+  const tilt = tiltOf(x, y, perspective, (size / 100) * g.H, g.fr.width, g.fr.height, g.turn);
+  return offsetsHeldAt(g, placed(g, g.hx[g.col], g.hy[g.row], g.turn, tilt));
+}
+// How a panel is tilted at angles (p1.rotate-x, p1.rotate-y, p1.perspective).
+export interface Angles { x: number; y: number; perspective: number }
+export const anglesOf = (instId: string, pk: string): Angles =>
+  ({ x: +valueOf(instId, pk + '.rotate-x') || 0, y: +valueOf(instId, pk + '.rotate-y') || 0, perspective: +valueOf(instId, pk + '.perspective') || 0 });
+// How a panel's box is seen once it is `w` by `h`; `size` is the panel's own (p1.size).
+const tiltedAs = (g: Geometry, size: number, { x, y, perspective }: Angles) => (w: number, h: number) =>
+  g.tilt && tiltOf(x, y, perspective, (size / 100) * g.H, w, h, g.turn);
+// How much wider (`across`) or taller a panel's box is once a side of it has gone as far as the pointer, `by` on
+// the stage, the side across from it staying where it is; from `least` to `most` long.
+export function sideGrown(g: Geometry, across: boolean, near: boolean, by: { x: number; y: number }, size: number, angles: Angles, least: number, most: number) {
+  const { width, height } = g.fr, way = seenAlong(g.tilt, across, width, height, g.turn);
+  const along = (by.x * way.x + by.y * way.y) * (near ? 1 : -1);
+  if (!g.tilt) return along;
+  if (g.laid) {
+    // On the plane it lies on, the side follows the pointer there.
+    const a = ((g.turn + (across ? 0 : 90)) * Math.PI) / 180, half = ((near ? 1 : -1) * (across ? width : height)) / 2, m = middleOf(g.fr);
+    const side = { x: m.x + Math.cos(a) * half, y: m.y + Math.sin(a) * half }, s = seenAbout(g.tilt, m, side);
+    const to = flatAbout(g.tilt, m, { x: s.x + by.x, y: s.y + by.y });
+    return clamp(((to.x - side.x) * Math.cos(a) + (to.y - side.y) * Math.sin(a)) * (near ? 1 : -1), least - (across ? width : height), most - (across ? width : height));
+  }
+  return longAs(way.length + along, least, most, across, width, height, g.turn, tiltedAs(g, size, angles)) - (across ? width : height);
+}
+// A side of a panel's box moved, its width (`across`) or height larger by `grown`, `near` when its left or top
+// side stays where it is seen: the box it makes, how that is seen, and the offsets. The side moves along the
+// way the box runs once turned; the native side grows the box from the point it is held by, which its offsets
+// therefore follow.
+export function sideMoved(g: Geometry, across: boolean, near: boolean, grown: number, size: number, angles: Angles): { box: Rect; tilt: Tilt | null; ox: number; oy: number; plane?: string } {
+  const { fr, turn } = g, m = middleOf(fr), was = across ? fr.width : fr.height;
+  const w = Math.max(1, fr.width + (across ? grown : 0)), h = Math.max(1, fr.height + (across ? 0 : grown));
+  const a = (turn * Math.PI) / 180, ax = across ? Math.cos(a) : -Math.sin(a), ay = across ? Math.sin(a) : Math.cos(a);
+  if (g.laid && g.tilt) {
+    // It goes on lying on the same plane: its middle goes half as far along it, and the point it is held by its share.
+    const by = (near ? 1 : -1) * grown, held = heldIn(g), share = (across ? g.col / 2 : g.row / 2) - (near ? 0 : 1);
+    const o = { x: (ax * by) / 2, y: (ay * by) / 2 }, at = seenAbout(g.tilt, m, { x: m.x + o.x, y: m.y + o.y });
+    return { box: { left: at.x - w / 2, top: at.y - h / 2, width: w, height: h }, tilt: about(g.tilt, o), ...laidAt(g, { x: held.x + ax * share * grown, y: held.y + ay * share * grown }) };
+  }
+  const tilt = tiltedAs(g, size, angles)(w, h);
+  const away = near ? -1 : 1, half = (away * was) / 2, after = half + (away * grown) / 2;
+  // The middle of the side that stays, from the middle of the box, seen before and after.
+  const from = seenAbout(g.tilt, m, { x: m.x + half * ax, y: m.y + half * ay }), to = seenAbout(tilt, m, { x: m.x + after * ax, y: m.y + after * ay });
+  const dx = from.x - to.x, dy = from.y - to.y;
+  // The point it is held by sits at the same share of the box, along the way it grows.
+  const own = (across ? g.col / 2 - 0.5 : g.row / 2 - 0.5) * grown;
+  const held = turnPoint(g.hx[g.col], g.hy[g.row], m.x, m.y, turn), p = seenAbout(tilt, m, { x: held.x + own * ax, y: held.y + own * ay });
+  return { box: { left: m.x + dx - w / 2, top: m.y + dy - h / 2, width: w, height: h }, tilt, ...offsetsHeldAt(g, { x: p.x + dx, y: p.y + dy }) };
+}
+// Where a point of the stage is on a panel's box as it is drawn flat: how a pointer goes round a tilted panel.
+export const flatOn = (g: Geometry, p: { x: number; y: number }) => flatAbout(g.tilt, middleOf(g.fr), p);
 
 // What is under a point of the stage: of the components there, the one drawn over the others
 // (store.ts stackIndex), and of its panels and texts the smallest; a scene's layers and a plugin's
@@ -410,8 +545,9 @@ export function hitsAt(x: number, y: number, k: number, keep: (b: Bound) => bool
     if (!keep(b)) continue;
     // A turned panel is under the point only inside its turned box: the point turned back about the
     // box's middle is inside the box as if it were not turned.
-    const box = b.rotate && b.frame ? { left: b.frame[0], top: b.frame[1], right: b.frame[2], bottom: b.frame[3] } : b;
-    const q = b.rotate && b.frame ? turnPoint(px, py, (box.left + box.right) / 2, (box.top + box.bottom) / 2, -b.rotate) : { x: px, y: py };
+    // And of a tilted one, the point of the box drawn flat that is seen there.
+    const box = boxOf(b), mx = (box.left + box.right) / 2, my = (box.top + box.bottom) / 2;
+    const on = flatAbout(tiltIn(b, 1), { x: mx, y: my }, { x: px, y: py }), q = b.rotate ? turnPoint(on.x, on.y, mx, my, -b.rotate) : on;
     if (q.x < box.left - pad || q.x > box.right + pad || q.y < box.top - pad || q.y > box.bottom + pad) continue;
     const s = b.instance !== 'wallpaper' && pv.screens.length > 1 ? pv.screens[b.screen] : undefined;
     if (s && (px < s.left || px > s.right || py < s.top || py > s.bottom)) continue;

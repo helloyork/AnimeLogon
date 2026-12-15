@@ -2,7 +2,7 @@
 <!-- An effect shader: ripples spreading over a striped gradient, written by the author rather than
      built in. The effect reads the node's picture as `source` and bends where it samples it.
      The built-in `rings` effect does much the same; this shows how to write your own. -->
-<scene format="2" name="Ripple" author="AnimeLogon" width="1920" height="1080" still="2">
+<scene format="3" name="Ripple" author="AnimeLogon" width="1920" height="1080" still="2">
   <settings>
     <number id="strength" label="Ripple strength" min="0" max="0.03" step="0.002" default="0.012"/>
   </settings>

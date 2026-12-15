@@ -45,10 +45,11 @@ struct Origin {
 void Credit(const Origin &origin, animelogon::theme::Theme *theme);
 
 // Whether the importer takes scene wallpapers: .alscene files, and theme packages whose wallpaper
-// is a scene. While this is false both are turned away with a message, and the settings app's
-// file dialogs leave .alscene out. Scenes installed before stay, still play and still export;
-// the scene code is built and tested as before.
-inline constexpr bool kTakesScenes = false;
+// is a scene. While this is false both are turned away with a message, the settings app neither lists
+// scenes among what it imports nor shows the settings only they use, and a theme with one is not
+// published to the Workshop. Scenes installed before stay, still play and still export; the scene code
+// is built and tested as before.
+inline constexpr bool kTakesScenes = true;
 
 // Whether the importer takes web wallpapers (webimport.h): Wallpaper Engine's of type "web", folders
 // with a page, and theme packages whose wallpaper is one. While this is false all of them are turned
@@ -87,6 +88,10 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &name = L"", const Origin &origin = {});
 
+// A picture already decoded (BGRA, opaque, no larger than image::FitSize leaves one) as a new theme, as
+// Media stages a picture: named `name`, or without one after `source`, the file it came from.
+Result MediaOf(const animelogon::image::Picture &picture, const std::wstring &source, const std::wstring &dir, const std::wstring &name = L"");
+
 // A video or a picture as a wallpaper alone, staged for --commit-wallpaper: normalised as Media
 // does, into dir itself, and named as Media names it.
 Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
@@ -103,8 +108,9 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // <sound>s from 1, shown as its `name` or else its file's name), each font file whose bytes are what its name says and that reads as a
 // font is staged in dir\fonts\<its id>\ as Font stages one, each picture (pictures/<id>.png), which a
 // value of theme.xml's components must name, is decoded as Picture decodes one and staged in
-// dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- and
-// theme.xml is written afresh, named `name` (cut as Media cuts it)
+// dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- each
+// layer's shape (layers/<name>.png), which theme.xml's layers must name, is decoded as Shape decodes one
+// and staged in dir\layers\<name>\, and theme.xml is written afresh, named `name` (cut as Media cuts it)
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
@@ -144,8 +150,9 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // each image decoded into the canonical bitmap the logon screen reads (alc::ImageFile) under
 // dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused
 // when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
-// under dir\lib\. Needs COM on the calling thread.
-Result Component(const std::wstring &source, const std::wstring &dir);
+// under dir\lib\. `replacing` is the installed component it is to take the place of, if any, whose
+// namespace it may keep. Needs COM on the calling thread.
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"");
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with
@@ -172,6 +179,12 @@ Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *i
 // under (the SHA-256 of picture.bmp), `status` (optional) how decoding went. Result::name is its name.
 Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs = L"",
                animelogon::image::Status *status = nullptr);
+
+// The shape of a theme's layer (files.h), staged for `--commit-file <dir> shape` as dir\shape.bin and
+// dir\file.ini (its name, `shownAs` or the file's own, and its size), from a picture: image::DecodeShape
+// says what becomes of it. Refused as Picture refuses one. `id` receives the id the library will keep it
+// under (the SHA-256 of shape.bin). Result::name is its name.
+Result Shape(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs = L"");
 
 // A picture or a video for a web wallpaper's page (files.h), staged for `--commit-file <dir> image` or
 // `video` as dir\media.bin, its bytes as they are, and dir\file.ini. Refused when its first bytes say

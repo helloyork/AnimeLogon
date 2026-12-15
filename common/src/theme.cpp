@@ -28,6 +28,9 @@ constexpr wchar_t kAlcompSuffix[] = L".alcomp";
 constexpr wchar_t kGreetingPrefix[] = L"greeting/";
 // One of several music files: music/<name>.<extension>.
 constexpr wchar_t kMusicPrefix[] = L"music/";
+// A layer's shape: layers/<name>.png.
+constexpr wchar_t kLayersPrefix[] = L"layers/";
+constexpr wchar_t kPngSuffix[] = L".png";
 // What a greeting's sound may be packed as: what music may.
 const wchar_t *const kSoundSuffixes[] = {L".wav", L".mp3", L".m4a", L".flac"};
 
@@ -49,12 +52,12 @@ bool IsPackageName(const std::wstring &name) {
 }
 
 // Room for the root, the credit, the wallpaper, the wake, the music with its tracks, the greeting with
-// its sounds, and every instance with all of its sets.
+// its sounds, every layer, and every instance with all of its sets.
 xml::Limits ThemeLimits() {
     xml::Limits limits;
     limits.bytes = kMaxBytes;
     limits.depth = 3;
-    limits.elements = 6 + kMaxGreetingSounds + kMusicTracksMax + kMaxInstances * (1 + kMaxSets);
+    limits.elements = 6 + kMaxGreetingSounds + kMusicTracksMax + kMaxSceneLayers + kMaxInstances * (1 + kMaxSets);
     return limits;
 }
 
@@ -95,23 +98,32 @@ bool IsMusicTrackIn(Form form, const std::wstring &ref) {
     return form == Form::Installed ? files::IsFileId(ref) : IsPackageTrackRef(ref);
 }
 
+// What <layer shape> may name: the picture of a shape that stands still -- a library file id installed,
+// layers/<name>.png in a package.
+bool IsShapeIn(Form form, const std::wstring &ref) {
+    return form == Form::Installed ? files::IsFileId(ref) : IsPackageShapeRef(ref);
+}
+
 class Checker {
 public:
     Checker(Form form, Theme *theme) : form_(form), theme_(theme) {}
 
     bool Run(const xml::Element &root) {
         if (root.name != L"theme") return Fail(root, L"the root element must be <theme>");
-        bool format = false, second = false;
+        // A newer format first, as anything else in it may be new as well.
+        for (const auto &[name, value] : root.attributes)
+            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 3) {
+                newer_ = true;
+                return Fail(root, L"format " + value + L" needs a newer AnimeLogon");
+            }
+        // `second` and `third`: the theme says at least that format.
+        bool format = false, second = false, third = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2") {
-                    long long n = 0;
-                    newer_ = ParseInt(value, &n) && n > 2;
-                    return Fail(root, newer_ ? L"format " + value + L" needs a newer AnimeLogon"
-                                             : L"unsupported format " + value);
-                }
+                if (value != L"1" && value != L"2" && value != L"3") return Fail(root, L"unsupported format " + value);
                 format = true;
-                second = value == L"2";
+                third = value == L"3";
+                second = third || value == L"2";
             } else if (name == L"name") {
                 if (!IsLabel(value)) return Fail(root, L"a bad name");
                 theme_->name = value;
@@ -158,6 +170,13 @@ public:
                 if (!second && theme_->components.size() >= kMaxFormat1Instances)
                     return Fail(e, L"more than 8 components need format 2");
                 if (!Component(e)) return false;
+            } else if (e.name == L"layer") {
+                // Format 3 only, as <music> is format 2 only.
+                if (!third) return Fail(e, L"<layer> needs format 3");
+                if (!Layer(e)) return false;
+                if (theme_->layers.size() > (theme_->layers.back().OfScene() ? kMaxSceneLayers : kMaxLayers)) return Fail(e, L"too many layers");
+                if (theme_->layers.back().OfScene() != theme_->layers.front().OfScene() || theme_->layers.back().own != theme_->layers.front().own)
+                    return Fail(e, L"layers of different kinds in one theme");
             } else {
                 return Fail(e, L"unknown element <" + e.name + L">");
             }
@@ -350,7 +369,7 @@ private:
         }
         if (!hasId || !hasRef) return Fail(e, L"<component> needs id and ref");
         if (!IsInstanceId(instance.id)) return Fail(e, L"a bad component id " + instance.id);
-        if (theme_->Find(instance.id)) return Fail(e, L"component id " + instance.id + L" is repeated");
+        if (theme_->Find(instance.id) || theme_->FindLayer(instance.id)) return Fail(e, L"component id " + instance.id + L" is repeated");
         if (form_ != Form::Installed)
             if (const std::wstring device = alc::DeviceNameReason(instance.ref); !device.empty())
                 return Fail(e, L"component ref " + instance.ref + L": " + device);
@@ -366,6 +385,35 @@ private:
             if (!instance.sets.emplace(*key, *value).second) return Fail(s, L"key " + *key + L" is repeated");
         }
         theme_->components.push_back(std::move(instance));
+        return true;
+    }
+
+    bool Layer(const xml::Element &e) {
+        if (!e.children.empty()) return Fail(e, L"<layer> holds nothing");
+        theme::Layer layer;
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"id") {
+                layer.id = value;
+            } else if (name == L"name") {
+                if (!IsLabel(value)) return Fail(e, L"a bad layer name");
+                layer.name = value;
+            } else if (name == L"shape") {
+                if (!IsShapeIn(form_, value)) return Fail(e, L"a bad layer shape " + value);
+                layer.shape = value;
+            } else if (name == L"own") {
+                if (value != L"true" && value != L"false") return Fail(e, L"a bad own " + value);
+                layer.own = value == L"true";
+            } else {
+                return Fail(e, L"unknown attribute " + name + L" on <layer>");
+            }
+        }
+        if (layer.id.empty() || layer.name.empty()) return Fail(e, L"<layer> needs id and name");
+        if (layer.own && layer.shape.empty()) return Fail(e, L"own needs a shape");
+        if (!IsInstanceId(layer.id)) return Fail(e, L"a bad layer id " + layer.id);
+        if (theme_->Find(layer.id) || theme_->FindLayer(layer.id)) return Fail(e, L"layer id " + layer.id + L" is repeated");
+        // Over every component written before it.
+        layer.over = theme_->components.size();
+        theme_->layers.push_back(std::move(layer));
         return true;
     }
 
@@ -391,6 +439,7 @@ const wchar_t *const k10BuiltIns[] = {L"clock", L"battery", L"media", L"countdow
 // The attributes of each element of a format 1 component that 1.0 lets a theme or the person set,
 // as `<set key="p1.l1.t1.size">`: its skin.cpp's attribute tables, without those it does not let be
 // set (label, value, when, until).
+const wchar_t *const k13Panel[] = {L"rotate-x", L"rotate-y", L"perspective", L"plane", L"reflection-plane", L"delay"};
 const wchar_t *const k10Panel[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"align",
                                    L"enter", L"enter-delay", L"enter-duration", L"opacity"};
 const wchar_t *const k10Line[] = {L"gap", L"show"};
@@ -453,6 +502,14 @@ bool Is10Instance(const Instance &i) {
     return std::all_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is10SetKey(set.first); });
 }
 
+// Whether it is a panel's key no version before 1.3 knows: its tilt, the planes its corners lie on, its
+// entrance's wait. Those versions call a format 1 or 2 theme with one damaged.
+bool Is13SetKey(const std::wstring &key) {
+    const size_t dot = key.find(L'.');
+    return dot != std::wstring::npos && key[0] == L'p' && key.find_first_not_of(L"0123456789", 1) == dot &&
+           Among(k13Panel, key.substr(dot + 1));
+}
+
 }  // namespace
 
 bool IsLabel(const std::wstring &text) { return IsLine(text, kMaxLabel); }
@@ -477,6 +534,22 @@ const Instance *Theme::Find(const std::wstring &instanceId) const {
     return nullptr;
 }
 
+const Layer *Theme::FindLayer(const std::wstring &layerId) const {
+    for (const Layer &l : layers)
+        if (l.id == layerId) return &l;
+    return nullptr;
+}
+
+std::vector<std::wstring> Theme::Stack() const {
+    std::vector<std::wstring> ids;
+    size_t l = 0;
+    for (size_t i = 0; i <= components.size(); ++i) {
+        for (; l < layers.size() && (layers[l].over <= i || i == components.size()); ++l) ids.push_back(layers[l].id);
+        if (i < components.size()) ids.push_back(components[i].id);
+    }
+    return ids;
+}
+
 bool IsInstanceId(const std::wstring &id) {
     if (id.empty() || id.size() > 16 || id[0] < L'a' || id[0] > L'z') return false;
     for (wchar_t c : id)
@@ -488,11 +561,14 @@ bool IsInstanceId(const std::wstring &id) {
 bool IsSetKey(const std::wstring &key) {
     // theme.<id>.<instance>.ref and .visible in settings.ini are the instance's own.
     if (key == L"ref" || key == L"visible") return false;
-    // A format 2 panel's free box and its turn: p, a number from 1 without leading zeros, the name.
+    // A format 2 panel's free box, its turn, its tilt and its entrance's wait: p, a number from 1 without
+    // leading zeros, the name.
     const size_t dot = key.find(L'.');
     if (dot >= 2 && dot <= 3 && key[0] == L'p' && key[1] >= L'1' && key[1] <= L'9' && (dot == 2 || (key[2] >= L'0' && key[2] <= L'9'))) {
         const std::wstring name = key.substr(dot + 1);
-        if (name == L"width" || name == L"height" || name == L"rotate") return true;
+        if (name == L"width" || name == L"height" || name == L"rotate" || name == L"rotate-x" || name == L"rotate-y" ||
+            name == L"perspective" || name == L"plane" || name == L"reflection-plane" || name == L"delay")
+            return true;
     }
     // Format 2 setting keys may have _ in them, and a group and a dot before them (alc.h).
     return skin::IsSettingId(key) || alc::IsSettingKey(key) || skin::IsAdjustmentKey(key);
@@ -552,6 +628,12 @@ bool IsPackageGreetingRef(const std::wstring &ref) {
     return false;
 }
 
+bool IsPackageShapeRef(const std::wstring &ref) {
+    const size_t prefix = wcslen(kLayersPrefix), suffix = wcslen(kPngSuffix);
+    return ref.size() > prefix + suffix && ref.compare(0, prefix, kLayersPrefix) == 0 && EndsWith(ref, kPngSuffix) &&
+           IsPackageName(ref.substr(prefix, ref.size() - prefix - suffix));
+}
+
 bool IsPackageFormat2Ref(const std::wstring &ref) { return IsPackageComponentRef(ref) && EndsWith(ref, kAlcompSuffix); }
 
 std::vector<std::wstring> PackageFiles(const Theme &theme) {
@@ -564,13 +646,21 @@ std::vector<std::wstring> PackageFiles(const Theme &theme) {
         if (IsPackageMusicRef(track) || IsPackageTrackRef(track)) files.push_back(track);
     for (const GreetingSound &s : theme.greeting.sounds)
         if (IsPackageGreetingRef(s.ref)) files.push_back(s.ref);
+    for (const Layer &l : theme.layers)
+        if (IsPackageShapeRef(l.shape) && std::find(files.begin(), files.end(), l.shape) == files.end()) files.push_back(l.shape);
     return files;
 }
 
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
                  std::wstring *error, const std::map<std::wstring, std::wstring> &musicIds,
-                 const std::map<std::wstring, std::wstring> &greetingIds) {
+                 const std::map<std::wstring, std::wstring> &greetingIds, const std::map<std::wstring, std::wstring> &shapeIds) {
     Theme t = *theme;
+    for (Layer &l : t.layers) {
+        if (l.OfScene() || files::IsFileId(l.shape)) continue;
+        const auto it = shapeIds.find(l.shape);
+        if (it == shapeIds.end() || !files::IsFileId(it->second)) return Failed(error, L"no library file for " + l.shape);
+        l.shape = it->second;
+    }
     if (t.music != kMusicVideo && t.music != kMusicNone) {
         std::vector<std::wstring> ids;
         for (const std::wstring &track : MusicTracks(t.music)) {
@@ -623,8 +713,15 @@ bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<s
 }
 
 bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<std::wstring, std::wstring> &componentFiles,
-               std::wstring *error, const std::map<std::wstring, std::wstring> &musicFiles) {
+               std::wstring *error, const std::map<std::wstring, std::wstring> &musicFiles,
+               const std::map<std::wstring, std::wstring> &shapeFiles) {
     Theme t = *theme;
+    for (Layer &l : t.layers) {
+        if (l.OfScene() || IsPackageShapeRef(l.shape)) continue;
+        const auto it = shapeFiles.find(l.shape);
+        if (it == shapeFiles.end() || !IsPackageShapeRef(it->second)) return Failed(error, L"no package file for the shape " + l.shape);
+        l.shape = it->second;
+    }
     if (t.music != kMusicVideo && t.music != kMusicNone && IsMusicRef(t.music)) {
         // One file goes as music.<ext>, which any AnimeLogon with music reads; several as music/<name>.<ext>.
         const std::vector<std::wstring> ids = MusicFiles(t.music);
@@ -666,12 +763,73 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
     return true;
 }
 
+namespace {
+
+// Puts the stack of `e`, whose own is the theme's with the person's additions on top, in `order`
+// (settings.h). What it does not name: an instance goes over everything it names; a layer directly over
+// the topmost instance it names that the theme has under that layer, so that it still covers what it was
+// made to cover, or at the bottom when it names none of them. Then the layers fill the places layers have
+// in their own order: they were cut out of one picture, where one stands in front of another. `unsaid`: the
+// layers are a plugin's, where Edited puts those nobody has put anywhere.
+void Arrange(const std::vector<std::wstring> &order, bool unsaid, Theme *e) {
+    struct Place {
+        bool layer = false;
+        size_t index = 0;  // in e->components; a layer's is filled in at the end
+    };
+    std::vector<Place> places;
+    std::vector<bool> taken(e->components.size(), false), placed(e->layers.size(), false);
+    for (const std::wstring &id : order) {
+        for (size_t i = 0; i < e->components.size(); ++i)
+            if (!taken[i] && e->components[i].id == id) {
+                places.push_back({false, i});
+                taken[i] = true;
+            }
+        for (size_t l = 0; l < e->layers.size(); ++l)
+            if (!placed[l] && e->layers[l].id == id) {
+                places.push_back({true, 0});
+                placed[l] = true;
+            }
+    }
+    const bool named = std::find(placed.begin(), placed.end(), true) != placed.end();
+    for (size_t l = 0; l < e->layers.size(); ++l) {
+        if (placed[l] || (unsaid && !named)) continue;
+        size_t at = 0;
+        if (unsaid) {
+            // Directly over the layer before it, the l-th in the stack by now: the layers fill their places in order.
+            for (size_t p = 0, before = 0; before < l && p < places.size(); ++p)
+                if (places[p].layer) at = p + 1, ++before;
+        } else {
+            for (size_t p = 0; p < places.size(); ++p)
+                if (!places[p].layer && places[p].index < e->layers[l].over) at = p + 1;
+        }
+        places.insert(places.begin() + (ptrdiff_t)at, {true, 0});
+    }
+    for (size_t i = 0; i < e->components.size(); ++i)
+        if (!taken[i]) places.push_back({false, i});
+    if (unsaid && !named) {
+        const size_t under = (size_t)std::count_if(e->layers.begin(), e->layers.end(), [](const Layer &l) { return l.over == 0; });
+        places.insert(places.end(), e->layers.size() - under, {true, 0});
+        places.insert(places.begin(), under, {true, 0});
+    }
+    std::vector<Instance> components;
+    size_t l = 0;
+    for (const Place &p : places) {
+        if (p.layer) e->layers[l++].over = components.size();
+        else components.push_back(std::move(e->components[p.index]));
+    }
+    e->components = std::move(components);
+}
+
+}  // namespace
+
 Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<std::wstring> *problems) {
     Theme e = theme;
     // A built-in component's values kept under the keys it had before it was written in format 2
     // are read under its keys now (Migrated), the theme's own and the person's apart, so the
     // person's still win.
     for (Instance &i : e.components) i.sets = Migrated(i.ref, i.sets);
+    // The layers were cut out of the theme's own wallpaper: another has none.
+    if (overrides.wallpaper && *overrides.wallpaper != e.wallpaper) e.layers.clear();
     if (overrides.wallpaper) e.wallpaper = *overrides.wallpaper;
     if (overrides.fit) e.fit = *overrides.fit;
     if (overrides.focus) e.focus = *overrides.focus;
@@ -700,32 +858,72 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
             for (const auto &[key, value] : Migrated(instance->ref, o.values)) instance->sets[key] = value;
         } else if (!o.ref) {
             if (problems) problems->push_back(L"instance " + id + L" is not in the theme and is given no component -- ignored");
+        } else if (theme.FindLayer(id)) {
+            if (problems) problems->push_back(L"instance " + id + L" has the id of one of the theme's layers -- ignored");
         } else if (e.components.size() >= kMaxInstances) {
             if (problems) problems->push_back(L"instance " + id + L" would make more than " + std::to_wstring(kMaxInstances) + L" -- ignored");
         } else {
             e.components.push_back({id, *o.ref, o.visible.value_or(true), Migrated(*o.ref, o.values)});
         }
     }
-    // The order the person has given them, from the bottom up. An instance it does not name -- one
-    // the theme gained since, or one added without it -- goes over those it names.
-    if (overrides.order) {
-        std::vector<Instance> ordered;
-        std::vector<bool> taken(e.components.size(), false);
-        for (const std::wstring &id : *overrides.order)
-            for (size_t i = 0; i < e.components.size(); ++i)
-                if (!taken[i] && e.components[i].id == id) {
-                    ordered.push_back(std::move(e.components[i]));
-                    taken[i] = true;
-                    break;
-                }
-        for (size_t i = 0; i < e.components.size(); ++i)
-            if (!taken[i]) ordered.push_back(std::move(e.components[i]));
-        e.components = std::move(ordered);
+    const bool unsaid = !e.layers.empty() && e.layers.front().over == kOverUnsaid;
+    if (unsaid) {
+        const auto was = overrides.wallpaperValues.find(e.layersReplace);
+        const bool off = was != overrides.wallpaperValues.end() && was->second == L"off";
+        for (Layer &l : e.layers) l.over = off || l.behind ? 0 : e.components.size();
     }
+    // The order the person has given them, from the bottom up.
+    if (overrides.order) Arrange(*overrides.order, unsaid, &e);
     return e;
 }
 
+void TakePluginLayers(Theme *theme, const std::vector<std::wstring> &layers, size_t behind, const std::wstring &replaces) {
+    theme->layers.clear();
+    theme->layersReplace = replaces;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (theme->Find(layers[i])) continue;
+        Layer l;
+        l.id = l.name = layers[i];
+        l.behind = i < behind;
+        l.over = kOverUnsaid;
+        l.plugins = true;
+        theme->layers.push_back(std::move(l));
+    }
+}
+
+bool MoveRange(const Theme &theme, const std::wstring &id, size_t *lowest, size_t *highest) {
+    const std::vector<std::wstring> stack = theme.Stack();
+    const auto found = std::find(stack.begin(), stack.end(), id);
+    if (found == stack.end()) return false;
+    size_t low = 0, high = stack.size() - 1;
+    if (theme.FindLayer(id)) {
+        // Up to its neighbours among the layers.
+        const size_t at = (size_t)(found - stack.begin());
+        for (size_t i = 0; i < at; ++i)
+            if (theme.FindLayer(stack[i])) low = i + 1;
+        for (size_t i = stack.size() - 1; i > at; --i)
+            if (theme.FindLayer(stack[i])) high = i - 1;
+    }
+    *lowest = low;
+    *highest = high;
+    return true;
+}
+
+std::vector<std::wstring> Moved(const Theme &theme, const std::wstring &id, size_t to) {
+    size_t lowest = 0, highest = 0;
+    if (!MoveRange(theme, id, &lowest, &highest)) return {};
+    std::vector<std::wstring> stack = theme.Stack();
+    stack.erase(std::find(stack.begin(), stack.end(), id));
+    stack.insert(stack.begin() + (ptrdiff_t)std::clamp(to, lowest, highest), id);
+    return stack;
+}
+
 std::string Normalize(const Theme &theme) {
+    if (!theme.layers.empty() && theme.layers.front().plugins) {
+        Theme written = theme;
+        written.layers.clear();
+        return Normalize(written);
+    }
     xml::Element root;
     root.name = L"theme";
     // A theme with music, a focal point, a crossfade other than the default or more than 8 components says format 2, one without 1,
@@ -745,7 +943,12 @@ std::string Normalize(const Theme &theme) {
     const bool credit = !theme.credit.Empty();
     const bool second = credit || music || greeting || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
                         theme.components.size() > kMaxFormat1Instances;
-    root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
+    // Layers, and what 1.3 added to a component's panel, say format 3, which the versions before 1.3 answer
+    // by asking for a newer AnimeLogon.
+    const bool third = !theme.layers.empty() || std::any_of(theme.components.begin(), theme.components.end(), [](const Instance &i) {
+        return std::any_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is13SetKey(set.first); });
+    });
+    root.attributes = {{L"format", third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;
@@ -809,7 +1012,23 @@ std::string Normalize(const Theme &theme) {
         }
         root.children.push_back(std::move(g));
     }
-    for (const Instance &i : theme.components) {
+    // The stack, from the bottom up: the layers among the components.
+    size_t nextLayer = 0;
+    auto layersUnder = [&](size_t components) {
+        for (; nextLayer < theme.layers.size() && (theme.layers[nextLayer].over <= components || components == theme.components.size());
+             ++nextLayer) {
+            const Layer &l = theme.layers[nextLayer];
+            xml::Element layer;
+            layer.name = L"layer";
+            layer.attributes = {{L"id", l.id}, {L"name", l.name}};
+            if (!l.OfScene()) layer.attributes.emplace_back(L"shape", l.shape);
+            if (l.own) layer.attributes.emplace_back(L"own", L"true");
+            root.children.push_back(std::move(layer));
+        }
+    };
+    for (size_t n = 0; n < theme.components.size(); ++n) {
+        layersUnder(n);
+        const Instance &i = theme.components[n];
         xml::Element c;
         c.name = L"component";
         c.attributes = {{L"id", i.id}, {L"ref", i.ref}};
@@ -822,6 +1041,7 @@ std::string Normalize(const Theme &theme) {
         }
         root.children.push_back(std::move(c));
     }
+    layersUnder(theme.components.size());
     return xml::Write(root);
 }
 

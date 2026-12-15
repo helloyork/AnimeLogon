@@ -2,8 +2,12 @@
 
 #include "animelogon/components.h"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
+#include <utility>
 
+#include "animelogon/scenepieces.h"
 #include "animelogon/text.h"
 
 namespace plan {
@@ -11,7 +15,22 @@ namespace {
 
 using animelogon::ResolvedTheme;
 
-Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &store) {
+}  // namespace
+
+void StillShape(const RECT &canvas, int sceneWidth, int sceneHeight, int *width, int *height) {
+    const LONG cw = std::max(1L, canvas.right - canvas.left), ch = std::max(1L, canvas.bottom - canvas.top);
+    // Shapes a pixel or two apart are one, as the renderers take them (scenes.cpp Key), so that they share a still.
+    const double shape = std::exp(std::round(std::log((double)cw / ch) * 2000) / 2000);
+    const double area = (double)std::max(1, sceneWidth) * std::max(1, sceneHeight);
+    *height = std::max(1, (int)std::lround(std::sqrt(area / shape)));
+    *width = std::max(1, (int)std::lround(*height * shape));
+}
+
+namespace {
+
+// `canvas` is what the wallpaper is fitted to; `wall`, spanning, the displays on it that leave part of it uncovered.
+Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const animelogon::ThemeStore &store,
+                      const std::vector<animelogon::scenegraph::Area> &wall = {}) {
     Wallpaper w;
     w.fit = theme.fit;
     w.focus = theme.focus;
@@ -20,6 +39,17 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
     if (!theme.wallpaper) return w;
     const animelogon::WallpaperInfo &info = *theme.wallpaper;
     w.id = info.id;
+    w.width = info.width;
+    w.height = info.height;
+    for (const animelogon::ResolvedLayer &l : theme.layers) {
+        Layer layer;
+        layer.shape = l.shape;
+        layer.over = l.over;
+        if (l.shape.empty() && l.own.empty()) layer.node = l.id;
+        layer.own = l.own;
+        for (const std::wstring &file : l.own) layer.shape += (layer.shape.empty() ? L"" : L"|") + file;
+        w.layers.push_back(std::move(layer));
+    }
     if (info.builtIn) {
         w.source = Source::Gradient;
     } else if (info.kind == animelogon::WallpaperKind::Scene && info.sceneLegacy) {
@@ -31,9 +61,45 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         w.values = theme.wallpaperValues;
         w.path = info.imagePath;
         w.sceneWidth = info.width; w.sceneHeight = info.height;
-        // still.bmp has the scene's defaults; with the theme's values it is another picture.
-        w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values);
-        if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
+        w.stillWidth = info.width; w.stillHeight = info.height;
+        // What is placed by the display lands where the display's shape puts it, which still.bmp, drawn at the
+        // scene's own shape, cannot show at any other: such a scene's still is drawn for the display's shape. So is
+        // one of the scene as it is now, which is a frame of the scene on the display.
+        w.follows = theme.wallpaperFollows;
+        std::wstring shape;
+        if (theme.wallpaperByScreen || w.follows) {
+            StillShape(canvas, info.width, info.height, &w.stillWidth, &w.stillHeight);
+            w.stillFramed = true;
+            shape = animelogon::Format(L"%dx%d %s", w.stillWidth, w.stillHeight, animelogon::ToString(theme.fit));
+            if (theme.fit == animelogon::Scaling::Fill) shape += L" " + animelogon::FocusText(theme.focus);
+        }
+        if (theme.wallpaperByScreen) {
+            // On a wall with a corner nobody sees, what is placed by the display moves off that corner.
+            w.wall = wall;
+            for (const animelogon::scenegraph::Area &a : wall) shape += animelogon::Format(L" %.4f,%.4f,%.4f,%.4f", a.left, a.top, a.right, a.bottom);
+        }
+        if (w.follows) {
+            shape += L" now";
+            w.momentStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, shape);
+        }
+        // still.bmp has the scene's defaults; with the theme's values it is another picture. Of a scene that is also
+        // placed by the display the library draws its own, for the shape it shows it at.
+        if (!w.follows || !theme.wallpaperByScreen)
+            w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, w.follows ? std::wstring() : shape);
+        w.hasOwnStill = !w.ownStill.empty() && store.HasPicture(w.ownStill);
+        if (w.hasOwnStill) w.path = w.ownStill;
+        if (!w.momentStill.empty() && store.HasPicture(w.momentStill)) w.path = w.momentStill;
+        if (w.DividedScene()) {
+            // As often as both the display and the still have room for; the topmost stay (layers.h Divided).
+            const size_t room = animelogon::scene::PiecesFor(w.stillWidth, w.stillHeight,
+                                                             animelogon::scene::PiecesFor(canvas.right - canvas.left, canvas.bottom - canvas.top, w.layers.size()));
+            w.layers.erase(w.layers.begin(), w.layers.end() - (ptrdiff_t)room);
+            // Where every component between two of them is hidden, they are one piece.
+            size_t under = 0;
+            w.layers.erase(std::remove_if(w.layers.begin(), w.layers.end(), [&under](const Layer &l) { return l.over <= std::exchange(under, l.over); }), w.layers.end());
+        }
+        w.stillParts = animelogon::SceneStillParts(theme.themeId, info.id, w.values, w.Pieces(), shape);
+        w.hasStillParts = !w.stillParts.empty() && std::all_of(w.stillParts.begin(), w.stillParts.end(), [&](const std::wstring &p) { return store.HasPicture(p); });
         w.sceneDir = info.scenePath.substr(0, info.scenePath.find_last_of(L'\\'));
         w.videoPath = info.videoPath;
         w.audioPath = info.audioPath;
@@ -76,6 +142,12 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         store.PluginRoom(info.id, theme.themeId, &revision);
         w.ownStill = animelogon::PluginStillPath(theme.themeId, info.id, info.pluginVersion, revision, w.values);
         if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
+        w.pluginLayers = (int)info.pluginLayers.size();
+        for (Layer &l : w.layers)
+            l.channel = (int)(std::find(info.pluginLayers.begin(), info.pluginLayers.end(), l.node) - info.pluginLayers.begin());
+        // The still the plugin came with has none: the components wait for the engine's frames then.
+        if (w.path == w.ownStill) w.stillCovers = animelogon::PluginStillCovers(w.path, info.pluginLayers.size());
+        w.hasStillCover = !w.stillCovers.empty() && std::all_of(w.stillCovers.begin(), w.stillCovers.end(), [&](const std::wstring &c) { return store.HasPicture(c); });
     } else {
         w.source = Source::Video;
         w.path = info.videoPath;
@@ -152,6 +224,14 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
             break;
         }
     const int mainHeight = main->rect.bottom - main->rect.top;
+    // The displays of a wall that leaves part of its bounds uncovered, the primary first.
+    std::vector<animelogon::scenegraph::Area> wall;
+    if (span) {
+        std::vector<animelogon::scenegraph::Area> rects{{(double)main->rect.left, (double)main->rect.top, (double)main->rect.right, (double)main->rect.bottom}};
+        for (const animelogon::MonitorInfo &m : monitors)
+            if (&m != main) rects.push_back({(double)m.rect.left, (double)m.rect.top, (double)m.rect.right, (double)m.rect.bottom});
+        wall = animelogon::scenegraph::WallDisplays(rects);
+    }
     for (const animelogon::MonitorInfo &m : monitors) {
         const Resolution &r = resolve(m);
         Display d;
@@ -161,7 +241,7 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
         d.themeId = r.theme.themeId;
         // Spanning shows one wallpaper across the wall: the primary display's.
         d.canvas = span ? bounds : m.rect;
-        d.wallpaper = WallpaperOf(span ? first.theme : r.theme, store);
+        d.wallpaper = WallpaperOf(span ? first.theme : r.theme, d.canvas, store, span ? wall : std::vector<animelogon::scenegraph::Area>());
         if (span && monitors.size() > 1) d.wallpaper.blurHeight = mainHeight;
         d.components = r.components;
         switch (plan.componentDisplays) {
@@ -195,10 +275,12 @@ std::wstring Describe(const Display &d) {
     if (d.wallpaper.blur > 0.0f) brightness += animelogon::Format(L", blurred by %g%%", d.wallpaper.blur);
     if (d.wallpaper.crossfade > 0.0f)
         brightness += animelogon::Format(L", looping with a %g s crossfade", d.wallpaper.crossfade);
-    return animelogon::Format(L"display %s%s %ldx%ld: theme %s, %s, %s%s, %zu component(s)%s", d.monitorKey.c_str(),
+    const std::wstring layers =
+        d.wallpaper.layers.empty() ? std::wstring() : animelogon::Format(L", %zu layer(s) over them", d.wallpaper.layers.size());
+    return animelogon::Format(L"display %s%s %ldx%ld: theme %s, %s, %s%s, %zu component(s)%s%s", d.monitorKey.c_str(),
                               d.primary ? L" (primary)" : L"", d.rect.right - d.rect.left, d.rect.bottom - d.rect.top,
                               d.themeId.c_str(), wallpaper.c_str(),
-                              animelogon::ToString(d.wallpaper.fit), brightness.c_str(), d.components.size(),
+                              animelogon::ToString(d.wallpaper.fit), brightness.c_str(), d.components.size(), layers.c_str(),
                               d.components.empty() ? L"" : d.showComponents ? L", drawn here" : L", not drawn here");
 }
 

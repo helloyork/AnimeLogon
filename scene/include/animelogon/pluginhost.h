@@ -36,12 +36,24 @@ struct Launch {
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
     bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
     bool audio = false;          // preview: let its voice and music play
+    // Host: the output device chosen in the sound settings (pluginipc.h Command::soundDevice), an
+    // endpoint id; empty for none. One too long for the wire is left out, as if none were chosen.
+    std::wstring soundDevice;
     // Prepare: where it writes the still of the room queued. Host: where it may write a fresh still of
     // the room it draws, before the wake (pluginipc.h Status::stillSequence).
     std::wstring stillOut;
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
+    // How many layers plugin.xml lists (<layers>), when their cover is wanted with each frame, and in prepare
+    // mode with the still; 0 for none (pluginipc.h Command::layerCount).
+    uint32_t layers = 0;
+    // Host: the layers that components lie directly under, a bit for each from the lowest: those are handed over
+    // apart at the wake (Command::under).
+    uint32_t under = 0;
     std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
+    // The engine's process is made on a thread of its own (making.h), and Engine::Arrive says when it is
+    // there: for the lock screen, which must not wait.
+    bool aside = false;
 };
 
 class Engine {
@@ -53,8 +65,15 @@ public:
 
     // Makes the wire on `device`'s adapter and starts the engine. False, with `why`, if it could not
     // be started; it is then not running. Prepare mode draws nothing on the device and needs none.
+    // With Launch::aside, true means only that its process is being made: until it has arrived there is
+    // no pid, and it has not exited, drawn or said anything.
     bool Start(ID3D11Device *device, const Launch &launch, std::wstring *why);
-    // Asks it to leave and waits up to `waitMs`; ends it if it is still there.
+    // Nonblocking. An engine made aside does not run until this has said once that it is here. Failed,
+    // with `why`: it could not be made, and is not started any more.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
+    // Asks it to leave and waits up to `waitMs`; ends it if it is still there. One still being made is
+    // not waited for: it is ended, without having run, once it is made.
     void Stop(DWORD waitMs = 1000);
     // Ends it at once.
     void Kill();
@@ -68,6 +87,8 @@ public:
     bool Poll();
     ID3D11ShaderResourceView *Back() const;   // null until the first frame
     ID3D11ShaderResourceView *Front() const;  // null while the newest frame has no front layer
+    // How far its layers cover it, the lowest four and, as `n` 1, the rest; null while it came without that.
+    ID3D11ShaderResourceView *Cover(uint32_t n = 0) const;
     int width() const;
     int height() const;
     unsigned taken() const;  // frames taken so far
@@ -88,8 +109,9 @@ public:
     // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
     // components onto the surface given, which is the furniture texture (pluginipc.h
     // Command::furniture), cleared, the textures' size; the engine draws them into its picture from
-    // then on, if it can. Whatever `furniture` draws, or nothing, goes.
-    using Furniture = void (*)(IDXGISurface *surface, UINT width, UINT height, void *context);
+    // then on, if it can. Whatever `furniture` draws, or nothing, goes. With components under its layers
+    // (Launch::under) it is called once for each of those too, `under` the layer, and -1 for those over all.
+    using Furniture = void (*)(IDXGISurface *surface, UINT width, UINT height, int under, void *context);
     void Wake(Furniture furniture = nullptr, void *context = nullptr);
     // After a takeover: whether the engine draws the components handed to it at the wake.
     bool HasFurniture() const { return furniture() >= 0; }
@@ -113,6 +135,7 @@ public:
 
 private:
     struct State;
+    void Drop();
     std::unique_ptr<State> s_;
 };
 
@@ -120,7 +143,12 @@ private:
 std::wstring DescribeExit(DWORD code);
 // Whether an engine that has taken the screen over left as it may: woken and gone by (3), or told to
 // stop (0). It may leave at any moment after the takeover, even while the lock screen is still fading
-// out over its window. Before a takeover any exit is a failure, whatever its code.
+// out over its window. Before a takeover any exit is a failure, whatever its code, but for the one below.
 bool LeftAsItMay(DWORD code);
+// Whether an engine that left before anybody woke the screen may have left because the logon screen
+// went: with exit code 0, while another desktop than the logon screen's was in front. Windows signing
+// in by itself looks like that, and so does Windows' own lock screen in front of a screen still locked:
+// only how the lock ends tells them apart.
+bool MayHaveLeftWithTheScreen(DWORD code, bool woken, bool logonDesktopInFront);
 
 }  // namespace animelogon::plugin

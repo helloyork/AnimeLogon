@@ -2,6 +2,8 @@
 
 #include "animelogon/clock.h"
 #include "animelogon/settings.h"
+#include "animelogon/text.h"
+#include "animelogon/timeformat.h"
 
 using namespace animelogon;
 
@@ -111,4 +113,38 @@ TEST(ClockFillsText) {
     CHECK(FillText(L"{time}", cn, h12, t) == L"10:08");
     CHECK(FillText(L"{date}", cn, style, t) == L"10\x6708" L"2\x65E5 \x661F\x671F\x4E94");
     CHECK(FormatFor(cn, L"zh-CN").shortTime == L"H:mm" && FormatFor(cn, L"en-US").locale == L"en-US");
+}
+
+// Time.format's patterns: the same on every computer in the four languages AnimeLogon speaks.
+TEST(TimeFormatWritesPatternsInEachLanguage) {
+    SYSTEMTIME t{};
+    t.wYear = 2026, t.wMonth = 12, t.wDay = 7, t.wHour = 21, t.wMinute = 5, t.wSecond = 9;
+    const struct {
+        const wchar_t *pattern, *en, *simplified, *traditional, *ja;
+    } kCases[] = {
+        {L"MM.dd", L"12.07", L"12.07", L"12.07", L"12.07"},
+        {L"yyyy/M/d", L"2026/12/7", L"2026/12/7", L"2026/12/7", L"2026/12/7"},
+        {L"EEEE", L"Monday", L"星期一", L"星期一", L"月曜日"},
+        {L"EEE", L"Mon", L"周一", L"週一", L"月"},
+        {L"d MMMM", L"7 December", L"7 十二月", L"7 十二月", L"7 12月"},
+        {L"MMM d, yyyy", L"Dec 7, 2026", L"12月 7, 2026", L"12月 7, 2026", L"12月 7, 2026"},
+        {L"M月d日 EEE", L"12月7日 Mon", L"12月7日 周一", L"12月7日 週一", L"12月7日 月"},
+        {L"a h:mm", L"PM 9:05", L"下午 9:05", L"下午 9:05", L"午後 9:05"},
+        {L"HH:mm:ss", L"21:05:09", L"21:05:09", L"21:05:09", L"21:05:09"},
+        {L"'Week of' d MMM ''yy", L"Week of 7 Dec '26", L"Week of 7 12月 '26", L"Week of 7 12月 '26", L"Week of 7 12月 '26"},
+    };
+    for (const auto &c : kCases) {
+        const std::wstring got[] = {timeformat::Format(c.pattern, L"en", t), timeformat::Format(c.pattern, L"zh-CN", t), timeformat::Format(c.pattern, L"zh-Hant", t),
+                                    timeformat::Format(c.pattern, L"ja-JP", t)};
+        std::printf("  %-22s %s | %s | %s | %s\n", ToUtf8(c.pattern).c_str(), ToUtf8(got[0]).c_str(), ToUtf8(got[1]).c_str(), ToUtf8(got[2]).c_str(), ToUtf8(got[3]).c_str());
+        CHECK(got[0] == c.en && got[1] == c.simplified && got[2] == c.traditional && got[3] == c.ja);
+    }
+    // As others write them; letters that are no field stay, and are named; noon and midnight; another language.
+    CHECK(timeformat::Format(L"YYYY-MM-DD dddd tt", L"en-GB", t) == L"2026-12-07 Monday PM" && timeformat::Unknown(L"YYYY-MM-DD dddd tt").empty());
+    CHECK(timeformat::Format(L"QQ d", L"en", t) == L"QQ 7" && timeformat::Unknown(L"QQ d QQ 'week' www") == (std::vector<std::wstring>{L"QQ", L"www"}));
+    t.wHour = 0;
+    CHECK(timeformat::Format(L"h a", L"en", t) == L"12 AM" && timeformat::Format(L"H", L"en", t) == L"0");
+    t.wHour = 12;
+    CHECK(timeformat::Format(L"hh a", L"en", t) == L"12 PM" && timeformat::Format(L"EEEE", L"de-DE", t) == L"Montag");
+    CHECK(timeformat::HasSeconds(L"H:mm:ss") && !timeformat::HasSeconds(L"H:mm 's'") && timeformat::Format(L"", L"en", t).empty() && timeformat::Format(L"'open", L"en", t) == L"open");
 }

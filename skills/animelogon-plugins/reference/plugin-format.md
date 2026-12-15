@@ -68,6 +68,7 @@ from the plugin folder, naming the files and folders at the top.
   <timing prepare_after_desktop_ms="15000"/>
   <settings>...</settings>
   <part id="guide" page="sign-in" label="Guide" aspect="0.45"/>
+  <layers>...</layers>
   <migrate>...</migrate>
   <files>
     <file path="engine/x64/harbour.exe" bytes="1843200" sha256="..."/>
@@ -100,6 +101,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `<timing prepare_after_desktop_ms/>` | Optional, once. How long, in milliseconds (0–3600000), somebody must have used the desktop after a screen showed the plugin before its engine picks the next screen's picture ([engine.md](engine.md#prepare-mode)). Default 0. |
 | `<settings>` | Optional, once. What the theme page offers; below. |
 | `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
+| `<layers>` | Optional, once. What in the engine's picture stands in front of the components; [below](#layers). |
 | `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
 | `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `alc files <folder>` prints it. |
 
@@ -156,9 +158,12 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
   gone, nothing is given and the plugin uses its own.
 - Give each of your sounds a volume: a `<number>` whose `id` is `volume` or ends in `-volume`, shown
   (`when`) only while that sound is on. AnimeLogon's **Play sound** is off until the person turns it
-  on, and your sound is silent until then ([engine.md](engine.md), `soundLevel`). While it is off
+  on, and your sound is silent until then ([engine.md](engine.md#sound), `soundLevel`). While it is off
   and a volume or an audio file setting is shown, the theme page says that the plugin's sound will not
   play and offers the way to the setting.
+- Offer no setting for what AnimeLogon's sound settings decide: whether the plugin is heard at all,
+  one volume over all its sound, giving way to other programs, the output device. The engine is told
+  each of them ([engine.md](engine.md#sound)).
 
 ## Parts
 
@@ -214,6 +219,39 @@ engine places it as it would by itself.
   it again.
 - Name the sign-in screen's parts after what the person sees, and keep their own settings (a voice,
   say) among the plugin's settings.
+
+## Layers
+
+```xml
+<layers>
+  <layer id="people" label="People"><tr lang="zh-Hans" label="人物"/></layer>
+  <layer id="stalls" label="Stalls"><tr lang="zh-Hans" label="摊位"/></layer>
+</layers>
+```
+
+What the engine's picture of the lock screen is made of over its lowest part: one to eight layers, from
+the bottom up. Up to four cost the least: more take a second texture with each frame, as large as the
+display. The theme page lists them among the theme's components, and the person drags a component
+under, between or over them. Where a component lies under a layer, the logon screen shows it only where
+neither that layer nor one over it covers it; the engine says with each frame how far they do
+([engine.md](engine.md#layers)). The lowest part, which no component can go under, is not listed.
+
+- `id` is 1 to 16 of `a`–`z`, `0`–`9` and `-`, starting with a letter. Themes keep it, so it stays the
+  same in every version. `label` is what the theme page calls the layer; `<tr lang label/>` gives it in
+  another language, as in `<settings>`.
+- Among themselves the layers keep the order `plugin.xml` lists them in.
+- Until the person puts a component among them, the layers stand over all the components of a theme, the
+  ones it was installed with and the ones added since. A component added later starts over the layers.
+- `behind="yes"`, on the lowest layers only, has a layer start under the components instead. Give it to what
+  a clock is expected to hang in front of: with the sky as the lowest part and the room as a layer over it,
+  the components start before the room, and the person can still drag one out behind it.
+- `replaces` names a toggle an earlier version had for its characters to be drawn over the components
+  (`Status::front`), which this version no longer lists. In a theme where that toggle was turned off, the
+  layers start under all the components instead, so that the theme looks as it did.
+- A version that lists a layer more than the one before puts it directly over the layer before it in
+  themes whose components have been moved among the layers.
+
+New in AnimeLogon 1.3; earlier versions refuse a plugin that has `<layers>`.
 
 ### `<migrate>`
 

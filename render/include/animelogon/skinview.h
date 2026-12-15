@@ -13,6 +13,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -26,19 +27,62 @@
 #include "animelogon/clock.h"
 #include "animelogon/skin.h"
 #include "animelogon/spectrum.h"
+#include "animelogon/tilt.h"
 
 namespace animelogon {
 
 // A panel may hang past the edges of its display -- what lies beyond is simply not on it -- but
-// at least this much of its box stays on the display in each direction, so that it is never lost
-// and can always be grabbed back on the settings page (app/web/src/editor/geometry.ts keeps the
-// same rule).
+// at least this much of it stays on the display in each direction: of its box, or for a format 2
+// panel longer than the display, of the display. So it is never lost and can always be grabbed back
+// on the settings page (app/web/src/editor/keepon.ts keeps the same rules).
 constexpr float kPanelStaysOn = 0.25f;
+
+// How many times as large as its display a format 2 panel may be in each direction: a ring of a
+// spectrum far larger than the screen behind a figure, cut off by the screen's edges. A larger one
+// is drawn smaller to fit. It is made that large by a theme or a person (skin::Panel::grown): at its
+// component's own size it is drawn smaller to fit between its margins, a spectrum within the display's
+// width, as it always has been, and so it is at any size across a display taller than wide. One with a
+// spectrum that is tilted may be as large at any size.
+constexpr float kPanelLargest = 4.0f;
 
 // How far to move a panel whose box runs from `lo` to `hi` along one direction of a display
 // `limit` pixels long so that it keeps to that rule, in whole pixels so that its text stays on the
-// pixel grid: 0 when it already does. A box at least as long as the display is centred on it.
-float PanelShift(float lo, float hi, float limit);
+// pixel grid: 0 when it already does. A format 1 panel's box at least as long as the display is
+// centred on it. A format 2 panel's (`large`) is placed where its anchor and offsets put it however
+// large it is, a quarter of the display covered, unless it is as long as the display -- up to a pixel
+// longer, as a spectrum or a band across the whole display is -- which is centred on it.
+float PanelShift(float lo, float hi, float limit, bool large = false);
+
+// The shape of display a theme is taken to be made for: a panel never reaches further past the left
+// or right edge of a narrower display than it would past that edge of one of this shape and the same
+// height (PanelFit).
+constexpr float kPanelMadeFor = 16.0f / 9.0f;
+
+// How a panel is brought back onto a display it would otherwise reach past the sides of: drawn
+// `scale` times as large, about the point its anchor and offsets put it at, and that point moved
+// `shift` pixels to the right (to the left when negative).
+struct PanelFitting {
+    float scale = 1.0f;
+    float shift = 0.0f;
+};
+
+// How to bring a panel back onto a display `width` by `height` pixels: nothing when it is on it. A
+// panel's size goes by its display's height and its place by fractions of the display's width and
+// height, so on a display of another shape it is drawn as large, placed where it was: up or down it
+// hangs past an edge just as far as it did, but a narrower display brings its sides in, and a clock
+// placed on a landscape display may reach past the sides of a portrait one. `column` (0, 1 or 2 from
+// the left), `offset` (percent of the width) and `margin` (percent of the shorter side) are its
+// anchor's; `before` and `after` how far it reaches to the left and right of the point of it held at
+// the anchor. It is brought back until it reaches past each side no further than it would on a
+// display kPanelMadeFor wide -- not at all, unless it was placed hanging past that side on purpose --
+// first by moving it in from the side it is anchored to by as much as its margin there is narrower
+// than on that display (the margin goes by the shorter side, its size by the height: a hung AM/PM
+// that sat in a corner's margin there stays on the display), then by drawing it smaller about its
+// point, which stays where it is, so that a clock anchored top-right stays top-right, one centred
+// stays centred. A panel whose point lies on or past a side of the display hangs past it on purpose,
+// as one dragged out on the settings page is held by the anchor of that side, and is left as it is.
+// On a display at least kPanelMadeFor wide nothing changes; within half a pixel a panel is on it.
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height);
 
 // Lays the Han characters of `text`, and the CJK punctuation among them (han::Runs), out in `forms`
 // (han::FormsFor the layout's own language), so that DirectWrite picks their font, and the glyphs of a
@@ -108,6 +152,11 @@ public:
     // Makes its own device context on `device`. False leaves nothing to draw.
     bool Init(ID2D1Device *device);
     void Release();
+
+    // Looks the library's font files up again from the next Set on: one that was not there when it was
+    // first asked for may have been imported since, or one it holds is to be removed (previews, whose
+    // view outlives both).
+    void ForgetFonts() { files_.clear(); }
 
     // `format` is the regional format; the style may put the words in another language.
     void Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format);
@@ -223,8 +272,10 @@ public:
     bool Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity = 1.0f);
 
     // The logon screen brings each panel in as its `enter`, `enter-delay` and `enter-duration`
-    // say, counted from the moment the wallpaper is up: `seconds` is how long ago that was.
-    // Negative (the default, and what previews use) draws every panel in place.
+    // say, counted from the moment the wallpaper is up and after the person's delay for it
+    // (skin::Panel::delay), which also holds back the start of its CSS animations and <animate>s:
+    // `seconds` is how long ago the wallpaper came up. Negative (the default, and what previews and
+    // stills use) draws every panel in place.
     void SetEntrance(float seconds) { entrance_ = seconds; }
     // Whether some panel is still on its way in at the time last set.
     bool Entering() const;
@@ -245,6 +296,22 @@ public:
         // middle goes. Otherwise `rect`, and 0.
         D2D1_RECT_F frame{};
         float rotate = 0.0f;
+        // A format 2 panel tilted (skin::Panel::Tilted): how it is seen. `frame`, `holdX` and `holdY` are
+        // then those of the panel drawn flat, and this takes them to where they are on the target.
+        std::optional<tilt::View> tilt;
+        // Where a panel's reflection is, when it has one: the edge it is mirrored across, from `from` `length`
+        // pixels along `along`, its gap past the panel's box; `outward` from there; how far all the panel's box
+        // goes out mirrored (`across`); and how it lies (tilt::Lie, its `c` per pixel), folded at an angle or laid
+        // by its corners. Of a tilted panel, as its frame, drawn flat.
+        struct Mirrored {
+            tilt::Point from, along, outward;
+            double length = 0.0, across = 0.0;
+            tilt::Lie lie;
+        };
+        std::optional<Mirrored> mirrored;
+        // A panel's box with a plate behind it taken in, where `frame` is: what is seen to end at its corners, which
+        // lay it on a plane (skin::Panel::plane). `frame` for a panel without one.
+        D2D1_RECT_F around{};
         // A panel's point that is held at its anchor: at a left, centre or right anchor (x) and at
         // a top, middle or bottom one (y). Texts that hang and the last line's baseline mean this
         // is not the rectangle's edge or middle. Another column can line the lines up differently,
@@ -253,6 +320,7 @@ public:
         // with it about its middle, the one at its own anchor is where the anchor puts it.
         bool holds = false;
         float holdX[3]{}, holdY[3]{};
+        float em = 0.0f;  // a panel's, in the target's pixels: what its plane's and its reflection's lengths are told in
     };
     std::vector<Bound> Bounds(size_t slot) const;
     // Where each button of a format 2 component was last drawn in `slot`, in the target's
@@ -263,6 +331,8 @@ public:
         skin::Button button;
         D2D1_RECT_F rect{};
         D2D1_POINT_2F from{}, to{};
+        // In a tilted panel, all of it is as the panel is drawn flat, and this is how it is seen.
+        std::optional<tilt::View> tilt;
     };
     static constexpr float kGrip = 0.6f;
     // Where a slider was drawn in its panel's bitmap, once it has been: its track's ends and the
@@ -293,6 +363,7 @@ public:
         float rotate = 0.0f;  // degrees clockwise about the middle of `area`
         float opacity = 1.0f;
         std::wstring filter;
+        std::optional<tilt::View> tilt;  // as Bound's
     };
     std::vector<Glass> Glasses(size_t slot) const;
     // The GPU memory the images kept of its panels at rest take (Built::composed, reflected), in
@@ -301,10 +372,31 @@ public:
     // The GPU memory its panels' elements drawn apart take besides the panels' own bitmaps
     // (Built::Apart's above, Built::assembled), in every slot, in bytes (tests, measurements).
     size_t ApartBytes() const;
+    // The GPU memory its panels' own bitmaps take (Built::text, under), in every slot, in bytes
+    // (tests, measurements).
+    size_t PanelBytes() const;
+    // How many panels are left out, in every slot, as Direct2D could not draw them (tests).
+    size_t LeftOut() const;
 
 private:
-    // A panel laid out for one display.
+    // A panel laid out for one display. One that is tilted (skin::Panel::Tilted) is laid out and painted flat
+    // for a display `dense` times as large, so that what perspective enlarges stays sharp; everything here is
+    // in that display's pixels, and `tilt` takes them to the target's, as it is seen.
     struct Built {
+        bool tooLarge = false;  // Direct2D could not draw it (Draw)
+        bool tilted = false;
+        float dense = 1.0f;
+        tilt::Projection tilt;
+        // How it was tilted when that was worked out: rotateX, rotateY, perspective, or its plane.
+        std::array<float, 3> tiltedAs{};
+        std::optional<tilt::Plane> planeAs;
+        float wanted = 0.0f;  // how dense it was to be drawn (Dense), `dense` being less where that is too large
+        D2D1_SIZE_F whole{};  // how large the bitmap of all it paints is, or would be where that is cut
+        tilt::View view;  // the same for the panel drawn flat in the target's own pixels (Bound::tilt)
+        // Everything it paints, flat, recorded; and that as it is seen, in the target's pixels: an effect
+        // that draws it, and once it is at rest an image of it (`composed`).
+        Microsoft::WRL::ComPtr<ID2D1CommandList> flat;
+        Microsoft::WRL::ComPtr<ID2D1Image> seen;
         std::vector<Bound> bounds;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> text;
         D2D1_POINT_2F at{};
@@ -314,6 +406,9 @@ private:
         bool plate = false;
         D2D1_ELLIPSE backdropArea{};
         D2D1_ROUNDED_RECT plateArea{};
+        // A plate the panel's reflection is mirrored beyond: plateArea's, or that of its boxes that is one
+        // (skin::Box::mirrors), before `turn`.
+        std::optional<D2D1_RECT_F> mirrored;
         // A box panel turned (skin::Panel::rotate): how its backdrop is turned about the middle of the
         // panel's box, in the target's pixels before the panel is moved. Identity otherwise.
         D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();
@@ -322,12 +417,14 @@ private:
         struct Spectrum {
             size_t audio = 0;        // in spectra_
             size_t line = 0, text = 0;
+            std::vector<skin::Glow> glows;  // its box's (format 2), in the panel's em
             D2D1_RECT_F box{};  // in `text`'s pixels, or under `world` for a box panel's
             // A box panel's: how its box is turned and moved into `text`'s pixels.
             D2D1_MATRIX_3X2_F world = D2D1::IdentityMatrix();
-            // Plain colours, or gradients from `start` to `end` (`linear`), mirrored beyond them.
+            // Plain colours, or gradients from `start` to `end` (`linear`), mirrored beyond them, or
+            // round a ring's centre (`radial`: a ring's line or area, its colours laid along its bands).
             Microsoft::WRL::ComPtr<ID2D1Brush> fill, peak;
-            bool linear = false;
+            bool linear = false, radial = false;
             D2D1_POINT_2F start{}, end{};
             // A <spectrum> box's own (format 2 with HTML elements): `line` and `text` then name
             // nothing.
@@ -363,6 +460,9 @@ private:
         };
         std::vector<Movie> movies;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> live;
+        // The light its spectra give (Spectrum::glows), where any glows: behind all the panel draws, and
+        // light casts no shadow.
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> light;
         // What it was built from, so that a panel whose motion changed nothing is not built again.
         skin::Panel source;
         std::vector<std::vector<std::wstring>> words;
@@ -422,6 +522,7 @@ private:
         // moving parts (live), which change each frame.
         Kept composed;
         std::vector<skin::Shadow> composedShadows;  // the panel's shadows it was made with
+        std::vector<skin::Glow> composedGlows;      // and its glows
         // Its reflection as Reflect draws it, made from `composed`, as visible as `reflectedShown`.
         Kept reflected;
         skin::Reflection reflectedAs;
@@ -528,6 +629,13 @@ private:
     bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
     // A panel of format 2 written with HTML elements: its boxes laid out and painted (boxview.cpp).
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height);
+    // A tilted one, for a display several times as large (Built::dense).
+    bool BuildTilted(Built &built, size_t panel, UINT width, UINT height);
+    // How dense a tilted panel built as `b` is to be drawn for how it is tilted in `panel`.
+    static float Dense(const Built &b, const skin::Panel &panel);
+    // How many times as large a tilted panel's bitmap may at most be as `whole` (Built::whole): less than 1 for
+    // one larger than a bitmap can be.
+    float Thinned(const D2D1_SIZE_F &whole) const;
     // The same, with the elements whose keys `apart` holds drawn apart (Built::Apart); false with
     // `refused` set, and `built` left half made, when one of them cannot be.
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused);
@@ -582,6 +690,9 @@ private:
     double Now() const;
     // drawn_: skin_ as its motion has it at `now`; what has gone out is dropped.
     void Animate(double now);
+    // Moves the start of the CSS animations and <animate>s of each panel still waiting out the
+    // person's delay (skin::Panel::delay) on the logon screen to the end of that wait.
+    void Hold(double now);
     // Keeps going out what went out of `next` since skin_, and notes what came in.
     void Carry(skin::Resolved *next, double now);
     // The words each text of `skin` shows at `now`, for a bar its fraction (Tick).
@@ -598,6 +709,7 @@ private:
         D2D1_ROUNDED_RECT area{};
         Microsoft::WRL::ComPtr<ID2D1Image> made;
         D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();  // how `area` is turned into the target's pixels
+        const tilt::Projection *tilt = nullptr;  // and then seen, in a tilted panel (Built::tilt)
     };
     // Puts glass into `target`: within each pane's corners, once moved by `move`, what was under it
     // (`behind`, copied from `region`) gives way to what the pane makes of it, as much as `shown`. The
@@ -624,11 +736,29 @@ private:
     // drawn afresh there would: put down where it was made, or moved by whole steps of the grid
     // (KeptArea) with nothing of it cut off and all of it on the target.
     static bool Lands(const Built::Kept &kept, const D2D1_MATRIX_3X2_F &move, D2D1_SIZE_U target);
-    // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
+    // How something is put onto the target: `draw` draws it, the transform given following its own.
+    using Over = std::function<void(const std::function<void(const D2D1_MATRIX_3X2_F &base)> &draw)>;
+    // Draws the panel's reflection (skin::Reflection) onto `target` through `lay`: what `paint` draws, mirrored,
     // faded, folded and blurred, moved by `move` and as visible as `shown`. With `keep`, from
-    // b.reflected, made first if it is not made for the reflection as it is.
+    // b.reflected, made first if it is not made for the reflection as it is. `through` is how what is drawn is
+    // to be seen afterwards: one laid by its corners and not blurred is drawn as seen so at once (`done`), which
+    // takes one picture less and is sharper.
+    struct SeenAs {
+        tilt::Projection seen;
+        bool done = false;
+    };
     void Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                 const std::function<void()> &paint);
+                 const std::function<void()> &paint, const Over &lay, SeenAs *through = nullptr);
+    // `bound` of a built panel in the target's pixels, seen as the panel is (Bound::tilt).
+    static Bound BoundIn(const Built &b, Bound bound);
+    // Reflect for a tilted panel: its reflection drawn flat, then seen as the panel is.
+    void ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, const Over &lay);
+    // Works out b.tilt for a target `width` by `height` pixels large, from the panel as it is tilted now.
+    void Tilt(Built &b, const skin::Panel &panel, float width, float height) const;
+    // Makes b.flat and b.seen of a tilted panel, and once it is at rest b.composed. Outside a BeginDraw.
+    void See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target);
+    // `flat` as it is seen through `p`, drawn by an effect; null when it cannot be.
+    Microsoft::WRL::ComPtr<ID2D1Image> Seen(ID2D1Image *flat, const tilt::Projection &p) const;
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own
@@ -659,6 +789,9 @@ private:
     static spectrum::Shape ShapeOf(const skin::Text &text);
     bool Brushes(Built::Spectrum &place, const skin::Text &text);
     void DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px);
+    // A spectrum's line, its gradient across its own width, moved `phase` along (below).
+    bool DrawAcross(ID2D1Geometry *line, ID2D1Geometry *side, bool footSide, float width, const std::vector<skin::Stop> &stops, float phase,
+                    float alpha);
 
     skin::Resolved skin_;
     // skin_ as its motion draws it at the moment: what panels are built from and drawn by. The same
@@ -766,7 +899,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_;  // round caps and joins, for lines
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
     Microsoft::WRL::ComPtr<IDWriteFontCollection> system_;  // the fonts installed for all users
-    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once loaded
+    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once asked for
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> shadows_;
     std::vector<Slot> slots_;
 };

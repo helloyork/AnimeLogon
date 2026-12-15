@@ -1,5 +1,5 @@
 // The settings app's Steam Workshop, in the Steam edition only: what the discover page asks of
-// Steam, and the Workshop's themes in the library, installed with one administrator's
+// Steam, and the Workshop's themes and components in the two libraries, installed with one administrator's
 // approval for as many as were chosen. Everything Steam is asked goes through
 // animelogon-steam.exe (steam_client.h, steam/PROTOCOL.md); its answers come back on this window's
 // message loop, matched to what was asked by their ids.
@@ -85,13 +85,6 @@ void Tags(json::Writer &w, const wchar_t *key, const json::Value &list) {
     w.EndArray();
 }
 
-std::wstring FileStem(const std::wstring &path) {
-    const size_t slash = path.find_last_of(L'\\');
-    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
-    const size_t dot = name.find_last_of(L'.');
-    return dot == std::wstring::npos ? name : name.substr(0, dot);
-}
-
 // When an installed theme's folder was made, to tell apart themes installed on one command line.
 unsigned long long MadeAt(const std::wstring &theme) {
     WIN32_FILE_ATTRIBUTE_DATA data{};
@@ -154,6 +147,10 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
             Tags(w, L"requiredTags", m[L"requiredTags"]);
             Tags(w, L"excludedTags", m[L"excludedTags"]);
             w.Member(L"matchAnyTag", m[L"matchAnyTag"].Bool());
+            // One account's: the person's favourites, or an author's.
+            const std::wstring list = m[L"list"].Str(), owner = m[L"owner"].Str();
+            if (list == L"favorites") w.Member(L"list", list);
+            if (list == L"author" && steam::IsItemId(owner)) w.Member(L"list", list).Member(L"owner", owner);
             Ratings(w, m[L"ratings"]);
             w.Member(L"page", (int)std::clamp(m[L"page"].Num(1), 1.0, 100000.0));
             w.Member(L"perPage", (int)std::clamp(m[L"perPage"].Num(50), 1.0, 50.0));
@@ -163,6 +160,16 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
     } else if (op == L"steamSubscribe") {
         const bool on = m[L"on"].Bool();
         if (named) SteamAsk({on ? L"subscribe" : L"unsubscribe", 0, item, on}, [&item](json::Writer &w) { w.Member(L"itemId", item); });
+    } else if (op == L"steamVote") {
+        const bool up = m[L"up"].Bool();
+        if (named) SteamAsk({L"vote", 0, item, up}, [&](json::Writer &w) { w.Member(L"itemId", item).Member(L"up", up); });
+    } else if (op == L"steamVoted") {
+        if (named) SteamAsk({L"voted", 0, item}, [&](json::Writer &w) { w.Member(L"itemId", item); });
+    } else if (op == L"steamFavorite") {
+        const bool on = m[L"on"].Bool();
+        if (named) SteamAsk({L"favorite", 0, item, on}, [&](json::Writer &w) { w.Member(L"itemId", item).Member(L"on", on); });
+    } else if (op == L"steamFavorites") {
+        SteamAsk({L"favorites"});
     } else if (op == L"steamDownload") {
         if (named) {
             steamProblems_.erase(item);
@@ -172,26 +179,51 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
         AskSubscribed();
     } else if (op == L"steamInstall") {
         InstallFromSteam(m[L"items"]);
+    } else if (op == L"steamPublishOpen") {
+        const bool component = !m[L"component"].Str().empty();
+        OpenPublish(component ? steam_workshop::Kind::Component : steam_workshop::Kind::Theme, m[component ? L"component" : L"theme"].Str(), item);
+    } else if (op == L"steamDetailsOpen") {
+        OpenDetails(item);
+    } else if (op == L"steamDelete") {
+        DeletePublished(item);
+    } else if (op == L"steamOwn") {
+        AskPublished();
+    } else if (op == L"steamPublishCover") {
+        MakeCover(m[L"pictures"].Bool());
+    } else if (op == L"steamPublishPicture") {
+        PickPreview();
+    } else if (op == L"steamPublishClose") {
+        ownPreviewFrom_ = {};
+        ClosePublish();
+    } else if (op == L"steamPublish") {
+        Publish(m);
+    } else if (op == L"steamShowPublished") {
+        if (!publishedLast_.empty()) OpenInSteam(L"item", publishedLast_);
     } else if (op == L"steamOpen") {
-        // Steam's own pages, opened in Steam: the Workshop, an item's page, or Steam itself.
-        const std::wstring what = m[L"what"].Str();
-        std::wstring url;
-        if (what == L"workshop") url = L"steam://url/SteamWorkshopPage/" + std::to_wstring(steam_->appid());
-        else if (what == L"item" && named) url = L"steam://url/CommunityFilePage/" + item;
-        else if (what == L"steam") url = L"steam://open/main";
-        if (url.empty()) return true;
-        SHELLEXECUTEINFOW ei{sizeof(ei)};
-        ei.fMask = SEE_MASK_FLAG_NO_UI;
-        ei.hwnd = hwnd_;
-        ei.lpVerb = L"open";
-        ei.lpFile = url.c_str();
-        ei.nShow = SW_SHOWNORMAL;
-        ALOG(L"steam: opening %s", url.c_str());
-        if (!ShellExecuteExW(&ei)) Problem(i18n::Tr("msg.steam.open_failed"));
+        OpenInSteam(m[L"what"].Str(), item);
     } else {
         return false;
     }
     return true;
+}
+
+void Host::OpenInSteam(const std::wstring &what, const std::wstring &item) {
+    std::wstring url;
+    if (what == L"workshop") url = L"steam://url/SteamWorkshopPage/" + std::to_wstring(steam_->appid());
+    else if (what == L"item" && steam::IsItemId(item)) url = L"steam://url/CommunityFilePage/" + item;
+    else if (what == L"agreement") url = L"steam://openurl/https://steamcommunity.com/sharedfiles/workshoplegalagreement";
+    // Steam's rules for what people publish, the Workshop among it, mature content too.
+    else if (what == L"rules") url = L"steam://openurl/https://help.steampowered.com/faqs/view/6862-8119-C23E-EA7B";
+    else if (what == L"steam") url = L"steam://open/main";
+    if (url.empty()) return;
+    SHELLEXECUTEINFOW ei{sizeof(ei)};
+    ei.fMask = SEE_MASK_FLAG_NO_UI;
+    ei.hwnd = hwnd_;
+    ei.lpVerb = L"open";
+    ei.lpFile = url.c_str();
+    ei.nShow = SW_SHOWNORMAL;
+    ALOG(L"steam: opening %s", url.c_str());
+    if (!ShellExecuteExW(&ei)) Problem(i18n::Tr("msg.steam.open_failed"));
 }
 
 void Host::SteamDownload(const std::wstring &item, bool hurry) {
@@ -279,6 +311,15 @@ void Host::SteamAnswered(const SteamRequest &r, const json::Value &v) {
             SteamDownload(r.item, true);
         }
         if (ok) AskSubscribed();
+    } else if (r.kind == L"vote" || r.kind == L"voted" || r.kind == L"favorite" || r.kind == L"favorites") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", r.kind == L"vote" ? L"steamVote" : r.kind == L"voted" ? L"steamVoted" : r.kind == L"favorite" ? L"steamFavorite" : L"steamFavorites");
+        w.Member(L"itemId", r.item).Member(L"on", r.on);
+        failed(w);
+        w.Member(L"vote", v[L"vote"].Str()).Key(L"ids").BeginArray();
+        for (const json::Value &id : v[L"ids"].Items()) w.String(id.Str());
+        w.EndArray().EndObject();
+        Send(w);
     } else if (r.kind == L"download") {
         if (ok) {
             steamDownloads_.emplace(r.item, std::make_pair(0.0, 0.0));
@@ -287,6 +328,12 @@ void Host::SteamAnswered(const SteamRequest &r, const json::Value &v) {
             steamProblems_[r.item] = i18n::Tr("steam.problem.download", {{L"why", v[L"message"].Str(v[L"error"].Str())}});
         }
         if (!steamShown_.empty()) SendSteamItems();
+    } else if (r.kind == L"published") {
+        PublishedAnswered(r, v);
+    } else if (r.kind == L"publish") {
+        PublishAnswered(v);
+    } else if (r.kind == L"delete") {
+        DeleteAnswered(r.item, v);
     } else if (r.kind == L"subscribed") {
         steamItemsAsked_ = false;
         if (ok) {
@@ -319,6 +366,12 @@ void Host::SteamEvent(const json::Value &v) {
         json::Writer w;
         w.BeginObject().Member(L"type", L"steamProgress").Member(L"id", id);
         w.Member(L"done", v[L"done"].Num()).Member(L"total", v[L"total"].Num()).EndObject();
+        Send(w);
+    } else if (event == L"progress" && v[L"op"].Str() == L"publish") {
+        PublishProgress(v);
+    } else if (event == L"author") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"steamAuthor").Member(L"owner", v[L"owner"].Str()).Member(L"name", v[L"name"].Str()).EndObject();
         Send(w);
     } else if (event == L"installed") {
         steamDownloads_.erase(id);
@@ -353,6 +406,9 @@ void Host::AskSubscribed() {
 void Host::SendSteamItems() {
     if (!steam_) return;
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+    auto there = [this](const steam_workshop::Record &r) {
+        return r.kind == steam_workshop::Kind::Component ? Component(r.id) != nullptr : library_.Entry(r.id) != nullptr;
+    };
     std::vector<SteamShown> shown;
     std::set<std::wstring> listed;
     for (const steam_workshop::Item &item : steamItems_) {
@@ -360,14 +416,19 @@ void Host::SendSteamItems() {
         SteamShown s;
         s.item = item;
         s.folder = steam_workshop::Inspect(item.folder);
-        const auto rec = records.find(item.id);
-        if (rec != records.end()) {
+        s.kind = steam_workshop::KindOf(item, s.folder);
+        // What Steam did not say, as the item's own description has it.
+        if (!s.folder.item.title.empty()) {
+            if (s.item.title.empty()) s.item.title = s.folder.item.title;
+            if (s.item.rating.empty()) s.item.rating = workshop_item::RatingOf(s.folder.item);
+        }
+        const auto rec = records.installed.find(item.id);
+        if (rec != records.installed.end() && rec->second.kind == s.kind) {
             s.record = rec->second;
             s.recorded = true;
         }
         if (steamDownloads_.count(item.id)) s.item.downloading = true;
-        const bool themeThere = s.recorded && library_.Entry(s.record.theme);
-        s.state = steam_workshop::StateOf(s.item, s.folder, s.recorded ? &s.record : nullptr, themeThere);
+        s.state = steam_workshop::StateOf(s.item, s.folder, s.recorded ? &s.record : nullptr, s.recorded && there(s.record));
         // Neither subscribed nor installed: nothing to show.
         if (!s.item.subscribed && s.state != steam_workshop::State::Unsubscribed) continue;
         shown.push_back(std::move(s));
@@ -375,9 +436,10 @@ void Host::SendSteamItems() {
     // Installed from an item no longer subscribed to: Steam does not list it, or without Steam, its
     // folder is gone. Without Steam that may also be a library that is not there now, so it is
     // shown as installed, which is all that is known.
-    for (const auto &[id, record] : records) {
-        if (listed.count(id) || !library_.Entry(record.theme)) continue;
+    for (const auto &[id, record] : records.installed) {
+        if (listed.count(id) || !there(record)) continue;
         SteamShown s;
+        s.kind = record.kind;
         s.item.id = id;
         s.item.title = record.title;
         s.record = record;
@@ -395,14 +457,18 @@ void Host::SendSteamItems() {
         const steam_workshop::State state = s.state;
         std::wstring title = s.item.title;
         if (title.empty()) title = s.record.title;
-        if (title.empty() && !s.folder.package.empty()) title = FileStem(s.folder.package);
         std::wstring problem;
-        if (state == steam_workshop::State::Unreadable) problem = i18n::Tr(steam_workshop::ProblemKey(s.folder.contents));
+        if (state == steam_workshop::State::Unreadable) problem = i18n::Tr(steam_workshop::ProblemKey(s.folder.contents, s.kind));
         else if (const auto p = steamProblems_.find(s.item.id); p != steamProblems_.end()) problem = p->second;
-        const ThemeEntry *theme = s.recorded ? library_.Entry(s.record.theme) : nullptr;
-        w.BeginObject().Member(L"id", s.item.id).Member(L"title", title).Member(L"preview", s.item.preview);
+        // The theme or component of the library it is.
+        const bool component = s.kind == steam_workshop::Kind::Component;
+        const std::wstring made = s.recorded && there(s.record) ? s.record.id : L"";
+        w.BeginObject().Member(L"id", s.item.id).Member(L"title", title);
+        // Steam's, or without Steam the one that came with the files (host.cpp "workshop/").
+        w.Member(L"preview", !s.item.preview.empty() || s.folder.preview.empty() ? s.item.preview
+                                                                                : L"workshop/" + s.item.id + L"?r=" + std::to_wstring(s.folder.time));
         w.Member(L"state", steam_workshop::NameOf(state)).Member(L"problem", problem);
-        w.Member(L"theme", theme ? theme->id : std::wstring());
+        w.Member(L"kind", workshop_item::NameOf(s.kind)).Member(L"theme", component ? L"" : made).Member(L"component", component ? made : L"");
         w.Member(L"subscribed", s.item.subscribed);
         w.Member(L"size", (double)(s.folder.size ? s.folder.size : s.item.sizeOnDisk));
         w.Member(L"timeUpdated", (double)s.item.timeUpdated);
@@ -431,11 +497,14 @@ void Host::InstallFromSteam(const json::Value &ids) {
         if (it == steamShown_.end() || !steam_workshop::Installable(it->state)) continue;
         ImportJob job;
         job.source = it->folder.package;
+        job.component = it->kind == steam_workshop::Kind::Component;
         job.name = it->item.title.empty() ? it->record.title : it->item.title;
         job.item = id;
         job.updated = it->item.timeUpdated;
         job.fileTime = it->folder.time;
-        if (it->state == steam_workshop::State::Update) job.replaces = it->record.theme;
+        if (it->state == steam_workshop::State::Update) job.replaces = it->record.id;
+        // Nor is a component's data let go of when the component itself does not read: its folder is there.
+        if (job.component && it->recorded && GetFileAttributesW(ComponentDir(it->record.id).c_str()) != INVALID_FILE_ATTRIBUTES) job.replaces = it->record.id;
         steamProblems_.erase(id);
         jobs.push_back(std::move(job));
     }
@@ -475,6 +544,47 @@ std::wstring Host::ReplaceCommands(const ImportJob &job, const steam_workshop::R
     return out;
 }
 
+void Host::InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results) {
+    std::vector<std::wstring> groups, ids;
+    for (size_t k : which) {
+        const ImportJob &j = importJobs_[k];
+        const bool update = !j.replaces.empty() && GetFileAttributesW(ComponentDir(j.replaces).c_str()) != INVALID_FILE_ATTRIBUTES;
+        ids.push_back(update ? j.replaces : NewComponentId());
+        groups.push_back((update ? L"--update-component " : L"--commit-component ") + ids.back() + L" " + commit::Quote(j.dir));
+    }
+    const int code = RunGroups(groups);
+    library_.Reload();
+    pictures_.Forget();
+    steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+    std::wstring name;
+    int installed = 0, updates = 0;
+    bool marked = false;
+    for (size_t i = 0; i < which.size(); ++i) {
+        const ImportJob &j = importJobs_[which[i]];
+        // There as it was staged: an update that was not installed leaves the version before it.
+        if (!Component(ids[i]) || (code != commit::kOk && steam_workshop::InstalledComponentKey(ids[i]) != Format2KeyOf(j.dir))) continue;
+        records.installed[j.item] = {ids[i], j.name, j.updated, j.fileTime, steam_workshop::Kind::Component};
+        // Installed on its own: deleting a theme never takes it.
+        marked = library_.MarkStandalone(ids[i]) || marked;
+        name = results[which[i]].name;
+        ++installed;
+        updates += ids[i] == j.replaces;
+    }
+    // What was installed and has been deleted since is not kept.
+    for (auto it = records.installed.begin(); it != records.installed.end();)
+        it = it->second.kind != steam_workshop::Kind::Component || Component(it->second.id) ? std::next(it) : records.installed.erase(it);
+    if (installed && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+        ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
+    if (marked) Save();
+    if (installed == 1) Toast(i18n::Tr(updates ? "msg.steam.updated" : "msg.steam.component_installed", {{L"name", name}}));
+    else if (installed) Toast(i18n::Tr("msg.steam.components_installed", {{L"n", std::to_wstring(installed)}}));
+    if (code == commit::kDeclined) {
+        if (!installed) Toast(i18n::Tr("msg.import_cancelled"));
+    } else if (code != commit::kOk) {
+        Problem(i18n::Tr("msg.import_write.component"));
+    }
+}
+
 int Host::RecordSteamInstalls(const std::vector<size_t> &staged, const std::vector<std::wstring> &added,
                               const std::vector<staging::Result> &results) {
     // Which new theme came from which job: the elevated helper installs them in the order of the
@@ -497,18 +607,20 @@ int Host::RecordSteamInstalls(const std::vector<size_t> &staged, const std::vect
             }
         }
         if (job.item.empty() || theme.empty()) continue;
-        records[job.item] = {theme, job.name, job.updated, job.fileTime};
+        records.installed[job.item] = {theme, job.name, job.updated, job.fileTime};
         if (job.replaces.empty()) continue;
         ++updates;
         // Replaced on the same command line: the update takes its place on the logon screen, with
         // the person's adjustments to it.
         if (!ThemeExists(job.replaces)) {
             library_.Move(job.replaces, theme);
+            records.Move(steam_workshop::Kind::Theme, job.replaces, theme);
             moved = true;
         }
     }
     // What was installed and has been deleted since is not kept.
-    for (auto it = records.begin(); it != records.end();) it = library_.Entry(it->second.theme) ? std::next(it) : records.erase(it);
+    for (auto it = records.installed.begin(); it != records.installed.end();)
+        it = it->second.kind != steam_workshop::Kind::Theme || library_.Entry(it->second.id) ? std::next(it) : records.installed.erase(it);
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
         ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
     if (moved) Save();

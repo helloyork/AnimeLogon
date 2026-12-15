@@ -43,10 +43,16 @@ bool Compose(const Still &still, std::vector<uint8_t> *bgr, std::wstring *why);
 // overlay itself puts in its place.
 std::vector<uint8_t> BuiltIn(const Still &still);
 
-// The still as its window shows it, from Compose's picture: B G R A, every pixel opaque, into
-// `bgra` (width * height * 4 bytes). Blur softens and darkens it (Soften); Picture keeps it as
-// it is.
-void Finish(const std::vector<uint8_t> &bgr, int width, int height, animelogon::OtherDisplays mode, uint8_t *bgra);
+// The part of the desktop a still's picture has to show to be finished: the display, and for Blur,
+// when spanning, the wall around it as far as the blur reaches, in whole cells of a grid that begins at
+// the wall's corner. Every display's still is then a piece of one blurred wall.
+RECT Covers(const Still &still, animelogon::OtherDisplays mode);
+
+// The still as its window shows it, from the picture of what it Covers: B G R A, every pixel opaque,
+// into `bgra` (the display's width * height * 4 bytes). Blur softens and darkens it (Soften), by the
+// display's own height, or when spanning the primary's for all of them (plan.h blurHeight); Picture
+// keeps it as it is.
+void Finish(const std::vector<uint8_t> &bgr, const Still &still, animelogon::OtherDisplays mode, uint8_t *bgra);
 
 // The look of Windows' own sign-in background behind the password box, measured on a test card
 // (Windows 11 26200, 1920x1080): a Gaussian blur of about 30 pixels -- kBlurSigma of the
@@ -63,7 +69,8 @@ void Tone(const float bgr[3], float out[3]);
 
 // The blurred, toned picture, from and into B G R A at width x height (alpha is set to 255).
 // Done on a grid a few times coarser than the display, where the blur is cheap, and brought back
-// up smoothly; the grain also keeps wide gradients from banding.
-void Soften(int width, int height, uint8_t *bgra);
+// up smoothly; the grain also keeps wide gradients from banding. The blur is kBlurSigma of
+// `measure`; the picture's first pixel has the grain of the pixel `at`.
+void Soften(int width, int height, int measure, POINT at, uint8_t *bgra);
 
 }  // namespace stills

@@ -15,7 +15,7 @@ namespace {
 constexpr const wchar_t *kPathValue = L"Library";
 constexpr const wchar_t *kVolumeValue = L"LibraryVolume";
 constexpr const wchar_t *kIdValue = L"LibraryId";
-constexpr const wchar_t *kInstallFolder = L"AnimeLogon";
+constexpr const wchar_t *kDriveFolder = L"AnimeLogon";
 constexpr const wchar_t *kLibraryFolder = L"Library";
 
 struct Pinned {
@@ -36,7 +36,7 @@ bool IsVolumeName(const std::wstring &v) {
 }
 
 bool IsLibraryPath(const std::wstring &path) {
-    return path.size() > 3 && IsDriveInstallDir(path.substr(0, path.size() - 8)) && path.compare(path.size() - 8, 8, L"\\Library") == 0;
+    return path.size() > 3 && IsDriveFolder(path.substr(0, path.size() - 8)) && path.compare(path.size() - 8, 8, L"\\Library") == 0;
 }
 
 Pinned ReadPin() {
@@ -119,32 +119,32 @@ bool Elsewhere() {
     return g_elsewhere;
 }
 
-bool Verify(std::wstring *why) {
+std::wstring Folder() {
+    if (!Elsewhere()) return {};
+    const std::wstring dir = Dir();
+    return dir.substr(0, dir.find_last_of(L'\\'));
+}
+
+namespace {
+
+// Whether the library is taken as it is: in a sandbox, in a test.
+bool Unchecked() {
     if (!paths::Sandbox().empty()) return true;
-    {
-        std::lock_guard<std::mutex> hold(g_lock);
-        if (!g_test.empty()) return true;
-    }
-    const Pinned p = ReadPin();
-    if (!p.present()) return true;
-    const std::wstring dir = Resolve(p), root = dir.substr(0, 3), install = dir.substr(0, dir.size() - 8);
+    std::lock_guard<std::mutex> hold(g_lock);
+    return !g_test.empty();
+}
+
+// The drive at its letter is the volume pinned, its folder is administrators', and its root keeps it there.
+bool FolderHeld(const Pinned &p, std::wstring *why) {
+    const std::wstring dir = Resolve(p), root = dir.substr(0, 3), folder = dir.substr(0, dir.find_last_of(L'\\'));
     wchar_t volume[64] = {};
     if (!GetVolumeNameForVolumeMountPointW(root.c_str(), volume, ARRAYSIZE(volume)) || !EqualsNoCase(volume, p.volume)) {
         *why = root + L" is not the drive the library was installed on";
         return false;
     }
-    std::wstring id;
-    if (!FileId(dir, &id)) {
-        *why = dir + L" cannot be opened (" + std::to_wstring(GetLastError()) + L")";
-        return false;
-    }
-    if (!EqualsNoCase(id, p.id)) {
-        *why = dir + L" is not the directory installed as the library";
-        return false;
-    }
     std::wstring w;
-    if (!secure::IsTrustedDirectory(install, &w)) {
-        *why = install + L" " + w;
+    if (!secure::IsTrustedDirectory(folder, &w)) {
+        *why = folder + L" " + w;
         return false;
     }
     if (secure::RootIsOpen(root, &w)) {
@@ -154,16 +154,42 @@ bool Verify(std::wstring *why) {
     return true;
 }
 
-std::wstring InstallDirOn(wchar_t letter) {
-    return std::wstring(1, (wchar_t)towupper(letter)) + L":\\" + kInstallFolder;
+}  // namespace
+
+bool VerifyFolder(std::wstring *why) {
+    if (Unchecked()) return true;
+    const Pinned p = ReadPin();
+    return !p.present() || FolderHeld(p, why);
 }
 
-std::wstring LibraryIn(const std::wstring &installDir) { return installDir + L"\\" + kLibraryFolder; }
+bool Verify(std::wstring *why) {
+    if (Unchecked()) return true;
+    const Pinned p = ReadPin();
+    if (!p.present()) return true;
+    if (!FolderHeld(p, why)) return false;
+    const std::wstring dir = Resolve(p);
+    std::wstring id;
+    if (!FileId(dir, &id)) {
+        *why = dir + L" cannot be opened (" + std::to_wstring(GetLastError()) + L")";
+        return false;
+    }
+    if (!EqualsNoCase(id, p.id)) {
+        *why = dir + L" is not the directory installed as the library";
+        return false;
+    }
+    return true;
+}
 
-std::wstring ImportIn(const std::wstring &installDir) { return installDir + L"\\Import"; }
+std::wstring FolderOn(wchar_t letter) {
+    return std::wstring(1, (wchar_t)towupper(letter)) + L":\\" + kDriveFolder;
+}
 
-bool IsDriveInstallDir(const std::wstring &dir) {
-    return dir.size() == 3 + wcslen(kInstallFolder) && dir[0] >= L'A' && dir[0] <= L'Z' && dir == InstallDirOn(dir[0]);
+std::wstring LibraryIn(const std::wstring &folder) { return folder + L"\\" + kLibraryFolder; }
+
+std::wstring ImportIn(const std::wstring &folder) { return folder + L"\\Import"; }
+
+bool IsDriveFolder(const std::wstring &dir) {
+    return dir.size() == 3 + wcslen(kDriveFolder) && dir[0] >= L'A' && dir[0] <= L'Z' && dir == FolderOn(dir[0]);
 }
 
 DWORD Pin(const std::wstring &dir) {

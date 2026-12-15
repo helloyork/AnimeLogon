@@ -6,8 +6,8 @@ import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Combobox as FluentCombobox, Option } from '@fluentui/react-components';
 import { Search16Regular } from '@fluentui/react-icons';
 import { t, type Lang } from '../i18n';
-import { ORIGIN, send } from '../native';
-import { cx } from './controls';
+import { discard, ORIGIN, send } from '../native';
+import { cx, openList } from './controls';
 
 export type PlaceNames = Record<Lang, string>;
 export interface FoundPlace {
@@ -32,7 +32,9 @@ export function coordinatesOf(text: string): { lat: number; lon: number } | null
 async function ask<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(ORIGIN + path, { cache: 'no-store' });
-    return response.ok ? ((await response.json()) as T) : null;
+    if (response.ok) return (await response.json()) as T;
+    discard(response);
+    return null;
   } catch {
     return null;
   }
@@ -102,7 +104,7 @@ export function PlaceSearch({ id, label, shown, title, size = 'sm', disabled, on
   return (
     <FluentCombobox id={id} aria-label={label} title={title} className={cx('select', size === 'sm' && 'sm', 'placesearch')}
       size={size === 'sm' ? 'small' : 'medium'} disabled={disabled}
-      expandIcon={<Search16Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
+      expandIcon={openList(label, <Search16Regular />)} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       value={query ?? shown ?? ''} selectedOptions={[]} placeholder={t('place.search')}
       onChange={e => setQuery(e.target.value)} onKeyDown={enter} onOpenChange={(_, d) => !d.open && setQuery(null)}
       onOptionSelect={(_, d) => pick(d.optionValue)}>

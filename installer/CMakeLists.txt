@@ -19,6 +19,7 @@ set(payload_documents
     "LICENSE.txt"                    "${PROJECT_SOURCE_DIR}/LICENSE"
     "places.bin"                     "${PROJECT_SOURCE_DIR}/res/places/places.bin"
     "licenses/GeoNames.txt"          "${PROJECT_SOURCE_DIR}/res/places/NOTICE.txt"
+    "licenses/Examples.txt"          "${PROJECT_SOURCE_DIR}/res/examples/NOTICE.txt"
     "licenses/WebView2.txt"          "${PROJECT_SOURCE_DIR}/vendor/webview2/LICENSE"
     "licenses/WebView2-NOTICE.txt"   "${PROJECT_SOURCE_DIR}/vendor/webview2/NOTICE"
     "licenses/ThorVG.txt"            "${PROJECT_SOURCE_DIR}/vendor/thorvg/LICENSE"
@@ -29,6 +30,10 @@ set(payload_documents
     "licenses/PublicSuffixList.txt"  "${PROJECT_SOURCE_DIR}/vendor/psl/LICENSE"
     # The npm packages bundled into the settings app's page (app/web/build.mjs writes it).
     "licenses/npm.txt"               "${ANIMELOGON_NPM_NOTICES}")
+# The examples the Editor offers (app/CMakeLists.txt has the list).
+foreach(file IN LISTS ANIMELOGON_EXAMPLE_FILES)
+    list(APPEND payload_documents "examples/${file}" "${PROJECT_SOURCE_DIR}/res/examples/${file}")
+endforeach()
 # The wallpapers, the same for every architecture: a name, then the source. Not placed in the
 # install directory: install.exe writes the bundled wallpaper's video (kBundledWallpaper in
 # common/include/animelogon/wallpaper.h) into the wallpaper store.

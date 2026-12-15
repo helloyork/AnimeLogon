@@ -11,15 +11,28 @@ import { copyText, favoritesFirst, getState, openDialog, openFeed, openTheme, se
 import type { ComponentEntry, ComponentLog } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { AuthorWords, byAuthor, capabilityDetail } from '../dialogs/Capabilities';
+import { askShelf, getSteam, installFlow, openInSteam, shownComponent, useSteam } from '../steam/state';
+import { WorkshopShelf } from '../steam/WorkshopShelf';
 import { byline, ComponentPicture, countLabel, type Filter, isRecent, KINDS, kindName, kindOf, matches, passes, type Sort, sorted, SOURCES, sourceName } from './shared';
 
 export function ComponentsPage() {
   const s = useStore();
-  const all = s.lib!.components;
-  const [filter, setFilter] = useState<Filter>('all');
+  const steam = useSteam();
+  // Opened at a component of the Workshop's, from the discover page.
+  const [filter, setFilter] = useState<Filter>(() => (s.env.steam && getSteam().component ? 'workshop' : 'all'));
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('default');
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => getSteam().component || null);
+  useEffect(() => {
+    if (!s.env.steam) return;
+    shownComponent();
+    askShelf();
+  }, []);
+  const items = steam.shelf?.items.filter(i => i.kind === 'component') ?? [];
+  const workshop = filter === 'workshop';
+  // Installed on its own, but from the Workshop: that is where it came from.
+  const from = items.map(i => i.component).filter(Boolean).join();
+  const all = useMemo(() => s.lib!.components.map(c => (from.includes(c.id) ? { ...c, source: 'workshop' as const } : c)), [s.lib, from]);
   const shown = useMemo(() => sorted(all.filter(c => passes(c, filter) && matches(c, query)), sort), [all, filter, query, sort]);
   const chosen = open ? all.find(c => c.id === open) ?? null : null;
 
@@ -36,7 +49,7 @@ export function ComponentsPage() {
 
   return (
     <main className="complib">
-      <Rail all={all} filter={filter} pick={setFilter} />
+      <Rail all={all} workshop={s.env.steam ? items.length : null} filter={filter} pick={setFilter} />
       <div className="scroll">
         <div className="page complib-page">
           <div className="pagehead">
@@ -48,13 +61,13 @@ export function ComponentsPage() {
                 <input type="search" aria-label={tr('complib.search')} placeholder={tr('complib.search')} value={query} spellCheck={false}
                   onChange={e => setQuery(e.currentTarget.value)} />
               </label>
-              <Select size="sm" label={tr('complib.sort')} className="complib-sort" value={sort} onChange={v => setSort(v as Sort)}
+              <Select size="sm" label={tr('complib.sort')} className="complib-sort" disabled={workshop} value={sort} onChange={v => setSort(v as Sort)}
                 options={(['default', 'name', 'recent', 'used'] as Sort[]).map(v => ({ value: v, label: tr(`complib.sort.${v}` as Key) }))} />
               {/* A file dialog, then the administrator's approval to install the component. */}
               <Button size="sm" shield disabled={!!s.busy} onClick={() => send('importComponent', { add: false })}>{tr('complib.import')}</Button>
             </div>
           </div>
-          {shown.length ? (
+          {workshop ? <WorkshopShelf kind="component" query={query} open={open} onOpen={setOpen} /> : shown.length ? (
             <div className="cgrid">
               {shown.map(c => (
                 <button key={c.id} type="button" className={cx('ctile', open === c.id && 'on')} aria-pressed={open === c.id}
@@ -95,10 +108,10 @@ function Description({ text }: { text: string }) {
 }
 
 // Down the left: everything, what is in use, what came lately, then each kind and each source that
-// has components, with how many.
-function Rail({ all, filter, pick }: { all: ComponentEntry[]; filter: Filter; pick: (f: Filter) => void }) {
-  const item = (f: Filter, label: string) => {
-    const n = all.filter(c => passes(c, f)).length;
+// has components, with how many. In the Steam edition the Workshop is a source whatever came from it:
+// its items subscribed to, those not installed yet among them.
+function Rail({ all, workshop, filter, pick }: { all: ComponentEntry[]; workshop: number | null; filter: Filter; pick: (f: Filter) => void }) {
+  const item = (f: Filter, label: string, n = all.filter(c => passes(c, f)).length) => {
     return (
       <button key={f} type="button" role="tab" aria-selected={filter === f} className="crail-item" onClick={() => pick(f)}>
         <span className="ellipsis">{label}</span>
@@ -118,6 +131,7 @@ function Rail({ all, filter, pick }: { all: ComponentEntry[]; filter: Filter; pi
         {kinds.map(k => item('kind:' + k, kindName(k)))}
         <div className="crail-head">{tr('complib.sources')}</div>
         {sources.map(src => item('source:' + src, sourceName(src)))}
+        {workshop !== null && item('workshop', tr('library.tab.workshop'), workshop)}
       </div>
     </nav>
   );
@@ -142,6 +156,8 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
   const current = s.lib!.current;
   const themes = favoritesFirst(s.lib!.themes);
   const targets = [...themes.filter(x => x.id === current), ...themes.filter(x => x.id !== current)];
+  // The Workshop item it was installed from.
+  const item = useSteam().shelf?.items.find(i => i.component === c.id);
   const remove = () => {
     const names = users.map(x => x.name);
     openDialog({
@@ -177,6 +193,7 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
             </MenuList>
           </MenuPopover>
         </Menu>
+        {item?.state === 'update' && <Button size="sm" shield disabled={!!s.busy} onClick={() => installFlow([item])}>{tr('discover.install_update')}</Button>}
         {c.source !== 'builtin' && <Button size="sm" icon={<Delete16Regular />} disabled={!!s.busy} onClick={remove}>{tr('complib.delete')}</Button>}
       </div>
 
@@ -184,7 +201,10 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
         <h3>{tr('complib.details')}</h3>
         <dl className="facts">
           <dt>{tr('complib.kind')}</dt><dd>{kindName(kindOf(c))}</dd>
-          <dt>{tr('complib.source')}</dt><dd>{sourceName(c.source)}</dd>
+          <dt>{tr('complib.source')}</dt><dd>
+            {item ? tr('library.tab.workshop') : sourceName(c.source)}
+            {item && <button type="button" className="link cdetails-steam" onClick={() => openInSteam('item', item.id)}>{tr('discover.view_in_steam')}</button>}
+          </dd>
           {c.author && <><dt>{tr('complib.author')}</dt><dd className="ellipsis">{c.author}</dd></>}
           <dt>{tr('complib.installed')}</dt><dd>{date || tr('complib.installed.builtin')}</dd>
         </dl>

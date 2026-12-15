@@ -12,6 +12,7 @@ namespace check {
 struct Case {
     const char *name;
     void (*run)();
+    bool serial;  // SERIAL_TEST: run in the part of its own that ctest runs with nothing beside it
 };
 
 inline std::vector<Case> &Cases() {
@@ -25,28 +26,26 @@ inline int &Failures() {
 }
 
 struct Register {
-    Register(const char *name, void (*run)()) { Cases().push_back({name, run}); }
+    Register(const char *name, void (*run)(), bool serial = false) { Cases().push_back({name, run, serial}); }
 };
 
+// Runs every test, or the part of them the arguments name, and says how many failed (runner.cpp).
 // ANIMELOGON_TESTS=<text> runs only the tests whose names contain it.
-inline int RunAll() {
-    const char *only = std::getenv("ANIMELOGON_TESTS");
-    for (const Case &c : Cases()) {
-        if (only && *only && !std::strstr(c.name, only)) continue;
-        const int before = Failures();
-        c.run();
-        std::printf("%s  %s\n", Failures() == before ? "ok  " : "FAIL", c.name);
-        std::fflush(stdout);  // so that a test that crashes the run is the one after the last line
-    }
-    std::printf("%d failure(s)\n", Failures());
-    return Failures() ? 1 : 0;
-}
+int RunAll(int argc, char **argv);
 
 }  // namespace check
 
 #define TEST(name)                                        \
     static void name();                                   \
     static check::Register name##_register(#name, name);  \
+    static void name()
+
+// A test that must have the machine to itself: one that times what it waits for, or uses something
+// every process on the machine shares. ctest runs these in a process of their own, with nothing beside it.
+// Say beside it why it is one.
+#define SERIAL_TEST(name)                                       \
+    static void name();                                         \
+    static check::Register name##_register(#name, name, true);  \
     static void name()
 
 #define CHECK(expr)                                                                   \

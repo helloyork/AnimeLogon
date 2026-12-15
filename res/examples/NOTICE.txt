@@ -1,0 +1,19 @@
+examples\: the pictures of the Editor's examples
+
+Each example is made of a photograph that its photographer has dedicated to the public domain under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/): it may be copied, changed and used, also commercially,
+without asking. AnimeLogon has cropped and scaled the photographs, removed dust spots and hot pixels, and separated
+the stars of the second one from its sky. The scenes and the masks, and the mist of the third example, were made
+for AnimeLogon and are dedicated to the public domain under CC0 1.0 as well.
+
+lake
+  "Reflection 1" by Brigitta Schneiter
+  https://commons.wikimedia.org/wiki/File:Reflection_1_(Unsplash).jpg
+
+aurora
+  "Aurora in the Swedish Lapland sky" by CangemiY
+  https://commons.wikimedia.org/wiki/File:Aurora_in_the_Swedish_Lapland_sky.jpg
+
+snow
+  "SnowyTreeTops@SunnyMist2014" by Gabriel Santiago
+  https://commons.wikimedia.org/wiki/File:SnowyTreeTops@SunnyMist2014.jpg

@@ -10,6 +10,7 @@
 
 #include "animelogon/text.h"
 #include "json.h"
+#include "rating.h"
 
 using namespace animelogon;
 
@@ -17,6 +18,7 @@ namespace steamhelper {
 
 namespace {
 
+constexpr uint32_t kMostFavoritePages = 20;  // of 50 items
 constexpr unsigned kCallTimeoutMs = 60 * 1000;         // a query, a subscription, creating an item
 constexpr unsigned long long kProgressEveryMs = 250;   // download and upload progress
 constexpr unsigned long long kRunningEveryMs = 2000;   // looking whether Steam is still running
@@ -49,22 +51,6 @@ const Named kPreviewTypes[] = {{steam::kPreviewImage, L"image"},
                                {steam::kPreviewEnvironmentMapCross, L"environmentMapCross"},
                                {steam::kPreviewEnvironmentMapLatLong, L"environmentMapLatLong"},
                                {steam::kPreviewClip, L"clip"}};
-// The age ratings an item is tagged with (steam/PROTOCOL.md "Tags"), mildest first.
-enum Rating { kEveryone, kQuestionable, kMature, kRatings };
-const wchar_t *const kRatingNames[kRatings] = {L"Everyone", L"Questionable", L"Mature"};
-
-// An item's age rating: the strictest rating tag it has. Anyone who owns the app can upload an item
-// without our publishing dialog, so an item without a rating tag counts as Mature, and so does
-// one whose author marked mature content with a content descriptor, whatever its tags say.
-Rating RatingOf(const std::vector<std::wstring> &tags, const std::vector<int32_t> &descriptors) {
-    if (!descriptors.empty()) return kMature;
-    int strictest = -1;
-    for (const std::wstring &tag : tags)
-        for (int r = 0; r < kRatings; ++r)
-            if (EqualsNoCase(tag, kRatingNames[r])) strictest = std::max(strictest, r);
-    return strictest < 0 ? kMature : (Rating)strictest;
-}
-
 const Named kStages[] = {{steam::kUpdateInvalid, L"idle"},
                          {steam::kUpdatePreparingConfig, L"preparingConfig"},
                          {steam::kUpdatePreparingContent, L"preparingContent"},
@@ -223,6 +209,11 @@ struct Session::QueryJob {
     long long request = 0;
     int32_t ranking = steam::kRankedByTrend;
     uint32_t trendDays = 7;
+    // Of one account's items only: its favourites, or what it published. Steam's order and words are for
+    // everyone's items alone.
+    bool ofAccount = false;
+    uint32_t account = 0;
+    int32_t list = steam::kUserListPublished;
     std::string text;
     std::vector<std::string> required, excluded;
     bool matchAny = false;
@@ -330,6 +321,9 @@ void Session::Init() {
     ugc_ = api_.ugc();
     user_ = api_.user();
     apps_ = api_.apps();
+    friends_ = api_.friends && api_.SteamAPI_ISteamFriends_RequestUserInformation && api_.SteamAPI_ISteamFriends_GetFriendPersonaName
+                   ? api_.friends()
+                   : nullptr;
     if (!ugc_ || !user_ || !apps_) {
         Shutdown();
         state_ = State::InitFailed;
@@ -354,6 +348,7 @@ void Session::Lost(const std::wstring &why) {
     for (const Waiting &w : waiting) Fail(w.request, L"not_running", why);
     uploads_.clear();
     downloads_.clear();
+    authorsAsked_.clear();
     Shutdown();
     state_ = State::NotRunning;
     message_ = why;
@@ -474,10 +469,22 @@ bool Session::Handle(std::string_view line) {
         Subscribe(id, request, false);
     else if (op == L"subscribed")
         Subscribed(id);
+    else if (op == L"published")
+        Published(id, request);
+    else if (op == L"vote")
+        Vote(id, request);
+    else if (op == L"voted")
+        Voted(id, request);
+    else if (op == L"favorite")
+        Favorite(id, request);
+    else if (op == L"favorites")
+        Favorites(id, 1, std::make_shared<std::vector<steam::PublishedFileId>>());
     else if (op == L"download")
         Download(id, request);
     else if (op == L"publish")
         Publish(id, request);
+    else if (op == L"delete")
+        Delete(id, request);
     else
         Fail(id, L"unknown_op", L"no operation \"" + op + L"\"");
     return true;
@@ -547,7 +554,17 @@ void Session::Query(long long request, const json::Value &args) {
         job->byCursor = true;
         job->cursor = ToUtf8(cursor.Str());
     }
+    const std::wstring list = args[L"list"].Str();
+    uint64_t owner = 0;
+    if (!args[L"list"].IsNull()) {
+        if ((list != L"favorites" && list != L"author") || (list == L"author" && !ParseItemId(args[L"owner"], &owner)) || job->byCursor)
+            return Fail(request, L"bad_request", L"\"list\" is favorites, or author with an \"owner\"; it is paged by number");
+        job->ofAccount = true;
+        job->list = list == L"favorites" ? steam::kUserListFavorited : steam::kUserListPublished;
+    }
     if (!Ready(request)) return;
+    // Steam lists an account's items by its account number, the low 32 bits of its Steam id.
+    if (job->ofAccount) job->account = (uint32_t)(list == L"author" ? owner : api_.SteamAPI_ISteamUser_GetSteamID(user_));
     if (job->byCursor && !api_.SteamAPI_ISteamUGC_CreateQueryAllUGCRequestCursor)
         return Fail(request, L"unsupported", L"this steam_api64.dll has no paging by cursor");
     job->first = (uint64_t)(job->page - 1) * job->perPage;
@@ -558,13 +575,16 @@ void Session::Query(long long request, const json::Value &args) {
 
 void Session::SendQuery(const std::shared_ptr<QueryJob> &job) {
     const steam::QueryHandle query =
-        job->byCursor ? api_.SteamAPI_ISteamUGC_CreateQueryAllUGCRequestCursor(ugc_, job->ranking, steam::kMatchingItemsReadyToUse,
+        job->ofAccount ? api_.SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(
+                             ugc_, job->account, job->list, steam::kMatchingItemsReadyToUse,
+                             job->list == steam::kUserListFavorited ? steam::kUserSortAdded : steam::kUserSortLastUpdated, appid_, appid_, job->steamPage)
+        : job->byCursor ? api_.SteamAPI_ISteamUGC_CreateQueryAllUGCRequestCursor(ugc_, job->ranking, steam::kMatchingItemsReadyToUse,
                                                                               appid_, appid_, job->cursor.c_str())
                       : api_.SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage(ugc_, job->ranking, steam::kMatchingItemsReadyToUse,
                                                                             appid_, appid_, job->steamPage);
     if (query == steam::kInvalidQuery) return Fail(job->request, L"call_failed", L"Steam would not make the query");
-    if (job->ranking == steam::kRankedByTrend) api_.SteamAPI_ISteamUGC_SetRankedByTrendDays(ugc_, query, job->trendDays);
-    if (!job->text.empty()) api_.SteamAPI_ISteamUGC_SetSearchText(ugc_, query, job->text.c_str());
+    if (!job->ofAccount && job->ranking == steam::kRankedByTrend) api_.SteamAPI_ISteamUGC_SetRankedByTrendDays(ugc_, query, job->trendDays);
+    if (!job->ofAccount && !job->text.empty()) api_.SteamAPI_ISteamUGC_SetSearchText(ugc_, query, job->text.c_str());
     for (const std::string &t : job->required) api_.SteamAPI_ISteamUGC_AddRequiredTag(ugc_, query, t.c_str());
     for (const std::string &t : job->excluded) api_.SteamAPI_ISteamUGC_AddExcludedTag(ugc_, query, t.c_str());
     // The ratings not shown are left out by Steam; what has no rating tag is left out below.
@@ -610,7 +630,7 @@ void Session::SendQuery(const std::shared_ptr<QueryJob> &job) {
                       (uint64_t)job->page * job->perPage < job->total ? w.Int(job->page + 1) : w.Null();
                   w.Key(L"items").BeginArray();
                   for (const Item &item : job->items) {
-                      if (!job->ratings[RatingOf(item.tags, item.descriptors)]) {
+                      if (!job->ratings[RatingOf(item.tags, !item.descriptors.empty())]) {
                           ++hidden;
                           continue;
                       }
@@ -740,15 +760,124 @@ void Session::SubscribedDetails(const std::shared_ptr<SubscribedJob> &job) {
                 w.Member(L"title", e.item.title);
                 w.Key(L"timeUpdated").Int(e.item.timeUpdated);
                 w.Member(L"preview", e.item.preview);
+                w.Key(L"tags").BeginArray();
+                for (const std::wstring &t : e.item.tags) w.String(t);
+                w.EndArray();
                 w.Key(L"descriptors").BeginArray();
                 for (int32_t d : e.item.descriptors) w.String(NameOf(kDescriptors, d));
                 w.EndArray();
-                w.Member(L"rating", kRatingNames[RatingOf(e.item.tags, e.item.descriptors)]);
+                w.Member(L"rating", kRatingNames[RatingOf(e.item.tags, !e.item.descriptors.empty())]);
             }
             w.EndObject();
         }
         w.EndArray();
     });
+}
+
+void Session::Published(long long request, const json::Value &args) {
+    long long page = 0;
+    if (!ParseCount(args[L"page"], 1, 1 << 20, 1, &page)) return Fail(request, L"bad_request", L"\"page\" is a whole number from 1");
+    if (!Ready(request)) return;
+    // Steam lists an account's items by its account number, the low 32 bits of its Steam id.
+    const uint32_t account = (uint32_t)api_.SteamAPI_ISteamUser_GetSteamID(user_);
+    const steam::QueryHandle query =
+        api_.SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(ugc_, account, steam::kUserListPublished, steam::kMatchingItemsReadyToUse,
+                                                          steam::kUserSortLastUpdated, appid_, appid_, (uint32_t)page);
+    if (query == steam::kInvalidQuery) return Fail(request, L"call_failed", L"Steam would not make the query");
+    // In full: publishing an item again starts from what it says now.
+    api_.SteamAPI_ISteamUGC_SetReturnLongDescription(ugc_, query, true);
+    api_.SteamAPI_ISteamUGC_SetReturnAdditionalPreviews(ugc_, query, true);
+    Await(request, api_.SteamAPI_ISteamUGC_SendQueryUGCRequest(ugc_, query), steam::kCallQueryCompleted, kCallTimeoutMs,
+          [this, request, query, page](const std::vector<uint8_t> *result) {
+              const steam::QueryCompleted done = result ? As<steam::QueryCompleted>(*result) : steam::QueryCompleted{};
+              std::vector<Item> items;
+              if (result && done.result == steam::kResultOk)
+                  for (uint32_t i = 0; i < done.returned; ++i) items.push_back(ReadItem(query, i, true));
+              api_.SteamAPI_ISteamUGC_ReleaseQueryUGCRequest(ugc_, query);
+              if (!result) return FailCall(request);
+              if (done.result != steam::kResultOk) return FailResult(request, done.result);
+              Reply(request, [&](json::Writer &w) {
+                  w.Key(L"total").Int(done.total);
+                  w.Key(L"next");
+                  (uint64_t)page * steam::kResultsPerPage < done.total ? w.Int(page + 1) : w.Null();
+                  w.Key(L"items").BeginArray();
+                  for (const Item &item : items)
+                      if (item.result == steam::kResultOk) WriteItem(w, item, true);
+                  w.EndArray();
+              });
+          });
+}
+
+void Session::Vote(long long request, const json::Value &args) {
+    steam::PublishedFileId id = 0;
+    if (!ParseItemId(args[L"itemId"], &id)) return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
+    if (!args[L"up"].IsBool()) return Fail(request, L"bad_request", L"\"up\" is true or false");
+    if (!Ready(request)) return;
+    if (!api_.SteamAPI_ISteamUGC_SetUserItemVote) return Fail(request, L"unsupported", L"this steam_api64.dll has no votes");
+    Await(request, api_.SteamAPI_ISteamUGC_SetUserItemVote(ugc_, id, args[L"up"].Bool()), steam::kCallSetVoteResult, kCallTimeoutMs,
+          [this, request](const std::vector<uint8_t> *result) {
+              if (!result) return FailCall(request);
+              const steam::SetVoteResult v = As<steam::SetVoteResult>(*result);
+              if (v.result != steam::kResultOk) return FailResult(request, v.result);
+              Reply(request, {});
+          });
+}
+
+void Session::Voted(long long request, const json::Value &args) {
+    steam::PublishedFileId id = 0;
+    if (!ParseItemId(args[L"itemId"], &id)) return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
+    if (!Ready(request)) return;
+    if (!api_.SteamAPI_ISteamUGC_GetUserItemVote) return Fail(request, L"unsupported", L"this steam_api64.dll has no votes");
+    Await(request, api_.SteamAPI_ISteamUGC_GetUserItemVote(ugc_, id), steam::kCallGetVoteResult, kCallTimeoutMs,
+          [this, request](const std::vector<uint8_t> *result) {
+              if (!result) return FailCall(request);
+              const steam::GetVoteResult v = As<steam::GetVoteResult>(*result);
+              if (v.result != steam::kResultOk) return FailResult(request, v.result);
+              Reply(request, [&](json::Writer &w) { w.Member(L"vote", v.up ? L"up" : v.down ? L"down" : L""); });
+          });
+}
+
+void Session::Favorite(long long request, const json::Value &args) {
+    steam::PublishedFileId id = 0;
+    if (!ParseItemId(args[L"itemId"], &id)) return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
+    if (!args[L"on"].IsBool()) return Fail(request, L"bad_request", L"\"on\" is true or false");
+    if (!Ready(request)) return;
+    if (!api_.SteamAPI_ISteamUGC_AddItemToFavorites || !api_.SteamAPI_ISteamUGC_RemoveItemFromFavorites)
+        return Fail(request, L"unsupported", L"this steam_api64.dll has no favourites");
+    const steam::APICall call = args[L"on"].Bool() ? api_.SteamAPI_ISteamUGC_AddItemToFavorites(ugc_, appid_, id)
+                                                   : api_.SteamAPI_ISteamUGC_RemoveItemFromFavorites(ugc_, appid_, id);
+    Await(request, call, steam::kCallFavoriteResult, kCallTimeoutMs, [this, request](const std::vector<uint8_t> *result) {
+        if (!result) return FailCall(request);
+        const steam::FavoriteResult f = As<steam::FavoriteResult>(*result);
+        if (f.result != steam::kResultOk) return FailResult(request, f.result);
+        Reply(request, {});
+    });
+}
+
+// Page after page, up to kMostFavoritePages of them.
+void Session::Favorites(long long request, uint32_t page, const std::shared_ptr<std::vector<steam::PublishedFileId>> &ids) {
+    if (!Ready(request)) return;
+    const uint32_t account = (uint32_t)api_.SteamAPI_ISteamUser_GetSteamID(user_);
+    const steam::QueryHandle query =
+        api_.SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(ugc_, account, steam::kUserListFavorited, steam::kMatchingItemsReadyToUse,
+                                                          steam::kUserSortAdded, appid_, appid_, page);
+    if (query == steam::kInvalidQuery) return Fail(request, L"call_failed", L"Steam would not make the query");
+    Await(request, api_.SteamAPI_ISteamUGC_SendQueryUGCRequest(ugc_, query), steam::kCallQueryCompleted, kCallTimeoutMs,
+          [this, request, query, page, ids](const std::vector<uint8_t> *result) {
+              const steam::QueryCompleted done = result ? As<steam::QueryCompleted>(*result) : steam::QueryCompleted{};
+              if (result && done.result == steam::kResultOk)
+                  for (uint32_t i = 0; i < done.returned; ++i) ids->push_back(ReadItem(query, i, false).id);
+              api_.SteamAPI_ISteamUGC_ReleaseQueryUGCRequest(ugc_, query);
+              if (!result) return FailCall(request);
+              if (done.result != steam::kResultOk) return FailResult(request, done.result);
+              if (done.returned && page < kMostFavoritePages && (uint64_t)page * steam::kResultsPerPage < done.total)
+                  return Favorites(request, page + 1, ids);
+              Reply(request, [&](json::Writer &w) {
+                  w.Key(L"ids").BeginArray();
+                  for (steam::PublishedFileId id : *ids) w.String(Id(id));
+                  w.EndArray();
+              });
+          });
 }
 
 void Session::Download(long long request, const json::Value &args) {
@@ -769,10 +898,13 @@ void Session::Publish(long long request, const json::Value &args) {
     const json::Value &item = args[L"itemId"];
     if (!item.IsNull() && !ParseItemId(item, &job->item))
         return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
-    const std::wstring folder = args[L"folder"].Str();
-    if (!FullPath(folder) || !IsDirectory(folder))
-        return Fail(request, L"bad_request", L"\"folder\" is the full path of a folder that exists");
-    job->folder = ToUtf8(folder);
+    // An item that exists keeps its files when no folder is given.
+    const json::Value &folder = args[L"folder"];
+    if (!folder.IsNull() || !job->item) {
+        if (!FullPath(folder.Str()) || !IsDirectory(folder.Str()))
+            return Fail(request, L"bad_request", L"\"folder\" is the full path of a folder that exists");
+        job->folder = ToUtf8(folder.Str());
+    }
     const json::Value &preview = args[L"preview"];
     if (!preview.IsNull()) {
         if (!FullPath(preview.Str()) || !IsFile(preview.Str()))
@@ -864,7 +996,7 @@ void Session::Update(const std::shared_ptr<PublishJob> &job) {
                 set = set && api_.SteamAPI_ISteamUGC_RemoveContentDescriptor(ugc_, job->update, d.value);
         }
     }
-    set = set && api_.SteamAPI_ISteamUGC_SetItemContent(ugc_, job->update, job->folder.c_str());
+    if (!job->folder.empty()) set = set && api_.SteamAPI_ISteamUGC_SetItemContent(ugc_, job->update, job->folder.c_str());
     if (!job->preview.empty()) set = set && api_.SteamAPI_ISteamUGC_SetItemPreview(ugc_, job->update, job->preview.c_str());
     if (!set) return Fail(job->request, L"call_failed", L"Steam refused a field of the update", itemFields);
     const steam::APICall call =
@@ -880,6 +1012,20 @@ void Session::Update(const std::shared_ptr<PublishJob> &job) {
         if (r.result != steam::kResultOk) return FailResult(job->request, r.result, itemFields);
         Reply(job->request, itemFields);
     });
+}
+
+void Session::Delete(long long request, const json::Value &args) {
+    steam::PublishedFileId id = 0;
+    if (!ParseItemId(args[L"itemId"], &id)) return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
+    if (!Ready(request)) return;
+    if (!api_.SteamAPI_ISteamUGC_DeleteItem) return Fail(request, L"unsupported", L"this steam_api64.dll cannot delete items");
+    Await(request, api_.SteamAPI_ISteamUGC_DeleteItem(ugc_, id), steam::kCallDeleteItemResult, kCallTimeoutMs,
+          [this, request](const std::vector<uint8_t> *result) {
+              if (!result) return FailCall(request);
+              const steam::SubscriptionResult r = As<steam::SubscriptionResult>(*result);
+              if (r.result != steam::kResultOk) return FailResult(request, r.result);
+              Reply(request, {});
+          });
 }
 
 // ---- Items ----
@@ -951,14 +1097,14 @@ Session::Item Session::ReadItem(steam::QueryHandle query, uint32_t index, bool f
 void Session::WriteItem(json::Writer &w, const Item &item, bool full) {
     const uint32_t state = api_.SteamAPI_ISteamUGC_GetItemState(ugc_, item.id);
     w.BeginObject().Member(L"id", Id(item.id)).Member(L"title", item.title).Member(L"description", item.description);
-    w.Member(L"owner", Id(item.owner)).Member(L"preview", item.preview);
+    w.Member(L"owner", Id(item.owner)).Member(L"author", Author(item.owner)).Member(L"preview", item.preview);
     w.Key(L"tags").BeginArray();
     for (const std::wstring &t : item.tags) w.String(t);
     w.EndArray();
     w.Key(L"descriptors").BeginArray();
     for (int32_t d : item.descriptors) w.String(NameOf(kDescriptors, d));
     w.EndArray();
-    w.Member(L"rating", kRatingNames[RatingOf(item.tags, item.descriptors)]);
+    w.Member(L"rating", kRatingNames[RatingOf(item.tags, !item.descriptors.empty())]);
     w.Key(L"votesUp").Int(item.votesUp).Key(L"votesDown").Int(item.votesDown);
     w.Key(L"score").Number(std::round((double)item.score * 10000) / 10000);
     w.Key(L"subscriptions").Int((long long)item.subscriptions).Key(L"favorites").Int((long long)item.favorites);
@@ -978,6 +1124,21 @@ void Session::WriteItem(json::Writer &w, const Item &item, bool full) {
 }
 
 // ---- Callbacks ----
+
+std::wstring Session::Author(uint64_t owner) {
+    if (!friends_ || !owner) return L"";
+    if (const auto known = authors_.find(owner); known != authors_.end()) return known->second;
+    if (authorsAsked_.count(owner)) return L"";
+    // True when Steam has to ask its servers, and posts PersonaStateChange_t once they answered.
+    if (api_.SteamAPI_ISteamFriends_RequestUserInformation(friends_, owner, true)) {
+        authorsAsked_.insert(owner);
+        return L"";
+    }
+    const char *name = api_.SteamAPI_ISteamFriends_GetFriendPersonaName(friends_, owner);
+    // What Steam gives for an account it knows nothing about.
+    if (!name || !*name || std::strcmp(name, "[unknown]") == 0) return L"";
+    return authors_[owner] = FromUtf8(name);
+}
 
 void Session::Installed(steam::PublishedFileId id) {
     uint64_t size = 0;
@@ -1102,6 +1263,12 @@ void Session::Pump() {
             if (r.app != appid_) continue;
             downloads_.erase(r.id);
             Installed(r.id);
+        } else if (p.callback == steam::kCallPersonaStateChange) {
+            // Posted for every friend as well, whenever anything about them changes.
+            const uint64_t owner = As<steam::PersonaStateChange>(p.param).user;
+            if (!authorsAsked_.erase(owner)) continue;
+            if (const std::wstring name = Author(owner); !name.empty())
+                Event(L"author", [&](json::Writer &w) { w.Member(L"owner", Id(owner)).Member(L"name", name); });
         } else if (p.callback == steam::kCallSubscribedItemsChanged) {
             if (As<steam::SubscribedItemsChanged>(p.param).app == appid_) Event(L"subscriptionsChanged", {});
         }

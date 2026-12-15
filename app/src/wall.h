@@ -15,6 +15,7 @@
 
 #include "animelogon/blur.h"
 #include "animelogon/monitors.h"
+#include "animelogon/scenestage.h"
 #include "animelogon/settings.h"
 
 namespace app {
@@ -83,6 +84,30 @@ inline float WallSigma(float percent, const std::vector<Screen> &screens, UINT h
             break;
         }
     return animelogon::blur::Sigma(percent, (int)std::max<LONG>(0, main->rect.bottom - main->rect.top));
+}
+
+// Of a picture of a wall (Wall's screens, empty for one display), where its displays are when they leave part of it
+// uncovered (scenegraph::WallDisplays, the main display first): what a scene places by the display is held on a
+// display there, as the logon screen holds it (overlay/src/plan.cpp). Empty otherwise.
+inline std::vector<animelogon::scenegraph::Area> WallAreas(const std::vector<Screen> &screens) {
+    std::vector<animelogon::scenegraph::Area> rects;
+    for (const Screen &s : screens) {
+        const animelogon::scenegraph::Area a{(double)s.rect.left, (double)s.rect.top, (double)s.rect.right, (double)s.rect.bottom};
+        if (s.primary) rects.insert(rects.begin(), a);
+        else rects.push_back(a);
+    }
+    return animelogon::scenegraph::WallDisplays(rects);
+}
+// The same, of the displays themselves, spanning: for a picture of the wall at any size.
+inline std::vector<animelogon::scenegraph::Area> WallAreas(const animelogon::Settings &settings, const std::vector<animelogon::MonitorInfo> &monitors) {
+    if (!Spanning(settings, monitors)) return {};
+    std::vector<animelogon::scenegraph::Area> rects;
+    for (const animelogon::MonitorInfo &m : monitors) {
+        const animelogon::scenegraph::Area a{(double)m.rect.left, (double)m.rect.top, (double)m.rect.right, (double)m.rect.bottom};
+        if (m.primary) rects.insert(rects.begin(), a);
+        else rects.push_back(a);
+    }
+    return animelogon::scenegraph::WallDisplays(rects);
 }
 
 }  // namespace app

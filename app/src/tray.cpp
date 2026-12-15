@@ -416,27 +416,39 @@ void Tray::Warn(const std::wstring &title, const std::wstring &text) {
 
 std::wstring WindowTitle() { return paths::Sandbox().empty() ? std::wstring(L"AnimeLogon") : paths::SandboxTitle(); }
 
+std::wstring EditorTitle() {
+    constexpr std::wstring_view kName = L"AnimeLogon";
+    const std::wstring title = WindowTitle();
+    return title.compare(0, kName.size(), kName) == 0 ? std::wstring(kName) + L" Editor" + title.substr(kName.size()) : L"AnimeLogon Editor";
+}
+
+HWND FindEditorWindow() { return FindWindowW(kEditorClass, EditorTitle().c_str()); }
 HWND FindAppWindow() { return FindWindowW(kAppClass, WindowTitle().c_str()); }
 HWND FindTrayWindow() { return FindWindowW(kTrayClass, WindowTitle().c_str()); }
 
-bool AskApp(HWND app, const std::wstring &what) {
+namespace {
+
+// Gives `window` the text with what it is asked; true when it took it.
+bool Ask(HWND window, ULONG_PTR what, const std::wstring &text) {
     DWORD pid = 0;
-    GetWindowThreadProcessId(app, &pid);
-    // The person just clicked: the app may take the foreground from whoever has it.
+    GetWindowThreadProcessId(window, &pid);
+    // The person just clicked, or opened a file: the window may take the foreground from whoever has it.
     AllowSetForegroundWindow(pid);
-    COPYDATASTRUCT cd{kAskShow, (DWORD)(what.size() * sizeof(wchar_t)), const_cast<wchar_t *>(what.c_str())};
+    COPYDATASTRUCT cd{what, (DWORD)(text.size() * sizeof(wchar_t)), const_cast<wchar_t *>(text.c_str())};
     DWORD_PTR answer = 0;
-    return SendMessageTimeoutW(app, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cd), SMTO_ABORTIFHUNG, 3000, &answer) && answer;
+    return SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cd), SMTO_ABORTIFHUNG, 3000, &answer) && answer;
 }
 
-bool AskAppToOpen(HWND app, const std::wstring &path) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(app, &pid);
-    // The person just opened a file: the app may come forward over whoever has the foreground.
-    AllowSetForegroundWindow(pid);
-    COPYDATASTRUCT cd{kAskOpen, (DWORD)(path.size() * sizeof(wchar_t)), const_cast<wchar_t *>(path.c_str())};
-    DWORD_PTR answer = 0;
-    return SendMessageTimeoutW(app, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cd), SMTO_ABORTIFHUNG, 3000, &answer) && answer;
+}  // namespace
+
+bool AskApp(HWND app, const std::wstring &what) { return Ask(app, kAskShow, what); }
+bool AskAppToOpen(HWND app, const std::wstring &path) { return Ask(app, kAskOpen, path); }
+bool AskEditor(HWND editor, const std::wstring &theme) { return Ask(editor, kAskEdit, theme); }
+
+bool ShowEditor(const std::wstring &theme) {
+    if (HWND editor = FindEditorWindow(); editor && AskEditor(editor, theme)) return true;
+    AllowSetForegroundWindow(ASFW_ANY);
+    return Start(L" --editor" + (theme.empty() ? std::wstring() : L" --theme " + theme));
 }
 
 bool ShowApp(const std::wstring &what) {

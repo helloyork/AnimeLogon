@@ -3,8 +3,8 @@
 // the component, or installs the plugin (app/src/arguments.h). Registered for every account, as AnimeLogon is installed: for each type a
 // ProgID of AnimeLogon's own under HKLM\Software\Classes, and the extension pointing to it. A
 // person's own choice (Explorer's UserChoice, under HKCU) is never touched, nor is any other
-// extension. Scenes (.alscene) are not registered while the importer turns them away
-// (staging::kTakesScenes).
+// extension. Scenes on their own (.alscene) are not registered: they are imported from the settings
+// app's Import.
 #pragma once
 
 #include <windows.h>

@@ -27,12 +27,13 @@
 // one at a time, and marks, moves and sizes only what is on it. The sign-in screen is shown as the
 // lock screen preview shows it once woken: a sketch of Windows' own, with the program's frames over
 // it, the program told where the sketch's controls are, as it keeps clear of Windows' real ones.
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular } from '@fluentui/react-icons';
-import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, sceneCost, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
+  cancelGesture,
   dropLive,
   endGesture,
   forgetPrevious,
@@ -45,15 +46,18 @@ import {
   requestLift,
   sceneBounds,
   setValues,
+  stageFrame,
   subscribeLifts,
   subscribePreview,
   askPreview,
   wantLifts,
   type Lift,
 } from '../preview';
-import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
+import { ratioLabel } from '../ratio';
+import { addComponent, underPlace, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
-import { GlassLayer } from '../glass';
+import { Covered } from '../covers';
+import { GlassLayer, type PictureGlass } from '../glass';
 import { mocks, SignIn } from '../lock/LockPreview';
 import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
@@ -61,30 +65,71 @@ import { Button, cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
-import { OrderMenu, type MenuAt } from './stacking';
+import { ItemMenu, type ItemAt } from './ItemMenu';
+import { LayerMark } from './LayerMark';
+import { AreaMarks } from './AreaMarks';
+import { pressArea } from './areapointer';
+import { useAreaTool } from './areatool';
+import { BoneMarks } from './BoneMarks';
+import { endJoint, pointLine, pressBones } from './bonepointer';
+import { useBoneTool } from './bonetool';
+import { repairBrush, useLids } from './eyeslids';
+import { pointPen } from './brush';
+import { pressWeights } from './weightbrush';
+import { pressShapes } from './shapepointer';
+import { boneLayer } from './rig';
+import { pickBone } from './posing';
+import { mirrorsUpright } from './readymade';
+import { chainPart, findLayer, stageSound } from './scene';
+import { SceneMarks } from './SceneMarks';
+import { stageClock } from './stageclock';
+import { headHeld, playHead, stageAsks } from './clipview';
+import { inputAsks } from './heldinput';
+import { typedInto } from './keyplace';
+import { useSpacebar } from './spacebar';
+import { stageTimed } from './Timeline';
+import { FIT, keptView, pannedBy, shownStage, zoomStep, type Room, type StageView, type Zooming } from './stageview';
+import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
+import { flatAbout, scaled, type Mirror, type Tilt } from '../tilt';
+import { ReflectionBox, TiltedBox } from './TiltedBox';
 import {
   adjustment,
+  anglesOf,
+  aroundOf,
   boundOf,
+  boxOf,
   clamp,
   copiesOf,
   cornerOf,
+  cornersTo,
+  farCornerTo,
   fixedCorner,
+  flatOn,
   geometry,
   hangsOff,
   hitsAt,
   hitTest,
-  KEEP_STEP,
+  isLaid,
+  isReflectionLaid,
   middleMoved,
+  middleOf,
+  mirrorIn,
+  mirrorQuad,
   offsetsScaledAbout,
   panelBounds,
   placeDragged,
+  planeCorners,
   placedByProgram,
+  quadOf,
   rectOf,
   offsetsTurnedTo,
   roundTo,
   scaleRange,
+  sideGrown,
+  sideMoved,
   stepFor,
   shownOffset,
+  tiltIn,
   turnPoint,
   unionOf,
   valueOf,
@@ -112,7 +157,8 @@ const SIDES: [string, CSSProperties][] = [
 // handle points once turned (e at 0 degrees, s at 90, clockwise).
 const POINTS: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
 const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
-const cursorAt = (name: string, turn: number) => CURSORS[((Math.round((POINTS[name] + turn) / 45) % 4) + 4) % 4];
+const cursorAlong = (degrees: number) => CURSORS[((Math.round(degrees / 45) % 4) + 4) % 4];
+const cursorAt = (name: string, turn: number) => cursorAlong(POINTS[name] + turn);
 // Degrees from -180 to 180.
 const wrapTurn = (d: number) => {
   const w = d - 360 * Math.round(d / 360);
@@ -139,8 +185,11 @@ interface Drag {
   // A resize: how much larger the panel is drawn than it was, about which point.
   scale?: number;
   origin?: { x: number; y: number };
-  // A side moved: the box it makes, as if not turned (the panel's turn is g.turn).
+  // A side moved: the box it makes, as if not turned (the panel's turn is g.turn), and how that is seen.
   box?: Rect;
+  tilt?: Tilt | null;
+  // Its reflection laid by a far corner: where that is.
+  mirror?: Mirror;
   // A turn: the degrees the panel is turned to, about the middle of its box.
   turn?: number;
   about?: { x: number; y: number };
@@ -154,54 +203,15 @@ const centreText = (x: number, y: number, digits: number) => tr('canvas.position
 // How many decimals a value set to a step (geometry.ts Geometry.step) is said with.
 const digitsOf = (step: number) => (step < 0.1 ? 2 : 1);
 
-/* --- zooming and moving the stage --- */
-// The room the stage has in the well: the display's shape as large as the well allows, which is the
-// stage at zoom 1, the middle of the space it is placed in, and the well's size.
-interface Room {
-  width: number;
-  height: number;
-  cx: number;
-  cy: number;
-  wellW: number;
-  wellH: number;
-}
-// How the stage is zoomed and moved: `zoom` times the room's size, with the point of the stage at
-// fx, fy (fractions of its width and height) at the room's middle.
-interface StageView {
-  zoom: number;
-  fx: number;
-  fy: number;
-}
-const FIT: StageView = { zoom: 1, fx: 0.5, fy: 0.5 };
-const ZOOM_MIN = 0.5, ZOOM_MAX = 8;
-// How far in from the well's edges a stage larger than its room may be moved, in pixels.
-const PAN_ROOM = 48;
-function stageIn(room: Room, v: StageView) {
-  const width = Math.floor(room.width * v.zoom), height = Math.floor(room.height * v.zoom);
-  return { left: Math.round(room.cx - v.fx * width), top: Math.round(room.cy - v.fy * height), width, height };
-}
-// A view kept within reach: along each direction a stage no larger than its room stays in the middle;
-// a larger one may be moved until its edge is PAN_ROOM in from the well's.
-function keptView(room: Room, v: StageView): StageView {
-  const zoom = clamp(v.zoom, ZOOM_MIN, ZOOM_MAX);
-  const along = (f: number, size: number, fits: number, middle: number, well: number) => {
-    if (size <= fits + 0.5) return 0.5;
-    const lo = (middle - PAN_ROOM) / size, hi = (middle - well + PAN_ROOM + size) / size;
-    return clamp(f, Math.min(lo, hi), Math.max(lo, hi));
-  };
-  return { zoom, fx: along(v.fx, room.width * zoom, room.width, room.cx, room.wellW), fy: along(v.fy, room.height * zoom, room.height, room.cy, room.wellH) };
-}
+/* --- zooming and moving the stage (stageview.ts) --- */
 const pad = (r: Rect, p: number, turn = 0): CSSProperties => ({
   left: r.left - p, top: r.top - p, width: r.width + p * 2, height: r.height + p * 2,
   ...(turn ? { transform: `rotate(${turn}deg)` } : {}),
 });
-// A bound's box as if it were not turned: its frame where it is turned (types.ts Bound).
-const frameBox = (b: Bound) => (b.rotate && b.frame ? { left: b.frame[0], top: b.frame[1], right: b.frame[2], bottom: b.frame[3] } : b);
-// All a box turned `turn` degrees about its middle covers.
-function covered(r: Rect, turn: number): Rect {
-  if (!turn) return r;
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-  const ps = [[r.left, r.top], [r.left + r.width, r.top], [r.left, r.top + r.height], [r.left + r.width, r.top + r.height]].map(([x, y]) => turnPoint(x, y, cx, cy, turn));
+// All a box turned `turn` degrees about its middle, and seen at `tilt`, covers.
+function covered(r: Rect, turn: number, tilt: Tilt | null): Rect {
+  if (!turn && !tilt) return r;
+  const ps = quadOf(r, turn, tilt);
   const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
   return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
 }
@@ -286,7 +296,8 @@ function lifting(inst: string, can: boolean, gesture: number, redo: () => void, 
 
 // The first time the GPU draws a component lifted (a drag's first frames), it makes the shaders for
 // that, which holds those frames up by tens of milliseconds. So each way a component is lifted -- with
-// components drawn over it or not, as one of several panels or not, with glass or not -- is drawn so
+// components drawn over it or not, as one of several panels or not, with glass or not, covered by a layer
+// or not -- is drawn so
 // once beforehand, while nothing is dragged, with the first lift of that way to come: shown lifted as
 // a drag shows it, for a couple of frames each moved, scaled and turned by a fraction of a pixel,
 // which looks as it was. Once while the page is open: the GPU keeps the shaders.
@@ -315,12 +326,14 @@ export function Canvas() {
   const well = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const characters = useRef<HTMLCanvasElement>(null);
+  const pieces = usePieceSlots();
   const sketch = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<Room>({ width: 0, height: 0, cx: 0, cy: 0, wellW: 0, wellH: 0 });
   const roomRef = useRef(room);
   roomRef.current = room;
   const [view, setView] = useState<StageView>(FIT);
-  const stage = stageIn(room, view);
+  // The stage as drawn, on whole device pixels; zooming reckons with where it is exactly (stageview.ts).
+  const stage = shownStage(room, view, window.devicePixelRatio || 1);
   const viewKey = `${stage.left},${stage.top},${stage.width},${stage.height}`;
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropping, setDropping] = useState(false);  // a component from the list is dragged over the stage
@@ -334,6 +347,14 @@ export function Canvas() {
 
   /* --- the page shown: the lock screen, or the sign-in screen --- */
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
+  // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
+  const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
+  const weighing = bones && tool.mode === 'weights', meshing = bones && tool.mode === 'mesh';
+  // A shape edited with the deform brush, or its vertices; or the eyes framed, or the skin over them repaired.
+  useLids();
+  const shaping = bones && tool.mode === 'shapes' && tool.shaping !== 'view', sculpting = shaping && tool.shaping !== 'vertices' && (tool.shaping !== 'eyes' || repairBrush().on);
+  // While eyes are worked on nothing over their layer is drawn (bonepointer.ts): neither are the components there.
+  const eyed = shaping && tool.shaping === 'eyes' ? findLayer(boneLayer()?.id ?? null) : null, uncovered = eyed && [...eyed.groups, eyed.layer].map(l => l.id);
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -368,28 +389,42 @@ export function Canvas() {
   // Another theme, or a display of another shape, is shown whole again.
   useEffect(() => setView(FIT), [t.id, shape.width, shape.height]);
 
-  // Ctrl and the wheel (or a pinch on a touchpad) zoom about the pointer; the wheel moves the stage up
-  // and down, with Shift across, and a touchpad's two fingers both ways; the middle button held drags
-  // it. Ctrl+0 shows it whole, Ctrl and + or - zoom about its middle. Not while a panel is dragged,
-  // whose marks are reckoned at the stage's size when the drag began.
+  // Ctrl and the wheel (or a pinch on a touchpad) zoom about the pointer, and so do Ctrl and + or -
+  // while the pointer is over the well (about the middle otherwise): the point of the picture under it
+  // stays under it. The wheel moves the stage up and down, with Shift across, and a touchpad's two
+  // fingers both ways; the middle button held drags it, and the left one while the space bar is held.
+  // Ctrl+0 shows it whole. Not while a panel is dragged, whose marks are reckoned at the stage's size
+  // when the drag began.
+  const zooming = useRef<Zooming | null>(null);
   const zoomAt = useCallback((x: number, y: number, factor: number) => setView(v => {
     const room = roomRef.current, el = well.current;
     if (!el || !room.width) return v;
-    const st = stageIn(room, v), wr = el.getBoundingClientRect(), px = x - wr.left, py = y - wr.top;
-    const zoom = clamp(v.zoom * factor, ZOOM_MIN, ZOOM_MAX), w = room.width * zoom, h = room.height * zoom;
-    const left = px - ((px - st.left) / st.width) * w, top = py - ((py - st.top) / st.height) * h;
-    return keptView(room, { zoom, fx: (room.cx - left) / w, fy: (room.cy - top) / h });
+    const wr = el.getBoundingClientRect();
+    const step = zoomStep(room, v, x - wr.left, y - wr.top, factor, window.devicePixelRatio || 1, zooming.current);
+    zooming.current = step.zooming;
+    return step.view;
   }), []);
-  const panBy = useCallback((dx: number, dy: number) => setView(v => {
-    const room = roomRef.current;
-    if (!room.width) return v;
-    return keptView(room, { ...v, fx: v.fx - dx / (room.width * v.zoom), fy: v.fy - dy / (room.height * v.zoom) });
-  }), []);
+  const panBy = useCallback((dx: number, dy: number) => setView(v => pannedBy(roomRef.current, v, dx, dy)), []);
+  // Where the pointer last was over the well, in the page's pixels; null once it has left.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const el = well.current;
+    if (!el) return;
+    const move = (e: PointerEvent) => { pointer.current = { x: e.clientX, y: e.clientY }; };
+    const leave = () => { pointer.current = null; };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerleave', leave);
+    return () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerleave', leave);
+    };
+  }, []);
   const zoomBy = (factor: number) => {
     const el = well.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    zoomAt(r.left + roomRef.current.cx, r.top + roomRef.current.cy, factor);
+    const r = el.getBoundingClientRect(), at = pointer.current;
+    if (at) zoomAt(at.x, at.y, factor);
+    else zoomAt(r.left + roomRef.current.cx, r.top + roomRef.current.cy, factor);
   };
   const busyDragging = () => !!dragRef.current && !dragRef.current.settling;
   useEffect(() => {
@@ -412,8 +447,7 @@ export function Canvas() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || busyDragging()) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (typedInto(e.target)) return;
       if (e.key === '0') setView(FIT);
       else if (e.key === '=' || e.key === '+') zoomBy(1.25);
       else if (e.key === '-') zoomBy(0.8);
@@ -424,10 +458,14 @@ export function Canvas() {
     return () => window.removeEventListener('keydown', onKey);
   });
   const [panning, setPanning] = useState(false);
+  // The space bar held over the stage: the left button moves it too. Pressed, it plays and pauses a project's.
+  const space = useSpacebar(well, { busy: busyDragging, play: s.project?.scene && stageTimed() ? () => playHead(headHeld()) : null });
   const onWellDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 1) return;
-    // The middle button: no scrolling by it, which the browser would start.
+    if (e.button !== 1 && !(e.button === 0 && space.held.current)) return;
+    space.used();
+    // Nothing on the stage is pressed by it; of the middle button, no scrolling, which the browser would start.
     e.preventDefault();
+    e.stopPropagation();
     if (busyDragging()) return;
     const el = e.currentTarget, id = e.pointerId;
     el.setPointerCapture(id);
@@ -469,11 +507,13 @@ export function Canvas() {
   const step = stepFor(stage.width, stage.height);
 
   /* --- lifting: what the pointer is over and what is selected are made ready to drag --- */
-  const hoverInst = s.hover?.inst ?? null;
+  // A layer is no component to lift: the list of them points at it, and the stage marks its shape.
+  const lifts = (id: string | null | undefined) => (id && !layerOf(id) && instOf(id) ? id : null);
+  const hoverInst = lifts(s.hover?.inst), marked = layerOf(s.hover?.inst ?? null) ?? layerOf(s.sel.inst);
   // Not while a drag holds a lift; again once it has settled, for the next one.
   const busy = !!drag;
   useEffect(() => {
-    if (!busy) wantLifts([s.sel.inst, hoverInst]);
+    if (!busy) wantLifts([lifts(s.sel.inst), hoverInst]);
   }, [s.sel.inst, hoverInst, pv.rev, pv.url, busy]);
   // A lift of a way not drawn yet, for what is selected or pointed at, is warmed as it comes (Warm).
   const [warm, setWarm] = useState<Warm | null>(null);
@@ -484,7 +524,7 @@ export function Canvas() {
     for (const [inst, pk] of sought) {
       const l = inst && inst !== 'wallpaper' ? liftFor(inst) : null;
       if (!l || !inst) continue;
-      const way = [l.above ? 'under' : '', multiPanel(inst) ? 'panels' : '', pv.shownGlass.glass.some(x => x.instance === inst) ? 'glass' : ''].join('|');
+      const way = [l.above ? 'under' : '', multiPanel(inst) ? 'panels' : '', pv.shownGlass.glass.some(x => x.instance === inst) ? 'glass' : '', l.cover ? 'covered' : ''].join('|');
       if (warmed.has(way)) continue;
       const g = geometry(inst, pk, k, stage, s.screen, step);
       if (!g || !canLift(inst, pk, g)) continue;
@@ -505,15 +545,37 @@ export function Canvas() {
     return () => cancelAnimationFrame(id);
   }, [warm]);
 
-  // A finished drag stays on the stage until the picture that answers it is shown.
+  // A finished drag stays on the stage until the picture that answers it is shown, and the component's
+  // panels drawn from frames have one as new as that picture: shown again before, they were back for a
+  // moment where they had been.
   const settle = () => {
     setDrag(null);
     hold(null);
     setDraft(null);
   };
+  const framesOf = useRef(new Map<string, number>());
+  const onFrame = useCallback((part: string, rev: number) => {
+    framesOf.current.set(part, rev);
+    if (dragRef.current?.settling) redraw();
+  }, []);
+  // The glass of the panels drawn from frames, which comes with their frames and not with the picture.
+  const framesGlass = useRef(new Map<string, PictureGlass | null>());
+  const onGlass = useCallback((part: string, glass: PictureGlass | null) => {
+    framesGlass.current.set(part, glass);
+    if (!dragRef.current) redraw();
+  }, []);
+  const ofDrag = (part: string) => !!drag && part.startsWith(drag.inst + '.');
+  const answered = !!drag?.settling && pv.shownSeq >= drag.settling;
+  const shownAgain = !drag?.lift || !pv.moving.some(p => ofDrag(p) && (framesOf.current.get(p) ?? -1) < pv.shown);
   useEffect(() => {
-    if (drag?.settling && pv.shownSeq >= drag.settling) settle();
+    if (answered && shownAgain) settle();
   });
+  // Not for long, should no frame come.
+  useEffect(() => {
+    if (!answered) return;
+    const timer = window.setTimeout(settle, 500);
+    return () => clearTimeout(timer);
+  }, [answered]);
   useEffect(() => {
     if (!drag?.settling) return;
     const timer = window.setTimeout(settle, 4000);
@@ -532,7 +594,21 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
+    if (area || weighing || meshing || sculpting) return pointPen(local(e));
+    if (bones) {
+      // The mesh shown: its vertices near the pointer are.
+      if (tool.mesh) pointPen(local(e));
+      return pointLine(local(e), stage);
+    }
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
+    if (layered) {
+      // Under the components, the layers of the project's picture.
+      pointAtStage(hit ? null : p, stage, id => {
+        setOver(!!id);
+        setHover(id ? { inst: id, pk: null } : null);
+      });
+      if (!hit) return;
+    }
     setOver(!!hit);
     setHover(hit ? { inst: hit.instance, pk: hit.key.split('.')[0] } : null);
   };
@@ -563,11 +639,12 @@ export function Canvas() {
   const droppedHas = (d: Drag, x: number, y: number) => {
     if (d.box || d.turn != null || d.scale != null) return false;
     const fr = d.g.fr, cx = fr.left + d.left - d.g.r.left + fr.width / 2, cy = fr.top + d.top - d.g.r.top + fr.height / 2;
-    const q = d.g.turn ? turnPoint(x, y, cx, cy, -d.g.turn) : { x, y };
+    const on = flatAbout(d.g.tilt, { x: cx, y: cy }, { x, y }), q = turnPoint(on.x, on.y, cx, cy, -d.g.turn);
     return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
   };
   const onDown = (e: ReactPointerEvent) => {
-    if (e.button !== 0) return;
+    if (area || meshing) return pressArea(local(e), stage, e.nativeEvent);
+    if (e.button !== 0 && !(weighing && e.button === 2)) return;
     const before = presses.current;
     const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
     presses.current = { t: e.timeStamp, x: e.clientX, y: e.clientY, n };
@@ -583,23 +660,61 @@ export function Canvas() {
       }
       return;
     }
-    const handle = (e.target as HTMLElement).dataset.handle;
+    endNudge();
+    if (bones) {
+      endJoint();
+      if (weighing) return pressWeights(boneLayer()?.id, chainPart(getState().sel.part) ?? undefined, local(e), stage, e.nativeEvent);
+      if (shaping) return pressShapes(boneLayer()?.id, (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent);
+      return pressBones((e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent, n);
+    }
+    const { layerHandle, layerPoint, handle } = (e.target as HTMLElement).dataset;
+    if (layerHandle || layerPoint) {
+      e.preventDefault();
+      if (layerHandle) pressHandle(layerHandle, local(e), stage, e.nativeEvent);
+      else {
+        const [layer, effect, name] = layerPoint!.split(' ');
+        pressPoint(layer, effect, name, local(e), stage, e.nativeEvent);
+      }
+      return;
+    }
     if (handle) {
       e.preventDefault();
       if (handle === 'turn') startTurn(e);
-      else if (handle.length === 1) startSide(e, handle);
+      else if (/^(lay|far)-/.test(handle)) {
+        // The corners of a small panel are closer together than the room round their marks: the nearest is meant.
+        const from = (h: HTMLElement) => { const r = h.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY); };
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.handle.lay')].sort((a, b) => from(a) - from(b));
+        const [kind, at] = (all[0]?.dataset.handle ?? handle).split('-');
+        if (kind === 'far') startFar(e, +at);
+        else startCorner(e, ['nw', 'ne', 'se', 'sw'].indexOf(at));
+      } else if (handle.length === 1) startSide(e, handle);
       else startResize(e, handle);
       return;
     }
     const p = local(e);
     // The second and later presses of a quick run at one place, where components are drawn over each
-    // other: each picks the one under the one the run is at.
+    // other: each picks the one under the one the run is at, and after the lowest the project's layers.
+    // Pressed on what is selected, a drag still moves it, whatever is over it: only a click that does not
+    // move goes on down the run. A click and then a drag would otherwise move a layer over a component
+    // the click had just picked.
     if (n > 1 && series.current) {
       const under = layersAt(p.x, p.y);
-      if (under.length > 1) {
+      if (under.length > 1 || (under.length === 1 && layered)) {
         e.preventDefault();
         const at = under.findIndex(b => pickKey(b) === series.current);
-        const next = under[(at + 1) % under.length];
+        const toLayers = layered && at === under.length - 1, next = under[(at + 1) % under.length];
+        const mine = under.find(b => pickKey(b) === selKey());
+        if (mine) {
+          return startDrag(e, mine.instance, mine.key.split('.')[0], null, () => {
+            if (!toLayers) {
+              series.current = pickKey(next);
+              return pick(next);
+            }
+            series.current = '';
+            void pickedAt(p, stage).then(([id]) => id && select(id));
+          });
+        }
+        if (toLayers) return pressLayers(e, p, 1);
         series.current = pickKey(next);
         pick(next);
         startDrag(e, next.instance, next.key.split('.')[0], null);
@@ -607,6 +722,7 @@ export function Canvas() {
       }
     }
     let hit = hitTest(p.x, p.y, k, onPage);
+    if (layered && (!hit || (n > 1 && !series.current))) return pressLayers(e, p, n);
     if (!hit) {
       series.current = '';
       select(null);
@@ -636,6 +752,12 @@ export function Canvas() {
     const part = was && held.key.includes('.') && !!instOf(held.instance)?.parts?.some(p => p.key === held.key);
     startDrag(e, hit.instance, pk, part ? hit.key : null, instead);
   };
+  // A press on the project's picture (scenepointer.ts): the runs of presses there are its own.
+  const pressLayers = (e: ReactPointerEvent, p: { x: number; y: number }, count: number) => {
+    e.preventDefault();
+    series.current = '';
+    press({ p, size: stage, event: e.nativeEvent, count });
+  };
   // What a click picks: a component, or one of its panels where it has several, or a layer.
   const pick = (b: Bound) => {
     setState({ screen: b.screen });
@@ -643,12 +765,25 @@ export function Canvas() {
   };
   // The right button on a component: it is picked, and the commands that change the order its
   // theme's components are drawn in open where the pointer is.
-  const [menu, setMenu] = useState<MenuAt | null>(null);
-  const onContext = (e: ReactMouseEvent) => {
+  const [menu, setMenu] = useState<ItemAt | null>(null);
+  const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn) return;
+    if (dragRef.current || signIn || area || weighing || meshing || shaping) return;
+    if (bones) {
+      const [what, bone, at] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
+      if (!bone || !layer) return;
+      const one = { chain: bone, at: what === 'joint' ? Math.max(0, +at - 1) : +at };
+      pickBone(layer.id, one);
+      return setMenu({ x: e.clientX, y: e.clientY, id: layer.id, bone, at: one.at });
+    }
     const p = local(e), hit = hitTest(p.x, p.y, k, b => onPage(b) && b.instance !== 'wallpaper');
-    if (!hit) return;
+    if (!hit) {
+      const x = e.clientX, y = e.clientY, id = layered ? (await pickedAt(p, stage))[0] : undefined;
+      if (!id) return;
+      const { sel, also } = getState();
+      if (sel.inst !== id && !also.includes(id)) select(id);
+      return setMenu({ x, y, id });
+    }
     if (getState().sel.inst !== hit.instance) pick(hit);
     setMenu({ x: e.clientX, y: e.clientY, id: hit.instance });
   };
@@ -656,8 +791,8 @@ export function Canvas() {
   // A gesture's steps, from its first move of 3 pixels or more. Each step is shown where the pointer
   // is about to be (ahead): what the page draws reaches the screen a frame or two after the pointer,
   // which Windows draws at once. Where the pointer rests, and where it is let go, the step is shown
-  // where it is, which is what the gesture sets.
-  function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean) => void, x0: number, y0: number) {
+  // where it is, which is what the gesture sets. Esc gives it up, and does nothing else.
+  function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean, cancelled: boolean) => void, x0: number, y0: number) {
     let moved = false, rest = 0, last: PointerEvent | null = null, early = false;
     // The step at the pointer itself, where one ahead of it was shown.
     const settleStep = () => {
@@ -676,16 +811,29 @@ export function Canvas() {
       onMoveTo(p.x - x0, p.y - y0, ev);
       if (early) rest = window.setTimeout(settleStep, REST_MS);
     };
-    const up = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('keydown', key, true);
+    };
+    const up = () => {
+      stop();
       settleStep();
-      onEnd(moved);
+      onEnd(moved, false);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+      clearTimeout(rest);
+      onEnd(moved, true);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    window.addEventListener('keydown', key, true);
   }
 
   // The other panels on the same display, which a dragged one snaps to.
@@ -698,9 +846,13 @@ export function Canvas() {
 
   // The end of a drag or resize: what it set is written, and the stage keeps showing the moved
   // component (or, where its lift never came, its marks) until the picture drawn with it arrives.
-  // Steps drawn live are kept as they are.
-  const finish = (inst: string, last: Record<string, string> | null, lf: Lifting | null, gesture: number) => {
+  // Steps drawn live are kept as they are. Given up, it is shown where it was, and what was drawn live is put back.
+  const finish = (inst: string, last: Record<string, string> | null, lf: Lifting | null, gesture: number, cancelled: boolean) => {
     lf?.end();
+    if (cancelled) {
+      if (!lf || lf.live) cancelGesture(gesture);
+      return settle();
+    }
     if (last && lf && (lf.lift || !lf.live)) {
       dropLive(gesture);
       const seq = setValues(inst, last, gesture);
@@ -714,7 +866,8 @@ export function Canvas() {
 
   // `from`: a move let go a moment ago and pressed again before its exact picture came. This drag
   // goes on from where that one was let go, reckoned as it was and moving the same lift.
-  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | null = null, from: Drag | null = null) {
+  // `instead`: what a click that does not move picks, or does.
+  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | (() => void) | null = null, from: Drag | null = null) {
     const screen = getState().screen, g = from ? from.g : geometry(inst, pk, k, stage, screen, step);
     if (!g) return;
     const x0 = from ? from.left - g.r.left : 0, y0 = from ? from.top - g.r.top : 0;
@@ -738,17 +891,22 @@ export function Canvas() {
       lf.step(last);
     };
     const lf = lifting(inst, !from && canLift(inst, pk, g), gesture, () => latest && show(...latest), from?.lift);
-    track((dx, dy, ev) => show(dx, dy, ev.shiftKey, ev.ctrlKey), moved => {
+    track((dx, dy, ev) => show(dx, dy, ev.shiftKey, ev.ctrlKey), (moved, cancelled) => {
+      // Back to waiting for the picture it was let go for.
+      if (from && (!moved || cancelled)) {
+        lf.end();
+        return setDrag(from);
+      }
       if (!moved) {
         lf.end();
-        // Back to waiting for the picture it was let go for.
-        if (from) return setDrag(from);
         settle();
-        if (instead) pick(instead);
+        if (cancelled) return;
+        if (typeof instead === 'function') instead();
+        else if (instead) pick(instead);
         else if (partOnClick) select(inst, partOnClick);
         return;
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
@@ -763,7 +921,8 @@ export function Canvas() {
     // A layer filling the picture has no corner to keep: it grows about the point it is held by.
     const full = inst === 'wallpaper' && valueOf(inst, pk + '.anchor') === 'full';
     const origin = full ? { x: g.rx, y: g.ry } : fixedCorner(g, handle);
-    // As large and as small as keeps a quarter of it on its display; never so that the first move
+    // As large and as small as keeps a quarter of it (or of the display) on its display and it no larger
+    // than it may be (geometry.ts scaleRange); never so that the first move
     // jumps away from the size it has.
     const [least, most] = full ? [0, Infinity] : scaleRange(g, origin);
     const top = full ? hi : Math.max(s0, lo, Math.min(hi, roundTo(Math.floor((s0 * most) / g.step + 1e-9) * g.step, g.step)));
@@ -794,20 +953,20 @@ export function Canvas() {
       lf.step(last);
     };
     const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(...latest));
-    track((dx, dy) => show(e.clientX + dx, e.clientY + dy), moved => {
+    track((dx, dy) => show(e.clientX + dx, e.clientY + dy), (moved, cancelled) => {
       if (!moved) {
         lf.end();
         return settle();
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
   // A side of a box moved: the panel's width or height changes, the side across from it stays
   // where it is, and what the panel holds is laid out again in the new box. Not lifted, as the
   // picture changes rather than moves: the logon screen's drawing follows the pointer. On a turned
-  // panel the side moves along the way it faces once turned. The width and height go by hundredths
-  // of an em.
+  // panel the side moves along the way it faces once turned, and on a tilted one it is seen under the
+  // pointer. The width and height go by hundredths of an em.
   function startSide(e: ReactPointerEvent, handle: string) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
@@ -817,60 +976,97 @@ export function Canvas() {
     const a = adjustment(inst, pk + '.' + attr);
     if (!a) return;
     // 1 em on the stage: the panel's size is in percent of its display's height.
-    const em = ((+valueOf(inst, pk + '.size') || 10) / 100) * g.H;
+    const size = +valueOf(inst, pk + '.size') || 10, em = (size / 100) * g.H;
     const length = across ? g.fr.width : g.fr.height;
     // A box as large as what it holds (0) starts from how large that is drawn.
     const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.01) : 1;
-    // Where the point the panel is held by sits along the box: its start, middle or end.
-    const share = (across ? g.col : g.row) / 2;
     const near = handle === 'e' || handle === 's';  // the left or top edge stays
-    const shown = shownOffset(g);
-    // The way the box's width runs once turned (cos, sin); its height runs a quarter turn on.
-    const c = Math.cos((g.turn * Math.PI) / 180), sn = Math.sin((g.turn * Math.PI) / 180);
-    const ax = across ? c : -sn, ay = across ? sn : c;
+    const angles = anglesOf(inst, pk), least = Math.max(a.min, 0.1);
     const gesture = newGesture();
     let last: Record<string, string> | null = null;
-    track((dx, dy) => {
-      const along = across ? dx * c + dy * sn : -dx * sn + dy * c;
-      const d = near ? along : -along;
-      const v = clamp(roundTo(v0 + d / (em || 1), 0.01), Math.max(a.min, 0.1), a.max);
-      const grown = (v - v0) * em;
-      // The side across stays: the middle moves half the growth the way the side faces. The native
-      // side grows the box from the point it is held by, which it also turns about, so the offsets
-      // move that point the rest of the way, along the way the box runs once turned.
-      const half = ((near ? 1 : -1) * grown) / 2, own = (0.5 - share) * grown;
-      const mx = half * ax, my = half * ay;
-      const sx = mx - own * ax, sy = my - own * ay;
+    track((x, y) => {
+      const grown = sideGrown(g, across, near, { x, y }, size, angles, least * em, a.max * em);
+      const v = clamp(roundTo(v0 + grown / (em || 1), 0.01), least, a.max);
+      // The side across stays.
+      const { box, tilt, ox, oy, plane } = sideMoved(g, across, near, (v - v0) * em, size, angles);
       last = { [pk + '.' + attr]: String(v) };
-      if (across || g.turn) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (sx / g.W) * 100, KEEP_STEP), -50, 50));
-      if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, KEEP_STEP), -50, 50));
-      const r = g.fr, w = Math.max(1, r.width + (across ? grown : 0)), h = Math.max(1, r.height + (across ? 0 : grown));
-      const box = { left: r.left + r.width / 2 + mx - w / 2, top: r.top + r.height / 2 + my - h / 2, width: w, height: h };
-      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
+      if (across || g.turn || g.tilt) last[pk + '.offset-x'] = String(ox);
+      if (!across || g.turn || g.tilt) last[pk + '.offset-y'] = String(oy);
+      if (plane) last[pk + '.plane'] = plane;
+      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, tilt, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
-    }, moved => {
+    }, (moved, cancelled) => {
       if (!moved) return settle();
-      finish(inst, last, null, gesture);
+      finish(inst, last, null, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
+
+  // A corner of a panel dragged on its own (p1.plane): the panel lies as its four corners say, the other three
+  // staying where they are, and its reflection goes with it. Shift keeps to the axis it has moved along most. Where
+  // it could not lie so -- seen from behind, or with a corner past the eye -- it stays as it last could.
+  function startCorner(e: ReactPointerEvent, i: number) {
+    const sel = getState().sel, inst = sel.inst, pk = panelKey(sel), g = inst ? geometry(inst, pk, k, stage, getState().screen, step) : null;
+    if (!inst || !g || i < 0) return;
+    const quad = planeCorners(g), gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy, ev) => {
+      const way = ev.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy]) : [dx, dy];
+      const p = { x: quad[i].x + way[0], y: quad[i].y + way[1] }, on = cornersTo(g, quad.map((q, j) => (j === i ? p : q)));
+      if (!on) return;
+      last = { [pk + '.plane']: on.plane, [pk + '.offset-x']: String(on.ox), [pk + '.offset-y']: String(on.oy) };
+      setDrag({ inst, pk, g, lift: null, left: on.box.left, top: on.box.top, box: on.box, tilt: on.tilt, readout: cornerText(g, p), view: viewKey });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, (moved, cancelled) => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture, cancelled);
+    }, e.clientX, e.clientY);
+  }
+  // A far corner of its reflection, at the start (0) or the end (1) of the edge it is mirrored across
+  // (p1.reflection-plane): the edge stays, and so does the line the other far corner is on (tilt.ts lieTo).
+  function startFar(e: ReactPointerEvent, which: number) {
+    const sel = getState().sel, inst = sel.inst, pk = panelKey(sel), g = inst ? geometry(inst, pk, k, stage, getState().screen, step) : null;
+    if (!inst || !g?.mirror) return;
+    const mirror = g.mirror, from = mirrorQuad(mirror, g.fr, g.tilt)[3 - which], gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy, ev) => {
+      const way = ev.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy]) : [dx, dy];
+      const p = { x: from.x + way[0], y: from.y + way[1] }, on = farCornerTo(g, which, p);
+      if (!on) return;
+      last = { [pk + '.reflection-plane']: on.text };
+      setDrag({ inst, pk, g, lift: null, left: g.fr.left, top: g.fr.top, box: g.fr, tilt: g.tilt, mirror: { ...mirror, lie: on.lie }, readout: cornerText(g, p), view: viewKey });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, (moved, cancelled) => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture, cancelled);
+    }, e.clientX, e.clientY);
+  }
+  const cornerText = (g: Geometry, p: { x: number; y: number }) => centreText(((p.x - g.f.left) / g.W) * 100, ((p.y - g.f.top) / g.H) * 100, digitsOf(g.step));
 
   // The knob above a panel turns it about the middle of its box, following the pointer round. Shift
   // keeps to steps of 15 degrees; otherwise it stops at the quarter turns it comes within 3 degrees
   // of, unless Ctrl is held. The panel turns about the point its anchor holds (boxview.cpp), so the
   // offsets carry that point round the middle with it (offsetsTurnedTo). Lifted where it can be, as a
   // move is: the stage turns the component's own layer at once, and the native side draws it turned
-  // exactly when the turn ends.
+  // exactly when the turn ends. Not with a reflection that stays upright: it would turn with the layer,
+  // and lean the other way once let go. Nor when it is tilted: it turns in its own plane, which the pointer
+  // is followed on, and not in the stage's as its layer would.
   function startTurn(e: ReactPointerEvent) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
     const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen, step);
     if (!g || !adjustment(inst, pk + '.rotate')) return;
     const rs = stageRef.current!.getBoundingClientRect();
-    const about = { x: g.fr.left + g.fr.width / 2, y: g.fr.top + g.fr.height / 2 };
-    const angle = (ev: { clientX: number; clientY: number }) => (Math.atan2(ev.clientY - rs.top - about.y, ev.clientX - rs.left - about.x) * 180) / Math.PI;
+    const about = middleOf(g.fr);
+    const angle = (ev: { clientX: number; clientY: number }) => {
+      const p = flatOn(g, { x: ev.clientX - rs.left, y: ev.clientY - rs.top });
+      return (Math.atan2(p.y - about.y, p.x - about.x) * 180) / Math.PI;
+    };
     const a0 = angle(e), t0 = g.turn;
     const gesture = newGesture();
+    let shifted = false;  // a step has moved the offsets: the ones after it, back at the turn it had too, say them
     let last: Record<string, string> | null = null, latest: [number, number, PointerEvent] | null = null;
     const show = (x: number, y: number, ev: PointerEvent) => {
       latest = [x, y, ev];
@@ -884,18 +1080,21 @@ export function Canvas() {
       turn = wrapTurn(turn);
       last = { [pk + '.rotate']: String(turn) };
       const o = offsetsTurnedTo(g, turn), was = shownOffset(g);
-      if (o.ox !== was.ox || o.oy !== was.oy) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+      if (o.ox !== was.ox || o.oy !== was.oy) shifted = true;
+      if (shifted) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+      if (o.plane) last[pk + '.plane'] = o.plane;
       setDrag({ inst, pk, g, lift: lf.lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }), view: viewKey });
       setDraft({ inst, values: last });
       lf.step(last);
     };
-    const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(...latest));
-    track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), moved => {
+    const of = instOf(inst), upright = !!of && 'groups' in of && mirrorsUpright(of.groups, of.settings);
+    const lf = lifting(inst, !upright && !g.tilt && canLift(inst, pk, g), gesture, () => latest && show(...latest));
+    track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), (moved, cancelled) => {
       if (!moved) {
         lf.end();
         return settle();
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
@@ -903,8 +1102,12 @@ export function Canvas() {
   const sel = s.sel;
   const whole = !!sel.inst && multiPanel(sel.inst) && !panelOf(sel);
   const pk = panelKey(sel);
-  // The selected panel's box as if not turned, and how far it is turned about its middle.
-  let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0;
+  // The selected panel's box as if not turned, how far it is turned about its middle, and how it is tilted.
+  let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0, selTilt: Tilt | null = null;
+  // On its 3D transform page, a panel laid by its corners is held by those, and its reflection, once laid too, by
+  // its far ones.
+  const laying = !!sel.inst && /^p\d+\.tilt$/.test(sel.part ?? '') && isLaid(sel.inst, pk);
+  let reflected: { x: number; y: number }[] | null = null, around: Rect | null = null;
   if (sel.inst && k) {
     if (whole) {
       const all = panelBounds(sel.inst);
@@ -912,8 +1115,9 @@ export function Canvas() {
     } else {
       const b = boundOf(sel.inst, pk, s.screen);
       if (b) {
-        selRect = rectOf(frameBox(b), k);
+        selRect = rectOf(boxOf(b), k);
         selTurn = b.rotate ?? 0;
+        selTilt = tiltIn(b, k);
         const pb = sel.part && sel.part.includes('.') ? boundOf(sel.inst, sel.part, s.screen) : undefined;
         if (pb) partRect = rectOf(pb, k);
       }
@@ -923,8 +1127,11 @@ export function Canvas() {
   if (drag && selRect && drag.inst === sel.inst) {
     const fr = drag.g.fr;
     selTurn = drag.g.turn;
-    if (drag.box) selRect = drag.box;
-    else if (drag.turn != null) {
+    selTilt = drag.g.tilt;
+    if (drag.box) {
+      selRect = drag.box;
+      selTilt = drag.tilt ?? null;
+    } else if (drag.turn != null) {
       selRect = fr;
       selTurn = drag.turn;
     } else if (drag.scale != null) {
@@ -932,8 +1139,20 @@ export function Canvas() {
       const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry };
       const cx = o.x + (fr.left + fr.width / 2 - o.x) * sc, cy = o.y + (fr.top + fr.height / 2 - o.y) * sc;
       selRect = { left: cx - (fr.width * sc) / 2, top: cy - (fr.height * sc) / 2, width: fr.width * sc, height: fr.height * sc };
+      selTilt = scaled(selTilt, sc);
     } else selRect = { ...fr, left: fr.left + drag.left - drag.g.r.left, top: fr.top + drag.top - drag.g.r.top };
     partRect = null;
+  }
+  if (laying && selRect) {
+    const b = boundOf(sel.inst!, pk, s.screen), of = drag?.inst === sel.inst ? drag : null;
+    const was = of ? of.g.fr : b && rectOf(boxOf(b), k), a = of ? of.g.around : b && aroundOf(b, k);
+    if (was && a) {
+      // Both go with the panel's box.
+      const to = middleOf(selRect), at = middleOf(was), dx = to.x - at.x, dy = to.y - at.y;
+      const m = isReflectionLaid(sel.inst!, pk) ? (of ? of.mirror ?? of.g.mirror : mirrorIn(b!, k)) : null;
+      around = { ...a, left: a.left + dx, top: a.top + dy };
+      if (m) reflected = mirrorQuad({ ...m, from: { x: m.from.x + dx, y: m.from.y + dy } }, selRect, selTilt);
+    }
   }
   // Corners scale a panel unless it says it cannot be resized (a format 2 panel without a size
   // to set); sides change the width or height of one whose box changes apart.
@@ -942,12 +1161,12 @@ export function Canvas() {
   // A component's panel can be turned (p1.rotate): a knob above its box.
   const turns = !!sel.inst && sel.inst !== 'wallpaper' && !!adjustment(sel.inst, pk + '.rotate');
   const hover = s.hover;
-  const hoverRects: { r: Rect; turn: number }[] = [];
+  const hoverRects: { r: Rect; turn: number; tilt: Tilt | null }[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
     for (const b of panelBounds(hover.inst)) {
       if (!onPage(b) || (hover.pk && b.key !== hover.pk)) continue;
       if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !panelOf(sel) || panelKey(sel) === b.key)) continue;
-      hoverRects.push({ r: rectOf(frameBox(b), k), turn: b.rotate ?? 0 });
+      hoverRects.push({ r: rectOf(boxOf(b), k), turn: b.rotate ?? 0, tilt: tiltIn(b, k) });
     }
   }
   // Above the box, or below it near the top; from its left edge, or from its right edge on the
@@ -963,12 +1182,14 @@ export function Canvas() {
   const warming = !drag && warm && warm.lift.rev === pv.rev ? warm : null;
   const moving = drag ?? (warming && warmAt(warming, viewKey));
   const lifted = moving?.lift ?? null;
-  // The glass of the picture a drag started from, which its lift was made from. The picture drawn
-  // with the result comes while the lift is still shown, its glass where the component went: that
-  // glass moved by the drag as well would stand off by as much again for a frame.
-  const startGlass = useRef(pv.shownGlass);
-  if (!moving) startGlass.current = pv.shownGlass;
+  // The glass of the picture a drag started from, which its lift was made from, and of the panels drawn
+  // from frames. The picture drawn with the result comes while the lift is still shown, its glass where
+  // the component went: that glass moved by the drag as well would stand off by as much again for a frame.
+  const startGlass = useRef<PictureGlass[]>([]);
+  if (!drag) startGlass.current = [pv.shownGlass, ...pv.moving.map(p => framesGlass.current.get(p)).filter(g => !!g)];
   let sprite: CSSProperties | null = null, rest: CSSProperties | null = null, cut: CSSProperties | null = null;
+  let back: (width: number) => CSSProperties | undefined = () => undefined;
+  const blend = moving ? pv.blends[moving.inst] : undefined;  // the lifted component's (blend.ts)
   if (lifted && moving) {
     // Cut at the edges of the panel's own display: on a wall, what goes past them is not drawn on
     // the next one.
@@ -983,19 +1204,107 @@ export function Canvas() {
       transformOrigin: `${origin.x}px ${origin.y}px`,
       ...(multi ? { clipPath: `inset(${r.top - m}px ${W - r.left - r.width - m}px ${H - r.top - r.height - m}px ${r.left - m}px)` } : {}),
     };
+    // The same the other way, in the pixels of the picture the glass is of, `width` wide, for what covers the
+    // glass to stay where it is.
+    if (lifted.cover)
+      back = width => {
+        const q = width / W, t = new DOMMatrix(transform);
+        const way = new DOMMatrix().scale(q).translate(origin.x, origin.y).multiply(t).translate(-origin.x, -origin.y).scale(1 / q).inverse();
+        return { transform: `matrix(${way.a}, ${way.b}, ${way.c}, ${way.d}, ${way.e}, ${way.f})`, transformOrigin: '0 0' };
+      };
     if (multi) {
       const l = r.left - m, tp = r.top - m, rr = r.left + r.width + m, b = r.top + r.height + m;
       rest = { clipPath: `path(evenodd, "M0 0 H${W} V${H} H0 Z M${l} ${tp} H${rr} V${b} H${l} Z")` };
     }
   }
 
+  // What only the lock screen has: the components, the wallpaper's own picture. While an area is made nothing lies
+  // over the picture.
+  const lockShown = !signIn && !area;
+  // The panels drawn from frames, from the bottom up, all of them over the picture of the others: those that move
+  // and whatever lies over one (livepanels.h). The lifted component is where its own are, or under them all; those
+  // of the picture that are over it stay over it, unless it is over the picture itself.
+  // Where the wallpaper is in pieces, each of its levels has its own: a picture, those drawn from frames, and
+  // the lifted component if it is there, under the piece that comes next (media.tsx ScenePiece).
+  const levelOf = (inst: string) => Math.min(pv.shownPieces, pv.shownLevels[inst] ?? 0);
+  const framedAt = (level: number) => (lockShown && pv.url && !s.lock ? [...pv.leaving, ...pv.moving].filter(p => levelOf(p.slice(0, p.lastIndexOf('.'))) === level) : []);
+  const liftedLevel = moving ? levelOf(moving.inst) : 0;
+  const ownFrames = moving ? framedAt(liftedLevel).findIndex(p => p.startsWith(moving.inst + '.')) : -1;
+  const liftedOver = ownFrames >= 0, liftedAt = Math.max(0, ownFrames);
+  const aboveLifted = lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />;
+  const frames = (p: string) => (
+    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')}
+      rev={pv.rev} onFrame={onFrame} onGlass={onGlass}
+      cover={pv.covers[p.slice(0, p.lastIndexOf('.'))]} />
+  );
+
   const wallpaper = t.wallpaper;
   // A plugin's program draws its frames as a scene's renderer does (its settings come as a scene's), and
   // so does a web wallpaper's page in web.exe.
-  const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene;
+  const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene || pv.animated && { static: false };
+  // A picture in pieces comes as a frame that does not move, under the picture without them until it is there.
+  const divided = !scene && pv.pieces + pv.shownPieces > 0 && { static: true };
+  const frame = scene || divided;
+  useEffect(() => () => stageFrame(false), [t.id, !!frame]);
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
-  const lockShown = !signIn;  // what only the lock screen has: the components, the wallpaper's own picture
+  // The still under the sketch of the sign-in screen, as large as the stage, through shared memory (media.tsx).
+  const signInStill = useFetched(signIn ? lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`) : '');
   const m = screenOf(t.id);
+  // The components with `level` of the wallpaper's pieces under them.
+  // Components at one level have no layer between them, so that all of them are over a layer or none.
+  // The background is under all of them, and not in the stack.
+  const stack = s.open?.stack ?? [], eyedAt = uncovered ? stack.findIndex(i => uncovered.includes(i.id)) : -1;
+  const covering = (level: number) => !!uncovered && stack.some((i, n) => n > eyedAt && i.kind === 'component' && levelOf(i.id) === level);
+  const componentsAt = (level: number) => {
+    const framed = framedAt(level), here = liftedLevel === level ? lifted : null;
+    return (
+      <>
+        {/* The components' glass, over the wallpaper playing here, where the picture is the
+            components alone and so has nothing under its glass (glass.tsx); the one lifted
+            carries its own with it, below. */}
+        {lockShown && pv.url && pv.shownLayer && (
+          <GlassLayer glass={pv.shownGlass.glass.filter(g => levelOf(g.instance) === level && (!lifted || g.instance !== moving?.inst))}
+            width={pv.shownGlass.width} height={pv.shownGlass.height} covers={pv.covers} />
+        )}
+        {lockShown && pv.urls[level] && <Picture url={pv.urls[level]} hidden={!!here} />}
+        {here && <img className="layer" src={here.base} alt="" draggable={false} />}
+        {level === (s.addUnder && s.project ? 0 : pv.shownPieces) && lockShown && s.adding && s.addHover && pv.width > 0 && (
+          <Ghost key={s.addHover} id={s.addHover} under={s.addUnder && !!s.project} width={pv.width} height={pv.height} tick={s.tick} />
+        )}
+        {(framed.length > 0 || here) && (
+          // The panels that move -- with the sound, or on their own -- those that blend with a
+          // wallpaper playing here, and those over any of them, left out of the picture and drawn from
+          // frames over it, not while the lock-screen preview covers the page; and the component being dragged with a lift, at
+          // the place among them where it lies once drawn again. Its own frames are hidden meanwhile
+          // rather than taken away, so that they are there again, with one of where it went, in the
+          // frame the lift goes.
+          <div className="live-panels" aria-hidden="true">
+            {here && liftedOver && aboveLifted}
+            {[
+              ...framed.slice(0, here ? liftedAt : 0).map(frames),
+              here && moving && sprite && (
+                <Fragment key="lifted">
+                  {/* Under the layers over it, which stay where they are (covers.tsx). */}
+                  {rest && <Covered by={here.cover} blend={blend}><img className="sprite" src={here.only} style={{ ...rest, mixBlendMode: blend }} alt="" draggable={false} /></Covered>}
+                  {/* Its glass, moved with it: drawn alone over nothing, its picture has nothing under
+                      its glass. Not cut at its display's edges as the picture is: a clip-path round it
+                      would leave the glass nothing to see. */}
+                  {startGlass.current.map((of, k) => (
+                    <GlassLayer key={k} glass={of.glass.filter(g => g.instance === moving.inst)} width={of.width} height={of.height}
+                      style={{ transform: sprite!.transform, transformOrigin: sprite!.transformOrigin }}
+                      covers={here.cover ? { [moving.inst]: here.cover } : undefined} back={back(of.width)} />
+                  ))}
+                  <Covered by={here.cover} blend={blend}><div className="cut" style={{ ...cut, mixBlendMode: blend }}><img className="sprite" src={here.only} style={sprite} alt="" draggable={false} /></div></Covered>
+                  {!liftedOver && aboveLifted}
+                </Fragment>
+              ),
+              ...framed.slice(here ? liftedAt : 0).map(frames),
+            ]}
+          </div>
+        )}
+      </>
+    );
+  };
   return (
     <div className="stage-area">
       {pages.length > 1 && (
@@ -1004,13 +1313,13 @@ export function Canvas() {
             options={[{ value: 'lock', label: tr('canvas.page.lock') }, { value: 'sign-in', label: tr('canvas.page.sign_in') }]} />
         </div>
       )}
-      <div className={cx('well', panning && 'panning')} ref={well} onPointerDown={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
+      <div className={cx('well', space.on && 'movable', panning && 'panning')} ref={well} onPointerDownCapture={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>
         {stage.width > 0 && (
           <div
             ref={stageRef}
             data-stage
-            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping')}
+            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`, area && 'areas-on', (area || meshing) && areaTool.working > 0 && 'working')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
             // A component dragged from the list of those to add goes where it is dropped, on the lock screen.
             onDragOver={e => {
@@ -1031,14 +1340,14 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area || weighing || meshing || sculpting || tool.mesh) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">
               {/* The sign-in screen: a sketch of Windows' own, under the program's frames. */}
               {signIn && (
                 <div ref={sketch} className="signin-sketch">
-                  <SignIn still={lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`)} />
+                  <SignIn still={signInStill} />
                 </div>
               )}
               {/* Paused while the lock screen preview covers the page: that preview runs a program of
@@ -1046,54 +1355,24 @@ export function Canvas() {
                   instead of drawing unseen beside it. Back on this page, it starts again. On the
                   sign-in page the same program shows the sign-in screen: what it draws over Windows'
                   own, placed where it is in the frame. */}
-              {scene && pv.width > 0 && (
+              {frame && pv.width > 0 && (
                 <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
-                  <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !scene.static} front={characters}
+                  <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !frame.static} front={characters} slots={pieces}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
-                    refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} still={!signIn}
-                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : undefined}
-                    onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
-                    onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
+                    // A project's picture is drawn at the moment of the stage's time (Timeline.tsx), played or held.
+                    refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} clock={layered ? stageClock : undefined} still={!signIn}
+                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') + stageAsks() + inputAsks() : undefined}
+                    onFrame={asked => { stageFrame(true); setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock'); }}
+                    onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
-              {/* The components' glass, over the wallpaper playing here, where the picture is the
-                  components alone and so has nothing under its glass (glass.tsx); the one lifted
-                  carries its own with it, below. */}
-              {lockShown && pv.url && pv.shownLayer && (
-                <GlassLayer glass={pv.shownGlass.glass.filter(g => !lifted || g.instance !== moving?.inst)}
-                  width={pv.shownGlass.width} height={pv.shownGlass.height} />
-              )}
-              {lockShown && pv.url && <Picture url={pv.url} hidden={!!lifted} />}
-              {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
-              {/* A component pointed at in the list of those to add, faded, where it would go. */}
-              {lockShown && s.adding && s.addHover && pv.width > 0 && (
-                <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
-              )}
-              {lockShown && pv.url && motion() && pv.moving.length > 0 && !s.lock && (
-                // The panels that move -- with the sound, or on their own -- left out of the picture and
-                // drawn from frames, not while the lock-screen preview covers the page; the one being
-                // dragged with a lift moves with the pointer as part of its lifted layer instead. That
-                // one is hidden meanwhile rather than taken away, so that it is there again, with a
-                // frame of where it went, in the frame the lift goes.
-                <div className="live-panels" aria-hidden="true">
-                  {pv.moving.map(p => (
-                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')} />
-                  ))}
-                </div>
-              )}
-              {rest && lifted && <img className="sprite" src={lifted.only} style={rest} alt="" draggable={false} />}
-              {/* The lifted component's glass, moved with it: drawn alone over nothing, its picture
-                  has nothing under its glass. Not cut at its display's edges as the picture is: a
-                  clip-path round it would leave the glass nothing to see. */}
-              {sprite && moving && (
-                <GlassLayer glass={startGlass.current.glass.filter(g => g.instance === moving.inst)}
-                  width={startGlass.current.width} height={startGlass.current.height}
-                  style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }} />
-              )}
-              {sprite && lifted && <div className="cut" style={cut ?? undefined}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div>}
-              {/* The components drawn over the one moving, which stay over it. */}
-              {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}
+              {Array.from({ length: frame ? MOST_PIECES + 1 : 1 }, (_, level) => (
+                <Fragment key={level}>
+                  {level <= pv.shownPieces && !covering(level) && componentsAt(level)}
+                  {level < MOST_PIECES && frame && <ScenePiece slots={pieces} n={level} />}
+                </Fragment>
+              ))}
               {/* A plugin's characters, over the components, when its high character drawing is on
                   (SceneFrames shows and places it with each frame). */}
               {scene && wallpaper.kind === 'plugin' && <canvas ref={characters} className="characters" />}
@@ -1113,9 +1392,21 @@ export function Canvas() {
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
             </svg>}
 
-            {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
+            {!picking && meshing && <AreaMarks width={stage.width} height={stage.height} />}
+            {!picking && bones && <BoneMarks width={stage.width} height={stage.height} />}
+            {!picking && area && <AreaMarks width={stage.width} height={stage.height} />}
+            {!picking && layered && !bones && !area && <SceneMarks width={stage.width} height={stage.height} />}
+            {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
+            {!picking && hoverRects.map((h, i) => (h.tilt ? <TiltedBox key={i} r={h.r} turn={h.turn} tilt={h.tilt} pad={4} kind="hov" /> : <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />))}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
-            {!picking && selRect && (
+            {!picking && reflected && <ReflectionBox quad={reflected} held={!drag?.settling} />}
+            {!picking && selRect && selTilt && laying && <TiltedBox r={selRect} of={around ?? undefined} turn={selTurn} tilt={selTilt} pad={0} kind="sel" lay names={['nw', 'ne', 'se', 'sw']} />}
+            {!picking && selRect && selTilt && !laying && (
+              <TiltedBox r={selRect} turn={selTurn} tilt={selTilt} pad={6} kind="sel" cursor={cursorAlong}
+                names={drag?.settling ? [] : [...(scales ? HANDLES : []), ...(sides ? SIDES : [])].map(([name]) => name)}
+                knob={turns && !drag?.settling ? tr('canvas.rotate_hint') : undefined} />
+            )}
+            {!picking && selRect && !selTilt && (
               <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6, selTurn)}>
                 {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
                 {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
@@ -1127,7 +1418,7 @@ export function Canvas() {
                 )}
               </div>
             )}
-            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(covered(selRect, selTurn))}>{drag.readout}</div>}
+            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(covered(selRect, selTurn, selTilt))}>{drag.readout}</div>}
             {!picking && lockShown && <FocusMark width={stage.width} height={stage.height} />}
             {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>
@@ -1138,6 +1429,9 @@ export function Canvas() {
         <Desktop16Regular />
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {signIn ? <span>· {tr('canvas.sign_in_note')}</span> : !s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
+        {/* What drawing a project's picture costs, and why it is not shown as it is now. */}
+        {layered && <StageCost />}
+        {layered && s.stageWhy && <span className="warn" role="status">{s.stageWhy}</span>}
       </div>
       {/* How far the stage is zoomed; pressed, it is shown whole again. */}
       <div className="stage-zoom">
@@ -1146,9 +1440,30 @@ export function Canvas() {
           {Math.round(view.zoom * 100)}%
         </Button>
       </div>
-      <OrderMenu at={menu} onClose={() => setMenu(null)} />
+      <ItemMenu at={menu} onClose={() => setMenu(null)} />
     </div>
   );
+}
+
+// What drawing a project's picture costs: the graphics card's time for a frame and the memory its renderer
+// takes, as it last said (media.tsx sceneCost), twice a second without going through React. Nothing while
+// it has said nothing for a while, as when the stage is held.
+const COST_MS = 500, COST_KEPT_MS = 12000;
+function StageCost() {
+  const line = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const show = () => {
+      const el = line.current;
+      if (!el) return;
+      const { milliseconds, bytes, at } = sceneCost, fresh = at && performance.now() - at < COST_KEPT_MS;
+      const text = fresh && bytes ? `· ${tr('canvas.cost', { ms: milliseconds.toFixed(1) })} · ${tr('canvas.memory', { mb: Math.round(bytes / (1 << 20)) })}` : '';
+      if (el.textContent !== text) el.textContent = text;
+    };
+    show();
+    const timer = window.setInterval(show, COST_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span ref={line} className="num stage-cost" />;
 }
 
 // Over the stage while a colour is picked: the stage as it was captured, frozen, and beside the
@@ -1258,4 +1573,20 @@ function Guide(p: { x1: number; y1: number; x2: number; y2: number }) {
       <line {...p} stroke="#fff" strokeWidth={1} />
     </>
   );
+}
+
+// A component pointed at in the list of those to add, faded, where it would go: on top, or under every layer of the
+// picture, which cover it as they will once it is added, at the place it is given there (store.ts underPlace), once
+// that is known.
+function Ghost({ id, under, width, height, tick }: { id: string; under: boolean; width: number; height: number; tick: number }) {
+  const [place, setPlace] = useState<{ dx: number; dy: number } | null>(null);
+  useEffect(() => {
+    if (!under) return;
+    let alive = true;
+    void underPlace(id).then(p => { if (alive) setPlace({ dx: p ? p.to.x - p.from.x : 0, dy: p ? p.to.y - p.from.y : 0 }); });
+    return () => { alive = false; };
+  }, [id, under]);
+  if (under && !place) return null;
+  const shift = place && (place.dx || place.dy) ? { transform: `translate(${place.dx * 100}%, ${place.dy * 100}%)` } : undefined;
+  return <img className="layer ghost" src={componentLayerUrl(id, width, height, tick)} style={shift} alt="" draggable={false} />;
 }

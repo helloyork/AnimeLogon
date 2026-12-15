@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <set>
@@ -316,4 +317,51 @@ TEST(SkinViewDrawsPicturesFromDataAsBackgrounds) {
     for (int y = 0; y < 360; ++y)
         for (int x = 0; x < 640; ++x) reds += is(x, y, 2), greens += is(x, y, 1);
     CHECK(reds == 0 && greens == 0);
+}
+
+// A picture that fills a box to its border meets the border, whatever part of a pixel the border's inside is
+// on: no line of the box's background between them, round or square, cut by the box or not. The border stays
+// as wide as it is written.
+TEST(APictureMeetsTheBorderOfTheBoxItFills) {
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    const data::Snapshot playing = Playing();  // a red cover
+    for (const wchar_t *shape : {L"border-radius: 50%; overflow: hidden", L"overflow: hidden", L"overflow: visible"})
+        for (const double border : {0.1, 0.13, 0.15, 0.18, 0.2}) {  // of 36 pixels
+            const auto c = Compile(kBoth + Format(LR"x(<div anchor="center" size="10">
+  <div style="position: relative; box-sizing: border-box; width: 4.01em; height: 4.01em; background: #0000FF; border: %.3fem solid #FFFFFF; %s">
+    <img src={Media.cover} style="position: absolute; left: 0; top: 0; width: 100%%; height: 100%%; object-fit: cover"/>
+  </div>
+</div>)x", border, shape));
+            CHECK(c != nullptr);
+            if (!c) return;
+            Picture out;
+            SkinPreview preview;
+            CHECK(preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true, ClockStyle{}, kUs, Friday(), &out,
+                                 nullptr, false, &playing));
+            if (out.bgra.size() != (size_t)640 * 360 * 4) return;
+            auto at = [&](int x, int y) { return out.bgra.data() + ((size_t)y * 640 + x) * 4; };
+            // Across its middle and down it: from the first white pixel to the last, white, red and what lies
+            // between them, all of which are fully red; the background would take from that.
+            double white = 0;
+            for (const bool down : {false, true}) {
+                int first = -1, last = -1;
+                const int length = down ? 360 : 640;
+                auto px = [&](int i) { return down ? at(320, i) : at(i, 180); };
+                for (int i = 0; i < length; ++i)
+                    if (px(i)[0] > 250 && px(i)[2] > 250) first = first < 0 ? i : first, last = i;
+                CHECK(first > 0 && last > first + 100);
+                int darkest = 255;
+                for (int i = std::max(first, 0); i <= last; ++i) darkest = std::min<int>(darkest, px(i)[2]);
+                // The border's width, with the part of a pixel it covers at either edge: green is its alone.
+                for (int i = std::max(first - 3, 0); i < (first + last) / 2; ++i) white += px(i)[1] / 255.0 / 2;
+                if (darkest < 250) std::printf("  border %.2f, %s: red %d beside it\n", border, ToUtf8(shape).c_str(), darkest);
+                CHECK(darkest >= 250);
+            }
+            if (std::fabs(white - border * 36) >= 0.3) std::printf("  border %.2f, %s: %.2f pixels of %.2f\n", border, ToUtf8(shape).c_str(), white, border * 36);
+            CHECK(std::fabs(white - border * 36) < 0.3);
+        }
 }

@@ -35,7 +35,7 @@
 /* The chosen entry stays on one line and is cut with an ellipsis when the field is too narrow. */
 .select .fui-Dropdown__button > .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The list one types into (the fonts): its entry likewise, while it is not being typed into. */
-.select .fui-Combobox__input { height: 100%; padding: 0 0 0 10px; font-size: 14px; text-overflow: ellipsis; }
+.select .fui-Combobox__input { min-width: 0; width: 100%; height: 100%; padding: 0 0 0 10px; font-size: 14px; text-overflow: ellipsis; }
 .select.sm .fui-Combobox__input { padding-left: 8px; font-size: 13px; }
 .select .fui-Dropdown__expandIcon,
 .select .fui-Combobox__expandIcon { color: var(--text-2); margin-right: 8px; padding: 0; }
@@ -64,6 +64,8 @@
 .listbox .fui-Option.action { color: var(--accent); margin-bottom: 5px; }
 .listbox .fui-Option.action::before { content: ''; position: absolute; left: -4px; right: -4px; bottom: -3px; border-bottom: 1px solid var(--border); }
 .listbox .fui-Option.action .fui-Option__checkIcon { visibility: visible; color: var(--accent); }
+.listbox .fui-Option.apart { margin-top: 5px; }
+.listbox .fui-Option.apart::before { content: ''; position: absolute; left: -4px; right: -4px; top: -3px; border-top: 1px solid var(--border); }
 .listbox .fui-Option .hint { margin-left: 8px; color: var(--text-3); font-family: var(--font); font-size: 12px; }
 /* Where a place search's cities come from, at the foot of its list. */
 .listbox .fui-Option.credit { min-height: 24px; padding-top: 2px; padding-bottom: 2px; color: var(--text-3); font-size: 12px; }
@@ -83,6 +85,8 @@
 .menu .fui-MenuItem__content { padding: 0 2px; line-height: 20px; }
 .menu .fui-MenuItem__icon { width: 16px; height: 16px; font-size: 16px; align-self: center; }
 .menu .fui-MenuDivider { margin: 4px -4px; border-color: var(--border); }
+/* A figure has many bones. */
+.menu.bones-menu { max-width: 280px; max-height: min(420px, 70vh); overflow-y: auto; }
 /* Why an item is not available, after its name. */
 .menu .fui-MenuItem__secondaryContent { padding-left: 16px; color: var(--text-3); font-size: 12px; line-height: 20px; }
 
@@ -115,6 +119,9 @@
 .dialog .fui-DialogActions { gap: var(--s2); }
 
 /* --- toasts --- */
+/* What lies under one takes the pointer as if it were not there: only its own button does not. */
+.fui-FluentProvider .fui-ToastContainer { pointer-events: none; }
+.toast .link { pointer-events: auto; }
 .toast.fui-Toast {
   padding: 10px 16px;
   border-radius: var(--r-md);

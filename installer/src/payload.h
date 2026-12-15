@@ -19,19 +19,20 @@ namespace payload {
 // A program or a document goes into the install directory. A wallpaper does not: it is the
 // bundled wallpaper's video, which install.exe writes into the wallpaper store (engine.cpp), and
 // the uninstaller leaves it to the data directory's own removal. The runtime is what draws web
-// wallpapers, web.exe and the CEF files beside it in the install directory's web\ folder: one set
-// for each machine, carried only by a build that fetched it (cmake/CefRuntime.cmake).
+// wallpapers, web.exe and the CEF files beside it in a web\ folder, which is in the install directory
+// or, with the library on another drive, in that drive's folder (engine::Target): one set for each
+// machine, carried only by a build that fetched it (cmake/CefRuntime.cmake).
 enum class Kind { Program, Document, Wallpaper, Runtime };
 
 struct File {
     int id;                // the PAYLOAD resource
-    const wchar_t *name;   // relative to the install directory; a wallpaper's is only its name
+    const wchar_t *name;   // relative to the folder it goes into; a wallpaper's is only its name
     Kind kind;
     USHORT machine;        // a program's or the runtime's IMAGE_FILE_MACHINE_*; 0 for the rest, which every machine takes
     bool packed;           // compressed with LZMS (Windows' compression API, buffer format) by the build
 };
 
-// Where the runtime goes, in the install directory.
+// The folder the runtime goes into, in engine::Target::Runtime().
 constexpr const wchar_t *kRuntimeDir = L"web";
 
 // Every file the build names: the programs, the runtime, then the licences that go with them, then
@@ -71,7 +72,7 @@ unsigned long long UnpackedSize(const void *packed, DWORD size);
 // Writes `name` for `machine` to `path`, replacing what is there, unpacked. ERROR_FILE_NOT_FOUND
 // when not carried.
 DWORD Write(const wchar_t *name, USHORT machine, const std::wstring &path);
-// What `machine`'s programs, its runtime and the documents take on disk, for the space check.
-unsigned long long TotalBytes(USHORT machine);
+// What the carried files of `kind` take on disk on `machine`, for the space check.
+unsigned long long TotalBytes(USHORT machine, Kind kind);
 
 }  // namespace payload

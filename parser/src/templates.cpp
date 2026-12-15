@@ -28,6 +28,9 @@ struct About {
 const About kAbout[] = {
     {L"minimal", Kind::Component, L"Words of the person's own in a colour they pick: the smallest component to start from."},
     {L"clock", Kind::Component, L"The time and date in a corner, with settings for the seconds, the colour and the corner."},
+    {L"adjustable-clock", Kind::Component,
+     L"The time and date, each with a text style of its own, and text effects, a shadow and a backdrop: the ready-made groups."},
+    {L"picture-ring", Kind::Component, L"A picture the person chooses, with the sound that plays as bars around it."},
     {L"todo", Kind::Component,
      L"Tasks filled in on the Feed page and ticked on the lock screen, with a backend script that keeps the store."},
     {L"weather", Kind::Component, L"The temperature from a public weather service, fetched by a <fetch> without a script."},

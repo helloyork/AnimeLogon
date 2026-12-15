@@ -2,18 +2,23 @@
 // the focus inside, closes on Esc and animates itself in and out; what is in it is the page's own.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t as tr, tn, type Key } from '../i18n';
-import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
+import { Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Checkmark12Filled, FolderOpen16Regular, Video16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { addToList, apply, closeDialog, copyText, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { addToList, apply, closeDialog, copyText, favoritesFirst, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import { Button, cx, Segmented, TextInput } from '../ui/controls';
+import { AgeDialog } from './Age';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
+import { PresetsDialog } from './Presets';
+import { Shortcuts } from './Shortcuts';
 import { CapabilitiesDialog } from './Capabilities';
+import { PublishComponentDialog } from '../steam/PublishComponentDialog';
+import { PublishDialog } from '../steam/PublishDialog';
 
 export function Dialogs() {
   const { dialogs } = useStore();
@@ -44,7 +49,7 @@ function One({ d }: { d: DialogState }) {
   switch (d.kind) {
     case 'problem':
       return (
-        <Frame d={d} title={tr('dialog.problem.title')} actions={<Button variant="primary" onClick={close}>{tr('button.ok')}</Button>}>
+        <Frame d={d} title={d.title || tr('dialog.problem.title')} actions={<Button variant="primary" onClick={close}>{tr('button.ok')}</Button>}>
           <p className="selectable dlg-lines">{d.text}</p>
         </Frame>
       );
@@ -65,8 +70,10 @@ function One({ d }: { d: DialogState }) {
       return <CreditDialog d={d} />;
     case 'monitor':
       return <MonitorDialog d={d} />;
-    case 'newTheme':
-      return <NewThemeDialog d={d} />;
+    case 'shortcuts':
+      return <Frame d={d} title={tr('shortcuts.title')} width={1080} actions={<Button onClick={close}>{tr('button.close')}</Button>}><Shortcuts /></Frame>;
+    case 'presets':
+      return <PresetsDialog d={d} />;
     case 'wallpaper':
       return <WallpaperDialog d={d} />;
     case 'rotation':
@@ -81,8 +88,14 @@ function One({ d }: { d: DialogState }) {
       return <PluginWarningDialog d={d} />;
     case 'capabilities':
       return <CapabilitiesDialog d={d} />;
-    case 'pictures':
-      return <PicturesDialog d={d} />;
+    case 'export':
+      return <ExportDialog d={d} />;
+    case 'age':
+      return <AgeDialog d={d} />;
+    case 'publishComponent':
+      return <PublishComponentDialog d={d} />;
+    case 'publish':
+      return <PublishDialog d={d} />;
     case 'componentLog':
       return <ComponentLogDialog d={d} />;
   }
@@ -126,29 +139,41 @@ function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentL
   );
 }
 
-// Before a theme whose components show pictures the person chose leaves this PC -- exported, or
-// uploaded to the Workshop for everyone to see -- whether the pictures go with it: they may be the
-// person's own photos, or someone else's. Asked each time, as the native side asks (host.cpp
-// AskPictures), and answered with the op it gave. An export carries them unless the person says not
-// to; an upload, which everyone sees, leaves them out unless the person says to carry them.
-function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }) {
+// Before a theme whose components show pictures the person chose is exported, whether the pictures go
+// with it: they may be the person's own photos, or someone else's. Asked each time, as the native side
+// asks (host.cpp ExportTheme), or before a project's theme is written to a file (store.ts writeProject). Publishing to the Workshop asks in its own dialog.
+// For a theme that uses font files of the library, also whether they are copied beside the package.
+function ExportDialog({ d }: { d: Extract<DialogState, { kind: 'export' }> }) {
   const theme = themeOf(d.theme);
-  const purpose = d.purpose === 'workshop' ? 'workshop' : 'export';
+  const { project } = useStore();
+  const [fonts, setFonts] = useState(false);
   const answer = (pictures: boolean) => {
     closeDialog(d.id);
-    send(d.op, { theme: d.theme, pictures });
+    if (project?.id === d.theme) send('projectExport', { pictures });
+    else send('export', { theme: d.theme, pictures, fonts });
   };
-  const carry = <Button variant={purpose === 'export' ? 'primary' : 'secondary'} onClick={() => answer(true)}>{tr(`dialog.pictures.with.${purpose}` as Key)}</Button>;
-  const leave = <Button variant={purpose === 'workshop' ? 'primary' : 'secondary'} onClick={() => answer(false)}>{tr(`dialog.pictures.without.${purpose}` as Key)}</Button>;
+  const tick = d.fonts && <Checkbox className="dlg-tick" checked={fonts} onChange={(_, data) => setFonts(data.checked === true)} label={tr('dialog.export.fonts')} />;
+  if (!d.pictures) {
+    return (
+      <Frame d={d} title={tr('dialog.pictures.title.export', { name: theme?.name ?? '' })} actions={<>
+        <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
+        <Button variant="primary" onClick={() => answer(false)}>{tr('dialog.export.action')}</Button>
+      </>}>
+        {tick}
+      </Frame>
+    );
+  }
   return (
     // Three buttons that say what they do run long in Japanese: wider than the usual dialog.
-    <Frame d={d} width={600} title={tr(`dialog.pictures.title.${purpose}` as Key, { name: theme?.name ?? '' })} actions={<>
+    <Frame d={d} width={600} title={tr('dialog.pictures.title.export', { name: theme?.name ?? '' })} actions={<>
       <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      {purpose === 'export' ? <>{leave}{carry}</> : <>{carry}{leave}</>}
+      <Button onClick={() => answer(false)}>{tr('dialog.pictures.without.export')}</Button>
+      <Button variant="primary" onClick={() => answer(true)}>{tr('dialog.pictures.with.export')}</Button>
     </>}>
       <div className="dlg-text">
-        <p>{tn('dialog.pictures.body', d.count)}</p>
-        <p className="quiet">{tr(`dialog.pictures.detail.${purpose}` as Key)}</p>
+        <p>{tn('dialog.pictures.body', d.pictures)}</p>
+        <p className="quiet">{tr('dialog.pictures.detail.export')}</p>
+        {tick}
       </div>
     </Frame>
   );
@@ -178,10 +203,10 @@ function NameDialog({ d }: { d: Extract<DialogState, { kind: 'name' }> }) {
   return (
     <Frame d={d} title={d.title} actions={<>
       <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      <Button variant="primary" shield disabled={!value.trim()} onClick={done}>{d.action}</Button>
+      <Button variant="primary" shield={!d.free} disabled={!value.trim()} onClick={done}>{d.action}</Button>
     </>}>
       <Labelled label={tr('dialog.name')} htmlFor="dlg-name">
-        <TextInput id="dlg-name" value={d.value} maxLength={40} autoFocus live={setValue} onEnter={done} />
+        <TextInput id="dlg-name" value={d.value} maxLength={d.free ? 64 : 40} autoFocus live={setValue} onEnter={done} />
       </Labelled>
     </Frame>
   );
@@ -301,33 +326,6 @@ function WallpaperGrid({ current, onPick, onImport, importLabel, importDetail, s
         </button>
       )}
     </div>
-  );
-}
-
-function NewThemeDialog({ d }: { d: Extract<DialogState, { kind: 'newTheme' }> }) {
-  const [name, setName] = useState(() => tr('dialog.new.default_name'));
-  const [wallpaper, setWallpaper] = useState('default');
-  const create = () => {
-    closeDialog(d.id);
-    send('newTheme', { name: name.trim() || tr('dialog.new.default_name'), wallpaper });
-  };
-  return (
-    <Frame d={d} title={tr('dialog.new.title')} wide actions={<>
-      <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      <Button variant="primary" shield onClick={create}>{tr('dialog.new.action')}</Button>
-    </>}>
-      <div className="dlg-stack">
-        <Labelled label={tr('dialog.name')} htmlFor="dlg-new-name">
-          <TextInput id="dlg-new-name" value={tr('dialog.new.default_name')} maxLength={40} autoFocus live={setName} />
-        </Labelled>
-        <Labelled label={tr('inspector.wallpaper')} hint={tr('dialog.new.hint')}>
-          {/* What to import is asked as on the library's Import, Wallpaper Engine included; this
-              dialog stays under that question until a kind is chosen. */}
-          <WallpaperGrid current={wallpaper} onPick={setWallpaper} importLabel={tr('dialog.new.import')} importDetail={tr('dialog.new.import.detail')}
-            onImport={() => importFlow(d.id)} />
-        </Labelled>
-      </div>
-    </Frame>
   );
 }
 

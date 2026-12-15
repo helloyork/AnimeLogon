@@ -44,6 +44,7 @@ bool Load(const std::wstring &path, Api *api, std::wstring *why) {
     api->ugc = FirstExported<steam::UGC *()>(dll, steam::kUGCAccessors, &api->ugcName);
     api->user = FirstExported<steam::Users *()>(dll, steam::kUserAccessors, nullptr);
     api->apps = FirstExported<steam::Apps *()>(dll, steam::kAppsAccessors, nullptr);
+    api->friends = FirstExported<steam::Friends *()>(dll, steam::kFriendsAccessors, nullptr);
     if (!api->ugc) missing += missing.empty() ? "SteamAPI_SteamUGC_v*" : ", SteamAPI_SteamUGC_v*";
     if (!api->user) missing += missing.empty() ? "SteamAPI_SteamUser_v*" : ", SteamAPI_SteamUser_v*";
     if (!api->apps) missing += missing.empty() ? "SteamAPI_SteamApps_v*" : ", SteamAPI_SteamApps_v*";

@@ -164,6 +164,7 @@ struct Keep {
     bool alpha = false;
     int maxSide = 0;
     uint64_t maxPixels = kMaxSourcePixels;
+    bool channels = false;  // the four channels as they are, no colour weighted by the fourth
 };
 
 Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why, Keep keep = {}) {
@@ -183,7 +184,7 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
     // Scaling in this form also keeps transparent pixels' colour from bleeding into edges.
     ComPtr<IWICFormatConverter> converter;
     if (FAILED(wic->CreateFormatConverter(&converter)) ||
-        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
+        FAILED(converter->Initialize(frame.Get(), keep.channels ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
                                      0.0, WICBitmapPaletteTypeCustom))) {
         *why = L"has pixels that cannot be converted to colour";
         return Status::Failed;
@@ -358,9 +359,43 @@ Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_
     return Status::Ok;
 }
 
+Status DecodeShape(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, files::Shape *shape,
+                  std::wstring *why, bool own) {
+    std::wstring local;
+    if (!why) why = &local;
+    file->clear();
+    Picture p;
+    const Status status = own ? FromBytes(bytes, size, &p, why, Keep{true, 0, (uint64_t)files::kMaxShapeSide * files::kMaxShapeSide, true})
+                              : DecodeImage(bytes, size, files::kMaxShapeSide, &p, why);
+    if (status != Status::Ok) return status;
+    files::Shape m;
+    if (own) {
+        m = files::OwnLayer(p.width, p.height, p.bgra);
+    } else {
+        m.width = p.width;
+        m.height = p.height;
+        m.pixels.resize(p.bgra.size() / 4);
+        bool opaque = true;
+        for (size_t i = 3; i < p.bgra.size() && opaque; i += 4) opaque = p.bgra[i] == 255;
+        // Brightness by BT.709's weights, in 256ths, which add up to 256: a grey is exactly itself.
+        for (size_t i = 0; i < m.pixels.size(); ++i) {
+            const uint8_t *c = &p.bgra[i * 4];
+            m.pixels[i] = opaque ? (uint8_t)((c[0] * 19u + c[1] * 183u + c[2] * 54u + 128u) >> 8) : c[3];
+        }
+    }
+    *file = files::BuildShape(m);
+    if (file->empty()) {
+        *why = L"could not be made into a shape the library keeps";
+        return Status::Failed;
+    }
+    if (id) *id = Sha256Of(file->data(), file->size());
+    if (shape) *shape = std::move(m);
+    return Status::Ok;
+}
+
 namespace {
 
-// `pixels`, rows of `rowBytes` in `format` (24bppBGR or 32bppBGRA), as a PNG.
+// `pixels`, rows of `rowBytes` in `format` (24bppBGR, 32bppBGRA or 8bppGray), as a PNG.
 bool WritePng(int width, int height, const std::vector<uint8_t> &pixels, size_t rowBytes, WICPixelFormatGUID wanted,
               std::vector<uint8_t> *png, std::wstring *why) {
     ComScope com;
@@ -464,6 +499,57 @@ bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t b
         straight[i + 3] = (uint8_t)a;
     }
     return WritePng(width, height, straight, (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
+}
+
+bool EncodeStraightPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    return WritePng(width, height, std::vector<uint8_t>(bgra, bgra + bgraBytes), (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
+}
+
+Status DecodeStraightPng(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    *out = Picture();
+    // The signature, the header chunk's length and name, and the width and the height, most significant byte first.
+    static constexpr uint8_t kStart[16] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    if (!bytes || size < 33 || !std::equal(std::begin(kStart), std::end(kStart), bytes)) {
+        *why = L"is not a PNG";
+        return Status::NotAnImage;
+    }
+    const auto number = [&](size_t at) { return (uint32_t)bytes[at] << 24 | (uint32_t)bytes[at + 1] << 16 | (uint32_t)bytes[at + 2] << 8 | bytes[at + 3]; };
+    const uint32_t w = number(16), h = number(20);
+    if (!w || !h || w > (uint32_t)maxSide || h > (uint32_t)maxSide) {
+        *why = Format(L"is %ux%u, more pixels than allowed", w, h);
+        return Status::TooManyPixels;
+    }
+    const Status status = FromBytes(bytes, size, out, why, Keep{true, 0, (uint64_t)maxSide * maxSide, true});
+    if (status == Status::Ok && (out->width > maxSide || out->height > maxSide)) {
+        *out = Picture();
+        *why = L"is larger than it says";
+        return Status::TooManyPixels;
+    }
+    return status;
+}
+
+bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (shape.own && !files::BuildShape(shape).empty()) {
+        const size_t row = (size_t)shape.width * 4, kept = (size_t)shape.areaWidth * 4;
+        std::vector<uint8_t> whole(row * shape.height);
+        for (int y = 0; y < shape.areaHeight; ++y) std::copy_n(&shape.pixels[kept * y], kept, &whole[row * (shape.top + y) + (size_t)shape.left * 4]);
+        return WritePng(shape.width, shape.height, whole, row, GUID_WICPixelFormat32bppBGRA, png, why);
+    }
+    if (shape.own || shape.width < 1 || shape.height < 1 || shape.width > files::kMaxShapeSide || shape.height > files::kMaxShapeSide ||
+        shape.pixels.size() != (size_t)shape.width * shape.height) {
+        *why = L"has no pixels of the size it says";
+        return false;
+    }
+    return WritePng(shape.width, shape.height, shape.pixels, (size_t)shape.width, GUID_WICPixelFormat8bppGray, png, why);
 }
 
 }  // namespace animelogon::image

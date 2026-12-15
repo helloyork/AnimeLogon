@@ -273,6 +273,12 @@ window.animelogon.setClickableRegions([{x: 0, y: 0, width: 80, height: 45}]);
     CHECK(Until(preview, 0, 0xcc, 0, "the press"));
     CHECK(!preview.Failed(&why));
     preview.Point(-1, -1, false);
+    // Opened again, and given a value at once, while web.exe is still being started on its thread: the
+    // page has it once it has started.
+    CHECK(preview.Open(w, d, {}, 320, 180, 1.0f, &why) && preview.open());
+    CHECK(preview.SetValues({{L"tint", L"#FF00FF"}}));
+    CHECK(Until(preview, 255, 0, 255, "a tint given while it started"));
+    CHECK(!preview.Failed(&why));
     owned.reset();
     RemoveWhenFree(dir);
 }

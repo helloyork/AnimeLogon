@@ -63,6 +63,9 @@ struct Options {
     // What the page's localStorage holds as it starts: a JSON object of strings, as Host::Stored gave
     // it last time (PageStorage). Anything else starts it empty.
     std::string storage = "{}";
+    // web.exe's process is made on a thread of its own (making.h), and Host::Arrive says when it is
+    // there: for the lock screen, which must not wait.
+    bool aside = false;
 };
 
 // The language a page is told it is shown in, as Wallpaper Engine names it (applyGeneralProperties'
@@ -91,9 +94,14 @@ public:
     Host(const Host &) = delete;
     Host &operator=(const Host &) = delete;
 
+    // With Options::aside, true means only that web.exe is being made: until it has arrived it has
+    // drawn nothing, and has not failed. What it is told meanwhile it finds when it starts.
     bool Start(ID3D11Device *device, const Options &options, std::wstring *why);
+    // Non-blocking. A web.exe made aside does not run until this has said once that it is here.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
     // Ends web.exe and its processes and removes the run's directory. What the page stored as it
-    // closed is still there for Stored.
+    // closed is still there for Stored. One still being made is waited for, however long that takes.
     void Stop();
 
     // Takes the newest frame, if web.exe has drawn one since; non-blocking.
@@ -237,8 +245,13 @@ private:
     unsigned long long writtenAt_ = 0;
 };
 
-// Where web.exe is installed beside a program: <its folder>\web\web.exe.
+// Where web.exe is for this program: web\web.exe beside it, or, for an installed program whose library
+// is on a drive of its own, in that drive's folder (library::Folder), where the installer puts the
+// runtime because of its size.
 std::wstring Program();
+// The same for the program in `own` (ending with a backslash), AnimeLogon being installed in
+// `installDir` and `folder` being that drive's folder; either may be empty.
+std::wstring ProgramFor(const std::wstring &own, const std::wstring &installDir, const std::wstring &folder);
 
 // Whether a canonical bitmap (bitmap.h) of a page, `width` x `height`, shows something: 64 x 36
 // points across it are not all one colour.

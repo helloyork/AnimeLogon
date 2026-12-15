@@ -6,10 +6,18 @@
 //   the installed plugin again and starts its engine on this desktop, beneath our windows. Its
 //   frames take over from the still with a crossfade once they come; until then the still stays, up
 //   to kFirstFrameMs -- a cold machine's first run has been seen to take 44 s.
+// - The engine's process is made aside (making.h): while Windows starts, that alone has taken ten
+//   seconds for a library on another drive. The screen draws and answers meanwhile, and no time limit
+//   counts until the engine runs. A screen that is woken or ends first lets go of it: it never runs,
+//   and that is no failure.
 // - A failure leaves the still for the rest of the lock: the engine exits or says it failed, or no
 //   new frame for kStallMs while its desktop is on the glass. It is not while the display is dark, nor
 //   while another desktop is in front: where Windows' own lock screen is not turned off, it comes up on
 //   the user's desktop, over the logon screen's, and stays until somebody dismisses it.
+// - Nobody has to wake the screen for it to go: Windows may sign in by itself. The engine sees that for
+//   itself and may leave, with exit code 0, before the overlay does. One that leaves like that while
+//   another desktop is in front is judged when the lock ends (End): it ended as it should if the logon
+//   screen went, and failed if the screen was still locked.
 // - Three locks in a row that failed, and it is not started again until the settings app asks for
 //   another try (--retry-wallpaper), another version is installed or the theme stops showing it. A
 //   first frame that never came is not counted.
@@ -88,8 +96,11 @@ public:
     // Before the screen is covered: the plugin this appearance plays, if any.
     void Prepare(const plan::Plan &plan);
     // Once the screen is covered: starts the engine. `fps` is the frame rate cap for this lock
-    // (settings.h FrameRateNow); the still picture setting keeps the still.
-    void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality);
+    // (settings.h FrameRateNow); the still picture setting keeps the still. `soundDevice` is the output
+    // device chosen in the sound settings (AudioSettings::device), empty for none: the engine's sound
+    // goes there while it is connected (pluginipc.h Command::soundDevice).
+    void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
+               const std::wstring &soundDevice);
     // Once a tick while the screen is up; `onGlass` while the logon screen's desktop is the one in
     // front. True when the picture changed.
     bool Tick(bool displayOn, bool onGlass);
@@ -110,8 +121,8 @@ public:
     Handover Handing();
 
     // The appearance is over. An engine that took the screen over is kept, and watched; any other
-    // is stopped.
-    void End();
+    // is stopped. `logonGone` when it is over because the logon screen went without anybody waking it.
+    void End(bool logonGone = false);
     // The graphics device was reset: the engine's textures are gone with it.
     void FailAll(const std::wstring &why);
 
@@ -136,7 +147,13 @@ private:
         animelogon::skin::Values values;
         bool primary = false;
         int width = 0, height = 0;
+        // As Launch::layers and Launch::under: its layers' cover where a component lies under one on any display
+        // that shows it, and the layers that do on the display it draws for.
+        uint32_t layers = 0, under = 0;
     };
+    // The engine's process once it has been made: lets it run, or fails the lock when it could not be
+    // made. False while there is none to look at.
+    bool Arrived(ULONGLONG now);
     // `how` is a plugin::Run's; empty records nothing, for an end that is not the plugin's doing.
     void Fail(const wchar_t *how, const std::wstring &why, bool counted);
     void Record(const wchar_t *how, const std::wstring &what);
@@ -159,7 +176,9 @@ private:
     std::optional<Chosen> chosen_;
     animelogon::plugin::Engine engine_;
     bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
+    bool starting_ = false;  // the engine's process is being made
     bool away_ = false;  // another desktop was in front at the latest tick
+    bool leftAway_ = false;  // the engine left by itself with another desktop in front: End judges it
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
     unsigned frames_ = 0;
     // Watching after a takeover.

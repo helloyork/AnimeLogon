@@ -1,0 +1,428 @@
+/* The Editor's list of layers (editor/LayerList.tsx), the values of the project's picture beside the stage
+   (editor/scenefields.tsx, SceneView.tsx) and its marks on the stage (editor/SceneMarks.tsx). */
+
+/* --- the list --- */
+.layers .rows { position: relative; }
+.lrow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-right: 2px;
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  cursor: default;
+  user-select: none;
+  touch-action: pan-y;
+}
+.lrow:hover, .lrow.hover { background: var(--surface-hover); }
+.lrow.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.lrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lrow.effect { min-height: 30px; color: var(--text-2); }
+.lrow.effect.on { color: var(--text-1); }
+.lrow .fold { flex: none; display: grid; place-items: center; width: 16px; height: 24px; padding: 0; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.lrow .fold[hidden] { display: none; }
+.lrow .fold:hover { color: var(--text-1); }
+.lrow .ic { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-xs); overflow: hidden; }
+.lrow .ic > img, .lrow .ic > .swatch, .lrow .ic > .layer-pic { width: 100%; height: 100%; object-fit: cover; }
+.lrow .ic > .swatch { border: 1px solid var(--border-strong); border-radius: var(--r-xs); }
+/* What is clear in a picture is seen to be. */
+.lrow.layer .ic:has(> img) { background: repeating-conic-gradient(#8885 0 25%, #0000 0 50%) 0 0 / 8px 8px; }
+.lrow.effect .ic { width: 18px; background: none; }
+.lrow .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
+.lrow .nm small { color: var(--text-3); font-size: 11px; line-height: 14px; }
+/* What a layer is attached to. */
+.lrow .nm .attached { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.lrow .nm .attached > svg { flex: none; width: 11px; height: 11px; }
+.lrow.hidden .nm, .lrow.hidden .ic { opacity: .45; }
+.lrow .eye { color: var(--text-3); opacity: 0; }
+.lrow:hover .eye, .lrow.on .eye, .lrow.hidden .eye, .lrow:focus-within .eye, .lrow .eye:focus-visible { opacity: 1; }
+.lrow:hover .eye { color: var(--text-1); }
+.lrow.lifted { opacity: .5; }
+.lrow.into { box-shadow: inset 0 0 0 2px var(--accent); }
+.layers.moving, .layers.moving * { cursor: grabbing; }
+.layers.moving .lrow:not(.on):hover { background: none; }
+.drop-line { position: absolute; z-index: 2; top: -1px; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.drag-tip { position: fixed; z-index: 30; max-width: 220px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); pointer-events: none; }
+.name-box { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-xs); background: var(--surface-1); color: var(--text-1); font: inherit; outline: none; user-select: text; }
+.layers-foot > .lrow { min-height: 38px; }
+/* How many effects a layer has, which are in the right column. */
+.lrow .tag { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-xs); color: var(--text-3); font-size: 11px; line-height: 16px; }
+.lrow.on .tag { border-color: var(--border-strong); color: var(--text-2); }
+
+/* --- a layer's effects, in the right column (editor/SceneView.tsx EffectStack): a heading, a card for each in
+   the order they are applied, what adds another --- */
+.fx { margin: var(--s3) 10px var(--s2); }
+.fx-head { margin: 0 calc(var(--s3) + 1px) var(--s2); color: var(--text-1); font: 600 13px/20px var(--font); }
+.fx-stack { position: relative; display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s1); }
+.fx-stack > .drop-line { right: 0; }
+.fx-stack.moving, .fx-stack.moving * { cursor: grabbing; }
+.fx-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .fx-card { box-shadow: 0 1px 2px rgba(0, 0, 0, .04); } }
+.fx-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fx-card.lifted { opacity: .5; }
+.fx-card.off .fx-h > .ic, .fx-card.off .fx-name { opacity: .5; }
+.fx-h { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 4px 0 2px; cursor: pointer; }
+.fx-grip { flex: none; display: grid; place-items: center; width: 18px; height: 28px; color: var(--text-3); cursor: grab; touch-action: none; }
+.fx-grip:hover { color: var(--text-1); }
+.fx-grip svg { width: 14px; height: 14px; }
+.fx-h > .ic { flex: none; display: grid; place-items: center; width: 20px; color: var(--text-2); }
+.fx-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 600 13px/28px var(--font); text-align: left; cursor: pointer; }
+.fx-name > .ellipsis { min-width: 0; }
+.fx-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-h > .name-box { margin: 0 4px; }
+.fx-acts { flex: none; display: flex; align-items: center; }
+.fx-acts :is(.eye, .more) { color: var(--text-3); opacity: 0; }
+.fx-card:hover .fx-acts :is(.eye, .more), .fx-card.on .fx-acts :is(.eye, .more), .fx-card.off .fx-acts .eye,
+.fx-acts :is(.eye, .more):focus-visible, .fx-acts .more[aria-expanded="true"] { opacity: 1; }
+.fx-acts :is(.eye, .more):hover { color: var(--text-1); }
+.fx-acts .fx-fold { color: var(--text-2); }
+.fx-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
+.fx-mask { display: flex; flex-direction: column; gap: var(--s2); }
+.fx-mask > .pgroup { margin: var(--s1) 0 0; color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx > .add-row { width: 100%; margin-top: 2px; }
+/* The pictures particles wear, each beside what takes it away; and their curves over their lives. */
+.worn { display: flex; flex-direction: column; gap: var(--s2); }
+.worn-none { margin: 0; color: var(--text-3); font-size: 12px; }
+.worn-list { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.worn-list > li { position: relative; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 4px; background: var(--surface-2); }
+.worn-list img, .worn-frames { max-width: 40px; max-height: 40px; }
+.worn-list .btn { position: absolute; top: -6px; right: -6px; opacity: 0; }
+.worn-list > li:hover .btn, .worn-list .btn:focus-visible { opacity: 1; }
+.life { display: flex; flex-direction: column; gap: var(--s2); }
+.life + .life { margin-top: var(--s2); }
+.life-graph { width: 100%; height: 48px; border-radius: 4px; background: var(--surface-2); }
+.life-graph polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.life-graph circle { fill: var(--accent); }
+.life-graph .life-one { stroke: var(--text-3); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.life-band { height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--border); }
+.life-at { display: flex; align-items: center; gap: var(--s1); }
+.add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
+
+/* --- the effect browser (editor/EffectBrowser.tsx): tiles two or more abreast, each a moving thumbnail over its
+   name. A thumbnail is frames one under the other, moved up a frame at a time. --- */
+.fxbrowser .addpanel-head .ttl { flex: none; }
+.fxbrowser .fxon { flex: 1; min-width: 0; text-align: right; }
+.fxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s2); padding: 2px var(--s2) var(--s1); }
+.fxtile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text-1); font: 400 12px/18px var(--font); text-align: left; cursor: pointer; }
+.fxtile:hover { background: var(--surface-3); }
+.fxtile:focus-visible { border-color: var(--accent); background: var(--surface-3); outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.fxtile.off { opacity: .45; cursor: default; }
+.fxtile.off:hover { background: none; }
+.fxthumb { position: relative; display: block; aspect-ratio: 224 / 140; overflow: hidden; border-radius: var(--r-sm); background: #1c1c21; }
+.fxthumb > img { position: absolute; left: 0; top: 0; width: 100%; user-select: none; pointer-events: none; }
+.fxthumb > .fxstill { height: 100%; object-fit: cover; opacity: .55; filter: saturate(.6); }
+.fxthumb > .fxstrip { opacity: 0; animation: fx-strip 3s steps(1) infinite; transition: opacity .2s; }
+.fxthumb.drawn > .fxstrip { opacity: 1; }
+.fxthumb.drawn > .fxstill { visibility: hidden; }
+.fxstrand { display: block; width: 100%; height: 100%; }
+.fxstrand > path { fill: none; stroke: #e6e6ee; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes fx-strip { to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) { .fxthumb > .fxstrip { animation: none !important; transition: none; } }
+.fxname { padding: 0 2px; }
+
+/* --- the values --- */
+/* Before each label the place of its key frame mark; at the end of its control what it is bound to. */
+.props.scene-props { grid-template-columns: 14px calc(var(--label) - 14px) minmax(0, 1fr); column-gap: 6px; }
+.props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
+.props.scene-props:empty { display: none; }
+/* Above the cards, in line with what is in them. */
+.camera-preset:not(:empty) { margin: 0 calc(11px + var(--s3)) var(--s3); }
+/* The key frame mark (scenefields.tsx KeyMark): hollow, half filled where the value has key frames but none at the
+   playhead, filled where one is there. */
+.key-mark { --key: #e8a33a; display: grid; place-items: center; width: 14px; height: 24px; padding: 0; border: 0; background: none; color: inherit; }
+@media (prefers-color-scheme: light) { .key-mark { --key: #c7801a; } }
+button.key-mark { cursor: pointer; }
+button.key-mark > i { width: 7px; height: 7px; border: 1.5px solid var(--text-3); transform: rotate(45deg); }
+button.key-mark.half > i { border-color: var(--key); background: linear-gradient(135deg, transparent 50%, var(--key) 50%); }
+button.key-mark.on > i { border-color: var(--key); background: var(--key); }
+button.key-mark:hover:not(:disabled) > i { border-color: var(--accent); }
+button.key-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 2px; }
+button.key-mark:disabled { cursor: default; opacity: .35; }
+/* A value changed from what it is by default: its label is marked, and its reset comes over its unit when pointed at. */
+.scene-props .plabel.changed { color: var(--text-1); font-weight: 600; }
+/* The values a preset sets, while it is shown on the stage and for a moment once it is chosen (PresetPick.tsx). */
+.scene-props :is(.plabel, .pctl).lit-hover { background: color-mix(in srgb, var(--accent), transparent 82%); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent), transparent 82%); border-radius: 2px; }
+.scene-props :is(.plabel, .pctl).lit-chosen { animation: lit-chosen 1.6s ease-out; border-radius: 2px; }
+@keyframes lit-chosen {
+  from { background: color-mix(in srgb, var(--accent), transparent 72%); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent), transparent 72%); }
+  to { background: transparent; box-shadow: 0 0 0 3px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .scene-props :is(.plabel, .pctl).lit-chosen { animation: none; } }
+.bind { flex: none; display: grid; place-items: center; width: 22px; height: 24px; margin-right: -2px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; }
+.bind > svg { width: 14px; height: 14px; }
+.bind:not(.on) { opacity: .6; }
+.bind:hover, .bind[aria-expanded="true"] { opacity: 1; background: var(--surface-hover); color: var(--text-1); }
+.bind.on { color: var(--accent); }
+.bind:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: -1px; }
+.moved-by { flex: 1; min-width: 0; min-height: var(--h-sm); padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--accent), transparent 50%); border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent), transparent 90%); color: var(--text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.moved-by:hover { background: color-mix(in srgb, var(--accent), transparent 82%); }
+.bind-pop { width: 320px; max-height: calc(100vh - 16px); padding: var(--s3) var(--s4) var(--s4); overflow-y: auto; }
+.bind-pop h3 { margin: 0 0 var(--s2); font-size: 13px; line-height: 20px; font-weight: 600; }
+.scene-props .seg > * { flex: 1 1 auto; padding-inline: 6px; }
+.bind-ways { display: flex; flex-direction: column; gap: 2px; margin: 0 calc(var(--s2) * -1); }
+.bind-way { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bind-way > .ic { display: grid; place-items: center; width: 16px; color: var(--text-2); }
+.bind-way:hover:not(:disabled) { background: var(--surface-hover); }
+.bind-way.on { background: color-mix(in srgb, var(--accent), transparent 82%); }
+.bind-way.on > .ic { color: var(--accent); }
+.bind-way:disabled { color: var(--text-3); cursor: default; }
+.bind-way:disabled > .ic { color: var(--text-3); }
+.bind-way:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bind-line { height: 1px; margin: var(--s1) var(--s2); background: var(--border); }
+.bind-pop > .props { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+/* The presets: each entry says what it sets under its name, on one line. The list is as wide as that takes, never
+   narrower than the field it opens from (Fluent's own width for it is the field's) nor wider than the window. */
+.listbox.preset-list.fui-Listbox { width: max-content !important; min-width: var(--fui-match-target-size, 160px); max-width: min(480px, calc(100vw - 24px)); }
+.preset-of { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
+.preset-of > small { color: var(--text-3); font-size: 11px; line-height: 16px; }
+/* Values are put back by a button that comes over the unit while the row is pointed at: the sliders have the
+   room it would take. */
+.scene-props .pctl, .bind-pop .pctl { position: relative; }
+.scene-props .pctl:not(:has(> .bind, > .bind-gap)) { padding-right: 24px; }
+.scene-props .pctl .preset { position: absolute; z-index: 1; right: 25px; width: 22px; border-radius: var(--r-xs); background: var(--surface-2); opacity: 0; pointer-events: none; }
+.scene-props .pctl .preset:empty, .bind-pop .pctl .preset { display: none; }
+.scene-props .pctl:hover .preset, .scene-props .pctl:focus-within .preset { opacity: 1; pointer-events: auto; }
+.scene-props .ptoggle .preset:empty { display: none; }
+.pair { display: flex; gap: var(--s2); }
+/* A range: two thumbs on one track, lit between them (--a and --b are how far along they are, 0 to 1). Only the
+   thumbs take the pointer, so that each can be grasped where the other's input lies over it. */
+.range-of { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.range-ends { display: flex; align-items: center; gap: var(--s1); }
+.range-ends > span { color: var(--text-3); }
+.range2 { position: relative; height: 20px; }
+.range2::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--track) calc(7px + (100% - 14px) * var(--a, 0)), var(--accent) 0, var(--accent) calc(7px + (100% - 14px) * var(--b, 1)), var(--track) 0); }
+.range2 > .slider { position: absolute; inset: 0; width: 100%; pointer-events: none; }
+.range2 > .slider::-webkit-slider-runnable-track { background: none; }
+.range2 > .slider::-webkit-slider-thumb { pointer-events: auto; }
+.range2 > .slider.over { z-index: 1; }
+.in-section { margin-top: var(--s3); }
+/* The gap of the card is room enough; buttons of one kind stand closer. */
+.sec-b > .in-section { margin-top: 0; }
+.sec-b > .in-section ~ .in-section, .sec-b > .props:has(> .in-section:last-child) + .in-section { margin-top: calc(-1 * var(--s1)); }
+.props > .in-section { grid-column: 1 / -1; margin-top: var(--s1); }
+/* In a popover as in a card: as wide as it is, one under the other. */
+.bind-pop > .in-section { display: flex; width: 100%; }
+.bind-pop > .in-section + .in-section { margin-top: var(--s2); }
+/* What is said of the keys made of it, with the button that goes with it under the words where the panel is narrow. */
+.bake-note { flex-wrap: wrap; gap: var(--s2); min-height: 0; padding: var(--s2) var(--s3); margin: var(--s2) 0; font-size: 12px; }
+.bake-note > span { flex: 1 1 160px; }
+.ihead .top > .more { margin-left: auto; }
+.fx-list { margin-bottom: var(--s1); }
+.sec .add-row { width: 100%; }
+
+/* --- the areas --- */
+.areas { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.area { position: relative; width: 54px; height: 32px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); overflow: hidden; cursor: pointer; }
+.area::before { content: ""; position: absolute; inset: 0; background: var(--text-2); }
+.area.upper::before { mask: linear-gradient(to bottom, #000 40%, #0000 60%); }
+.area.lower::before { mask: linear-gradient(to top, #000 40%, #0000 60%); }
+.area.left::before { mask: linear-gradient(to right, #000 40%, #0000 60%); }
+.area.right::before { mask: linear-gradient(to left, #000 40%, #0000 60%); }
+.area.middle::before { mask: radial-gradient(farthest-corner, #000 20%, #0000 50%); }
+.area.painted::before { display: none; }
+.area > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .75; }
+.area:hover { border-color: var(--text-2); }
+.area[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.area[aria-checked="true"]::before { background: var(--accent); }
+.area:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+
+/* --- on the stage --- */
+.scene-marks { position: absolute; inset: 0; pointer-events: none; }
+.scene-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.scene-marks polygon { fill: none; stroke-linejoin: round; }
+.scene-marks .dark { stroke: rgba(0, 0, 0, .45); stroke-width: 3; }
+.scene-marks .light { stroke: rgba(255, 255, 255, .85); stroke-width: 1.25; }
+.scene-marks .sel { stroke: var(--accent); stroke-width: 1.5; }
+/* Along the view's edge where a selected box, or the one pointed at, goes on past it (SceneMarks): dashed, as the box is
+   not there, and in its own colour. */
+.scene-marks .cut line { stroke-dasharray: 6 5; }
+.scene-marks .sel-cut .light { stroke: var(--accent); stroke-width: 1.5; }
+.scene-marks .handle { left: -5px; top: -5px; pointer-events: auto; touch-action: none; will-change: transform; }
+.scene-marks .handle.turn { left: -6px; top: -6px; }
+.scene-marks .point { width: 20px; height: 20px; left: -10px; top: -10px; border: 2px solid #fff; border-radius: 50%; background: radial-gradient(circle, #fff 0 2.5px, rgba(0, 0, 0, .25) 3px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; }
+.horizon-marks line.grip { stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: ns-resize; touch-action: none; }
+.horizon-marks .handle { position: absolute; padding: 0; cursor: ns-resize; }
+.scene-marks .why { position: absolute; max-width: 312px; padding: 6px 10px; border-radius: var(--r-xs); background: rgba(16, 16, 18, .92); color: #fff; font-size: 12px; line-height: 18px; }
+.scene-marks .why[hidden] { display: none; }
+.props.area-edge { margin-top: var(--s3); }
+/* Beside the first line of a control that has several. */
+.scene-props > .key-mark:has(+ .plabel.top) { align-self: start; margin-top: 2px; }
+.scene-props .pctl:has(> .pmain > .pcolor) > .bind { align-self: start; margin-top: 2px; }
+/* A number is as wide as what is usually in it, however much may be typed: the slider has the rest. */
+.scene-props .num input, .bind-pop .num input { max-width: 5ch; }
+.scene-props .num, .bind-pop .num { gap: 2px; padding-inline: 7px; }
+@media (max-width: 1200px) {
+  :root { --label: 72px; }
+}
+
+/* --- bones --- */
+.lrow.bone { min-height: 28px; color: var(--text-2); }
+.lrow.bone.on { color: var(--text-1); }
+.lrow.bone .ic { width: 18px; background: none; }
+.stage.bones { cursor: default; }
+.stage.bones.add, .stage.bones.add .bone-marks { cursor: crosshair; }
+.bone-marks { position: absolute; inset: 0; pointer-events: none; }
+.bone-marks.gone { display: none; }
+.bone-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.bone-marks .chain path { fill: rgba(255, 255, 255, .78); stroke: rgba(0, 0, 0, .6); stroke-width: 1; stroke-linejoin: round; cursor: pointer; }
+.bone-marks .chain.holds path { fill: rgba(255, 255, 255, .4); }
+/* What was laid by itself, or is only there to hold still, steps back while a strand is worked on. */
+.bone-marks.some .chain.holds:not(:hover, .hover) { opacity: .4; }
+.bone-marks.some .joint.holds:not(:hover) { opacity: .4; }
+.bone-marks .chain.hover path, .bone-marks .chain:hover path { fill: #fff; }
+.bone-marks .chain.on path { fill: var(--accent); stroke: #fff; }
+.bone-marks.adjust .chain path { pointer-events: all; }
+.bone-marks .joint, .bone-marks .pen { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; will-change: transform; }
+/* Larger to take than it looks. */
+.bone-marks .joint { width: 20px; height: 20px; margin: -10px 0 0 -10px; cursor: move; }
+.bone-marks.adjust .joint { pointer-events: auto; touch-action: none; }
+.bone-marks .joint::before { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+.bone-marks .joint.holds:not(.on)::before { background: rgba(255, 255, 255, .6); }
+.bone-marks .joint.on::before { inset: 5px; box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1px rgba(0, 0, 0, .35); }
+.bone-marks.adjust .joint:hover::before { inset: 4px; }
+.bone-marks .joint.picked::before { inset: 4px; background: var(--accent); box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, .5); }
+/* Posing: the chain that is selected is outlined, its bone that is picked filled; a ring turns that one, and dashes say
+   where what is held was. */
+.stage.bones.pose { touch-action: none; }
+.bone-marks.pose .chain path { pointer-events: all; cursor: grab; }
+.bone-marks.pose .joint { pointer-events: auto; touch-action: none; cursor: grab; }
+.bone-marks.pose .chain.on path:not(.picked) { fill: color-mix(in srgb, var(--accent), #fff 62%); stroke: rgba(0, 0, 0, .6); }
+.bone-marks.pose .joint:hover::before { inset: 4px; }
+.bone-marks .ring { fill: none; stroke: var(--accent); stroke-width: 2.5; pointer-events: none; }
+.bone-marks .ring.under { stroke: rgba(0, 0, 0, .45); stroke-width: 5; pointer-events: stroke; cursor: grab; }
+.bone-marks .ghosts { fill: none; stroke: #fff; stroke-width: 1.5; stroke-dasharray: 5 4; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .9)); }
+.bone-marks .joint:focus-visible { outline: none; }
+.bone-marks .joint:focus-visible::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
+.bone-marks .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.bone-marks .line.dark { stroke: #fff; stroke-width: 6; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); }
+.bone-marks .line.light { stroke: var(--accent); stroke-width: 3; }
+.bone-marks .dots { fill: none; stroke: #fff; stroke-width: 8; stroke-linecap: round; }
+.bone-marks.sent .line { opacity: .6; }
+/* The mesh: its lines under the bones; painting what it is made with, the bones are only to be seen by. */
+.bone-marks canvas.mesh { position: absolute; inset: 0; width: 100%; height: 100%; }
+.prop-output { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.stage.bones.mesh { cursor: none; touch-action: none; }
+.bone-marks.mesh .chain, .bone-marks.mesh .joint { opacity: .45; pointer-events: none; }
+/* Painting weights: the bones are only to be seen by, and the colours lie under them. */
+.stage.bones.weights { cursor: none; touch-action: none; }
+.bone-marks canvas.weights { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bone-marks.weights .chain:not(.on), .bone-marks.weights .joint:not(.on) { display: none; }
+.bone-marks.weights .chain.on path { fill: none; stroke: #fff; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .9)); }
+.bone-marks.weights .joint.on::before { inset: 7px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); }
+.locks { display: flex; flex-direction: column; }
+.lock-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.lock-row:hover { background: var(--hover); }
+.lock-row.on { color: var(--text); }
+.bone-marks .pen { width: 25px; height: 25px; margin: -12px 0 0 -12px; opacity: 0; }
+.bone-marks .pen:focus-visible { opacity: 1; outline: none; background: linear-gradient(var(--accent), var(--accent)) center / 1.5px 100% no-repeat, linear-gradient(var(--accent), var(--accent)) center / 100% 1.5px no-repeat; filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); }
+
+/* --- shapes --- */
+/* The bones stay at rest while a shape is edited, and are not in the way. */
+.bone-marks.shapes .chain, .bone-marks.shapes .joint { display: none; }
+.stage.bones.shapes { touch-action: none; }
+.stage.bones.shapes:has(.brush-pen) { cursor: none; }
+.bone-marks canvas.shape-vertices { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bone-marks svg.shape-frame { pointer-events: none; }
+.shape-frame .axis line { fill: none; }
+.shape-frame .axis line.dark { stroke: rgba(0, 0, 0, .55); stroke-width: 3; }
+.shape-frame .axis line.light { stroke: #fff; stroke-width: 1.25; stroke-dasharray: 6 4; }
+.shape-frame .axis circle { fill: var(--accent); stroke: #fff; stroke-width: 1.5; pointer-events: all; cursor: ew-resize; }
+.shape-frame .marquee { fill: color-mix(in srgb, var(--accent), transparent 86%); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.shape-frame .frame { fill: none; }
+.shape-frame .frame.dark { stroke: rgba(0, 0, 0, .5); stroke-width: 2.5; }
+.shape-frame .frame.light { stroke: #fff; stroke-width: 1; stroke-dasharray: 5 3; }
+.shape-frame .stem { stroke: #fff; stroke-width: 1; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); }
+.shape-frame .handle { fill: #fff; stroke: rgba(0, 0, 0, .65); stroke-width: 1; pointer-events: all; cursor: nwse-resize; }
+.shape-frame .handle[data-mark="handle ne"], .shape-frame .handle[data-mark="handle sw"] { cursor: nesw-resize; }
+.shape-frame .handle.turn { fill: var(--accent); stroke: #fff; cursor: grab; }
+.shape-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--s2); }
+.shape-row { display: flex; align-items: center; gap: 4px; padding-right: 2px; border-radius: var(--r-xs); }
+.shape-row:hover { background: var(--hover); }
+.shape-row.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.shape-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 13px/28px var(--font); text-align: left; cursor: pointer; }
+.shape-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shape-weight { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.shape-row .more { opacity: 0; }
+.shape-row:hover .more, .shape-row.on .more, .shape-row .more:focus-visible, .shape-row .more[aria-expanded="true"] { opacity: 1; }
+.shape-row > .name-box { flex: 1; min-width: 0; }
+.props[inert] { opacity: .5; }
+
+/* --- the eyes: three lines of each, in colours of their own, and their points --- */
+.eye-marks { position: absolute; inset: 0; pointer-events: none; --eye-upper: #ff6b6b; --eye-lash: #ffd43b; --eye-lower: #4dabf7; --eye-iris: #e599f7; }
+.eye-marks.gone { display: none; }
+.eye-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.eye-marks .repair-out { opacity: .45; }
+.eye-marks .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.eye-marks .line.dark { stroke: rgba(0, 0, 0, .55); stroke-width: 3.5; }
+.eye-marks .line.light { stroke-width: 1.5; }
+.eye-marks .line.upper { stroke: var(--eye-upper); }
+.eye-marks .line.lash { stroke: var(--eye-lash); }
+.eye-marks .line.lower { stroke: var(--eye-lower); }
+.eye-marks .line.iris { stroke: var(--eye-iris); }
+.eye-marks .eye:not(.on) .line.light { opacity: .8; }
+.eye-marks .marquee { fill: color-mix(in srgb, var(--accent), transparent 86%); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.eye-marks .eye-point { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; padding: 0; border: 0; background: none; pointer-events: auto; touch-action: none; cursor: move; will-change: transform; }
+.eye-marks .eye-point::before { content: ''; position: absolute; inset: 3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .65); }
+.eye-marks .eye-point.upper::before { background: var(--eye-upper); }
+.eye-marks .eye-point.lash::before { background: var(--eye-lash); }
+.eye-marks .eye-point.lower::before { background: var(--eye-lower); }
+.eye-marks .eye-point.iris::before { background: var(--eye-iris); }
+.eye-marks .eye-point.middle::before { background: none; box-shadow: none; border: 1.5px solid var(--eye-iris); outline: 1px solid rgba(0, 0, 0, .55); }
+.eye-marks .eye-point.corner::before { inset: 3px; border-radius: 2px; }
+.eye-marks .eye-point.on::before { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
+.eye-marks .eye-point:hover::before { inset: 2px; }
+.eye-marks .eye-point:focus-visible { outline: none; }
+.eye-marks .eye-point:focus-visible::after { content: ''; position: absolute; inset: -1px; border: 2px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1px #fff; }
+.stage.bones.shapes:has(.eye-marks) { cursor: crosshair; }
+.stage.bones.shapes:has(.eye-marks.looking) { cursor: progress; }
+.eye-marks.repairing .repair-stroke { fill: none; stroke: rgba(255, 255, 255, .45); stroke-linecap: round; stroke-linejoin: round; }
+.eye-marks.repairing .repair-from path { fill: none; stroke-linecap: round; }
+.eye-marks.repairing .repair-from .dark { stroke: rgba(0, 0, 0, .7); stroke-width: 3.5; }
+.eye-marks.repairing .repair-from .light { stroke: #fff; stroke-width: 1.5; }
+.stage.bones.shapes:has(.eye-marks.repairing) { cursor: none; }
+.eye-legend { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 8px; list-style: none; color: var(--text-1); font-size: 13px; }
+.eye-legend li { display: flex; align-items: center; gap: 8px; }
+.eye-legend .swatch { width: 16px; height: 3px; border-radius: 2px; }
+.eye-legend .swatch.upper { background: #ff6b6b; }
+.eye-legend .swatch.lash { background: #ffd43b; }
+.eye-legend .swatch.lower { background: #4dabf7; }
+.eye-legend .swatch.iris { background: #e599f7; }
+
+/* --- the brush, of areas and of weights --- */
+/* The pen: a ring as large as the brush, a thin one where it is full, and a cross at its middle. */
+.brush-pen { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; opacity: 0; will-change: transform; }
+.brush-pen.there, .brush-pen:focus-visible { opacity: 1; outline: none; }
+.brush-pen:not(.pick)::before { content: ''; position: absolute; left: calc(-1 * var(--r)); top: calc(-1 * var(--r)); width: calc(2 * var(--r)); height: calc(2 * var(--r)); box-sizing: border-box; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(0, 0, 0, .5); }
+.brush-pen:not(.pick).less::before { border-style: dashed; }
+.brush-pen > .full { position: absolute; left: calc(-1 * var(--full)); top: calc(-1 * var(--full)); width: calc(2 * var(--full)); height: calc(2 * var(--full)); box-sizing: border-box; border: 1px solid rgba(255, 255, 255, .55); border-radius: 50%; }
+.brush-pen > .middle { position: absolute; left: -8.5px; top: -8.5px; width: 17px; height: 17px; overflow: visible; }
+.brush-pen > .middle .dark { fill: none; stroke: rgba(0, 0, 0, .75); stroke-width: 3.5; stroke-linecap: round; }
+.brush-pen > .middle .light { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
+.brush-pen:focus-visible > .middle .light { stroke: var(--accent); }
+/* What a click there does. */
+.brush-pen > .sign { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(#fff, #fff) center / 6px 1.5px no-repeat, linear-gradient(#fff, #fff) center / 1.5px 6px no-repeat, var(--accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.brush-pen.less > .sign { background: #fff linear-gradient(#111, #111) center / 6px 1.5px no-repeat; }
+/* What a weight stroke does, on the ring's lower right, in the colours of the weights it leaves (BoneWeights.tsx). */
+.brush-pen > .does { position: absolute; left: calc(var(--r) * .7 - 9px); top: calc(var(--r) * .7 - 9px); width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .55); color: #fff; font: 600 14px/18px var(--font, sans-serif); text-align: center; }
+.brush-pen[data-does="raise"] > .does { background: #d93a2b; }
+.brush-pen[data-does="raise"] > .does::after { content: '+'; }
+.brush-pen[data-does="lower"] > .does { background: #2f5fd0; }
+.brush-pen[data-does="lower"] > .does::after { content: '\2212'; }
+.brush-pen[data-does="smooth"] > .does { background: #6b6b74; }
+.brush-pen[data-does="smooth"] > .does::after { content: '\223C'; }
+
+/* --- areas being made --- */
+.stage.areas-on { cursor: none; touch-action: none; }
+.stage.areas-on.working { cursor: progress; }
+.area-marks { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+/* The tint ends at the round corners of the stage; the brush and the clicks may lie over them. */
+.area-over { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
+.area-marks canvas { position: absolute; left: 0; top: 0; }
+.area-click { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff linear-gradient(#111, #111) center / 8px 2px no-repeat; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .65); }
+.area-click:not(.less) { background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--accent); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
+.area-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(0, 0, 0, .5); }
+.area-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.area-edge + .area-acts, .area-view + .area-acts { margin-top: var(--s3); }

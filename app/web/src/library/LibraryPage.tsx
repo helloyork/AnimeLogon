@@ -1,31 +1,33 @@
 // The theme library: the theme in use, large, then every theme. A click on a theme puts it in use.
 // The rotation's bar stays at the foot of the window, under the page that scrolls.
-// The favourites come first, as they were when the page was entered: marking a theme there does not
-// move its card from under the pointer.
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+// What is done with an installed theme is here, in its menu, and on its own page (editor/ThemePage.tsx); an
+// author's projects are the Editor's (editor/EditorHome.tsx).
+// The favourites come first. Within them and within the rest, the cards are dragged into the order the person
+// wants (arranging.tsx).
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
-import { Add16Regular, Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
-import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
+import type { Covers } from '../covers';
 import { LayerPicture } from '../glass';
-import { motion } from '../preview';
+import { motion, type Levels } from '../preview';
 import {
   addToList,
   addToRotation,
   applyFlow,
+  byOthers,
   canRotate,
   copyFlow,
   deleteFlow,
   displayName,
-  favoritesFirst,
-  getState,
   importFlow,
   inRotation,
   isFavorite,
   kindName,
   listName,
-  openDialog,
+  openEditor,
   openTheme,
   perMonitor,
   placeOf,
@@ -46,8 +48,9 @@ import {
 import { list, t as tr } from '../i18n';
 import type { ThemeEntry } from '../types';
 import { Button, cx, IconButton } from '../ui/controls';
+import { useArranging, type Arranging } from './arranging';
 import { RotationBar } from './RotationBar';
-import { setLibraryTab, useSteam } from '../steam/state';
+import { openPublish, setLibraryTab, useSteam } from '../steam/state';
 import { WorkshopShelf } from '../steam/WorkshopShelf';
 
 const shapeVars = (id: string) => {
@@ -57,19 +60,22 @@ const shapeVars = (id: string) => {
 
 const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
-// Every theme, the favourites as they were when the library was entered first. The page is mounted
-// anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
-function useThemeOrder(): ThemeEntry[] {
-  const s = useStore();
-  const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
-  return favoritesFirst(s.lib!.themes, favorites);
+// Every theme, the favourites first.
+function ThemeGrid() {
+  const { themes } = useStore().lib!;
+  const groups = [themes.filter(t => isFavorite(t.id)), themes.filter(t => !isFavorite(t.id))];
+  const arranging = useArranging(groups.map(g => g.map(t => t.id)));
+  return (
+    <div ref={arranging.grid} className={cx('grid', arranging.arranging && 'arranging')}>
+      {groups.flat().map(t => <ThemeCard key={t.id} theme={t} arranging={arranging} />)}
+    </div>
+  );
 }
 
 export function LibraryPage() {
   const s = useStore();
   const restoreFocus = useRestoreFocusTarget();
   const others = list(s.env.others.filter(o => o.on).map(o => o.name));
-  const themes = useThemeOrder();
   return (
     <>
       <main className="scroll">
@@ -77,11 +83,11 @@ export function LibraryPage() {
           <div className="pagehead">
             <h1 className="t-title">{tr('library.title')}</h1>
             <div className="actions">
+              <Button variant="ghost" onClick={() => openEditor()}>{tr('editor.create')}</Button>
               {/* Asks what to import first; the administrator's approval comes after that choice. The
                   focus comes back here when the question is closed. One import runs at a time: not
                   offered while one does (the busy bar is up). */}
               <Button {...restoreFocus} disabled={!!s.busy} onClick={() => importFlow()}>{tr('library.import')}</Button>
-              <Button icon={<Add16Regular />} onClick={() => openDialog({ kind: 'newTheme' })}>{tr('library.new')}</Button>
             </div>
           </div>
           {!s.env.installed && (
@@ -111,14 +117,12 @@ export function LibraryPage() {
             </div>
           )}
           {perMonitor() ? <Screens /> : <Current />}
-          {s.env.steam ? <WithWorkshop themes={themes} /> : (
+          {s.env.steam ? <WithWorkshop /> : (
             <>
               <div className="sechead">
                 <h2 className="t-h">{tr('library.mine')}</h2>
               </div>
-              <div className="grid">
-                {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
-              </div>
+              <ThemeGrid />
             </>
           )}
         </div>
@@ -130,7 +134,7 @@ export function LibraryPage() {
 
 // In the Steam edition the themes share the section with the Workshop's items subscribed to:
 // two tabs, the themes first.
-function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
+function WithWorkshop() {
   const steam = useSteam();
   const tabs: ['themes' | 'workshop', string][] = [['themes', tr('library.mine')], ['workshop', tr('library.tab.workshop')]];
   return (
@@ -153,55 +157,85 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
         </div>
       </div>
       <div role="tabpanel" id={'lib-panel-' + steam.libraryTab} aria-labelledby={'lib-tab-' + steam.libraryTab}>
-        {steam.libraryTab === 'workshop' ? <WorkshopShelf /> : (
-          <div className="grid">
-            {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
-          </div>
-        )}
+        {steam.libraryTab === 'workshop' ? <WorkshopShelf kind="theme" /> : <ThemeGrid />}
       </div>
     </>
   );
 }
 
-// The panels of a theme that move (moving/<theme>.json: a spectrum, or a CSS animation and the like),
-// once known, while `on`; none otherwise. Asked again as the theme or the minute changes.
-function useMovingPanels(id: string, revision: number, tick: number, width: number, on: boolean) {
-  const [panels, setPanels] = useState<string[]>([]);
+// The panels of a theme `asked` names (moving/<theme>.json), once known, and what covers them (covers.tsx):
+// `&moving=1` those that move -- a spectrum, or a CSS animation and the like -- and `&blending=1` those that
+// blend with the wallpaper (blend.ts), each with those that lie over them; none where it names none. `asked` comes back with them, for the
+// pictures that leave them out. Asked again as the theme or the minute changes.
+interface MovingPanels { panels: string[]; covers?: Covers; pieces?: number; levels?: Levels; asked: string }
+const NO_PANELS: MovingPanels = { panels: [], asked: '' };
+function useMovingPanels(id: string, revision: number, tick: number, width: number, asked: string) {
+  const [moving, setMoving] = useState(NO_PANELS);
   useEffect(() => {
-    if (!on) return setPanels([]);
+    if (!asked) return setMoving(NO_PANELS);
     let alive = true;
-    fetch(`${ORIGIN}moving/${id}.json?w=${width}&r=${revision}.${tick}`, { cache: 'no-store' })
+    const take = (m: MovingPanels) => {
+      if (alive) setMoving(old => (JSON.stringify(old) === JSON.stringify(m) ? old : m));
+    };
+    fetch(`${ORIGIN}moving/${id}.json?w=${width}${asked}&r=${revision}.${tick}`, { cache: 'no-store' })
       .then(r => r.json())
-      .then((m: { panels?: string[] }) => {
-        if (alive) setPanels(old => (JSON.stringify(old) === JSON.stringify(m.panels ?? []) ? old : m.panels ?? []));
-      })
-      .catch(() => {});
+      .then((m: MovingPanels) => take({ ...m, asked }), () => take({ panels: [], asked }));
     return () => { alive = false; };
-  }, [id, revision, tick, width, on]);
-  return panels;
+  }, [id, revision, tick, width, asked]);
+  return moving;
 }
 
 // What the shown picture is made of: the still, then over it the wallpaper playing and the
 // components drawn alone, when the wallpaper moves and motion is wanted. `framed` (the theme in use,
 // large): where motion is wanted, the panels that move are left out of those pictures and drawn from
-// frames over them, as the theme page and the lock screen draw them.
+// frames over them, as the theme page and the lock screen draw them; and over a wallpaper playing, large
+// or not, those that blend with it. Where the wallpaper is in pieces for components to lie between, those on each
+// level are under the piece that comes next (media.tsx ScenePiece), and the still stays until the pieces are there.
 export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
   const play = playing && motion() && moving(t);
-  const panels = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
-  const without = panels.length ? '&moving=1' : '';
+  const wanted = playing && motion() && s.lib!.settings.components ? (framed ? '&moving=1' : '') + (play ? '&blending=1' : '') : '';
+  const { panels, covers, asked, pieces = 0, levels = {} } = useMovingPanels(t.id, t.revision, s.tick, width, wanted);
+  const without = panels.length ? asked : '';
+  const slots = usePieceSlots();
+  const split = pieces > 0 && (play || panels.length > 0);
+  // The still under it all, through shared memory where it is large (media.tsx): the theme in use is shown 1280
+  // wide, a picture of several megabytes.
+  const still = useFetched(thumbUrl(t.id, t.revision, width, s.tick) + (split ? '' : without));
+  const [up, setUp] = useState(false);
+  useEffect(() => () => setUp(false), [t.id, split]);
   // Not drawn while the lock-screen preview covers the page.
   const shown = panels.length > 0 && !s.lock;
+  const levelOf = (panel: string) => levels[panel.slice(0, panel.lastIndexOf('.'))] ?? 0;
+  const frames = (p: string) => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} cover={covers?.[p.slice(0, p.lastIndexOf('.'))]} />;
+  if (split)
+    return (
+      <>
+        <img src={still} alt="" draggable={false} />
+        {/* A plugin's still: its program is not started for a picture here. */}
+        <SceneFrames theme={t.id} width={width} moving={play} still={false} slots={slots} onFrame={() => setUp(true)} refresh={t.revision} paused={!!s.lock}
+          query={t.wallpaperKind === 'plugin' ? () => '&still=1' : undefined} />
+        {Array.from({ length: MOST_PIECES + 1 }, (_, level) => (
+          <Fragment key={level}>
+            <div className="live-panels" aria-hidden="true" style={up ? undefined : { visibility: 'hidden' }}>
+              {Object.values(levels).includes(level) && <LayerPicture url={`${layerUrl(t.id, t.revision, width, s.tick)}${without}&level=${level}`} />}
+              {shown && panels.filter(p => levelOf(p) === level).map(frames)}
+            </div>
+            {level < MOST_PIECES && <ScenePiece slots={slots} n={level} />}
+          </Fragment>
+        ))}
+      </>
+    );
   return (
     <>
-      <img src={thumbUrl(t.id, t.revision, width, s.tick) + without} alt="" draggable={false} />
+      <img src={still} alt="" draggable={false} />
       {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
-      {play && t.wallpaperKind === 'scene' && <SceneFrames theme={t.id} width={width} moving />}
+      {play && t.wallpaperKind === 'scene' && (!wanted || asked) && <SceneFrames theme={t.id} width={width} moving />}
       {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
-      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
+      {play && s.lib!.settings.components && asked.includes('blending') && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
       {shown && (
         <div className="live-panels" aria-hidden="true">
-          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} />)}
+          {panels.map(frames)}
         </div>
       )}
     </>
@@ -269,6 +303,11 @@ function FavoriteButton({ theme: t }: { theme: ThemeEntry }) {
   return <IconButton variant="secondary" className={cx('favbtn', on && 'on')} label={label} icon={on ? <Heart16Filled /> : <Heart16Regular />} onClick={() => setFavorite(t.id, !on)} />;
 }
 
+// A picture fetched as useFetched fetches it: a display's, which may be a tall one, is large.
+function FetchedPicture({ url }: { url: string }) {
+  return <img src={useFetched(url)} alt="" draggable={false} />;
+}
+
 // A theme for each display: each display's picture, with the theme it shows.
 function Screens() {
   const s = useStore();
@@ -286,7 +325,7 @@ function Screens() {
             <figure key={m.key} className="screen">
               <button type="button" className="shot" style={{ '--arw': String(m.width), '--arh': String(m.height) } as CSSProperties}
                 aria-label={tr('theme.customize_named', { name: t.name })} onClick={() => openTheme(t.id)}>
-                <img src={thumbUrl(t.id, t.revision, 640, s.tick)} alt="" draggable={false} />
+                <FetchedPicture url={thumbUrl(t.id, t.revision, 640, s.tick)} />
               </button>
               <figcaption>
                 <span className="ellipsis">{t.name}</span>
@@ -300,15 +339,14 @@ function Screens() {
   );
 }
 
+// Everything done with an installed theme: using it, then the theme itself and its files. `onPage`: on the
+// theme's own page, whose toolbar has some of it and which is not about using it.
+// What is done to the theme and its files (copying, renaming, credits, exporting, publishing, a project from
+// it, resetting) is folded into one Edit submenu, the same in the library and on the theme's page.
 // Copy, Rename and Delete carry the shield of an administrator's action; `hasIcons` keeps that
 // column on every item, so all the names start at the same place. `extra` comes last.
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
-  // One export or import at a time: not offered while the busy bar is up.
-  const { busy } = useStore();
-  // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
-  // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
-  const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
-    : theme.wallpaperKind === 'plugin' ? tr('theme.export_preview_plugin') : '';
+  useStore();
   return (
     <MenuList hasIcons>
       {!onPage && <MenuItem onClick={() => openTheme(theme.id)}>{tr('theme.customize')}</MenuItem>}
@@ -316,6 +354,33 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
       {!onPage && <RotationItems theme={theme} />}
       {!onPage && <MenuDivider />}
+      <Menu>
+        <MenuTrigger disableButtonEnhancement>
+          <MenuItem>{tr('theme.edit_menu')}</MenuItem>
+        </MenuTrigger>
+        <MenuPopover className="menu">
+          <MenuList hasIcons>
+            <ManageItems theme={theme} onPage={!!onPage} />
+          </MenuList>
+        </MenuPopover>
+      </Menu>
+      {!theme.builtIn && <MenuDivider />}
+      {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}
+      {extra}
+    </MenuList>
+  );
+}
+
+function ManageItems({ theme, onPage }: { theme: ThemeEntry; onPage: boolean }) {
+  // One export or import at a time: not offered while the busy bar is up.
+  const { busy, env, lib } = useStore();
+  const others = byOthers(theme);
+  // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
+  // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
+  const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
+    : theme.wallpaperKind === 'plugin' ? tr('theme.export_preview_plugin') : '';
+  return (
+    <>
       {/* A plugin's theme is the plugin's only one: not copied, and a package cannot carry a plugin. */}
       {!theme.plugin && <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => renameFlow(theme.id)}>{tr('theme.rename')}</MenuItem>}
@@ -323,11 +388,15 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {!theme.plugin && <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>}
       <MenuItem disabled={!!busy || !!noPreview} secondaryContent={noPreview || undefined}
         onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>
-      {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
-      {!theme.builtIn && <MenuDivider />}
-      {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}
-      {extra}
-    </MenuList>
+      {/* A theme of the person's own, in the Steam edition; one that came from elsewhere says so when asked. */}
+      {env.steam && !theme.builtIn && !theme.plugin && (
+        <MenuItem disabled={!!busy} onClick={() => openPublish('theme', theme.id)}>{tr('theme.publish')}</MenuItem>
+      )}
+      {/* In the Editor, where the project is the author's own copy: the theme stays as it is. */}
+      {lib!.forProjects.includes(theme.id) && <MenuItem onClick={() => openEditor(theme.id)}>{tr('theme.to_project')}</MenuItem>}
+      {/* On the page of someone else's theme the toolbar has it. */}
+      {theme.modifications > 0 && !(onPage && others) && <MenuItem onClick={() => resetFlow(theme.id)}>{tr(others ? 'theme.restore' : 'theme.reset')}</MenuItem>}
+    </>
   );
 }
 
@@ -367,18 +436,22 @@ function RotationItems({ theme }: { theme: ThemeEntry }) {
 
 // A theme: its picture and name are one button that puts it in use; Customize and its menu sit over
 // the picture's corner, beside that button rather than inside it.
-function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
+function ThemeCard({ theme: t, arranging }: { theme: ThemeEntry; arranging: Arranging }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
   const favorite = isFavorite(t.id);
+  const { lifted, order } = arranging.shift(t.id);
   // What it is, in a few words; that it is in use shows in its outline.
   const facts = [kindName(t.wallpaperKind), t.summary, t.author && !t.builtIn ? t.author : null].filter(Boolean).join(' · ');
   return (
-    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu')} data-theme={t.id} style={shapeVars(t.id)}
+    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu', lifted && 'lifted')} data-theme={t.id}
+      style={{ ...shapeVars(t.id), order }}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
-      <button type="button" className="hit" aria-pressed={used.length > 0}
+      <button type="button" className="hit" aria-pressed={used.length > 0} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
+        onPointerDown={e => arranging.grab(e, t.id)} onKeyDown={e => arranging.key(e, t.id)}
         onClick={() => {
+          if (!arranging.clicked()) return;
           // The theme in use is already applied; with a theme for each display, choosing it
           // again still asks which display to put it on.
           if (used.length && !perMonitor()) return;

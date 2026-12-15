@@ -829,6 +829,34 @@ D2D1_COLOR_F ColorAt(const std::vector<skin::Stop> &stops, float x) {
     return ColorOf(stops.back().color, 1.0f);
 }
 
+// Stops of a gradient `length` pixels long, where one colour ends at the very place another begins mixed
+// across a pixel there, so that the edge between the two is as smooth as a shape's.
+std::vector<skin::Stop> Smooth(const std::vector<skin::Stop> &stops, float length) {
+    std::vector<skin::Stop> out;
+    for (size_t i = 0; i < stops.size();) {
+        size_t last = i;
+        while (last + 1 < stops.size() && stops[last + 1].at == stops[i].at) ++last;
+        if (last == i) {
+            out.push_back(stops[i++]);
+            continue;
+        }
+        // No further than halfway to the stops either side, nor past the gradient's ends.
+        const float at = stops[i].at, half = 0.5f / std::max(1.0f, length);
+        const float before = i ? (at - stops[i - 1].at) / 2.0f : at, after = last + 1 < stops.size() ? (stops[last + 1].at - at) / 2.0f : 1.0f - at;
+        out.push_back({at - std::min(half, before), stops[i].color});
+        out.push_back({at + std::min(half, after), stops[last].color});
+        i = last + 1;
+    }
+    return out;
+}
+
+// Whether a colour of a gradient ends at the very place another begins.
+bool HasEdges(const std::vector<skin::Stop> &stops) {
+    for (size_t i = 1; i < stops.size(); ++i)
+        if (stops[i].at == stops[i - 1].at) return true;
+    return false;
+}
+
 // A ring spectrum's circles in its box, as distances from its centre in pixels: the outer one as
 // large as the box's shorter side allows, the inner one `inner` of it.
 void RingOf(const D2D1_RECT_F &box, const skin::Spectrum &a, float *inner, float *outer) {
@@ -836,11 +864,144 @@ void RingOf(const D2D1_RECT_F &box, const skin::Spectrum &a, float *inner, float
     *inner = *outer * std::clamp(a.inner, 0.0f, 0.95f);
 }
 
+// How large a spectrum's dots are in its box: as wide as a band's lane in a row; in a ring as wide as a
+// lane would be on the circle halfway out, where the dots mostly are, rather than on the inner one, where
+// they would be small. Never larger than a lane is long.
+float DotSize(const D2D1_RECT_F &box, const skin::Spectrum &a) {
+    const float n = (float)std::clamp(a.bands, 1, 256), filled = 1.0f - std::clamp(a.gap, 0.0f, 0.95f);
+    float room = box.bottom - box.top, wide = std::max(1.0f, (box.right - box.left) / n * filled);
+    if (a.ring) {
+        float inner = 0.0f, outer = 0.0f;
+        RingOf(box, a, &inner, &outer);
+        room = outer - inner;
+        wide = (inner + outer) * std::sin(3.14159265f / n) * filled;
+    }
+    return std::min(a.direction == skin::Direction::Both ? room / 2.0f : room, wide);
+}
+
 // To 1 and back: x as it goes 0..1, then 1..0 as it goes 1..2, and so on.
 float Mirrored(float x) {
     x = std::fmod(x, 2.0f);
     if (x < 0.0f) x += 2.0f;
     return x > 1.0f ? 2.0f - x : x;
+}
+
+// The colours of a ring spectrum's line or area: round the ring's centre, from where the bands start
+// to where they reach (both ways from the circle between its circles, for `both`), moved `phase`
+// along the gradient as its colours flow and mirrored beyond its ends. Sampled finely enough between
+// the circles that no steps show: at every pixel where one colour ends and another begins.
+Microsoft::WRL::ComPtr<ID2D1Brush> RadialBrush(ID2D1DeviceContext *dc, const D2D1_RECT_F &box, const skin::Spectrum &a, float phase) {
+    float inner = 0.0f, outer = 0.0f;
+    RingOf(box, a, &inner, &outer);
+    const float room = std::max(1e-3f, outer - inner), between = (inner + outer) / 2.0f;
+    const int samples = HasEdges(a.stops) ? std::clamp((int)std::ceil(room), 32, 512) : 32;
+    std::vector<D2D1_GRADIENT_STOP> stops;
+    for (int i = 0; i <= samples; ++i) {
+        const float r = inner + room * (float)i / (float)samples;
+        const float along = a.direction == skin::Direction::Down   ? (outer - r) / room
+                            : a.direction == skin::Direction::Both ? std::abs(r - between) * 2.0f / room
+                                                                   : (r - inner) / room;
+        stops.push_back({r / outer, ColorAt(a.stops, Mirrored(along + 2.0f * phase))});
+    }
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> radial;
+    const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+    if (FAILED(dc->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &collection)) ||
+        FAILED(dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(centre, D2D1::Point2F(), outer, outer),
+                                             collection.Get(), &radial)))
+        return nullptr;
+    return radial;
+}
+
+// The outline of a ring's line: the bands' shares of their reach, smoothed round the circle so that
+// neighbouring bands rise and fall together in broad swells rather than a tooth each, then read at
+// `count` evenly spaced angles, between the bands as well as at them. A share is how far out the
+// line lies there; read between bands as a radius, the line is a circle bent outward and in, never
+// the corners of a polygon rounded off.
+std::vector<float> Swells(const std::vector<float> &shares, float spread, int count) {
+    const int n = (int)shares.size();
+    std::vector<float> out((size_t)std::max(count, 0), 0.0f);
+    if (n == 0 || count <= 0) return out;
+    auto wrap = [n](int i) { return (size_t)((i % n + n) % n); };
+    // A bell of `spread` bands either side, round the circle (wrapping, so the band before the
+    // first is the last).
+    std::vector<float> smooth((size_t)n);
+    const int reach = std::min(n / 2, (int)std::ceil(spread * 3.0f));
+    std::vector<float> bell((size_t)reach + 1);
+    for (int k = 0; k <= reach; ++k) bell[(size_t)k] = spread > 0.0f ? std::exp(-0.5f * (float)(k * k) / (spread * spread)) : (k == 0);
+    for (int j = 0; j < n; ++j) {
+        float sum = shares[(size_t)j] * bell[0], weight = bell[0];
+        for (int k = 1; k <= reach; ++k) {
+            sum += (shares[wrap(j - k)] + shares[wrap(j + k)]) * bell[(size_t)k];
+            weight += 2.0f * bell[(size_t)k];
+        }
+        smooth[(size_t)j] = sum / weight;
+    }
+    // Between bands, a smooth curve through them (Catmull-Rom), kept within the reach.
+    for (int i = 0; i < count; ++i) {
+        const float t = (float)i * (float)n / (float)count;
+        const int j = (int)std::floor(t);
+        const float f = t - (float)j;
+        const float p0 = smooth[wrap(j - 1)], p1 = smooth[wrap(j)], p2 = smooth[wrap(j + 1)], p3 = smooth[wrap(j + 2)];
+        const float v = p1 + 0.5f * f * (p2 - p0 + f * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + f * (3.0f * (p1 - p2) + p3 - p0)));
+        out[(size_t)i] = std::clamp(v, 0.0f, 1.0f);
+    }
+    return out;
+}
+
+// A closed figure through points.
+void Closed(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D2D1_FIGURE_BEGIN begin) {
+    if (points.size() < 2) return;
+    sink->BeginFigure(points.front(), begin);
+    sink->AddLines(points.data() + 1, (UINT32)(points.size() - 1));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
+// The points of the curve Through draws, `steps` to each of its pieces, along it.
+std::vector<D2D1_POINT_2F> Along(const std::vector<D2D1_POINT_2F> &points, float top, float bottom, int steps) {
+    std::vector<D2D1_POINT_2F> out;
+    const ptrdiff_t n = (ptrdiff_t)points.size();
+    auto at = [&](ptrdiff_t i) { return points[(size_t)std::clamp<ptrdiff_t>(i, 0, n - 1)]; };
+    for (ptrdiff_t i = 0; i + 1 < n; ++i) {
+        const D2D1_POINT_2F p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        const D2D1_POINT_2F c1 = D2D1::Point2F(p1.x + (p2.x - p0.x) / 6.0f, std::clamp(p1.y + (p2.y - p0.y) / 6.0f, top, bottom));
+        const D2D1_POINT_2F c2 = D2D1::Point2F(p2.x - (p3.x - p1.x) / 6.0f, std::clamp(p2.y - (p3.y - p1.y) / 6.0f, top, bottom));
+        for (int k = i ? 1 : 0; k <= steps; ++k) {
+            const float t = (float)k / (float)steps, u = 1.0f - t;
+            const float a = u * u * u, b = 3.0f * u * u * t, c = 3.0f * u * t * t, d = t * t * t;
+            out.push_back(D2D1::Point2F(a * p1.x + b * c1.x + c * c2.x + d * p2.x, a * p1.y + b * c1.y + c * c2.y + d * p2.y));
+        }
+    }
+    return out;
+}
+
+// How many standard deviations from the edge of a filled half a Gaussian blur of it is each of 1024
+// shares, 0 to 1: below a half outside it, above it inside.
+const std::vector<float> &FromEdge() {
+    static const std::vector<float> table = [] {
+        std::vector<float> out(1024);
+        for (size_t i = 0; i < out.size(); ++i) {
+            const double share = (double)i / (double)(out.size() - 1);
+            double low = -6.0, high = 6.0;
+            for (int k = 0; k < 40; ++k) {
+                const double mid = (low + high) / 2.0;
+                (0.5 * std::erfc(-mid / std::sqrt(2.0)) < share ? low : high) = mid;
+            }
+            out[i] = (float)low;
+        }
+        return out;
+    }();
+    return table;
+}
+
+// A circle as a figure of its own, filled.
+void Circle(ID2D1GeometrySink *sink, D2D1_POINT_2F centre, float r) {
+    if (r < 0.5f) return;
+    sink->BeginFigure(D2D1::Point2F(centre.x, centre.y - r), D2D1_FIGURE_BEGIN_FILLED);
+    for (const float y : {centre.y + r, centre.y - r})
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(centre.x, y), D2D1::SizeF(r, r), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                      D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
 }
 
 // A text's words: "{media.position}" and "{media.progress}" move every second while playing.
@@ -910,15 +1071,44 @@ TurnedArea Turned(const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &m) {
 
 }  // namespace parts
 
-float PanelShift(float lo, float hi, float limit) {
+float PanelShift(float lo, float hi, float limit, bool large) {
     const float size = hi - lo;
-    if (size >= limit) return std::round((limit - size) / 2.0f - lo);  // centred
+    if (size >= limit && (!large || size <= limit + 1.0f)) return std::round((limit - size) / 2.0f - lo);  // centred
     // The near edge may lie anywhere from three quarters of the box before the display's start to
-    // a quarter of the box before its end.
-    const float least = -(1.0f - kPanelStaysOn) * size, most = limit - kPanelStaysOn * size;
+    // a quarter of the box before its end; for a format 2 box longer than the display, so that a
+    // quarter of the display is covered.
+    const float keep = kPanelStaysOn * std::min(size, limit);
+    const float least = keep - size, most = limit - keep;
     if (lo < least) return std::ceil(least - lo);
     if (lo > most) return std::floor(most - lo);
     return 0.0f;
+}
+
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height) {
+    constexpr float kNear = 0.5f;
+    PanelFitting fit;
+    const float made = std::max(width, height * kPanelMadeFor);
+    if (made <= width) return fit;
+    // Where the anchor and offset put the point it is held by, across a display `w` wide.
+    auto at = [&](float w) {
+        const float m = margin / 100.0f * std::min(w, height);
+        return (column == 0 ? m : column == 1 ? w / 2.0f : w - m) + offset / 100.0f * w;
+    };
+    float anchor = at(width);
+    const float there = at(made);
+    if (anchor <= 0.0f || anchor >= width) return fit;
+    // How far it hangs past each side of the display it is taken to be made for, as far as it may here,
+    // and how far past that it reaches here.
+    const float left = std::max(0.0f, before - there), right = std::max(0.0f, there + after - made);
+    const float overLeft = before - (anchor + left), overRight = after - (width - anchor + right);
+    // In from its own side, by no more than its margin lost, nor than the other side has room for.
+    const float lost = margin / 100.0f * (std::min(made, height) - std::min(width, height));
+    if (column == 2 && overRight > kNear) fit.shift = -std::min({overRight, lost, std::max(0.0f, -overLeft)});
+    if (column == 0 && overLeft > kNear) fit.shift = std::min({overLeft, lost, std::max(0.0f, -overRight)});
+    anchor += fit.shift;
+    if (before > anchor + left + kNear) fit.scale = std::min(fit.scale, (anchor + left) / before);
+    if (after > width - anchor + right + kNear) fit.scale = std::min(fit.scale, (width - anchor + right) / after);
+    return fit;
 }
 
 void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstring &forms) {
@@ -1781,7 +1971,36 @@ void SkinView::EaseTo(const std::wstring &id, const skin::Motion &m, double now,
     std::copy(e.value, e.value + channels, target);
 }
 
+void SkinView::Hold(double now) {
+    if (entrance_ < 0.0f) return;
+    for (const skin::Panel &p : skin_.panels) {
+        if (p.delay <= 0.0f || entrance_ >= p.delay) continue;
+        // Still waiting: what it plays starts when the wait is over, and so starts again from its
+        // beginning however long it was evaluated before (the logon screen evaluates it at once).
+        const double start = now + (double)(p.delay - entrance_);
+        auto live = [&](const skin::Live &l) {
+            if (l.key.empty() || l.animations.empty()) return;
+            if (const auto it = born_.find(l.key); it != born_.end()) it->second = start;
+        };
+        live(p.live);
+        for (const skin::Line &l : p.lines) {
+            live(l.live);
+            for (const skin::Text &t : l.texts) live(t.live);
+        }
+        if (!p.root) continue;
+        auto box = [&](const skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element || b.live.key.empty()) return;
+            live(b.live);
+            for (const skin::BoxAnimation &a : b.animations)
+                if (const auto it = played_.find(b.live.key + L"|@" + a.animation.name); it != played_.end()) it->second.start = start;
+        };
+        box(*p.root);
+        EachBox(*p.root, box);
+    }
+}
+
 void SkinView::Animate(double now) {
+    Hold(now);
     if (!animated_) {
         motion_.clear();
         return;
@@ -2006,7 +2225,8 @@ void SkinView::SettleAudio(const spectrum::Frame &frame) {
 
 bool SkinView::Moving() const {
     for (const Audio &a : spectra_)
-        if (a.bands.Moving() || SpectrumOf(a).audio.flow > 0.0f) return true;
+        if (const skin::Spectrum &s = SpectrumOf(a).audio; a.bands.Moving() || s.flow > 0.0f || (s.ring && (s.spin != 0.0f || (s.waves > 0 && s.drift != 0.0f && (s.mode == skin::Mode::Line || s.mode == skin::Mode::Area)))))
+            return true;
     return false;
 }
 
@@ -2299,9 +2519,12 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
         const float fade = t.live.fade;
         line.words = line.words || !Boxlike(t);
         if (t.spectrum) {
-            const float overhang = t.audio.mode == skin::Mode::Bars || t.audio.mode == skin::Mode::Ring
-                                       ? 0.0f
-                                       : std::ceil(t.audio.stroke * px / 2.0f) + 1.0f;
+            // A line's stroke reaches half its width beyond the room, and its glow further; bars,
+            // cells and dots stay in it.
+            const float stroke = std::max(1.0f, t.audio.stroke * px);
+            const float overhang = t.audio.mode == skin::Mode::Line || t.audio.mode == skin::Mode::Area
+                                       ? std::ceil(stroke / 2.0f) + 1.0f
+                                       : 0.0f;
             auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
             const float width = std::max(1.0f, t.length * px * spectra);
             ComPtr<IDWriteInlineObject> room;
@@ -2587,6 +2810,7 @@ void SkinView::Backdrop(Built &built, const skin::Panel &panel, float left, floa
         built.plate = true;
         built.glass = panel.glass > 0.0f;
         built.plateArea = D2D1::RoundedRect(rect, radius, radius);
+        built.mirrored = rect;
         ComPtr<ID2D1SolidColorBrush> fill;
         if (SUCCEEDED(dc_->CreateSolidColorBrush(ColorOf(panel.backdropColor, panel.backdrop), &fill))) built.backdrop = fill;
         return;
@@ -2615,7 +2839,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     built.source = panel;
     built.words = words_[index];
     if (panel.free) return BuildFree(built, index, width, height);
-    if (panel.root) return BuildBoxes(built, index, width, height);
+    if (panel.root) return panel.Tilted() ? BuildTilted(built, index, width, height) : BuildBoxes(built, index, width, height);
     const auto &words = words_[index];
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const int alignColumn = panel.align == skin::Align::Auto     ? column
@@ -2635,63 +2859,76 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     const float between = w - 2.0f * margin;
     constexpr float kPastDisplay = 0.25f;
     bool any = false;
-    for (int pass = 0; pass < 3; ++pass) {
-        float shrink = 1.0f;
-        any = false;
-        for (size_t i = 0; i < lines.size(); ++i) {
-            Line &line = lines[i];
-            if (!Lay(line, panel, panel.lines[i], words[i], px)) return false;
-            if (!line.layout) continue;
-            any = true;
-            float wide = line.inkRight - line.inkLeft;
-            if (line.rooms.empty() ||
-                std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker || r.movie; })) {
-                if (wide > between && between > 0.0f) shrink = std::min(shrink, between / wide);
-                continue;
-            }
-            const float over = wide - (w + kPastDisplay);
-            if (over <= 0.0f) continue;
-            float lengths = 0.0f;
-            for (const Line::Room &r : line.rooms)
-                if (!r.ticker && !r.movie) lengths += r.width;
-            if (over < lengths) {  // the spectra can give up that much
-                if (!Lay(line, panel, panel.lines[i], words[i], px, (lengths - over) / lengths)) return false;
-                wide = line.inkRight - line.inkLeft;
-            }
-            if (wide > w + 1.0f) shrink = std::min(shrink, w / wide);  // its text alone is wider
-        }
-        if (shrink >= 1.0f || pass == 2) break;
-        px *= shrink;
-    }
-    if (!any) return true;  // nothing to draw
-
-    // Vertical positions from the first line's baseline. Each further line starts its ink
-    // `gap` below the baseline above it.
     std::vector<float> baselines(lines.size(), 0.0f);
-    float top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f, previous = 0.0f;
-    bool first = true;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const Line &l = lines[i];
-        if (!l.layout) continue;
-        baselines[i] = first ? 0.0f : previous + panel.lines[i].gap * px + (l.baseline - l.inkTop);
-        if (first) top = l.inkTop - l.baseline;
-        bottom = std::max(bottom, baselines[i] + l.inkBottom - l.baseline);
-        previous = lastBaseline = baselines[i] + l.below;
-        first = false;
-    }
-
+    float top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f, before = 0.0f, after = 0.0f, spill = 0.0f;
+    PanelFitting fitting;
     // Each line is placed by a reference point: its left ink edge, its centre or its right edge.
     auto ref = [&](const Line &l) {
         return alignColumn == 0 ? l.coreLeft : alignColumn == 1 ? (l.coreLeft + l.coreRight) / 2.0f : l.coreRight;
     };
-    float before = 0.0f, after = 0.0f, spill = 0.0f;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const Line &l = lines[i];
-        if (!l.layout) continue;
-        before = std::max(before, ref(l) - l.inkLeft);
-        after = std::max(after, l.inkRight - ref(l));
-        const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
-        spill = std::max(spill, l.spill + SpillOf(TurnOf(panel.lines[i].live, ink, px), ink));
+    // Laid out, then, on a display narrower than the one it is taken to be made for, moved in from its
+    // side and laid out again smaller about the point its anchor holds while its ink reaches past the
+    // sides further than it would there (PanelFit); one as wide as the display is centred on it
+    // instead (PanelShift).
+    for (int fit = 0;; ++fit) {
+        for (int pass = 0; pass < 3; ++pass) {
+            float shrink = 1.0f;
+            any = false;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                Line &line = lines[i];
+                if (!Lay(line, panel, panel.lines[i], words[i], px)) return false;
+                if (!line.layout) continue;
+                any = true;
+                float wide = line.inkRight - line.inkLeft;
+                if (line.rooms.empty() ||
+                    std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker || r.movie; })) {
+                    if (wide > between && between > 0.0f) shrink = std::min(shrink, between / wide);
+                    continue;
+                }
+                const float over = wide - (w + kPastDisplay);
+                if (over <= 0.0f) continue;
+                float lengths = 0.0f;
+                for (const Line::Room &r : line.rooms)
+                    if (!r.ticker && !r.movie) lengths += r.width;
+                if (over < lengths) {  // the spectra can give up that much
+                    if (!Lay(line, panel, panel.lines[i], words[i], px, (lengths - over) / lengths)) return false;
+                    wide = line.inkRight - line.inkLeft;
+                }
+                if (wide > w + 1.0f) shrink = std::min(shrink, w / wide);  // its text alone is wider
+            }
+            if (shrink >= 1.0f || pass == 2) break;
+            px *= shrink;
+        }
+        if (!any) return true;  // nothing to draw
+
+        // Vertical positions from the first line's baseline. Each further line starts its ink
+        // `gap` below the baseline above it.
+        std::fill(baselines.begin(), baselines.end(), 0.0f);
+        top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f;
+        float previous = 0.0f;
+        bool first = true;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Line &l = lines[i];
+            if (!l.layout) continue;
+            baselines[i] = first ? 0.0f : previous + panel.lines[i].gap * px + (l.baseline - l.inkTop);
+            if (first) top = l.inkTop - l.baseline;
+            bottom = std::max(bottom, baselines[i] + l.inkBottom - l.baseline);
+            previous = lastBaseline = baselines[i] + l.below;
+            first = false;
+        }
+
+        before = 0.0f, after = 0.0f, spill = 0.0f;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Line &l = lines[i];
+            if (!l.layout) continue;
+            before = std::max(before, ref(l) - l.inkLeft);
+            after = std::max(after, l.inkRight - ref(l));
+            const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
+            spill = std::max(spill, l.spill + SpillOf(TurnOf(panel.lines[i].live, ink, px), ink));
+        }
+        fitting = before + after < w ? PanelFit(column, panel.offsetX, panel.margin, before, after, w, h) : PanelFitting{};
+        if (fitting.scale >= 1.0f || fit == 3) break;
+        px *= fitting.scale;
     }
     float reach = 0.05f;
     for (const skin::Shadow &s : panel.shadows)
@@ -2722,7 +2959,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     if (FAILED(hr)) return false;
     Rooms(built, index, lines, size, px);
 
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
     const float refY = row == 0 ? top : row == 1 ? (top + lastBaseline) / 2.0f : lastBaseline;
     built.at = D2D1::Point2F(std::floor(anchorX - refX), std::floor(anchorY - (originY + refY)));
@@ -2795,44 +3032,58 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
     const float margin = panel.margin / 100.0f * std::min(w, h);
-    const float px = h * panel.size / 100.0f;
+    float px = h * panel.size / 100.0f;
     std::vector<Line> lines(panel.lines.size());
     // Each line's box -- its words' layout box, or the ink of shapes and images alone -- with the
     // point its origin names put at its x and y, in pixels from the panel's top left.
     std::vector<D2D1_RECT_F> boxes(lines.size());
     std::vector<bool> placed(lines.size(), false);
     float left = FLT_MAX, upper = FLT_MAX, right = -FLT_MAX, lower = -FLT_MAX, spill = 0.0f;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        Line &l = lines[i];
-        if (!Lay(l, panel, panel.lines[i], words[i], px) || !l.layout) continue;
-        const skin::Line &source = panel.lines[i];
-        // An element written straight in the panel carries its own place.
-        const skin::Live &where = source.wraps && !source.texts.empty() ? source.texts.front().live : source.live;
-        const D2D1_RECT_F own = l.words ? D2D1::RectF(0, 0, l.boxWidth, l.boxHeight)
-                                        : D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
-        const D2D1_POINT_2F o = OriginOf(own, where.origin);
-        const float dx = where.x * px - o.x, dy = where.y * px - o.y;
-        boxes[i] = D2D1::RectF(own.left + dx, own.top + dy, own.right + dx, own.bottom + dy);
-        placed[i] = true;
-        left = std::min(left, boxes[i].left), upper = std::min(upper, boxes[i].top);
-        right = std::max(right, boxes[i].right), lower = std::max(lower, boxes[i].bottom);
-        // Its ink may reach past its box; a line turned as a whole turns about its box.
-        const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft + dx, l.inkTop + dy, l.inkRight + dx, l.inkBottom + dy);
-        spill = std::max({spill, boxes[i].left - ink.left, ink.right - boxes[i].right, boxes[i].top - ink.top,
-                          ink.bottom - boxes[i].bottom});
-        spill = std::max(spill, l.spill + SpillOf(TurnOf(source.live, boxes[i], px), boxes[i]));
-    }
-    if (left > right) return true;  // nothing to draw
-    if (panel.width > 0.0f && panel.height > 0.0f) {  // its own box
-        left = 0.0f, upper = 0.0f, right = panel.width * px, lower = panel.height * px;
-    }
-    // What lies outside its box is still drawn: the bitmap reaches as far as the farthest line.
-    float reachLeft = left, reachTop = upper, reachRight = right, reachBottom = lower;
-    for (size_t i = 0; i < lines.size(); ++i)
-        if (placed[i]) {
-            reachLeft = std::min(reachLeft, boxes[i].left), reachTop = std::min(reachTop, boxes[i].top);
-            reachRight = std::max(reachRight, boxes[i].right), reachBottom = std::max(reachBottom, boxes[i].bottom);
+    float reachLeft = 0.0f, reachTop = 0.0f, reachRight = 0.0f, reachBottom = 0.0f;
+    PanelFitting fitting;
+    // Laid out, then, on a display narrower than the one it is taken to be made for, moved in from its
+    // side and laid out again smaller about the point its anchor holds while it reaches past the
+    // sides further than it would there (PanelFit); one as wide as the display is centred on it
+    // instead (PanelShift).
+    for (int fit = 0;; ++fit) {
+        std::fill(placed.begin(), placed.end(), false);
+        left = FLT_MAX, upper = FLT_MAX, right = -FLT_MAX, lower = -FLT_MAX, spill = 0.0f;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            Line &l = lines[i];
+            if (!Lay(l, panel, panel.lines[i], words[i], px) || !l.layout) continue;
+            const skin::Line &source = panel.lines[i];
+            // An element written straight in the panel carries its own place.
+            const skin::Live &where = source.wraps && !source.texts.empty() ? source.texts.front().live : source.live;
+            const D2D1_RECT_F own = l.words ? D2D1::RectF(0, 0, l.boxWidth, l.boxHeight)
+                                            : D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
+            const D2D1_POINT_2F o = OriginOf(own, where.origin);
+            const float dx = where.x * px - o.x, dy = where.y * px - o.y;
+            boxes[i] = D2D1::RectF(own.left + dx, own.top + dy, own.right + dx, own.bottom + dy);
+            placed[i] = true;
+            left = std::min(left, boxes[i].left), upper = std::min(upper, boxes[i].top);
+            right = std::max(right, boxes[i].right), lower = std::max(lower, boxes[i].bottom);
+            // Its ink may reach past its box; a line turned as a whole turns about its box.
+            const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft + dx, l.inkTop + dy, l.inkRight + dx, l.inkBottom + dy);
+            spill = std::max({spill, boxes[i].left - ink.left, ink.right - boxes[i].right, boxes[i].top - ink.top,
+                              ink.bottom - boxes[i].bottom});
+            spill = std::max(spill, l.spill + SpillOf(TurnOf(source.live, boxes[i], px), boxes[i]));
         }
+        if (left > right) return true;  // nothing to draw
+        if (panel.width > 0.0f && panel.height > 0.0f) {  // its own box
+            left = 0.0f, upper = 0.0f, right = panel.width * px, lower = panel.height * px;
+        }
+        // What lies outside its box is still drawn: the bitmap reaches as far as the farthest line.
+        reachLeft = left, reachTop = upper, reachRight = right, reachBottom = lower;
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (placed[i]) {
+                reachLeft = std::min(reachLeft, boxes[i].left), reachTop = std::min(reachTop, boxes[i].top);
+                reachRight = std::max(reachRight, boxes[i].right), reachBottom = std::max(reachBottom, boxes[i].bottom);
+            }
+        const float held = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
+        fitting = right - left < w ? PanelFit(column, panel.offsetX, panel.margin, held - reachLeft, reachRight - held, w, h) : PanelFitting{};
+        if (fitting.scale >= 1.0f || fit == 3) break;
+        px *= fitting.scale;
+    }
     float reach = 0.05f;
     for (const skin::Shadow &s : panel.shadows)
         reach = std::max(reach, s.blur * 3.0f + std::max(std::fabs(s.x), std::fabs(s.y)));
@@ -2865,7 +3116,7 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     Rooms(built, index, lines, size, px);
 
     // Placed by its box as a flow panel is by its ink.
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
     const float boxX = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
     const float boxY = row == 0 ? upper : row == 1 ? (upper + lower) / 2.0f : lower;
@@ -2944,15 +3195,23 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     const skin::Spectrum &a = text.audio;
     const D2D1_RECT_F &box = place.box;
     const float middle = (box.top + box.bottom) / 2.0f;
+    // Bars, cells and dots, each of which can take the one colour its height reads off the gradient.
+    const bool pieces = a.mode == skin::Mode::Bars || a.mode == skin::Mode::Blocks || a.mode == skin::Mode::Dots;
+    // A ring's line or area has no bars to lay a gradient along: its colours lie round the ring's
+    // centre, from where the bands start to where they reach (RadialBrush). An area under its own
+    // gradient is drawn in slices that each have theirs (DrawSpectrum).
+    const bool slices = a.gradient == skin::Gradient::Own && a.mode == skin::Mode::Area;
+    place.radial = a.ring && !pieces && !slices && a.gradient != skin::Gradient::Horizontal && a.stops.size() > 1;
     // Along the gradient: left to right, or from where the bands start toward where they reach --
     // up from the bottom, down from the top, or out from the middle. Beyond its ends the gradient
     // comes back mirrored: both ways from the middle then look alike, and colours that flow along
-    // it never jump. A line or an area has no bars to colour by their height, so is coloured as
-    // vertical.
+    // it never jump. A line or an area in a row has no bars to colour by their height, so is
+    // coloured as vertical. Where each thing drawn has the whole gradient, its ends are moved to that
+    // thing's own as it is drawn.
     if (a.gradient == skin::Gradient::Horizontal) {
         place.start = D2D1::Point2F(box.left, middle);
         place.end = D2D1::Point2F(box.right, middle);
-    } else if (a.mode == skin::Mode::Ring) {
+    } else if (a.ring) {
         // A ring's bars are drawn each in a frame of its own, standing up from the centre (DrawSpectrum):
         // along them, from where they start to where they reach.
         float inner = 0.0f, outer = 0.0f;
@@ -2970,12 +3229,16 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
         place.start = D2D1::Point2F(box.left, box.bottom);
         place.end = D2D1::Point2F(box.left, box.top);
     }
-    // Bars coloured by their height take one plain colour each, set as they are drawn.
-    place.linear = a.stops.size() > 1 &&
-                   !(a.gradient == skin::Gradient::Level && (a.mode == skin::Mode::Bars || a.mode == skin::Mode::Ring));
+    // Pieces coloured by their height take one plain colour each, set as they are drawn.
+    place.linear = a.stops.size() > 1 && !place.radial && !(a.gradient == skin::Gradient::Level && pieces);
+    // Dots that each have the whole gradient have it over their own size, and all else along its ends here.
     std::vector<D2D1_GRADIENT_STOP> stops;
-    for (const skin::Stop &s : a.stops) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
+    const float run = a.gradient == skin::Gradient::Own && a.mode == skin::Mode::Dots
+                          ? DotSize(box, a)
+                          : std::hypot(place.end.x - place.start.x, place.end.y - place.start.y);
+    for (const skin::Stop &s : Smooth(a.stops, run)) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
     auto make = [&](ComPtr<ID2D1Brush> *out) {
+        if (place.radial) return (*out = RadialBrush(dc_.Get(), box, a, 0.0f)) != nullptr;
         if (!place.linear) {
             ComPtr<ID2D1SolidColorBrush> solid;
             if (FAILED(dc_->CreateSolidColorBrush(stops.front().color, &solid))) return false;
@@ -2995,50 +3258,145 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     return !stops.empty() && make(&place.fill) && make(&place.peak);
 }
 
+// `line` drawn `width` wide with the gradient across it, from its foot's side to the other, at `alpha`.
+// `side` is all of one side of the line, the one its foot is on when `footSide`, reaching far past it
+// everywhere but at the line itself. Blurred, it thins evenly from one edge of the line to the other,
+// so that how much of it is left says how far across a pixel is, however the line bends; a table turns
+// that into the gradient's colours, and the line as it is drawn plainly cuts them out.
+bool SkinView::DrawAcross(ID2D1Geometry *line, ID2D1Geometry *side, bool footSide, float width, const std::vector<skin::Stop> &stops,
+                          float phase, float alpha) {
+    D2D1_MATRIX_3X2_F world;
+    dc_->GetTransform(&world);
+    // In the target's own pixels, so that the blur is as fine as they are.
+    const float scale = std::sqrt(std::abs(world._11 * world._22 - world._12 * world._21));
+    const float across = width * scale, deviation = std::max(0.4f, across / 4.0f);
+    ComPtr<ID2D1Image> target;
+    ComPtr<ID2D1SolidColorBrush> white;
+    ComPtr<ID2D1CommandList> cut, filled;
+    dc_->GetTarget(&target);
+    if (!target || scale <= 0.0f || FAILED(dc_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &white)) ||
+        FAILED(dc_->CreateCommandList(&cut)) || FAILED(dc_->CreateCommandList(&filled)))
+        return false;
+    dc_->SetTarget(cut.Get());
+    dc_->DrawGeometry(line, white.Get(), width, round_.Get());
+    dc_->SetTarget(filled.Get());
+    dc_->FillGeometry(side, white.Get());
+    dc_->SetTarget(target.Get());
+    D2D1_RECT_F bounds{};
+    if (FAILED(cut->Close()) || FAILED(filled->Close()) || FAILED(line->GetWidenedBounds(width, round_.Get(), world, &bounds))) return false;
+    ComPtr<ID2D1Effect> blur, share, table, crop, inside;
+    if (FAILED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur)) || FAILED(dc_->CreateEffect(CLSID_D2D1ColorMatrix, &share)) ||
+        FAILED(dc_->CreateEffect(CLSID_D2D1TableTransfer, &table)) || FAILED(dc_->CreateEffect(CLSID_D2D1Crop, &crop)) ||
+        FAILED(dc_->CreateEffect(CLSID_D2D1Composite, &inside)))
+        return false;
+    // In half floats: across a wide line eight bits would show as steps.
+    for (ID2D1Effect *e : {blur.Get(), share.Get(), table.Get()}) e->SetValue(D2D1_PROPERTY_PRECISION, D2D1_BUFFER_PRECISION_16BPC_FLOAT);
+    blur->SetInput(0, filled.Get());
+    blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, deviation);
+    // What is left of it as every channel, each then looked up in a table of its own.
+    share->SetInputEffect(0, blur.Get());
+    share->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, D2D1::Matrix5x4F(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0));
+    const std::vector<float> &from = FromEdge();
+    const std::vector<skin::Stop> colors = Smooth(stops, across);
+    std::vector<float> channels[4];
+    for (std::vector<float> &c : channels) c.resize(from.size());
+    for (size_t i = 0; i < from.size(); ++i) {
+        const float toFoot = from[i] * deviation * (footSide ? 1.0f : -1.0f);
+        const D2D1_COLOR_F c = ColorAt(colors, Mirrored(std::clamp(0.5f - toFoot / across, 0.0f, 1.0f) + 2.0f * phase));
+        channels[0][i] = c.r, channels[1][i] = c.g, channels[2][i] = c.b, channels[3][i] = c.a * alpha;
+    }
+    table->SetInputEffect(0, share.Get());
+    const D2D1_TABLETRANSFER_PROP tables[] = {D2D1_TABLETRANSFER_PROP_RED_TABLE, D2D1_TABLETRANSFER_PROP_GREEN_TABLE,
+                                              D2D1_TABLETRANSFER_PROP_BLUE_TABLE, D2D1_TABLETRANSFER_PROP_ALPHA_TABLE};
+    for (size_t i = 0; i < 4; ++i)
+        table->SetValue(tables[i], (const BYTE *)channels[i].data(), (UINT32)(channels[i].size() * sizeof(float)));
+    // Nothing at all has a colour of the gradient too, so it goes on for ever: no further than the line.
+    crop->SetInputEffect(0, table.Get());
+    crop->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(std::floor(bounds.left) - 2.0f, std::floor(bounds.top) - 2.0f,
+                                                       std::ceil(bounds.right) + 2.0f, std::ceil(bounds.bottom) + 2.0f));
+    inside->SetInput(0, cut.Get());
+    inside->SetInputEffect(1, crop.Get());
+    inside->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_SOURCE_IN);
+    dc_->SetTransform(D2D1::Matrix3x2F::Identity());
+    dc_->DrawImage(inside.Get());
+    dc_->SetTransform(world);
+    return true;
+}
+
+// The opacity a spectrum is drawn at: while nothing is heard it fades to its idle opacity.
+static float OpacityOf(const skin::Text &text, const spectrum::Bands &bands) {
+    const float idle = std::clamp(text.audio.idleOpacity, 0.0f, 1.0f);
+    return std::clamp(text.opacity, 0.0f, 1.0f) * (idle + (1.0f - idle) * bands.presence());
+}
+
 void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px) {
     const skin::Spectrum &a = text.audio;
     const spectrum::Bands &bands = spectra_[place.audio].bands;
-    // While nothing is heard it fades to its idle opacity.
-    const float idle = std::clamp(a.idleOpacity, 0.0f, 1.0f);
-    const float alpha = std::clamp(text.opacity, 0.0f, 1.0f) * (idle + (1.0f - idle) * bands.presence());
+    const float alpha = OpacityOf(text, bands);
     if (alpha <= 0.0f) return;
     const int n = std::clamp(a.bands, 1, 256);
     const std::vector<float> &levels = bands.levels(), &peaks = bands.peaks();
-    // The band shown at position j: in order from the left, reversed with the bass at the right,
-    // and with the bass in the middle each band twice, mirrored about it.
+    // The band shown at position j: in order from the left (from the top of a ring, clockwise),
+    // reversed with the bass at the right, and with the bass in the middle each band twice,
+    // mirrored about it.
     auto bandAt = [&](int j) {
         if (a.bass == skin::Bass::Right) return (size_t)(n - 1 - j);
         if (a.bass == skin::Bass::Middle) return (size_t)(std::abs(2 * j - (n - 1)) / 2);
         return (size_t)j;
     };
-    // How far a band reaches, as a share of the height: its rest, and above it its level.
+    // How far a band reaches, as a share of its whole reach: its rest, and above it its level.
     const float rest = std::clamp(a.floor, 0.0f, 1.0f);
     auto reach = [&](const std::vector<float> &of, size_t k) {
         return rest + (1.0f - rest) * std::clamp(k < of.size() ? of[k] : 0.0f, 0.0f, 1.0f);
     };
     const D2D1_RECT_F &box = place.box;
-    const float width = box.right - box.left, height = box.bottom - box.top, slot = width / (float)n;
     const float middle = (box.top + box.bottom) / 2.0f;
-    // Where a band reaching `share` of the height spans, top to bottom.
-    auto span = [&](float share, float *top, float *bottom) {
-        const float h = share * height;
-        if (a.direction == skin::Direction::Down) *top = box.top, *bottom = box.top + h;
-        else if (a.direction == skin::Direction::Both) *top = middle - h / 2.0f, *bottom = middle + h / 2.0f;
-        else *top = box.bottom - h, *bottom = box.bottom;
-    };
-    place.fill->SetOpacity(alpha);
+    ID2D1Brush *fill = place.fill.Get(), *peak = place.peak.Get();
+    fill->SetOpacity(alpha);
     // Flowing colours: the gradient slides along itself, to its end and (mirrored) back, once in
     // `flow` seconds, on the view's clock, so they stop with it when the component holds still.
     const float phase = a.flow > 0.0f ? (float)std::fmod(Now(), (double)a.flow) / a.flow : 0.0f;
     if (place.linear)
-        for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()}) {
+        for (ID2D1Brush *brush : {fill, peak}) {
             ComPtr<ID2D1LinearGradientBrush> linear;
             if (!brush || FAILED(brush->QueryInterface(IID_PPV_ARGS(&linear)))) continue;
             const float dx = (place.end.x - place.start.x) * 2.0f * phase, dy = (place.end.y - place.start.y) * 2.0f * phase;
             linear->SetStartPoint(D2D1::Point2F(place.start.x + dx, place.start.y + dy));
             linear->SetEndPoint(D2D1::Point2F(place.end.x + dx, place.end.y + dy));
         }
-    // Bars coloured by their height: the colour the gradient has that far along (moved by the flow).
+    // Where each thing drawn has the whole gradient: its ends, moved by the flow, put from `from` to `to`.
+    const bool own = a.gradient == skin::Gradient::Own && a.stops.size() > 1;
+    auto over = [&](ID2D1Brush *brush, D2D1_POINT_2F from, D2D1_POINT_2F to) {
+        ComPtr<ID2D1LinearGradientBrush> linear;
+        if (!own || !brush || FAILED(brush->QueryInterface(IID_PPV_ARGS(&linear)))) return;
+        if (std::hypot(to.x - from.x, to.y - from.y) < 1.0f) to.y = from.y - (to.y > from.y ? -1.0f : 1.0f);
+        const float dx = (to.x - from.x) * 2.0f * phase, dy = (to.y - from.y) * 2.0f * phase;
+        linear->SetStartPoint(D2D1::Point2F(from.x + dx, from.y + dy));
+        linear->SetEndPoint(D2D1::Point2F(to.x + dx, to.y + dy));
+    };
+    // The gradient over a slice of an area, about `x`: from its foot at `foot` to its top at `top`, which
+    // slopes by `slope` there. Its colours lie sloping as they do halfway up, so that they meet those of
+    // the slices beside it without steps.
+    auto leaning = [&](float x, float foot, float top, float slope) {
+        const float m = slope * 0.5f, up = (std::abs(top - foot) < 1.0f ? (top < foot ? -1.0f : 1.0f) : top - foot) / (1.0f + m * m);
+        over(fill, D2D1::Point2F(x, foot), D2D1::Point2F(x - m * up, foot + up));
+    };
+    // An area filled in slices, each of rectangles that `slice` fills with the gradient over it, cut to the
+    // area. The slices' edges are not softened and one replaces what it covers of another, so that no
+    // seam shows between them.
+    auto sliced = [&](ID2D1Geometry *shape, size_t count, const std::function<void(size_t)> &slice) {
+        D2D1_MATRIX_3X2_F before;
+        dc_->GetTransform(&before);
+        dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape), nullptr);
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        for (size_t i = 0; i < count; ++i) slice(i);
+        dc_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        dc_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc_->SetTransform(before);
+        dc_->PopLayer();
+    };
+    // Pieces coloured by their height: the colour the gradient has that far along (moved by the flow).
     const bool byHeight = a.gradient == skin::Gradient::Level && a.stops.size() > 1;
     auto paint = [&](ID2D1Brush *brush, float share) {
         ComPtr<ID2D1SolidColorBrush> solid;
@@ -3047,184 +3405,429 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
         return brush;
     };
 
-    if (a.mode == skin::Mode::Ring) {
-        // Bars round a circle in the box, the first at the top and on clockwise: out from the inner
-        // circle (up), in from the outer one (down), or both ways from the circle between them. Each
-        // is drawn as a bar standing up from the centre in a frame of its own, turned to its place. A
-        // vertical gradient is laid along each bar in that frame (Brushes), so it turns with it; a
-        // horizontal one is turned back, so that it lies across the box as it does under bars in a row.
-        float inner = 0.0f, outer = 0.0f;
-        RingOf(box, a, &inner, &outer);
-        const float room = outer - inner;
-        const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
-        auto radial = [&](float share, float *nearest, float *farthest) {
-            const float h = share * room;
-            if (a.direction == skin::Direction::Down) *nearest = outer - h, *farthest = outer;
-            else if (a.direction == skin::Direction::Both) *nearest = (inner + outer - h) / 2.0f, *farthest = (inner + outer + h) / 2.0f;
-            else *nearest = inner, *farthest = inner + h;
-        };
-        const float turn = 360.0f / (float)n;  // degrees
-        // As wide as the room between neighbours on the inner circle leaves, so that none meet there.
-        const float chord = 2.0f * std::max(inner, 1.0f) * std::sin(3.14159265f / (float)n);
-        const float bar = std::max(1.0f, chord * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
-        const float corner = std::clamp(text.radius, 0.0f, 0.5f) * bar;
-        const bool across = place.linear && a.gradient == skin::Gradient::Horizontal;
-        D2D1_MATRIX_3X2_F before;
-        dc_->GetTransform(&before);
-        // Turns the frame to the bar at `j`, and a gradient across the box back with it.
-        auto frame = [&](int j, ID2D1Brush *brush) {
-            const D2D1::Matrix3x2F m = D2D1::Matrix3x2F::Rotation(turn * (float)j) * D2D1::Matrix3x2F::Translation(centre.x, centre.y);
-            dc_->SetTransform(m * before);
-            if (!across) return;
-            D2D1::Matrix3x2F back = m;
-            if (back.Invert()) brush->SetTransform(back);
-        };
-        for (int j = 0; j < n; ++j) {
-            const float share = reach(levels, bandAt(j));
-            float nearest = 0.0f, farthest = 0.0f;
-            radial(share, &nearest, &farthest);
-            ID2D1Brush *brush = paint(place.fill.Get(), share);
-            frame(j, brush);
-            const float r = std::min(corner, (farthest - nearest) / 2.0f);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -farthest, bar / 2.0f, -nearest), r, r), brush);
+    // Where the bands lie. Each has a lane, from its foot to as far as it can reach: in a row the
+    // box's height, up from its bottom, down from its top, or both ways from its middle (half as far
+    // each way); in a ring the distance between its circles, out from the inner one, in from the
+    // outer one, or both ways from the circle between them. A row's lanes stand side by side; a
+    // ring's are each drawn standing up from its centre in a frame of their own, turned to their
+    // place, the first at the top and on clockwise, the whole ring turned on by its spin.
+    float inner = 0.0f, outer = 0.0f;
+    if (a.ring) RingOf(box, a, &inner, &outer);
+    const bool both = a.direction == skin::Direction::Both, down = a.direction == skin::Direction::Down;
+    const float room = a.ring ? outer - inner : box.bottom - box.top;
+    const float length = both ? room / 2.0f : room;  // of a lane, each way
+    // Along a lane, y grows from its foot by `sign` (and, both ways, by its opposite too).
+    const float foot = a.ring ? (down ? -outer : both ? -(inner + outer) / 2.0f : -inner) : (down ? box.top : both ? middle : box.bottom);
+    const float sign = down ? 1.0f : -1.0f;
+    // Each band's part of the row, or of the ring's inner circle, so that none meet there; and how
+    // wide a lane is, leaving its gap.
+    const float slot = a.ring ? 2.0f * std::max(inner, 1.0f) * std::sin(3.14159265f / (float)n) : (box.right - box.left) / (float)n;
+    const float wide = std::max(1.0f, slot * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
+    const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+    const float turn = 360.0f / (float)n;  // degrees
+    const float spin = a.ring && a.spin != 0.0f ? 360.0f * (float)(std::fmod(Now(), (double)std::abs(a.spin)) / a.spin) : 0.0f;
+
+    if (a.mode == skin::Mode::Line || a.mode == skin::Mode::Area) {
+        if (!factory_) return;
+        if (a.ring) {
+            // A closed line round the ring, or the area between it and the circle the bands start
+            // from; both ways, a second line as far in, and the area between the two. How far out it
+            // lies is read at many angles, so that it is a circle bent out and in, smooth however few
+            // the bands or crests.
+            //
+            // With waves it is one even wave round the ring, that many crests, all of them alike, out
+            // and in about a circle a quarter of the reach out: the wave grows and settles together with
+            // how loud the whole sound is, from gentle at rest to the whole of that quarter either way,
+            // and travels round the ring once in `drift` seconds, on the view's clock, clockwise
+            // (anticlockwise below 0). How loud is the bands' level turned back from decibels to
+            // amplitude and averaged, so that the loudest bands lead it, a beat swells the whole wave
+            // and ordinary loudness keeps it gentle. Without waves the line lies as far out as the
+            // bands themselves reach, smoothed across a few neighbours so that no band makes a tooth of
+            // its own.
+            const int waves = std::clamp(a.waves, 0, 32);
+            const int count = std::max({240, 3 * n, 24 * waves});
+            std::vector<float> outline;
+            if (waves) {
+                float loud = 0.0f;
+                for (const float l : levels) {
+                    const float level = std::clamp(l, 0.0f, 1.0f);
+                    if (level > 0.0f) loud += std::pow(10.0f, (level - 1.0f) * spectrum::kLevelDecibels / 20.0f);
+                }
+                if (!levels.empty()) loud /= (float)levels.size();
+                const float swing = (rest + (1.0f - rest) * loud) * 0.25f;
+                const float moved = a.drift != 0.0f ? (float)(std::fmod(Now(), (double)std::abs(a.drift)) / a.drift) : 0.0f;
+                outline.resize((size_t)count);
+                for (int i = 0; i < count; ++i) {
+                    const float along = (float)i / (float)count - moved;
+                    outline[(size_t)i] = 0.25f + swing * std::cos(2.0f * 3.14159265f * (float)waves * along);
+                }
+            } else {
+                std::vector<float> shares((size_t)n);
+                for (int j = 0; j < n; ++j) shares[(size_t)j] = reach(levels, bandAt(j));
+                outline = Swells(shares, (float)n / 36.0f, count);
+            }
+            const float slant = spin * 3.14159265f / 180.0f, between = (inner + outer) / 2.0f;
+            std::vector<D2D1_POINT_2F> tips((size_t)count), feet((size_t)count);
+            for (int i = 0; i < count; ++i) {
+                const float angle = slant + 2.0f * 3.14159265f * (float)i / (float)count;
+                const float h = outline[(size_t)i] * length;
+                const float sx = std::sin(angle), cy = std::cos(angle);
+                const float out = down ? outer - h : both ? between + h : inner + h, in = between - h;
+                tips[(size_t)i] = D2D1::Point2F(centre.x + out * sx, centre.y - out * cy);
+                feet[(size_t)i] = D2D1::Point2F(centre.x + in * sx, centre.y - in * cy);
+            }
+            const bool area = a.mode == skin::Mode::Area;
+            ComPtr<ID2D1PathGeometry> path;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+            // The two edges of the area fill only what lies between them.
+            sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            const D2D1_FIGURE_BEGIN begin = area ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
+            Closed(sink.Get(), tips, begin);
+            if (both) Closed(sink.Get(), feet, begin);
+            else if (area) Circle(sink.Get(), centre, down ? outer : inner);
+            if (FAILED(sink->Close())) return;
+            ComPtr<ID2D1Brush> flowing;
+            ID2D1Brush *brush = fill;
+            if (place.radial && phase > 0.0f && (flowing = RadialBrush(dc_.Get(), box, a, phase))) {
+                flowing->SetOpacity(alpha);
+                brush = flowing.Get();
+            }
+            const float width = std::max(1.0f, a.stroke * px);
+            if (area && own) {
+                D2D1_MATRIX_3X2_F before;
+                dc_->GetTransform(&before);
+                // A slice for every two pixels round the outer circle or so, each in a frame of its own as a
+                // band's lane is, and both ways one out from the circle between the two and one in from it.
+                const size_t slices = (size_t)std::clamp((int)std::ceil(outer * 3.14159265f), 240, 720);
+                const float half = outer * std::tan(3.14159265f / (float)slices) + 1.0f, start = down ? outer : both ? between : inner;
+                auto high = [&](float at) {
+                    const float x = (at - std::floor(at)) * (float)count;
+                    const size_t i = (size_t)x % (size_t)count;
+                    const float f = x - std::floor(x);
+                    return (outline[i] * (1.0f - f) + outline[(i + 1) % (size_t)count] * f) * length;
+                };
+                sliced(path.Get(), slices, [&](size_t i) {
+                    const float at = (float)i / (float)slices, step = 0.5f / (float)slices, h = high(at);
+                    const float steep = (high(at + step) - high(at - step)) / (2.0f * 3.14159265f * 2.0f * step);  // a radian
+                    dc_->SetTransform(D2D1::Matrix3x2F::Rotation(spin + 360.0f * at) * D2D1::Matrix3x2F::Translation(centre.x, centre.y) * before);
+                    for (const float s : {down ? -1.0f : 1.0f, -1.0f}) {
+                        const float top = start + s * h;
+                        leaning(0.0f, -start, -top, -s * steep / std::max(1.0f, top));
+                        dc_->FillRectangle(D2D1::RectF(-half, s > 0.0f ? -outer - 1.0f : -start, half, s > 0.0f ? 1.0f - start : std::min(0.0f, 1.0f - inner)), fill);
+                        if (!both) break;
+                    }
+                });
+            } else if (area) {
+                dc_->FillGeometry(path.Get(), brush);
+            } else if (own) {
+                // Each line by itself: from the circle its bands start from outward, or from it inward.
+                for (const std::vector<D2D1_POINT_2F> *edge : {&tips, &feet}) {
+                    if (edge == &feet && !both) break;
+                    ComPtr<ID2D1PathGeometry> one;
+                    ComPtr<ID2D1GeometrySink> to;
+                    if (FAILED(factory_->CreatePathGeometry(&one)) || FAILED(one->Open(&to))) return;
+                    Closed(to.Get(), *edge, D2D1_FIGURE_BEGIN_FILLED);
+                    if (FAILED(to->Close())) return;
+                    if (!DrawAcross(one.Get(), one.Get(), edge == &tips && !down, width, a.stops, phase, alpha))
+                        dc_->DrawGeometry(one.Get(), brush, width, round_.Get());
+                }
+            } else {
+                dc_->DrawGeometry(path.Get(), brush, width, round_.Get());
+            }
+            return;
         }
-        if (a.peak > 0.0f && place.peak) {
-            // A short mark just beyond each bar's highest recent reach, kept inside the ring.
-            place.peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
-            const float mark = std::max(1.5f, std::min(bar * 0.45f, room * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
-            const float r = std::min(corner, mark / 2.0f);
-            auto draw = [&](float from, ID2D1Brush *brush) {
-                from = std::clamp(from, inner, std::max(inner, outer - mark));
-                dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -(from + mark), bar / 2.0f, -from), r, r), brush);
-            };
-            for (int j = 0; j < n; ++j) {
-                const float share = reach(peaks, bandAt(j));
-                float nearest = 0.0f, farthest = 0.0f;
-                radial(share, &nearest, &farthest);
-                ID2D1Brush *brush = paint(place.peak.Get(), share);
-                frame(j, brush);
-                if (a.direction != skin::Direction::Down) draw(farthest + lift, brush);
-                if (a.direction != skin::Direction::Up) draw(nearest - lift - mark, brush);
+        // A line through the bands' tops (and, both ways, their bottoms), flat to the room's ends.
+        const float slotWidth = (box.right - box.left) / (float)n;
+        auto span = [&](float share, float *top, float *bottom) {
+            const float h = share * room;
+            if (down) *top = box.top, *bottom = box.top + h;
+            else if (both) *top = middle - h / 2.0f, *bottom = middle + h / 2.0f;
+            else *top = box.bottom - h, *bottom = box.bottom;
+        };
+        std::vector<D2D1_POINT_2F> upper((size_t)n + 2), lower((size_t)n + 2);
+        for (int j = 0; j < n; ++j) {
+            float top = 0.0f, bottom = 0.0f;
+            span(reach(levels, bandAt(j)), &top, &bottom);
+            const float x = box.left + ((float)j + 0.5f) * slotWidth;
+            upper[(size_t)j + 1] = D2D1::Point2F(x, down ? bottom : top);
+            lower[(size_t)j + 1] = D2D1::Point2F(x, bottom);
+        }
+        for (std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+            (*edge)[0] = D2D1::Point2F(box.left, (*edge)[1].y);
+            edge->back() = D2D1::Point2F(box.right, (*edge)[(size_t)n].y);
+        }
+        const bool area = a.mode == skin::Mode::Area;
+        ComPtr<ID2D1PathGeometry> path;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+        if (area) {
+            // The area between the line and where the bands start, or between the two lines.
+            const float base = down ? box.top : box.bottom;
+            if (both) {
+                sink->BeginFigure(upper.front(), D2D1_FIGURE_BEGIN_FILLED);
+                Through(sink.Get(), upper, false, box.top, box.bottom);
+                sink->AddLine(lower.back());
+                Through(sink.Get(), lower, true, box.top, box.bottom);
+            } else {
+                sink->BeginFigure(D2D1::Point2F(box.left, base), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(upper.front());
+                Through(sink.Get(), upper, false, box.top, box.bottom);
+                sink->AddLine(D2D1::Point2F(box.right, base));
+            }
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        } else {
+            for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+                if (edge == &lower && !both) break;
+                sink->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
+                Through(sink.Get(), *edge, false, box.top, box.bottom);
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
             }
         }
-        dc_->SetTransform(before);
-        if (across)
-            for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()})
-                if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
-        return;
-    }
-
-    if (a.mode == skin::Mode::Bars) {
-        const float bar = std::max(1.0f, slot * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
-        const float corner = std::clamp(text.radius, 0.0f, 0.5f) * bar;
-        for (int j = 0; j < n; ++j) {
-            const float x = box.left + (float)j * slot + (slot - bar) / 2.0f;
-            const float share = reach(levels, bandAt(j));
-            float top = 0.0f, bottom = 0.0f;
-            span(share, &top, &bottom);
-            const float r = std::min(corner, (bottom - top) / 2.0f);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, top, x + bar, bottom), r, r), paint(place.fill.Get(), share));
-        }
-        if (a.peak <= 0.0f || !place.peak) return;
-        // A short mark just beyond each bar's highest recent reach, kept inside the room.
-        place.peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
-        const float mark = std::max(1.5f, std::min(bar * 0.45f, height * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
-        const float r = std::min(corner, mark / 2.0f);
-        auto draw = [&](float x, float y0, ID2D1Brush *brush) {
-            y0 = std::clamp(y0, box.top, box.bottom - mark);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y0, x + bar, y0 + mark), r, r), brush);
-        };
-        for (int j = 0; j < n; ++j) {
-            const float x = box.left + (float)j * slot + (slot - bar) / 2.0f;
-            const float share = reach(peaks, bandAt(j));
-            float top = 0.0f, bottom = 0.0f;
-            span(share, &top, &bottom);
-            ID2D1Brush *brush = paint(place.peak.Get(), share);
-            if (a.direction != skin::Direction::Down) draw(x, top - lift - mark, brush);
-            if (a.direction != skin::Direction::Up) draw(x, bottom + lift, brush);
-        }
-        return;
-    }
-
-    // A line through the bands' tops (and, both ways, their bottoms), flat to the room's ends.
-    if (!factory_) return;
-    std::vector<D2D1_POINT_2F> upper((size_t)n + 2), lower((size_t)n + 2);
-    for (int j = 0; j < n; ++j) {
-        float top = 0.0f, bottom = 0.0f;
-        span(reach(levels, bandAt(j)), &top, &bottom);
-        const float x = box.left + ((float)j + 0.5f) * slot;
-        upper[(size_t)j + 1] = D2D1::Point2F(x, a.direction == skin::Direction::Down ? bottom : top);
-        lower[(size_t)j + 1] = D2D1::Point2F(x, bottom);
-    }
-    for (std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
-        (*edge)[0] = D2D1::Point2F(box.left, (*edge)[1].y);
-        edge->back() = D2D1::Point2F(box.right, (*edge)[(size_t)n].y);
-    }
-    const bool both = a.direction == skin::Direction::Both, area = a.mode == skin::Mode::Area;
-    ComPtr<ID2D1PathGeometry> path;
-    ComPtr<ID2D1GeometrySink> sink;
-    if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
-    if (area) {
-        // The area between the line and where the bands start, or between the two lines.
-        const float base = a.direction == skin::Direction::Down ? box.top : box.bottom;
-        if (both) {
-            sink->BeginFigure(upper.front(), D2D1_FIGURE_BEGIN_FILLED);
-            Through(sink.Get(), upper, false, box.top, box.bottom);
-            sink->AddLine(lower.back());
-            Through(sink.Get(), lower, true, box.top, box.bottom);
+        if (FAILED(sink->Close())) return;
+        if (area && own) {
+            // A slice for every two pixels or so; both ways, one up from the middle and one down from it.
+            const std::vector<D2D1_POINT_2F> edge = Along(upper, box.top, box.bottom, std::clamp((int)std::ceil(slotWidth / 2.0f), 2, 16));
+            const float base = down ? box.top : both ? middle : box.bottom;
+            sliced(path.Get(), edge.size() - 1, [&](size_t i) {
+                const D2D1_POINT_2F a0 = edge[i], a1 = edge[i + 1];
+                const float x = (a0.x + a1.x) / 2.0f, y = (a0.y + a1.y) / 2.0f, slope = (a1.y - a0.y) / std::max(0.01f, a1.x - a0.x);
+                leaning(x, base, y, slope);
+                dc_->FillRectangle(D2D1::RectF(a0.x, box.top - 1.0f, a1.x + 1.0f, both ? middle : box.bottom + 1.0f), fill);
+                if (!both) return;
+                leaning(x, base, 2.0f * middle - y, -slope);
+                dc_->FillRectangle(D2D1::RectF(a0.x, middle, a1.x + 1.0f, box.bottom + 1.0f), fill);
+            });
+        } else if (area) {
+            dc_->FillGeometry(path.Get(), fill);
+        } else if (const float width = std::max(1.0f, a.stroke * px); own) {
+            // Each line by itself, with all that is below it: the side its bands start from, or the other.
+            const float beyond = 2.0f * width + 2.0f;
+            for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+                if (edge == &lower && !both) break;
+                ComPtr<ID2D1PathGeometry> one, below;
+                ComPtr<ID2D1GeometrySink> to, under;
+                if (FAILED(factory_->CreatePathGeometry(&one)) || FAILED(one->Open(&to)) || FAILED(factory_->CreatePathGeometry(&below)) ||
+                    FAILED(below->Open(&under)))
+                    return;
+                to->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
+                Through(to.Get(), *edge, false, box.top, box.bottom);
+                to->EndFigure(D2D1_FIGURE_END_OPEN);
+                under->BeginFigure(D2D1::Point2F(box.left - beyond, box.bottom + beyond), D2D1_FIGURE_BEGIN_FILLED);
+                under->AddLine(D2D1::Point2F(box.left - beyond, edge->front().y));
+                under->AddLine(edge->front());
+                Through(under.Get(), *edge, false, box.top, box.bottom);
+                under->AddLine(D2D1::Point2F(box.right + beyond, edge->back().y));
+                under->AddLine(D2D1::Point2F(box.right + beyond, box.bottom + beyond));
+                under->EndFigure(D2D1_FIGURE_END_CLOSED);
+                if (FAILED(to->Close()) || FAILED(under->Close())) return;
+                if (!DrawAcross(one.Get(), below.Get(), edge == &upper && !down, width, a.stops, phase, alpha))
+                    dc_->DrawGeometry(one.Get(), fill, width, round_.Get());
+            }
         } else {
-            sink->BeginFigure(D2D1::Point2F(box.left, base), D2D1_FIGURE_BEGIN_FILLED);
-            sink->AddLine(upper.front());
-            Through(sink.Get(), upper, false, box.top, box.bottom);
-            sink->AddLine(D2D1::Point2F(box.right, base));
+            dc_->DrawGeometry(path.Get(), fill, width, round_.Get());
         }
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        return;
+    }
+
+    // Bars, cells and dots: pieces of each lane.
+    D2D1_MATRIX_3X2_F before;
+    dc_->GetTransform(&before);
+    // A gradient across a ring's box is turned back in each lane's frame, so that it lies across the
+    // box as it does under a row.
+    const bool across = a.ring && place.linear && a.gradient == skin::Gradient::Horizontal;
+    // Lane j's left edge: a row's x, or as far left of 0 as it is wide in a ring's frame, turned to
+    // its place (and the brush's gradient across the box turned back with it).
+    auto lane = [&](int j, ID2D1Brush *brush) {
+        if (!a.ring) return box.left + (float)j * slot + (slot - wide) / 2.0f;
+        const D2D1::Matrix3x2F m = D2D1::Matrix3x2F::Rotation(turn * (float)j + spin) * D2D1::Matrix3x2F::Translation(centre.x, centre.y);
+        dc_->SetTransform(m * before);
+        D2D1::Matrix3x2F back = m;
+        if (across && brush && back.Invert()) brush->SetTransform(back);
+        return -wide / 2.0f;
+    };
+    // The part of the lane whose left edge is `x` from `from` to `to` pixels along it, `width` across
+    // its middle, its corners rounded up to `corner`; both ways, the same part on the other side of its
+    // foot too, as one piece where it starts at it. With the gradient over each band, its ends go from the
+    // foot to `top` along the lane.
+    auto piece = [&](float x, float width, float from, float to, float corner, ID2D1Brush *brush, float top) {
+        if (to <= from) return;
+        over(brush, D2D1::Point2F(0.0f, foot), D2D1::Point2F(0.0f, foot + sign * top));
+        const float left = x + (wide - width) / 2.0f, right = left + width;
+        if (both && from <= 0.0f) {
+            const float r = std::min(corner, to);
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, foot - to, right, foot + to), r, r), brush);
+            return;
+        }
+        const float r = std::min(corner, (to - from) / 2.0f);
+        for (const float s : {sign, -sign}) {
+            const float y0 = foot + s * from, y1 = foot + s * to;
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, std::min(y0, y1), right, std::max(y0, y1)), r, r), brush);
+            if (!both) break;
+        }
+    };
+    // A dot of `size` whose far edge is `to` pixels along a lane, not below its foot; both ways, one
+    // on each side, or one on the foot while they would overlap.
+    auto dot = [&](float x, float to, float size, ID2D1Brush *brush) {
+        const float along = std::max(size / 2.0f, to - size / 2.0f), mid = x + wide / 2.0f;
+        if (both && along <= size / 2.0f) {
+            over(brush, D2D1::Point2F(0.0f, foot), D2D1::Point2F(0.0f, foot + sign * size / 2.0f));
+            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot), size / 2.0f, size / 2.0f), brush);
+            return;
+        }
+        for (const float s : {sign, -sign}) {
+            over(brush, D2D1::Point2F(0.0f, foot + s * (along - size / 2.0f)), D2D1::Point2F(0.0f, foot + s * (along + size / 2.0f)));
+            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot + s * along), size / 2.0f, size / 2.0f), brush);
+            if (!both) break;
+        }
+    };
+    const float corner = std::clamp(text.radius, 0.0f, 0.5f) * wide;
+    const float track = std::clamp(a.track, 0.0f, 1.0f);
+    const float size = DotSize(box, a);
+    // Blocks: the lane split into cells, as many as `cells` over the whole reach (half each way),
+    // apart by the gap between lanes, but never so little that they run together nor so much that
+    // they shrink to slivers.
+    const int cells = std::max(1, both ? a.cells / 2 : a.cells);
+    const float pitch = length / (float)cells;
+    const float apart = std::clamp(slot - wide, pitch * 0.15f, pitch * 0.35f), cell = pitch - apart;
+    const float cellCorner = std::clamp(text.radius, 0.0f, 0.5f) * std::min(wide, cell);
+    // As many cells as the band reaches, to the nearest; one at least while it reaches at all, so
+    // that a band at rest shows as a cell, as a bar at rest shows short.
+    auto lit = [&](float share) { return std::clamp((int)std::lround(share * (float)cells), share > 0.0f ? 1 : 0, cells); };
+
+    if (a.mode == skin::Mode::Blocks) {
+        // Cells lit as far as the band reaches, the rest at the track's opacity. Coloured by height,
+        // each cell takes the colour of where it is.
+        for (int j = 0; j < n; ++j) {
+            const float x = lane(j, fill);
+            const int on = lit(reach(levels, bandAt(j)));
+            for (int i = track > 0.0f ? cells - 1 : on - 1; i >= 0; --i) {
+                fill->SetOpacity(i < on ? alpha : alpha * track);
+                const float from = (float)i * pitch + apart / 2.0f;
+                piece(x, wide, from, from + cell, cellCorner, paint(fill, ((float)i + 0.5f) / (float)cells), i < on ? (float)on * pitch : length);
+            }
+        }
+        fill->SetOpacity(alpha);
     } else {
-        for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
-            if (edge == &lower && !both) break;
-            sink->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
-            Through(sink.Get(), *edge, false, box.top, box.bottom);
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        if (track > 0.0f) {
+            // Each band's whole reach, faintly, under it.
+            fill->SetOpacity(alpha * track);
+            for (int j = 0; j < n; ++j) {
+                const float share = reach(levels, bandAt(j));
+                const float x = lane(j, fill);
+                if (a.mode == skin::Mode::Dots) piece(x, size, 0.0f, length, size / 2.0f, paint(fill, share), length);
+                else piece(x, wide, 0.0f, length, corner, paint(fill, share), length);
+            }
+            fill->SetOpacity(alpha);
+        }
+        for (int j = 0; j < n; ++j) {
+            const float share = reach(levels, bandAt(j));
+            const float x = lane(j, fill);
+            if (a.mode == skin::Mode::Dots) dot(x, share * length, size, paint(fill, share));
+            else piece(x, wide, 0.0f, share * length, corner, paint(fill, share), share * length);
         }
     }
-    if (FAILED(sink->Close())) return;
-    if (area) dc_->FillGeometry(path.Get(), place.fill.Get());
-    else dc_->DrawGeometry(path.Get(), place.fill.Get(), std::max(1.0f, a.stroke * px), round_.Get());
+    if (a.peak > 0.0f && peak) {
+        // Where each band reached lately, held briefly: a short mark just beyond a bar, the cell
+        // there, or a dot there; all kept inside the lane.
+        peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
+        const float mark = std::max(1.5f, std::min(wide * 0.45f, room * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
+        for (int j = 0; j < n; ++j) {
+            const float share = reach(peaks, bandAt(j));
+            ID2D1Brush *brush = paint(peak, share);
+            const float x = lane(j, brush);
+            if (a.mode == skin::Mode::Blocks) {
+                const int at = lit(share) - 1;
+                if (at >= lit(reach(levels, bandAt(j)))) {
+                    const float from = (float)at * pitch + apart / 2.0f;
+                    piece(x, wide, from, from + cell, cellCorner, paint(peak, ((float)at + 0.5f) / (float)cells), (float)(at + 1) * pitch);
+                }
+            } else if (a.mode == skin::Mode::Dots) {
+                if (share > reach(levels, bandAt(j))) dot(x, share * length, size, brush);
+            } else {
+                const float from = std::clamp(share * length + lift, 0.0f, std::max(0.0f, length - mark));
+                piece(x, wide, from, from + mark, std::min(corner, mark / 2.0f), brush, from + mark);
+            }
+        }
+    }
+    dc_->SetTransform(before);
+    if (across)
+        for (ID2D1Brush *brush : {fill, peak})
+            if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
-std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
-    std::vector<Bound> out;
-    if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
-    // What is not turned is its own frame.
-    for (Bound &b : out)
-        if (b.rotate == 0.0f) b.frame = b.rect;
+namespace {
+
+D2D1_RECT_F Scaled(const D2D1_RECT_F &r, float by) { return D2D1::RectF(r.left * by, r.top * by, r.right * by, r.bottom * by); }
+
+// All of `r` as it is seen through `p`.
+D2D1_RECT_F SeenBox(const D2D1_RECT_F &r, const tilt::Projection &p) {
+    const tilt::Box b = p.Covers({r.left, r.top, r.right, r.bottom});
+    return D2D1::RectF((float)b.left, (float)b.top, (float)b.right, (float)b.bottom);
+}
+
+// All of a panel's own box, turned as it is, as it is seen through `p`.
+D2D1_RECT_F SeenBox(const SkinView::Bound &own, const tilt::Projection &p) {
+    const D2D1_RECT_F f = own.rotate == 0.0f ? own.rect : own.frame;
+    const double cx = (f.left + f.right) / 2.0, cy = (f.top + f.bottom) / 2.0, a = own.rotate * 3.14159265358979323846 / 180.0;
+    D2D1_RECT_F out = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+    for (const D2D1_POINT_2F &q : {D2D1::Point2F(f.left, f.top), D2D1::Point2F(f.right, f.top), D2D1::Point2F(f.left, f.bottom), D2D1::Point2F(f.right, f.bottom)}) {
+        const double x = q.x - cx, y = q.y - cy;
+        const tilt::Point at = p.At(cx + x * std::cos(a) - y * std::sin(a), cy + x * std::sin(a) + y * std::cos(a));
+        out = D2D1::RectF(std::min(out.left, (float)at.x), std::min(out.top, (float)at.y), std::max(out.right, (float)at.x), std::max(out.bottom, (float)at.y));
+    }
     return out;
+}
+
+}  // namespace
+
+SkinView::Bound SkinView::BoundIn(const Built &b, Bound bound) {
+    // What is not turned is its own frame.
+    if (bound.rotate == 0.0f) bound.frame = bound.rect;
+    if (!b.tilted) return bound;
+    bound.rect = SeenBox(bound, b.tilt);
+    bound.frame = Scaled(bound.frame, 1.0f / b.dense);
+    bound.around = Scaled(bound.around, 1.0f / b.dense);
+    for (int i = 0; i < 3; ++i) bound.holdX[i] /= b.dense, bound.holdY[i] /= b.dense;
+    bound.tilt = b.view;
+    if (bound.mirrored) {
+        Bound::Mirrored &m = *bound.mirrored;
+        m.from = {m.from.x / b.dense, m.from.y / b.dense};
+        m.length /= b.dense, m.across /= b.dense, m.lie.c *= b.dense;
+    }
+    return bound;
 }
 
 std::vector<SkinView::Bound> SkinView::PanelBoxes(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) {
-            out.push_back(b.bounds.empty() ? Bound{} : b.bounds.front());
-            if (out.back().rotate == 0.0f) out.back().frame = out.back().rect;
-        }
+        for (const Built &b : slots_[slot].panels) out.push_back(b.bounds.empty() ? Bound{} : BoundIn(b, b.bounds.front()));
     return out;
 }
 
 std::vector<SkinView::Region> SkinView::Regions(size_t slot) const {
     std::vector<Region> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.regions.begin(), b.regions.end());
+        for (const Built &b : slots_[slot].panels)
+            for (Region r : b.regions) {
+                if (b.tilted) {
+                    const float by = 1.0f / b.dense;
+                    r.rect = Scaled(r.rect, by);
+                    r.from = D2D1::Point2F(r.from.x * by, r.from.y * by), r.to = D2D1::Point2F(r.to.x * by, r.to.y * by);
+                    r.tilt = b.view;
+                }
+                out.push_back(std::move(r));
+            }
     return out;
 }
 
 namespace {
 
-// How far in a panel is, 0 to 1, `seconds` after the wallpaper came up.
+// How far in a panel is, 0 to 1, `seconds` after the wallpaper came up: its entrance begins once
+// the person's delay and then the panel's own enter-delay have passed.
 float Arrived(const skin::Panel &panel, float seconds) {
     if (seconds < 0.0f) return 1.0f;
-    const float t = seconds - panel.enterDelay;
+    const float t = seconds - panel.delay - panel.enterDelay;
     if (panel.enter == skin::Enter::None || panel.enterDuration <= 0.0f) return t >= 0.0f ? 1.0f : 0.0f;
     return std::clamp(t / panel.enterDuration, 0.0f, 1.0f);
 }
@@ -3252,8 +3855,14 @@ bool SkinView::Entering() const {
 namespace {
 
 // How far the eye is from a reflection that is folded about its edge, in em: the perspective a
-// fold shows. The same at every size of component, so a fold looks the same however large it is.
+// fold shows (skin::Reflection::perspective 1; twice it, from half as far). The same at every size of
+// component, so a fold looks the same however large it is.
 constexpr float kReflectionDepth = 12.0f;
+// The least perspective worked out, from so far away that nothing of it is seen: none.
+constexpr float kLeastPerspective = 0.001f;
+// The most its far end is enlarged: a tall panel folded towards an eye close by would reach it, and
+// past it has no picture.
+constexpr float kMostEnlarged = 5.0f;
 // The 3D perspective effect's rotation about x for a fold of +1 degree: positive folds towards
 // the viewer.
 constexpr float kFoldSign = 1.0f;
@@ -3261,7 +3870,8 @@ constexpr float kFoldSign = 1.0f;
 // Where a panel's reflection goes. Its own frame has u running along the edge from `from` and d
 // going into the box from the edge: `into` takes the target's pixels to that frame, mirrored, so
 // that what lies d into the box is drawn d beyond the edge; `out` takes it back, `gap` beyond the
-// edge. Everything is on whole pixels, so that an unfolded reflection is its panel's pixels exactly.
+// edge. Everything is on whole pixels, so that an unfolded reflection is its panel's pixels exactly,
+// unless it turns with a panel that is turned by anything but quarters (`slanted`).
 struct Mirror {
     D2D1_POINT_2F from{}, along{}, outward{};
     float length = 0.0f;  // of the edge
@@ -3269,15 +3879,75 @@ struct Mirror {
     float reach = 0.0f;   // how far into the box it shows: the fade, or the whole box if that is less
     float uLow = 0.0f, uHigh = 0.0f;  // the u that what the panel draws covers
     float depth = 0.0f, blur = 0.0f;  // pixels
+    float skew = 0.0f;  // how far along the edge it goes to a side for each pixel away from it, once folded
+    float across = 0.0f;  // of all the box, across the edge
+    // How it lies in its own frame, about the middle of the edge, its `c` per pixel: as its corners lay it
+    // (`laid`), or as it is folded and slanted.
+    tilt::Lie lie;
+    bool laid = false;
+    tilt::Projection Laid() const {
+        return tilt::Projection::Move(-length / 2.0, 0).Then({1, lie.s, 0, 0, lie.b, 0, 0, lie.c, 1}).Then(tilt::Projection::Move(length / 2.0, 0));
+    }
     D2D1_MATRIX_3X2_F into{}, out{};
+    bool slanted = false;
+    // In its own frame, folded: from straight out from the edge to slanted.
+    D2D1_MATRIX_3X2_F Skewed() const { return D2D1::Matrix3x2F(1.0f, 0.0f, skew, 1.0f, 0.0f, 0.0f); }
 };
 
-// `box` is what it is mirrored across, `area` all that the panel draws, both in the target's pixels.
-bool MirrorOf(const skin::Reflection &r, D2D1_RECT_F box, const D2D1_RECT_F &area, float px, Mirror *m) {
+// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too, turned
+// as the panel is.
+D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn) {
+    if (!plate) return own;
+    const D2D1_RECT_F r = parts::Covered(*plate, turn);
+    return D2D1::RectF(std::min(own.left, r.left), std::min(own.top, r.top), std::max(own.right, r.right), std::max(own.bottom, r.bottom));
+}
+
+// Where a box's `edge` is once the box is turned clockwise by `quarters` quarter turns.
+skin::Edge TurnedEdge(skin::Edge edge, int quarters) {
+    constexpr skin::Edge kRound[] = {skin::Edge::Top, skin::Edge::Right, skin::Edge::Bottom, skin::Edge::Left};
+    for (int i = 0; i < 4; ++i)
+        if (kRound[i] == edge) return kRound[(((i + quarters) % 4) + 4) % 4];
+    return edge;
+}
+
+// `own` is the panel's bound, `plate` a plate it has and `turn` how the two are turned (SkinView::Built's),
+// `area` all that the panel draws, in the target's pixels.
+bool MirrorOf(const skin::Reflection &r, const SkinView::Bound &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn,
+              D2D1_RECT_F area, float px, Mirror *m) {
     if (r.edge == skin::Edge::None || r.opacity <= 0.0f) return false;
+    skin::Edge edge = r.edge;
+    m->laid = r.lie.has_value();
+    m->skew = m->laid ? 0.0f : std::tan(r.skew * 3.14159265f / 180.0f);
+    D2D1_RECT_F box = MirroredBox(own.rect, plate, turn);
+    // One that turns with its panel is mirrored across the panel's own edge: after quarter turns that is
+    // another edge of the box around it, and still on whole pixels; after any other turn it is worked out
+    // on the panel as if it were not turned, and turned as the panel is.
+    D2D1::Matrix3x2F back = D2D1::Matrix3x2F::Identity();
+    if (r.turn && own.rotate != 0.0f) {
+        const float quarters = own.rotate / 90.0f;
+        back = *D2D1::Matrix3x2F::ReinterpretBaseType(&turn);
+        if (quarters == std::round(quarters)) {
+            edge = TurnedEdge(edge, (int)quarters);
+            // Along the edge it has become, the way it slants is the other one where the panel's right, or
+            // its down, has come to point left or up.
+            const int round = (((int)quarters % 4) + 4) % 4;
+            const bool level = r.edge == skin::Edge::Top || r.edge == skin::Edge::Bottom;
+            if (round == 2 || round == (level ? 3 : 1)) m->skew = -m->skew;
+        } else if (back.Invert()) {
+            m->slanted = true;
+            // The panel's box is told turned about its own middle (Bound::frame): back to where `turn`
+            // turns it from.
+            const D2D1_POINT_2F at = D2D1::Point2F((own.frame.left + own.frame.right) / 2.0f, (own.frame.top + own.frame.bottom) / 2.0f);
+            const D2D1_POINT_2F from = back.TransformPoint(at);
+            const float dx = from.x - at.x, dy = from.y - at.y;
+            box = MirroredBox(D2D1::RectF(own.frame.left + dx, own.frame.top + dy, own.frame.right + dx, own.frame.bottom + dy), plate,
+                              D2D1::IdentityMatrix());
+            area = parts::Covered(area, back);
+        }
+    }
     box = D2D1::RectF(std::round(box.left), std::round(box.top), std::round(box.right), std::round(box.bottom));
     if (box.right <= box.left || box.bottom <= box.top) return false;
-    switch (r.edge) {
+    switch (edge) {
     case skin::Edge::Bottom:
         m->from = D2D1::Point2F(box.left, box.bottom), m->along = D2D1::Point2F(1, 0), m->outward = D2D1::Point2F(0, 1);
         break;
@@ -3293,10 +3963,19 @@ bool MirrorOf(const skin::Reflection &r, D2D1_RECT_F box, const D2D1_RECT_F &are
     }
     const bool level = m->along.x != 0.0f;
     m->length = level ? box.right - box.left : box.bottom - box.top;
-    const float across = level ? box.bottom - box.top : box.right - box.left;
+    const float across = m->across = level ? box.bottom - box.top : box.right - box.left;
     m->fade = std::max(1.0f, across * r.length);
     m->reach = std::min(across, m->fade);
-    m->depth = kReflectionDepth * px;
+    m->depth = std::max(kReflectionDepth * px / std::max(kLeastPerspective, r.perspective),
+                        m->reach * std::sin(r.angle * 3.14159265f / 180.0f) * kMostEnlarged / (kMostEnlarged - 1.0f));
+    if (m->laid) {
+        m->lie = *r.lie;
+        // Never so near that it has no picture (tilt.h kNearestDepth).
+        m->lie.c = std::max(r.lie->c / px, (tilt::kNearestDepth - 1.0) / std::max(1.0f, across));
+    } else {
+        const double th = r.angle * 3.14159265358979323846 / 180.0;
+        m->lie = {m->skew * std::cos(th), std::cos(th), -std::sin(th) / m->depth};
+    }
     m->blur = r.blur * px;
     const D2D1_POINT_2F p = m->from, t = m->along, n = m->outward;
     // u = (x - from)·along, d = -(x - from)·outward.
@@ -3306,18 +3985,25 @@ bool MirrorOf(const skin::Reflection &r, D2D1_RECT_F box, const D2D1_RECT_F &are
     // What the panel draws beside the box (shadows, a glow) is reflected too.
     m->uLow = level ? area.left - p.x : area.top - p.y;
     m->uHigh = level ? area.right - p.x : area.bottom - p.y;
+    if (m->slanted) m->into = back * m->into, m->out = m->out * turn;
     return m->uHigh > m->uLow;
 }
 
 // Where a reflection can touch, in the target's pixels: the folded reach, widened by how much the
 // fold enlarges its far end, and the blur around it.
 D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
+    if (m.laid) {
+        const tilt::Box b = m.Laid().Covers({m.uLow, 0.0, m.uHigh, m.reach});
+        const double halo = std::ceil(3.0 * m.blur) + 2.0;
+        return parts::Covered(D2D1::RectF((float)(b.left - halo), (float)(b.top - halo), (float)(b.right + halo), (float)(b.bottom + halo)), m.out);
+    }
     const float th = r.angle * 3.14159265f / 180.0f, s = std::sin(th), c = std::cos(th);
     const float grow = m.depth / std::max(1.0f, m.depth - m.reach * s);  // the far end's scale
     const float o = m.reach * c * std::max(1.0f, grow);
     const float middle = m.length / 2.0f, spread = std::max(1.0f, grow);
-    const float halo = std::ceil(3.0f * m.blur) + 2.0f;
-    const float u0 = middle + (m.uLow - middle) * spread - halo, u1 = middle + (m.uHigh - middle) * spread + halo;
+    const float halo = std::ceil(3.0f * m.blur) + 2.0f, aside = m.skew * o;
+    const float u0 = middle + (m.uLow - middle) * spread + std::min(0.0f, aside) - halo;
+    const float u1 = middle + (m.uHigh - middle) * spread + std::max(0.0f, aside) + halo;
     const float v0 = -halo, v1 = o + halo;
     D2D1_RECT_F out = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
     for (const D2D1_POINT_2F q : {D2D1::Point2F(u0, v0), D2D1::Point2F(u1, v0), D2D1::Point2F(u0, v1), D2D1::Point2F(u1, v1)}) {
@@ -3327,14 +4013,38 @@ D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
     return out;
 }
 
-// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too.
-D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, bool plate, const D2D1_RECT_F &plateRect) {
-    if (!plate) return own;
-    return D2D1::RectF(std::min(own.left, plateRect.left), std::min(own.top, plateRect.top), std::max(own.right, plateRect.right),
-                       std::max(own.bottom, plateRect.bottom));
-}
-
 }  // namespace
+
+std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
+    std::vector<Bound> out;
+    if (slot < slots_.size())
+        for (const Built &b : slots_[slot].panels)
+            for (size_t i = 0; i < b.bounds.size(); ++i) {
+                Bound bound = b.bounds[i];
+                Mirror m;
+                // The panel's own is the first.
+                if (!i) {
+                    bound.em = b.px / b.dense;
+                    const D2D1_RECT_F &own = bound.rotate == 0.0f ? bound.rect : bound.frame;
+                    bound.around = own;
+                    if (b.mirrored) {
+                        // Told before the panel is turned, as its box is in `frame` but for where its middle goes.
+                        D2D1::Matrix3x2F back = *D2D1::Matrix3x2F::ReinterpretBaseType(&b.turn);
+                        const D2D1_POINT_2F at = D2D1::Point2F((own.left + own.right) / 2.0f, (own.top + own.bottom) / 2.0f);
+                        const D2D1_POINT_2F from = back.Invert() ? back.TransformPoint(at) : at;
+                        const float dx = at.x - from.x, dy = at.y - from.y;
+                        bound.around = D2D1::RectF(std::min(own.left, b.mirrored->left + dx), std::min(own.top, b.mirrored->top + dy),
+                                                   std::max(own.right, b.mirrored->right + dx), std::max(own.bottom, b.mirrored->bottom + dy));
+                    }
+                }
+                if (!i && MirrorOf(b.source.reflection, bound, b.mirrored, b.turn, bound.rect, b.px, &m)) {
+                    const auto way = [&](const D2D1_POINT_2F &p) { return tilt::Point{p.x * m.out._11 + p.y * m.out._21, p.x * m.out._12 + p.y * m.out._22}; };
+                    bound.mirrored = Bound::Mirrored{{m.out._31, m.out._32}, way(D2D1::Point2F(1, 0)), way(D2D1::Point2F(0, 1)), m.length, m.across, m.lie};
+                }
+                out.push_back(BoundIn(b, std::move(bound)));
+            }
+    return out;
+}
 
 D2D1_RECT_F SkinView::AreaOf(const Built &b, const skin::Panel &panel) const {
     D2D1_RECT_F area = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
@@ -3348,6 +4058,10 @@ D2D1_RECT_F SkinView::AreaOf(const Built &b, const skin::Panel &panel) const {
         const float x = b.at.x + std::round(sh.x * b.px), y = b.at.y + std::round(sh.y * b.px);
         const float blur = std::ceil(3.0f * std::max(0.5f, sh.blur * b.px)) + 1.0f;
         add(x - blur, y - blur, x + (float)size.width + blur, y + (float)size.height + blur);
+    }
+    for (const skin::Glow &g : panel.glows) {
+        const float reach = std::ceil(skin::GlowReach(g) * b.px) + 1.0f;
+        add(b.at.x - reach, b.at.y - reach, b.at.x + (float)size.width + reach, b.at.y + (float)size.height + reach);
     }
     if (b.plate) {
         const D2D1_RECT_F r = parts::Covered(b.plateArea.rect, b.turn);
@@ -3371,10 +4085,11 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
         const Built &b = s.panels[i];
         Mirror m;
         if (!b.bounds.empty() &&
-            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), a, b.px, &m)) {
+            MirrorOf(drawn_.panels[i].reflection, b.bounds.front(), b.mirrored, b.turn, a, b.px, &m)) {
             const D2D1_RECT_F r = MirrorArea(drawn_.panels[i].reflection, m);
             a = D2D1::RectF(std::min(a.left, r.left), std::min(a.top, r.top), std::max(a.right, r.right), std::max(a.bottom, r.bottom));
         }
+        if (b.tilted) a = SeenBox(a, b.tilt);
         *area = any ? D2D1::RectF(std::min(area->left, a.left), std::min(area->top, a.top), std::max(area->right, a.right),
                                   std::max(area->bottom, a.bottom))
                     : a;
@@ -3430,18 +4145,22 @@ std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
         if (!b.text) continue;
         const float shown = std::clamp(panel.opacity * panel.live.fade, 0.0f, 1.0f);
         if (shown <= 0.0f) continue;
-        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)s.width, (float)s.height); };
+        const float own = 1.0f / b.dense;
+        const auto px = [&](const css::Length &l) { return l.Px(b.px * own, 0.0f, (float)s.width, (float)s.height); };
+        auto add = [&](const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &turn, const std::wstring &filter) {
+            const parts::TurnedArea at = parts::Turned(area, b.tilted ? turn * D2D1::Matrix3x2F::Scale(own, own) : turn);
+            out.push_back({i, at.area, at.degrees, shown, filter});
+            if (b.tilted) out.back().tilt = b.view;
+        };
         // As Composite draws them: the boxes' glass, then the ready-made backdrop's.
         for (const Built::Glass &g : b.glasses) {
             const std::wstring filter = FilterText(g.filters, px);
-            const parts::TurnedArea at = parts::Turned(g.area, g.turn);
-            if (!filter.empty()) out.push_back({i, at.area, at.degrees, shown, filter});
+            if (!filter.empty()) add(g.area, g.turn, filter);
         }
         if (b.glass && b.plate && panel.glass > 0.0f) {
             wchar_t blur[48];
-            swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px / 2.0f));
-            const parts::TurnedArea at = parts::Turned(b.plateArea, b.turn);
-            out.push_back({i, at.area, at.degrees, shown, blur});
+            swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px * own / 2.0f));
+            add(b.plateArea, b.turn, blur);
         }
     }
     return out;
@@ -3458,7 +4177,11 @@ bool SkinView::Stale(const Built &b, size_t i) const {
         p->live.dy = 0.0f;
         p->live.scale = 1.0f;
         p->live.leaving = -1.0;
+        // Nor how it is tilted, once it is: it is painted flat (Built::tilt).
+        if (p->Tilted()) p->rotateX = p->rotateY = p->perspective = 1.0f, p->plane.reset();
     }
+    // But for how dense that is.
+    if (b.tilted && b.wanted != Dense(b, drawn_.panels[i])) return true;
     if (!b.apart.empty()) {
         // Elements drawn apart are put in where they are now as the panel is put together; once
         // nothing in it moves any more it is built again as a whole, as it is drawn at rest.
@@ -3478,18 +4201,21 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
                         (panel.enter == skin::Enter::None ? k : k * k * (3.0f - 2.0f * k));
     if (shown <= 0.0f) return;
     const float eased = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
-    const D2D1_RECT_F area = AreaOf(b, panel);
+    // Of a tilted panel, all it covers as it is seen; and an em as it would be seen if it were not tilted.
+    const D2D1_RECT_F flat = AreaOf(b, panel);
+    const D2D1_RECT_F area = b.tilted ? SeenBox(flat, b.tilt) : flat;
+    const float em = b.px / b.dense;
     const D2D1_POINT_2F middle = D2D1::Point2F((area.left + area.right) / 2.0f, (area.top + area.bottom) / 2.0f);
     D2D1_MATRIX_3X2_F move = D2D1::IdentityMatrix();
     if (k < 1.0f && panel.enter == skin::Enter::Rise) {
-        move = D2D1::Matrix3x2F::Translation(0.0f, std::round((1.0f - eased) * 0.35f * b.px));
+        move = D2D1::Matrix3x2F::Translation(0.0f, std::round((1.0f - eased) * 0.35f * em));
     } else if (k < 1.0f && panel.enter == skin::Enter::Zoom) {
         const float scale = 0.9f + 0.1f * eased;
         move = D2D1::Matrix3x2F::Scale(scale, scale, middle);
     }
     // Coming in or going out as a block shows or hides it (format 2).
     if (panel.live.scale != 1.0f) move = move * D2D1::Matrix3x2F::Scale(panel.live.scale, panel.live.scale, middle);
-    if (panel.live.dy != 0.0f) move = move * D2D1::Matrix3x2F::Translation(0.0f, std::round(panel.live.dy * b.px));
+    if (panel.live.dy != 0.0f) move = move * D2D1::Matrix3x2F::Translation(0.0f, std::round(panel.live.dy * em));
     const D2D1_RECT_F moved = Moved(area, move);
     const D2D1_SIZE_U targetSize = target->GetPixelSize();
     // The part of the target under it, inside the target, for glass and blending.
@@ -3510,7 +4236,6 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         dc_->BeginDraw();
         return copied ? copy : nullptr;
     };
-    auto copyUnder = [&]() { return copyOf(under); };
     // For glass: what is under `areas` once moved, and as far round them as a blur `reach` pixels
     // wide gathers from, so that its edges are made of what is really beside them rather than of the
     // copy's own edge; inside the target.
@@ -3526,29 +4251,94 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
                            (UINT)std::clamp(std::ceil(all.right + pad), 0.0f, (float)targetSize.width),
                            (UINT)std::clamp(std::ceil(all.bottom + pad), 0.0f, (float)targetSize.height));
     };
+    // Where a pane of glass is on the target, before it is moved.
+    const tilt::Projection *seenBy = b.tilted ? &b.tilt : nullptr;
+    auto glassArea = [&](const D2D1_ROUNDED_RECT &pane, const D2D1_MATRIX_3X2_F &turn) {
+        const D2D1_RECT_F r = parts::Covered(pane.rect, turn);
+        return seenBy ? SeenBox(r, *seenBy) : r;
+    };
     // Everything the panel draws, in the target's pixels before it is moved: from the image of it
     // made at rest where that comes out as drawing it afresh would (Lands) -- unmoved, or moved by
     // whole steps of the grid it was made on; drawn afresh otherwise, and when it is scaled, so that
-    // it stays sharp.
-    const bool kept = Lands(b.composed, move, targetSize);
+    // it stays sharp. A tilted panel's is always drawn once it is made, if it is only moved: put on the
+    // target's pixels by perspective, it is the same wherever it is put. One cut off at the target's edges
+    // is whole only where it was made.
+    const bool still = move._31 == 0.0f && move._32 == 0.0f;
+    const bool kept = b.tilted ? b.composed.bitmap && move._11 == 1.0f && move._22 == 1.0f && (still || !b.composed.cut) : Lands(b.composed, move, targetSize);
     auto paint = [&]() {
         if (kept) dc_->DrawImage(b.composed.bitmap.Get(), b.composed.at);
+        else if (b.tilted) b.seen ? dc_->DrawImage(b.seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR) : void();
         else PaintPanel(b, panel);
     };
 
-    // Its reflection, under it and under its glass.
-    if (panel.reflection.edge != skin::Edge::None) Reflect(target, b, panel, move, shown, kept, paint);
+    // Lays what `draw` draws over what is in `region` of the target by the panel's blend, as
+    // visible as `visible`; false when it could not be.
+    auto blended = [&](const D2D1_RECT_U &region, float visible, const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+        const ComPtr<ID2D1Bitmap1> behind = copyOf(region);
+        ComPtr<ID2D1CommandList> own;
+        ComPtr<ID2D1Effect> blend;
+        if (!behind || FAILED(dc_->CreateCommandList(&own)) || FAILED(dc_->CreateEffect(CLSID_D2D1Blend, &blend))) return false;
+        dc_->EndDraw();
+        dc_->SetTarget(own.Get());
+        dc_->BeginDraw();
+        const D2D1_RECT_F whole = D2D1::RectF(0, 0, (float)(region.right - region.left), (float)(region.bottom - region.top));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        if (visible < 1.0f)
+            dc_->PushLayer(D2D1::LayerParameters1(whole, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), visible), nullptr);
+        draw(D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        if (visible < 1.0f) dc_->PopLayer();
+        dc_->EndDraw();
+        own->Close();
+        dc_->SetTarget(target);
+        dc_->BeginDraw();
+        blend->SetInput(0, behind.Get());  // what is under it
+        blend->SetInput(1, own.Get());     // what is laid over it
+        blend->SetValue(D2D1_BLEND_PROP_MODE, parts::BlendMode(static_cast<css::BlendMode>(panel.blend)));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        // The blend already holds what is under it, which it takes the place of: laid over that, what is
+        // translucent there -- in a picture of components alone -- would count twice. Copying is unbounded
+        // (it would clear all the target outside the image): held to the region.
+        dc_->PushAxisAlignedClip(D2D1::RectF((float)region.left, (float)region.top, (float)region.right, (float)region.bottom),
+                                 D2D1_ANTIALIAS_MODE_ALIASED);
+        dc_->DrawImage(blend.Get(), D2D1::Point2F((float)region.left, (float)region.top), whole, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                       D2D1_COMPOSITE_MODE_SOURCE_COPY);
+        dc_->PopAxisAlignedClip();
+        return true;
+    };
+    const bool blends = panel.blend != skin::Blend::Normal;
+
+    // Its reflection, under it and under its glass, laid over what is there as the panel is. How visible it
+    // is, is in its own fading.
+    if (panel.reflection.edge != skin::Edge::None) {
+        const auto over = [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+            Mirror m;
+            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, flat, b.px, &m)) {
+                const D2D1_RECT_F mirrored = MirrorArea(panel.reflection, m);
+                const D2D1_RECT_F r = Moved(b.tilted ? SeenBox(mirrored, b.tilt) : mirrored, move);
+                const D2D1_RECT_U region = D2D1::RectU((UINT32)std::clamp(std::floor(r.left), 0.0f, (float)targetSize.width),
+                                                       (UINT32)std::clamp(std::floor(r.top), 0.0f, (float)targetSize.height),
+                                                       (UINT32)std::clamp(std::ceil(r.right), 0.0f, (float)targetSize.width),
+                                                       (UINT32)std::clamp(std::ceil(r.bottom), 0.0f, (float)targetSize.height));
+                if (region.right <= region.left || region.bottom <= region.top || blended(region, 1.0f, draw)) return;
+            }
+            draw(D2D1::IdentityMatrix());
+            dc_->SetTransform(D2D1::IdentityMatrix());
+        };
+        if (b.tilted) ReflectTilted(target, b, panel, move, shown, over);
+        else Reflect(target, b, panel, move, shown, kept, paint, over);
+    }
 
     // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
     // corners, under the panel's ink.
     if (!b.glasses.empty()) {
-        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)targetSize.width, (float)targetSize.height); };
+        const auto px = [&](const css::Length &l) { return l.Px(em, 0.0f, (float)targetSize.width, (float)targetSize.height); };
         // How far the filters gather from: three of a blur's standard deviations, and a drop
         // shadow's offset and blur.
         float reach = 0.0f;
         std::vector<D2D1_RECT_F> areas;
         for (const Built::Glass &g : b.glasses) {
-            areas.push_back(parts::Covered(g.area.rect, g.turn));
+            areas.push_back(glassArea(g.area, g.turn));
             for (const css::Filter &f : g.filters) {
                 if (f.kind == css::Filter::Kind::Blur) reach = std::max(reach, 3.0f * px(f.radius));
                 else if (f.kind == css::Filter::Kind::DropShadow)
@@ -3560,56 +4350,31 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
             std::vector<ComPtr<ID2D1Effect>> chain;
             std::vector<Pane> panes;
             for (const Built::Glass &g : b.glasses)
-                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn});
+                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn, seenBy});
             Glaze(target, behind.Get(), region, panes, move, shown);
         }
     }
 
     // Glass: what is under the plate, blurred, cut to the plate, under its tint.
     if (b.glass && b.plate && panel.glass > 0.0f) {
-        const D2D1_RECT_U region = glassRegion({parts::Covered(b.plateArea.rect, b.turn)}, 3.0f * std::max(0.5f, panel.glass * b.px / 2.0f));
+        const D2D1_RECT_U region = glassRegion({glassArea(b.plateArea, b.turn)}, 3.0f * std::max(0.5f, panel.glass * em / 2.0f));
         ComPtr<ID2D1Effect> blur;
         if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region); behind && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
             blur->SetInput(0, behind.Get());
-            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * b.px / 2.0f));
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * em / 2.0f));
             blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
             ComPtr<ID2D1Image> made;
             blur->GetOutput(&made);
-            Glaze(target, behind.Get(), region, {{b.plateArea, made, b.turn}}, move, shown);
+            Glaze(target, behind.Get(), region, {{b.plateArea, made, b.turn, seenBy}}, move, shown);
         }
     }
 
-    if (panel.blend != skin::Blend::Normal) {
-        // The panel drawn on its own, then laid over what is under it by the blend.
-        const ComPtr<ID2D1Bitmap1> behind = copyUnder();
-        ComPtr<ID2D1CommandList> own;
-        ComPtr<ID2D1Effect> blend;
-        if (behind && SUCCEEDED(dc_->CreateCommandList(&own)) && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1Blend, &blend))) {
-            dc_->EndDraw();
-            dc_->SetTarget(own.Get());
-            dc_->BeginDraw();
-            dc_->SetTransform(move * D2D1::Matrix3x2F::Translation(-(float)under.left, -(float)under.top));
+    // The panel drawn on its own, then laid over what is under it, its glass too, by the blend.
+    if (blends && blended(under, shown, [&](const D2D1_MATRIX_3X2_F &base) {
+            dc_->SetTransform(move * base);
             paint();
-            dc_->EndDraw();
-            own->Close();
-            dc_->SetTarget(target);
-            dc_->BeginDraw();
-            const D2D1_BLEND_MODE mode = parts::BlendMode(static_cast<css::BlendMode>(panel.blend));
-            blend->SetInput(0, behind.Get());  // what is under it
-            blend->SetInput(1, own.Get());     // the panel
-            blend->SetValue(D2D1_BLEND_PROP_MODE, mode);
-            dc_->SetTransform(D2D1::IdentityMatrix());
-            const D2D1_RECT_F region = D2D1::RectF(0, 0, (float)(under.right - under.left), (float)(under.bottom - under.top));
-            const D2D1_RECT_F placed = D2D1::RectF((float)under.left, (float)under.top, (float)under.right, (float)under.bottom);
-            // The blend already holds what is under it: faded, it is mixed with that again.
-            if (shown < 1.0f)
-                dc_->PushLayer(D2D1::LayerParameters1(placed, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), shown),
-                               nullptr);
-            dc_->DrawImage(blend.Get(), D2D1::Point2F((float)under.left, (float)under.top), region);
-            if (shown < 1.0f) dc_->PopLayer();
-            return;
-        }
-    }
+        }))
+        return;
 
     dc_->SetTransform(move);
     const bool layered = shown < 1.0f && area.right > area.left && area.bottom > area.top;
@@ -3626,7 +4391,7 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
     if (panes.empty() || region.right <= region.left || region.bottom <= region.top) return;
     // Each pane's corners where they are now, in the region's pixels: masks, drawn apart from the
     // target, which is given back after.
-    std::vector<ComPtr<ID2D1CommandList>> masks;
+    std::vector<ComPtr<ID2D1Image>> masks;
     ComPtr<ID2D1SolidColorBrush> white;
     dc_->EndDraw();
     if (SUCCEEDED(dc_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &white)))
@@ -3635,11 +4400,19 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
             if (FAILED(dc_->CreateCommandList(&mask))) break;
             dc_->SetTarget(mask.Get());
             dc_->BeginDraw();
-            dc_->SetTransform(p.turn * move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+            const D2D1_MATRIX_3X2_F there = move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top);
+            dc_->SetTransform(p.tilt ? p.turn : p.turn * there);
             dc_->FillRoundedRectangle(p.area, white.Get());
             dc_->EndDraw();
             if (FAILED(mask->Close())) break;
-            masks.push_back(mask);
+            if (!p.tilt) {
+                masks.push_back(mask);
+                continue;
+            }
+            const tilt::Projection placed{there._11, there._21, there._31, there._12, there._22, there._32, 0, 0, 1};
+            const ComPtr<ID2D1Image> seen = Seen(mask.Get(), p.tilt->Then(placed));
+            if (!seen) break;
+            masks.push_back(seen);
         }
     dc_->SetTarget(target);
     dc_->BeginDraw();
@@ -3716,8 +4489,13 @@ void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
             dc_->DrawImage(effect, D2D1::Point2F(b.at.x + std::round(sh.x * b.px), b.at.y + std::round(sh.y * b.px)));
         }
     }
-    dc_->DrawImage(text, b.at);
-    if (b.live) dc_->DrawImage(b.live.Get(), b.at);
+    // Its glows, over its shadows and behind what it draws.
+    if (b.light) dc_->DrawImage(b.light.Get(), b.at);
+    const float faded = panel.root ? std::clamp(panel.root->style.opacity, 0.0f, 1.0f) : 1.0f;
+    for (ID2D1Image *image : {(ID2D1Image *)text, (ID2D1Image *)b.live.Get()}) parts::DrawGlows(dc_.Get(), image, panel.glows, b.px, faded, b.at);
+    const bool pictures = !panel.glows.empty() && panel.root && parts::ShowsPicture(*panel.root);
+    for (ID2D1Image *image : {(ID2D1Image *)text, (ID2D1Image *)b.live.Get()})
+        if (image) parts::DrawGlowing(dc_.Get(), image, panel.glows, pictures, b.at);
 }
 
 namespace {
@@ -3800,7 +4578,7 @@ bool SkinView::KeepImage(Built::Kept *kept, const D2D1_RECT_F &area, D2D1_SIZE_U
 }
 
 void SkinView::Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, bool first) {
-    if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows)) return;
+    if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows) return;
     b.reflected = Built::Kept{};  // made from the image this replaces
     // All it can touch: what AreaOf works out, and all Direct2D finds it draws (a shadow's blur now
     // and then reaches a pixel further than AreaOf allows for), so that the image leaves out nothing
@@ -3823,7 +4601,7 @@ void SkinView::Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, b
     // as: the image holds all of it, past the target's edges as well, so that its reflection, drawn
     // from the image too, shows what lies past them. Any other one was drawn afresh the first time,
     // and its image is cut where the target cut that drawing.
-    if (KeepImage(&b.composed, area, target, !first, [&] { PaintPanel(b, panel); })) b.composedShadows = panel.shadows;
+    if (KeepImage(&b.composed, area, target, !first, [&] { PaintPanel(b, panel); })) b.composedShadows = panel.shadows, b.composedGlows = panel.glows;
 }
 
 size_t SkinView::ComposedBytes() const {
@@ -3833,6 +4611,21 @@ size_t SkinView::ComposedBytes() const {
             for (const Built::Kept *k : {&b.composed, &b.reflected})
                 if (k->bitmap) bytes += (size_t)k->bitmap->GetPixelSize().width * k->bitmap->GetPixelSize().height * 4;
     return bytes;
+}
+
+size_t SkinView::PanelBytes() const {
+    size_t bytes = 0;
+    for (const Slot &s : slots_)
+        for (const Built &b : s.panels)
+            for (ID2D1Bitmap1 *bitmap : {b.text.Get(), b.under.Get()})
+                if (bitmap) bytes += (size_t)bitmap->GetPixelSize().width * bitmap->GetPixelSize().height * 4;
+    return bytes;
+}
+
+size_t SkinView::LeftOut() const {
+    size_t panels = 0;
+    for (const Slot &s : slots_) panels += (size_t)std::count_if(s.panels.begin(), s.panels.end(), [](const Built &b) { return b.tooLarge; });
+    return panels;
 }
 
 size_t SkinView::ApartBytes() const {
@@ -3902,7 +4695,7 @@ void SkinView::Assemble(Built &b, const std::vector<float> &poses) {
 }
 
 void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                       const std::function<void()> &paint) {
+                       const std::function<void()> &paint, const Over &lay, SeenAs *through) {
     const skin::Reflection &r = panel.reflection;
     // Kept once it is as visible two frames running, so that a fade does not make an image each frame,
     // and from the panel's second drawing, so that a panel built again each frame does not either.
@@ -3911,15 +4704,14 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     // Drawn from its image where that comes out as drawing it afresh would (Lands).
     const D2D1_SIZE_U size = target->GetPixelSize();
     const bool made = b.reflected.bitmap && b.reflectedAs == r && b.reflectedShown == shown;
-    if (keep && made && Lands(b.reflected, move, size)) {
-        dc_->SetTransform(move);
+    auto drawKept = [&](const D2D1_MATRIX_3X2_F &base) {
+        dc_->SetTransform(move * base);
         dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
-        dc_->SetTransform(D2D1::IdentityMatrix());
-        return;
-    }
+    };
+    if (keep && made && Lands(b.reflected, move, size)) return lay(drawKept);
     Mirror m;
     if (b.bounds.empty() ||
-        !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), AreaOf(b, panel), b.px, &m))
+        !MirrorOf(r, b.bounds.front(), b.mirrored, b.turn, AreaOf(b, panel), b.px, &m))
         return;
     // Fading from its strength at the edge to nothing at `fade`, as (1 - d/fade)^1.6, which eases
     // into nothing rather than stopping: an opacity brush along d, in the reflection's frame.
@@ -3941,7 +4733,8 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     dc_->SetTarget(mirrored.Get());
     dc_->BeginDraw();
     dc_->SetTransform(D2D1::IdentityMatrix());
-    dc_->PushLayer(D2D1::LayerParameters1(D2D1::RectF(m.uLow, 0.0f, m.uHigh, m.reach), nullptr, D2D1_ANTIALIAS_MODE_ALIASED,
+    dc_->PushLayer(D2D1::LayerParameters1(D2D1::RectF(m.uLow, 0.0f, m.uHigh, m.reach), nullptr,
+                                          m.slanted ? D2D1_ANTIALIAS_MODE_PER_PRIMITIVE : D2D1_ANTIALIAS_MODE_ALIASED,
                                           D2D1::IdentityMatrix(), 1.0f, fading.Get()),
                    nullptr);
     dc_->SetTransform(m.into);
@@ -3953,10 +4746,18 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     dc_->SetTarget(target);
     dc_->BeginDraw();
 
-    // Folded about the edge, in perspective, from an eye in front of the middle of the edge; then
-    // softened.
+    // Folded about the edge, in perspective, from an eye in front of the middle of the edge; slanted;
+    // then softened.
+    D2D1_MATRIX_3X2_F place = m.skew != 0.0f ? m.Skewed() * m.out : m.out;
     ComPtr<ID2D1Image> image = mirrored;
-    if (r.angle != 0.0f) {
+    if (m.laid) {
+        tilt::Projection lies = m.Laid();
+        if (through && m.blur <= 0.0f) {
+            lies = lies.Then({m.out._11, m.out._21, m.out._31, m.out._12, m.out._22, m.out._32, 0, 0, 1}).Then(through->seen);
+            place = D2D1::IdentityMatrix(), through->done = true;
+        }
+        if (const ComPtr<ID2D1Image> laid = Seen(image.Get(), lies)) image = laid;
+    } else if (r.angle != 0.0f) {
         ComPtr<ID2D1Effect> fold;
         if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D13DPerspectiveTransform, &fold))) {
             fold->SetInput(0, image.Get());
@@ -3971,6 +4772,17 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
         }
     }
     if (m.blur > 0.0f) {
+        // Slanted before it is softened, so that it is as soft in every direction.
+        ComPtr<ID2D1Effect> slant;
+        if (m.skew != 0.0f && SUCCEEDED(dc_->CreateEffect(CLSID_D2D12DAffineTransform, &slant))) {
+            slant->SetInput(0, image.Get());
+            slant->SetValue(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE, D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR);
+            slant->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, m.Skewed());
+            ComPtr<ID2D1Image> slanted;
+            slant->GetOutput(&slanted);
+            image = slanted;
+            place = m.out;
+        }
         ComPtr<ID2D1Effect> blur;
         if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
             blur->SetInput(0, image.Get());
@@ -3985,14 +4797,14 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     // place on the target's grid and cut where the target cuts it (KeepImage), which is drawn instead.
     if (keep && !made) {
         D2D1_RECT_F bounds{};
-        dc_->SetTransform(m.out);
+        dc_->SetTransform(place);
         dc_->GetImageWorldBounds(image.Get(), &bounds);
         dc_->SetTransform(D2D1::IdentityMatrix());
         dc_->EndDraw();
         const bool stored = KeepImage(&b.reflected, bounds, size, true, [&] {
             D2D1_MATRIX_3X2_F there;
             dc_->GetTransform(&there);
-            dc_->SetTransform(m.out * there);
+            dc_->SetTransform(place * there);
             dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
         });
         dc_->SetTarget(target);
@@ -4001,16 +4813,119 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
             b.reflectedAs = r;
             b.reflectedShown = shown;
         }
-        if (stored && Lands(b.reflected, move, size)) {
-            dc_->SetTransform(move);
-            dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
-            dc_->SetTransform(D2D1::IdentityMatrix());
-            return;
-        }
+        if (stored && Lands(b.reflected, move, size)) return lay(drawKept);
     }
-    dc_->SetTransform(m.out * move);
-    dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
-    dc_->SetTransform(D2D1::IdentityMatrix());
+    lay([&](const D2D1_MATRIX_3X2_F &base) {
+        dc_->SetTransform(place * move * base);
+        dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
+    });
+}
+
+void SkinView::Tilt(Built &b, const skin::Panel &panel, float width, float height) const {
+    if (b.bounds.empty()) return;
+    const Bound &own = b.bounds.front();
+    const D2D1_RECT_F &f = own.frame;
+    const tilt::Point middle{(f.left + f.right) / 2.0, (f.top + f.bottom) / 2.0};
+    // The point its anchor holds, turned with the panel about its middle.
+    const double turn = own.rotate * 3.14159265358979323846 / 180.0;
+    const double x = own.holdX[panel.anchor % 3] - middle.x, y = own.holdY[panel.anchor / 3] - middle.y;
+    const tilt::Point held{middle.x + x * std::cos(turn) - y * std::sin(turn), middle.y + x * std::sin(turn) + y * std::cos(turn)};
+    // Its box, and as far as its reflection goes, where that is not laid by its own corners.
+    D2D1_RECT_F reaches = own.rect;
+    Mirror m;
+    if (!panel.plane && MirrorOf(panel.reflection, own, b.mirrored, b.turn, reaches, b.px, &m)) {
+        const D2D1_RECT_F r = MirrorArea(panel.reflection, m);
+        reaches = D2D1::RectF(std::min(reaches.left, r.left), std::min(reaches.top, r.top), std::max(reaches.right, r.right), std::max(reaches.bottom, r.bottom));
+    }
+    const tilt::Box box{reaches.left, reaches.top, reaches.right, reaches.bottom};
+    b.view = (panel.plane ? tilt::Of(*panel.plane, b.px, middle, held, box)
+                          : tilt::Of(panel.rotateX, panel.rotateY, panel.perspective, b.px, middle, held, box))
+                 .Scaled(1.0 / b.dense);
+    // Kept on the display, by all it covers as it is seen, as one that is not tilted is.
+    const tilt::Projection shrunk = tilt::Projection::Scale(1.0 / b.dense);
+    const D2D1_RECT_F covers = SeenBox(own, shrunk.Then(b.view.On()));
+    b.view.shift.x += PanelShift(covers.left, covers.right, width, true);
+    b.view.shift.y += PanelShift(covers.top, covers.bottom, height, true);
+    b.tilt = shrunk.Then(b.view.On());
+}
+
+ComPtr<ID2D1Image> SkinView::Seen(ID2D1Image *flat, const tilt::Projection &p) const {
+    ComPtr<ID2D1Effect> effect;
+    if (!flat || FAILED(dc_->CreateEffect(CLSID_D2D13DTransform, &effect))) return nullptr;
+    effect->SetInput(0, flat);
+    // Of the modes there are, the one whose words come closest to the same drawn far larger.
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE, D2D1_3DTRANSFORM_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR);
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+    effect->SetValue(D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX,
+                     D2D1::Matrix4x4F((float)p.a, (float)p.d, 0, (float)p.g, (float)p.b, (float)p.e, 0, (float)p.h, 0, 0, 1, 0, (float)p.c, (float)p.f, 0, (float)p.i));
+    ComPtr<ID2D1Image> out;
+    effect->GetOutput(&out);
+    return out;
+}
+
+void SkinView::See(Built &b, const skin::Panel &panel, D2D1_SIZE_U target) {
+    const std::array<float, 3> as{panel.rotateX, panel.rotateY, panel.perspective};
+    const bool still = b.seen && b.tiltedAs == as && b.planeAs == panel.plane && !b.live && b.apart.empty() && SameShadows(b.composedShadows, panel.shadows) && b.composedGlows == panel.glows;
+    if (!still) {
+        b.seen.Reset(), b.flat.Reset();
+        b.composed = b.reflected = Built::Kept{};
+        b.draws = std::min(b.draws, 1u);
+        Tilt(b, panel, (float)target.width, (float)target.height);
+        ComPtr<ID2D1CommandList> list;
+        if (FAILED(dc_->CreateCommandList(&list))) return;
+        dc_->SetTarget(list.Get());
+        dc_->BeginDraw();
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        PaintPanel(b, panel);
+        const bool recorded = SUCCEEDED(dc_->EndDraw());
+        dc_->SetTarget(nullptr);
+        if (!recorded || FAILED(list->Close())) return;
+        b.flat = list;
+        b.seen = Seen(list.Get(), b.tilt);
+        b.tiltedAs = as;
+        b.planeAs = panel.plane;
+        b.composedShadows = panel.shadows;
+        b.composedGlows = panel.glows;
+    }
+    // Once it has stayed as it is for two frames, an image of it, as of one that is not tilted.
+    if (b.draws < 2 || b.live || !b.apart.empty() || b.composed.bitmap || !b.seen) return;
+    KeepImage(&b.composed, SeenBox(AreaOf(b, panel), b.tilt), target, true, [&] { dc_->DrawImage(b.seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR); });
+}
+
+void SkinView::ReflectTilted(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, const Over &lay) {
+    if (!b.flat) return;
+    const bool keep = b.composed.bitmap && shown == b.lastShown;
+    b.lastShown = shown;
+    auto image = [&](ID2D1Image *drawn, D2D1_POINT_2F at) {
+        lay([&, drawn, at](const D2D1_MATRIX_3X2_F &base) {
+            dc_->SetTransform(move * base);
+            dc_->DrawImage(drawn, at, D2D1_INTERPOLATION_MODE_LINEAR);
+        });
+    };
+    if (b.reflected.bitmap && b.reflectedAs == panel.reflection && b.reflectedShown == shown) return image(b.reflected.bitmap.Get(), b.reflected.at);
+    // Drawn flat as any panel's, from the panel painted flat, then seen as the panel is.
+    SeenAs through{b.tilt};
+    Reflect(target, b, panel, D2D1::IdentityMatrix(), shown, false, [&] { dc_->DrawImage(b.flat.Get()); },
+            [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+                ComPtr<ID2D1CommandList> list;
+                if (FAILED(dc_->CreateCommandList(&list))) return;
+                dc_->EndDraw();
+                dc_->SetTarget(list.Get());
+                dc_->BeginDraw();
+                draw(D2D1::IdentityMatrix());
+                dc_->SetTransform(D2D1::IdentityMatrix());
+                dc_->EndDraw();
+                ComPtr<ID2D1Image> seen;
+                if (SUCCEEDED(list->Close())) seen = through.done ? ComPtr<ID2D1Image>(list) : Seen(list.Get(), b.tilt);
+                Mirror m;
+                if (seen && keep && MirrorOf(panel.reflection, b.bounds.front(), b.mirrored, b.turn, AreaOf(b, panel), b.px, &m) &&
+                    KeepImage(&b.reflected, SeenBox(MirrorArea(panel.reflection, m), b.tilt), target->GetPixelSize(), true,
+                              [&] { dc_->DrawImage(seen.Get(), D2D1_INTERPOLATION_MODE_LINEAR); }))
+                    b.reflectedAs = panel.reflection, b.reflectedShown = shown;
+                dc_->SetTarget(target);
+                dc_->BeginDraw();
+                if (seen) image(seen.Get(), D2D1::Point2F());
+            }, &through);
 }
 
 bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity) {
@@ -4038,14 +4953,35 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
     for (size_t i = 0; i < s.panels.size(); ++i) {
         const Built &b = s.panels[i];
         if (!b.live) continue;
-        dc_->SetTarget(b.live.Get());
+        if (b.light) dc_->SetTarget(b.light.Get());
+        else dc_->SetTarget(b.live.Get());
         dc_->BeginDraw();
+        if (b.light) {
+            dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+            dc_->SetTarget(b.live.Get());
+        }
         dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
         for (const Built::Spectrum &place : b.spectra) {
-            dc_->SetTransform(place.world);
-            DrawSpectrum(place, place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text], b.px);
+            const skin::Text &text = place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text];
+            auto draw = [&] {
+                dc_->SetTransform(place.world);
+                DrawSpectrum(place, text, b.px);
+                dc_->SetTransform(D2D1::IdentityMatrix());
+            };
+            ComPtr<ID2D1CommandList> list;
+            if (!b.light || place.glows.empty() || FAILED(dc_->CreateCommandList(&list))) {
+                draw();
+                continue;
+            }
+            dc_->SetTarget(list.Get());
+            draw();
+            dc_->SetTarget(b.light.Get());
+            if (FAILED(list->Close())) continue;
+            parts::DrawGlows(dc_.Get(), list.Get(), place.glows, b.px, OpacityOf(text, spectra_[place.audio].bands));
+            dc_->SetTarget(b.live.Get());
+            parts::DrawGlowing(dc_.Get(), list.Get(), place.glows, false);
         }
-        dc_->SetTransform(D2D1::IdentityMatrix());
+        dc_->SetTarget(b.live.Get());
         for (const Built::Ticker &t : b.tickers) {
             // Round and round, with a pause where the words begin and a gap before they come again.
             const float gap = std::max(1.0f, 1.5f * b.px), pause = 1.5f;
@@ -4110,14 +5046,36 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
     for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
         Built &b = s.panels[i];
         if (b.draws < 2) ++b.draws;
+        if (b.tilted) {
+            if (b.text) See(b, drawn_.panels[i], target->GetPixelSize());
+            continue;
+        }
         const bool reflected = drawn_.panels[i].reflection.edge != skin::Edge::None;
         if (b.text && !b.live && (b.draws >= 2 || reflected)) Compose(b, drawn_.panels[i], target->GetPixelSize(), reflected);
     }
+    // A panel whose effects need a picture larger than the graphics card makes fails what is drawn with it,
+    // and Direct2D says which by its tag. That one is left out until it is built again, and the others are
+    // drawn: the ones after it go on from there.
     dc_->SetTarget(target);
-    dc_->BeginDraw();
-    for (size_t i = 0; i < s.panels.size(); ++i)
-        if (s.panels[i].text) Composite(target, s.panels[i], i, opacity);
-    const HRESULT hr = dc_->EndDraw();
+    HRESULT hr = S_OK;
+    for (size_t first = 0; first <= s.panels.size();) {
+        dc_->BeginDraw();
+        for (size_t i = first; i < s.panels.size(); ++i) {
+            if (!s.panels[i].text || s.panels[i].tooLarge) continue;
+            dc_->SetTags(i + 1, 0);
+            Composite(target, s.panels[i], i, opacity);
+            // One that may fail is not to take what was drawn before it along.
+            if (s.panels[i].draws < 2) dc_->Flush();
+        }
+        D2D1_TAG failed = 0;
+        hr = dc_->EndDraw(&failed);
+        dc_->SetTags(0, 0);
+        if (hr != D2DERR_INTERMEDIATE_TOO_LARGE || failed <= first || failed > s.panels.size()) break;
+        ALOG(L"skin: panel %zu takes a larger picture than the graphics card makes -- left out", (size_t)failed - 1);
+        s.panels[(size_t)failed - 1].tooLarge = true;
+        hr = S_OK;
+        first = (size_t)failed;
+    }
     dc_->SetTarget(nullptr);
     return SUCCEEDED(hr);
 }

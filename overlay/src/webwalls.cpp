@@ -145,6 +145,7 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
         // What the page stored on the lock and logon screens before, kept in the library.
         r.storage = std::make_unique<web::PageStorage>(PageStoragePath(r.id), true);
         o.storage = r.storage->Load();
+        o.aside = true;
         auto host = std::make_unique<web::Host>();
         if (!host->Start(device, o, &why)) {
             Fail(r.id, L"web.exe could not start: " + why);
@@ -152,8 +153,9 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
         }
         r.host = std::move(host);
         r.host->SetMedia(media_);
+        r.starting = true;
         r.started = GetTickCount64();
-        ALOG(L"web: %s starts at %dx%d, %.2f pixels a CSS pixel, in %llu ms", r.id.c_str(), r.width, r.height, r.scale,
+        ALOG(L"web: %s starts at %dx%d, %.2f pixels a CSS pixel, asked for in %llu ms", r.id.c_str(), r.width, r.height, r.scale,
              r.started - began);
     }
 }
@@ -165,6 +167,19 @@ bool WebWalls::Tick(bool draw, int fps) {
     const int cap = fps == kFpsDisplay ? web::kMaxFps : std::clamp(fps, 1, web::kMaxFps);
     for (Run &r : runs_) {
         if (!r.host || !r.active || r.failed) continue;
+        if (r.starting) {
+            std::wstring why;
+            const web::Host::Arrival arrival = r.host->Arrive(&why);
+            if (arrival == web::Host::Arrival::Waiting) continue;
+            r.starting = false;
+            if (arrival == web::Host::Arrival::Failed) {
+                Fail(r.id, L"web.exe could not start: " + why);
+                changed = true;
+                continue;
+            }
+            ALOG(L"web: %s: web.exe runs, %llu ms after it was asked for", r.id.c_str(), now - r.started);
+            r.started = now;
+        }
         // A dark display, or the cap held still: the page is told it is paused, and draws nothing;
         // half a second on, its processes are frozen, so that it does nothing at all -- no timers,
         // no sound or video going on unheard -- until it is shown again, from where it stopped.
@@ -204,9 +219,9 @@ bool WebWalls::Tick(bool draw, int fps) {
         if (r.host->Failed(&why, r.fade ? (unsigned)kHeartbeatMs : 5000u) != web::Failure::None) {
             Fail(r.id, why);
             changed = true;
-        } else if (!r.fade && now - r.started > kPrepareMs) {
+        } else if (const ULONGLONG most = r.started < kWindowsStartsMs ? kPrepareStartingMs : kPrepareMs; !r.fade && now - r.started > most) {
             const std::wstring said = r.host->Said();
-            Fail(r.id, L"the page showed nothing within fifteen seconds" + (said.empty() ? std::wstring() : L" (" + said + L")"));
+            Fail(r.id, Format(L"the page showed nothing within %llu seconds", most / 1000) + (said.empty() ? std::wstring() : L" (" + said + L")"));
             changed = true;
         }
     }
@@ -271,8 +286,9 @@ void WebWalls::End() {
             health_.Played(r.id);
             r.failures = 0;
         } else if (r.active && !r.failed && r.host) {
-            ALOG(L"web: %s ended before its page showed anything", r.id.c_str());
+            ALOG(r.starting ? L"web: %s ended before web.exe ran" : L"web: %s ended before its page showed anything", r.id.c_str());
         }
+        r.starting = false;
         r.active = false;
         EndAside(std::move(r.host), std::move(r.storage));
     }

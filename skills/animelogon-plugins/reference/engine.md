@@ -62,7 +62,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `fps` | The frame rate to draw at most: the person's setting for the power state, or 30 in preview. 0 is the display's own rate. |
 | `quality` | Reserved. |
 | `advance` | Prepare mode: 1 picks the next screen's picture, 0 keeps the one picked. |
-| `audio` | Preview mode: 1 lets the plugin play its voice and music. Read it at the start; it does not change. |
+| `audio` | Preview mode: 1 lets the plugin play its voice and music ([Sound](#sound)). |
 | `insertAfter` | Host mode: the `HWND` of AnimeLogon's window on the primary display. Put your window directly beneath it when you take the screen over. |
 | `stop` | Nonzero: leave now. AnimeLogon waits about a second, then ends the process. |
 | `running` | Reserved. |
@@ -73,8 +73,12 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
 | `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 | `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
-| `soundLevel` | How loud your own sound -- your music and everything else but a voice -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops (AnimeLogon's **Mute while other audio plays**). Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. Present when `size` reaches it. |
-| `voiceLevel` | How loud a voice -- a character speaking -- may be, in thousandths of what your own settings make it: as `soundLevel`, but it does not fall while another program makes sound, since the person hears a voice over whatever else plays. Host mode: 0 while AnimeLogon's sound is switched off, their AnimeLogon volume otherwise; preview mode: 1000. Read it every frame and multiply your voice by it. Present when `size` reaches it; when it is not, apply `soundLevel` to your voice too. |
+| `soundLevel` | How loud your music and the rest of your sound may be ([Sound](#sound)). Present when `size` reaches it. |
+| `voiceLevel` | How loud a voice may be ([Sound](#sound)). Present when `size` reaches it. |
+| `soundDevice` | Host mode: the output device to play on ([Sound](#sound)). Present when `size` reaches it. |
+| `layerCount` | How many layers to give the cover of with each frame: as many as `plugin.xml` lists, or 0 for none ([Layers](#layers)). Fixed for the run. Present when `size` reaches it. |
+| `under[8]` | Host mode: as `furniture`, the components under each layer and over the one below it, or 0 ([Layers](#layers)). Present when `size` reaches them. |
+| `cover2` | Host and preview mode, with more than four layers: the handle value of the texture for the cover of the fifth and those after it ([Layers](#layers)), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -84,7 +88,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `state` | 0 starting; 1 frames are arriving; 2 took over (host); 3 failed, say why in `error`, then leave; 4 prepared (prepare); 5 idle (host, below). |
 | `frames` | Frames released to AnimeLogon so far. |
 | `heartbeat` | Moved on by your frame thread at least once a second, in every state. In host mode, after taking over, ten seconds without it moving ends the engine and shows Windows' own sign-in screen. |
-| `front` | 1 when the frame just released has a front layer. Write it before releasing the back. |
+| `front` | What the front holds with the frame just released: 0 nothing, 1 a front layer, 2 the cover of the layers ([Layers](#layers)). Write it before releasing the back. |
 | `roomRevision` | Prepare mode: 0 or more, moved on whenever the picture the next screen shows changes. |
 | `wakeSeen` | Host mode: the `wake` value you acted on. |
 | `tookOverTick` | Host mode: `GetTickCount64()` when you set state 2. |
@@ -94,6 +98,32 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `prepareAgainMs` | Prepare mode: 0, or how long after this still you want the room drawn again, in milliseconds ([below](#prepare-mode)). New after AnimeLogon 1.1.0, which leaves it unread. |
 | `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
 | `stillSequence`, `stillRevision`, `stillRoom` | Host mode, before the wake: a fresh still you wrote to `--still-out` ([below](#a-fresh-still-on-the-lock-screen)), its revision and its room (printable ASCII, at most 63 characters). Rename the still over `--still-out` first; then add one to `stillSequence`, write the other two, and add one again, so that it is odd while you write them. New in AnimeLogon 1.2.0: present when `size`, as AnimeLogon wrote it, reaches them -- read it before you write your own. |
+
+## Sound
+
+AnimeLogon decides whether a plugin is heard, how loud and on which output, as it does for its own
+sound: each sound field carries one of the person's sound settings in AnimeLogon as AnimeLogon applies
+it. Your own settings decide what you play, and how loud your voice and your music are against each
+other. Follow these fields rather than offering settings of your own for the same things, so that the
+person's sound settings hold for every theme. The levels are worked out by AnimeLogon -- its volume, its
+switch, giving way to other programs -- and you only multiply by them, so a change in how they are
+worked out reaches your plugin without an update of it.
+
+| Field | AnimeLogon's setting (settings.ini) | What to do |
+|---|---|---|
+| `audio` | -- | Preview mode: 1 lets you play your voice and music; with 0 play none. Read it at the start; it does not change. In host mode you may always play. |
+| `soundLevel` | **Play sound** (`audio`), **Volume** (`audio_volume`), **Mute while other audio plays** (`video_audio_yield`) | How loud your own sound -- your music and everything else but a voice -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops. Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. |
+| `voiceLevel` | **Play sound**, **Volume** | How loud a voice -- a character speaking -- may be, in thousandths of what your own settings make it: as `soundLevel`, but it does not fall while another program makes sound, since the person hears a voice over whatever else plays. Host mode: 0 while AnimeLogon's sound is switched off, their AnimeLogon volume otherwise; preview mode: 1000. Read it every frame and multiply your voice by it. |
+| `soundDevice` | **Output device** (`audio_device`) | Host mode: the output device the person chose, as the endpoint id Windows gives it (`IMMDevice::GetId`), UTF-16 ending in 0; empty when they chose none (**Same as Windows**). Play all your sound there while it is connected, as AnimeLogon plays its own; while it is not, and when it is empty, play where you would by yourself (the signed-in person's default output). Read it at the start; it does not change. Empty in preview and prepare modes. |
+
+Each field is there only when `size` reaches it:
+
+- `soundLevel` and `voiceLevel` are in every AnimeLogon that runs plugins (1.2.0 and later).
+- `soundDevice` is new in AnimeLogon 1.3. Under 1.2.1 or older you may, in host mode, read
+  `audio_device` from `%ProgramData%\AnimeLogon\settings.ini` yourself, which is what the field would
+  say: UTF-8 `key = value` lines, a line beginning with `#` or `;` is a comment, and `auto` or no such line means none is
+  chosen. Your plugin then plays where the person chose under those versions too, and an update of it
+  does not wait for one of AnimeLogon. Read nothing else from that file.
 
 ## Frames
 
@@ -105,9 +135,45 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
   the two. A frame need not have a front.
 - To give a frame: `AcquireSync(0, 0)` on the back (do not wait: if AnimeLogon has not taken the last
   frame, skip this one), draw. For a front: `AcquireSync(0, 0)` on it, draw, flush,
-  `ReleaseSync(1)`. Then set `Status::front` to 1 or 0, flush, `ReleaseSync(1)` on the back, and add
+  `ReleaseSync(1)`. Then set `Status::front` to 1 (2 for a [cover](#layers)) or 0, flush, `ReleaseSync(1)` on the back, and add
   one to `Status::frames`. AnimeLogon takes key 1 without waiting, copies both, and releases key 0.
 - Set `state` to 1 with the first frame. Draw no faster than `fps`.
+
+## Layers
+
+For a plugin whose `plugin.xml` has [`<layers>`](plugin-format.md#layers). Where `layerCount` is not 0,
+the front texture carries their **cover** in place of a front layer, and `Status::front` is 2:
+
+- Channel k of the front -- R for the lowest layer in `plugin.xml`, then G, B and A -- says how much of
+  each pixel of the back, as it is seen, belongs to layer k **or to one over it**: 0 to 255, never more
+  than the channel before it, and 0 in the channels past `layerCount`. With characters and then stalls in
+  front of them, R is where either is seen and G where the stalls are. What a stall hides of a character
+  does not count: the pixel is the stall's.
+- With more than four layers the fifth and those after it are in `cover2` likewise, its R for the fifth: a
+  texture as the front is, opened, acquired and released as the front is, with each frame whose
+  `Status::front` is 2. With four or fewer it is 0.
+- It belongs to the frame it is released with. A soft edge is a value between. Light that is only added
+  to the picture (rays, a glow) is no part of a layer.
+- AnimeLogon draws the back, the components under the first layer, the back again as far as that layer's
+  channel covers, and so on. So the back is always the whole picture, whatever lies between its layers.
+- Frames without a cover (`front` 0) show every component over the picture.
+
+In host mode `layerCount` is 0 unless a component of the theme lies under a layer, so a cover nobody needs
+costs nothing. In prepare and preview mode it is always the number `plugin.xml` lists.
+
+**The still's cover.** With `layerCount` not 0, write a second bitmap with each still, in prepare mode and
+[on the lock screen](#a-fresh-still-on-the-lock-screen): the same size and layout as the still, its B, G, R
+and A bytes the channels above, to the path of `--still-out` with `.cover` after it; with more than four
+layers a third one, as `cover2` is, with `.cover2` after it. Put them in place before the still. Without
+them the components under a layer come in with the engine's frames.
+
+**The components at the wake.** `under[k]` carries the components directly under layer k as `furniture`
+carries those over all the layers: the same kind of texture, drawn at the same moment, taken the same way.
+An engine that takes one takes them all. Draw each, from the lowest up, into your picture times 1 minus
+layer k's channel of the cover of that moment, then `furniture` over everything. `Status::furniture` speaks
+for all of them. With `layerCount` 0, `furniture` carries every component.
+
+New in AnimeLogon 1.3; earlier versions refuse a plugin that has `<layers>`.
 
 ## On the lock screen (host mode)
 
@@ -117,7 +183,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
    wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
    two seconds without a new one while the display is on is a failure. AnimeLogon's background music
    does not play with a plugin's theme: the plugin's sound is its own, as loud as `soundLevel` lets
-   it be, and its voice as loud as `voiceLevel` does.
+   it be, and its voice as loud as `voiceLevel` does, on the output `soundDevice` names.
 2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
    `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
    `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the
@@ -147,8 +213,13 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
    as for a new lock screen. An engine still running 15 seconds after the session is in use is
    stopped.
 
-A run fails when the engine leaves before it took over (whatever the exit code) or afterwards with
-a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
+   Windows can also reach the desktop with nobody having woken the screen, when it signs in
+   automatically. AnimeLogon then sets `stop`; an engine that sees the desktop first may leave by
+   itself, with exit code 0.
+
+A run fails when the engine leaves before it took over (whatever the exit code, except 0 once the
+desktop was reached without a wake; up to AnimeLogon 1.2.1 that failed too) or afterwards with a code
+other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
 its heartbeat on the password screen. Before the wake, the lock screen then shows the still for the
 rest of that screen; on the password screen, Windows' own sign-in shows. Either way the screen counts
 as failed, and three failed screens in a row and the engine is not started again until the person
@@ -215,6 +286,11 @@ screen:
   advance or a keep for the theme comes first, whose still asks for itself. Draw the room already
   picked as it looks now, and move `roomRevision` on if the picture changed: the still and the sign-in
   background are named by it, and one with the same revision is not baked again.
+
+From AnimeLogon 1.3, none of them is started while the display is off, nor until it has been
+back on for 20 seconds. A lock before then comes up on the still there is, which may be hours old, as it
+may be after the PC slept: if your picture follows the time of day, remember the light you drew the still
+in and start the first frame from it, so that the screen moves on to the present instead of jumping.
 
 Write the still to `--still-out` as a 32-bit top-down BMP: a `BITMAPFILEHEADER`, a
 `BITMAPINFOHEADER` with `biWidth` = `width`, `biHeight` = −`height`, 32 bits, `BI_RGB`, then

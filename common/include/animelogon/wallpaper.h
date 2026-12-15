@@ -53,6 +53,12 @@ struct WallpaperInfo {
     int pluginContract = 0;
     // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
     float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
+    // Plugin only: the ids of the layers of its picture, from the bottom, how many of them, the lowest, start
+    // behind a theme's components, and the setting they replace (plugin.h <layers>): read from its plugin.xml
+    // by LoadWallpaper, no part of wallpaper.ini.
+    std::vector<std::wstring> pluginLayers;
+    size_t pluginLayersBehind = 0;
+    std::wstring pluginLayersReplace;
     // Web only: the page web.exe opens, a path in web.pak ('/' between folders); how many files the
     // pack holds and how long it is; and where it came from (kWebFromWallpaperEngine or kWebFromFolder).
     std::wstring webEntry;
@@ -111,9 +117,22 @@ std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 // hash of the wallpaper and the values, so that other values name another file. A theme keeps one
 // there at a time. The overlay draws them, administrators-only (overlay/src/scenestills.h). Empty
 // when there are no values -- still.bmp is the picture then -- or an id is not one.
+// A scene that places something by the display (scenegraph::PlacesByScreen) is drawn for each shape of display it
+// is shown on, as still.bmp is right only at the scene's own: `shape` says which (overlay/src/plan.cpp), goes into
+// the digits, and names a still even without values. A theme then keeps one for each shape it is shown at.
+// A scene that follows the time of day, the date or the battery (scenegraph::FollowsMoment) has one of the display's
+// shape too, drawn as the scene looks now and drawn over as that changes (overlay/src/momentstills.h): when it was
+// written says for when it is right. `shape` then says so as well, so that its name is never that of another still.
 std::wstring StillsDir();
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
-                            const std::map<std::wstring, std::wstring> &values);
+                            const std::map<std::wstring, std::wstring> &values, const std::wstring &shape = {});
+// The same still divided for the components between the scene's layers (layers.h): what lies under the lowest
+// of them, then a piece for each of `layers`, the ids of the scene's nodes it is divided at. Beside the stills,
+// and named as they are, with -0.bmp, -1.bmp... The overlay draws these too. Also for a scene without values;
+// none when it is not divided, or an id is not one.
+std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std::wstring &wallpaperId,
+                                          const std::map<std::wstring, std::wstring> &values, const std::vector<std::wstring> &layers,
+                                          const std::wstring &shape = {});
 // A plugin's still for a theme's next screen, which its engine draws for the room it has queued
 // (plugin.h ReadRoom): named as a scene's is, the digits from a hash of the plugin, its version, the
 // room's revision and the theme's values, so that another room, version or values name another file
@@ -121,6 +140,9 @@ std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wal
 // pluginstills.h). Empty when an id is not one.
 std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
                              long revision, const std::map<std::wstring, std::wstring> &values);
+// How far each of the `layers` layers of a plugin's picture covers such a still (pluginipc.h Command::layerCount):
+// beside it, kept with it, a file for every four of them. None for an empty `still`.
+std::vector<std::wstring> PluginStillCovers(const std::wstring &still, size_t layers);
 // A web wallpaper's page drawn with the values a theme gives its properties (settings.xml), which
 // still.bmp does not show: named as a scene's is, from a hash of the wallpaper and the values. Written
 // by the overlay (overlay/src/webstills.h). Empty when there are no values or an id is not one.

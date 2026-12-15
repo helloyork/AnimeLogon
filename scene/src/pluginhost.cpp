@@ -8,8 +8,12 @@
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <system_error>
+#include <thread>
 #include <vector>
 
+#include "animelogon/childjobs.h"
+#include "animelogon/making.h"
 #include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
@@ -32,35 +36,77 @@ HANDLE Inheritable(HANDLE h, DWORD access) {
 
 std::wstring Quoted(const std::wstring &s) { return L"\"" + s + L"\""; }
 
+// What making the engine's process uses, kept until it is made: the attribute list points at the
+// handles and the job beside it here.
+struct Birth {
+    std::wstring exe, line, package;
+    std::vector<HANDLE> handles;  // the engine's inheritable copies, which this side then closes
+    HANDLE job = nullptr;         // the engine's State's
+    std::vector<BYTE> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    Making making;
+
+    bool Make(PROCESS_INFORMATION *made) {
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.lpAttributeList = list;
+        // No console: an engine built as a console program would otherwise open a window of its own
+        // each time it starts, which in the settings app is every preview frame's engine.
+        return CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE,
+                              EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, nullptr,
+                              package.empty() ? nullptr : package.c_str(), &si.StartupInfo, made) != FALSE;
+    }
+    ~Birth() {
+        making.End();  // first: it uses the rest
+        if (list) DeleteProcThreadAttributeList(list);
+        for (HANDLE h : handles)
+            if (h) CloseHandle(h);
+    }
+};
+
 }  // namespace
 
 struct Engine::State {
-    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr, furnitureHandle = nullptr;
+    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr, cover2Handle = nullptr, furnitureHandle = nullptr;
     HANDLE process = nullptr, job = nullptr;
     DWORD pid = 0;
     pluginipc::Command *command = nullptr;
     pluginipc::Status *status = nullptr;
     int width = 0, height = 0;
-    bool received = false, hasFront = false;
+    bool received = false;
+    LONG front = 0;  // what the newest frame's front holds (pluginipc.h Status::front), 0 when it was not taken
     unsigned taken = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, front, backCopy, frontCopy, furniture;
-    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, furnitureMutex;
-    ComPtr<ID3D11ShaderResourceView> backView, frontView;
+    ComPtr<ID3D11Texture2D> back, frontTexture, cover2, backCopy, frontCopy, cover2Copy, furniture;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, cover2Mutex, furnitureMutex;
+    // The same for the components under each layer.
+    struct Under {
+        HANDLE handle = nullptr;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<IDXGIKeyedMutex> mutex;
+    } under[pluginipc::kLayerSlots];
+    ComPtr<ID3D11ShaderResourceView> backView, frontView, cover2View;
+    std::unique_ptr<Birth> birth;  // until the engine has arrived
 
     ~State() {
+        birth.reset();
         if (command) InterlockedExchange(&command->stop, 1);
         if (process && WaitForSingleObject(process, 0) != WAIT_OBJECT_0) {
             TerminateProcess(process, pluginipc::kExitNotWoken);
             WaitForSingleObject(process, 1000);
         }
-        if (job) CloseHandle(job);
+        if (job) {
+            childjobs::Let(job);
+            CloseHandle(job);
+        }
         if (process) CloseHandle(process);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
-        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, furnitureHandle})
+        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, cover2Handle, furnitureHandle})
             if (h) CloseHandle(h);
+        for (const Under &u : under)
+            if (u.handle) CloseHandle(u.handle);
     }
 
     bool Texture(ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *handle, ComPtr<ID3D11Texture2D> &copy,
@@ -85,10 +131,10 @@ struct Engine::State {
 };
 
 Engine::Engine() = default;
-Engine::~Engine() = default;
+Engine::~Engine() { Drop(); }
 
 bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
-    s_.reset();
+    Drop();
     const bool draws = l.mode != pluginipc::Mode::Prepare;
     if (!device && draws) return Fail(why, L"no graphics device");
     if (l.width <= 0 || l.height <= 0 || l.width > 16384 || l.height > 16384) return Fail(why, L"invalid texture size");
@@ -127,15 +173,19 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.fps = l.fps >= 0 && l.fps < 1000 ? l.fps : 60;
     c.quality = l.quality;
     c.audio = l.audio ? 1 : 0;
+    if (l.soundDevice.size() < pluginipc::kSoundDeviceMax)
+        wmemcpy(c.soundDevice, l.soundDevice.c_str(), l.soundDevice.size() + 1);
     c.insertAfter = l.insertAfter;
     c.advance = l.advance ? 1 : 0;
     c.valuesBytes = (uint32_t)l.values.size();
     memcpy(c.values, l.values.data(), l.values.size());
     c.partCount = (uint32_t)std::min<size_t>(l.parts.size(), pluginipc::kPartSlots);
     for (uint32_t i = 0; i < c.partCount; ++i) c.parts[i] = l.parts[i];
+    c.layerCount = std::min(l.layers, pluginipc::kLayerSlots);
 
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
-                  !s->Texture(s->front, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
+                  !s->Texture(s->frontTexture, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView) ||
+                  (pluginipc::CoversOf(c.layerCount) > 1 && !s->Texture(s->cover2, s->cover2Mutex, &s->cover2Handle, s->cover2Copy, s->cover2View))))
         return Fail(why, L"the shared textures cannot be made");
     // Host: the furniture, the components handed to the engine at the wake (Command::furniture). It
     // has no copy of this side's: the engine is the one that reads it.
@@ -143,26 +193,32 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     ComPtr<ID3D11ShaderResourceView> unusedView;
     const bool furnished = l.mode == pluginipc::Mode::Host &&
                            s->Texture(s->furniture, s->furnitureMutex, &s->furnitureHandle, unusedCopy, unusedView);
+    for (uint32_t k = 0; furnished && k < c.layerCount; ++k)
+        if (l.under >> k & 1) s->Texture(s->under[k].texture, s->under[k].mutex, &s->under[k].handle, unusedCopy, unusedView);
 
     // The engine gets inheritable copies, the command read-only; this side's own handles never are.
-    std::vector<HANDLE> handles{Inheritable(s->commandMap, FILE_MAP_READ), Inheritable(s->statusMap, 0)};
+    auto birth = std::make_unique<Birth>();
+    std::vector<HANDLE> &handles = birth->handles;
+    handles = {Inheritable(s->commandMap, FILE_MAP_READ), Inheritable(s->statusMap, 0)};
     if (draws) {
         handles.push_back(Inheritable(s->backHandle, 0));
         handles.push_back(Inheritable(s->frontHandle, 0));
     }
     // Inherited, but named in the command rather than on the command line, which keeps the same four.
     const size_t onLine = handles.size();
+    if (s->cover2Handle) {
+        handles.push_back(Inheritable(s->cover2Handle, 0));
+        c.cover2 = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
+    }
     if (furnished) {
         handles.push_back(Inheritable(s->furnitureHandle, 0));
         c.furniture = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
-    }
-    struct Close {
-        std::vector<HANDLE> &h;
-        ~Close() {
-            for (HANDLE x : h)
-                if (x) CloseHandle(x);
+        for (uint32_t k = 0; k < pluginipc::kLayerSlots; ++k) {
+            if (!s->under[k].handle) continue;
+            handles.push_back(Inheritable(s->under[k].handle, 0));
+            c.under[k] = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
         }
-    } close{handles};
+    }
     if (std::find(handles.begin(), handles.end(), nullptr) != handles.end())
         return Fail(why, Format(L"the handles for the engine cannot be made (%lu)", GetLastError()));
 
@@ -176,46 +232,65 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     for (size_t i = 0; i < onLine; ++i) line += Format(L" %llu", (unsigned long long)(uintptr_t)handles[i]);
 
     SIZE_T bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-    std::vector<BYTE> storage(bytes);
-    auto *list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(list, 1, 0, &bytes)) return Fail(why, L"the engine's start-up attributes cannot be made");
-    const bool listed = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
-                                                  handles.size() * sizeof(HANDLE), nullptr, nullptr) != FALSE;
-    // Ended with this side: the job goes when its last handle does, and takes the engine with it.
-    s->job = CreateJobObjectW(nullptr, nullptr);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &bytes);
+    birth->storage.resize(bytes);
+    auto *list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(birth->storage.data());
+    if (!InitializeProcThreadAttributeList(list, 2, 0, &bytes)) return Fail(why, L"the engine's start-up attributes cannot be made");
+    birth->list = list;
+    // Ended with this side: the job goes when its last handle does, and takes the engine with it. The
+    // engine is in it from the moment it is made, so that this side may go even while it is being made.
+    s->job = birth->job = CreateJobObjectW(nullptr, nullptr);
+    childjobs::Hold(s->job);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-    const bool jobbed = s->job && SetInformationJobObject(s->job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    si.lpAttributeList = list;
-    PROCESS_INFORMATION pi{};
-    BOOL started = FALSE;
-    DWORD error = 0;
-    if (listed && jobbed) {
-        // No console: an engine built as a console program would otherwise open a window of its own
-        // each time it starts, which in the settings app is every preview frame's engine.
-        started = CreateProcessW(l.exe.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED |
-                                     CREATE_UNICODE_ENVIRONMENT,
-                                 nullptr,
-                                 l.package.empty() ? nullptr : l.package.c_str(), &si.StartupInfo, &pi);
-        error = GetLastError();
-    }
-    DeleteProcThreadAttributeList(list);
-    if (!listed || !jobbed) return Fail(why, Format(L"the engine's job or handle list cannot be made (%lu)", GetLastError()));
-    if (!started) return Fail(why, Format(L"%s cannot be started (%lu)", l.exe.c_str(), error));
-    s->process = pi.hProcess;
-    s->pid = pi.dwProcessId;
-    const bool ok = AssignProcessToJobObject(s->job, pi.hProcess) && ResumeThread(pi.hThread) != (DWORD)-1;
-    CloseHandle(pi.hThread);
-    if (!ok) {
-        TerminateProcess(pi.hProcess, pluginipc::kExitBadCall);
-        return Fail(why, Format(L"the engine could not be put in its job (%lu)", GetLastError()));
-    }
+    if (!s->job || !SetInformationJobObject(s->job, JobObjectExtendedLimitInformation, &limit, sizeof(limit)) ||
+        !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), handles.size() * sizeof(HANDLE), nullptr,
+                                   nullptr) ||
+        !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &birth->job, sizeof(HANDLE), nullptr, nullptr))
+        return Fail(why, Format(L"the engine's job or handle list cannot be made (%lu)", GetLastError()));
+    birth->exe = l.exe;
+    birth->line = std::move(line);
+    birth->package = l.package;
+    s->birth = std::move(birth);
     s_ = std::move(s);
-    return true;
+    s_->birth->making.Begin([b = s_->birth.get()](PROCESS_INFORMATION *made) { return b->Make(made); }, l.aside);
+    return l.aside || Arrive(why) == Arrival::Here;
+}
+
+Engine::Arrival Engine::Arrive(std::wstring *why) {
+    if (!s_) return Arrival::Failed;
+    if (!s_->birth) return Arrival::Here;
+    if (s_->birth->making.Pending()) return Arrival::Waiting;
+    PROCESS_INFORMATION made{};
+    DWORD error = 0;
+    const bool there = s_->birth->making.Take(&made, &error);
+    const std::wstring exe = s_->birth->exe;
+    s_->birth.reset();
+    if (!there) {
+        s_.reset();
+        Fail(why, Format(L"%s cannot be started (%lu)", exe.c_str(), error));
+        return Arrival::Failed;
+    }
+    s_->process = made.hProcess;
+    s_->pid = made.dwProcessId;
+    const bool runs = ResumeThread(made.hThread) != (DWORD)-1;
+    if (!runs) Fail(why, Format(L"the engine could not be let run (%lu)", GetLastError()));
+    CloseHandle(made.hThread);
+    if (runs) return Arrival::Here;
+    s_.reset();
+    return Arrival::Failed;
+}
+
+// Lets go of the engine. One still being made is left to a thread, which waits for it and ends it.
+void Engine::Drop() {
+    if (s_ && s_->birth && s_->birth->making.Pending()) {
+        try {
+            std::thread([s = std::move(s_)]() mutable { s.reset(); }).detach();
+        } catch (const std::system_error &) {
+            // No thread to be had: it has been waited for here.
+        }
+    }
+    s_.reset();
 }
 
 void Engine::Stop(DWORD waitMs) {
@@ -224,12 +299,12 @@ void Engine::Stop(DWORD waitMs) {
         InterlockedExchange(&s_->command->stop, 1);
         if (WaitForSingleObject(s_->process, waitMs) != WAIT_OBJECT_0) TerminateProcess(s_->process, pluginipc::kExitNotWoken);
     }
-    s_.reset();
+    Drop();
 }
 
 void Engine::Kill() {
     if (s_ && s_->process) TerminateProcess(s_->process, pluginipc::kExitDismissed);
-    s_.reset();
+    Drop();
 }
 
 bool Engine::Started() const { return s_ != nullptr; }
@@ -250,23 +325,37 @@ bool Engine::Poll() {
     if (!s_ || !s_->backMutex || s_->backMutex->AcquireSync(1, 0) != S_OK) return false;
     s_->context->CopyResource(s_->backCopy.Get(), s_->back.Get());
     // Status::front is written before the back is released, so read now it describes this frame;
-    // the front is taken only when it says there is one, and is then already released to us.
-    bool front = false;
-    if (s_->status->front == 1 && s_->frontMutex->AcquireSync(1, 0) == S_OK) {
-        s_->context->CopyResource(s_->frontCopy.Get(), s_->front.Get());
+    // the front is taken only when it says there is one, or a cover that was asked for, and is then already
+    // released to us.
+    LONG front = s_->status->front;
+    if (front != 1 && (front != 2 || !s_->command->layerCount)) front = 0;
+    if (front && s_->frontMutex->AcquireSync(1, 0) == S_OK) {
+        s_->context->CopyResource(s_->frontCopy.Get(), s_->frontTexture.Get());
         s_->frontMutex->ReleaseSync(0);
-        front = true;
+    } else {
+        front = 0;
+    }
+    if (front == 2 && s_->cover2) {
+        if (s_->cover2Mutex->AcquireSync(1, 0) == S_OK) {
+            s_->context->CopyResource(s_->cover2Copy.Get(), s_->cover2.Get());
+            s_->cover2Mutex->ReleaseSync(0);
+        } else {
+            front = 0;
+        }
     }
     s_->backMutex->ReleaseSync(0);
     s_->context->Flush();
-    s_->hasFront = front;
+    s_->front = front;
     s_->received = true;
     ++s_->taken;
     return true;
 }
 
 ID3D11ShaderResourceView *Engine::Back() const { return s_ && s_->received ? s_->backView.Get() : nullptr; }
-ID3D11ShaderResourceView *Engine::Front() const { return s_ && s_->received && s_->hasFront ? s_->frontView.Get() : nullptr; }
+ID3D11ShaderResourceView *Engine::Front() const { return s_ && s_->received && s_->front == 1 ? s_->frontView.Get() : nullptr; }
+ID3D11ShaderResourceView *Engine::Cover(uint32_t n) const {
+    return s_ && s_->received && s_->front == 2 ? (n ? s_->cover2View : s_->frontView).Get() : nullptr;
+}
 int Engine::width() const { return s_ ? s_->width : 0; }
 int Engine::height() const { return s_ ? s_->height : 0; }
 unsigned Engine::taken() const { return s_ ? s_->taken : 0; }
@@ -321,18 +410,20 @@ void Engine::Wake(Furniture furniture, void *context) {
     if (!s_) return;
     // The components, on the furniture texture, before the wake that has the engine take them. Key 0
     // is this side's until the engine has taken them once; a texture not given back is passed over.
-    if (s_->furniture && s_->furnitureMutex->AcquireSync(0, 0) == S_OK) {
+    const auto hand = [&](const ComPtr<ID3D11Texture2D> &texture, const ComPtr<IDXGIKeyedMutex> &mutex, int under) {
+        if (!texture || mutex->AcquireSync(0, 0) != S_OK) return;
         ComPtr<ID3D11RenderTargetView> rtv;
         ComPtr<IDXGISurface> surface;
-        if (SUCCEEDED(s_->device->CreateRenderTargetView(s_->furniture.Get(), nullptr, &rtv)) &&
-            SUCCEEDED(s_->furniture.As(&surface))) {
+        if (SUCCEEDED(s_->device->CreateRenderTargetView(texture.Get(), nullptr, &rtv)) && SUCCEEDED(texture.As(&surface))) {
             const float clear[4] = {0, 0, 0, 0};
             s_->context->ClearRenderTargetView(rtv.Get(), clear);
-            if (furniture) furniture(surface.Get(), (UINT)s_->width, (UINT)s_->height, context);
+            if (furniture) furniture(surface.Get(), (UINT)s_->width, (UINT)s_->height, under, context);
             s_->context->Flush();
         }
-        s_->furnitureMutex->ReleaseSync(1);
-    }
+        mutex->ReleaseSync(1);
+    };
+    for (uint32_t k = 0; k < pluginipc::kLayerSlots; ++k) hand(s_->under[k].texture, s_->under[k].mutex, (int)k);
+    hand(s_->furniture, s_->furnitureMutex, -1);
     InterlockedExchange(&s_->command->wake, 1);
 }
 
@@ -425,5 +516,9 @@ std::wstring DescribeExit(DWORD code) {
 }
 
 bool LeftAsItMay(DWORD code) { return code == pluginipc::kExitDismissed || code == pluginipc::kExitNotWoken; }
+
+bool MayHaveLeftWithTheScreen(DWORD code, bool woken, bool logonDesktopInFront) {
+    return code == pluginipc::kExitNotWoken && !woken && !logonDesktopInFront;
+}
 
 }  // namespace animelogon::plugin

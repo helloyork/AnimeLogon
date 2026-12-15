@@ -118,6 +118,25 @@ TEST(TheRendererDrawsWithAFontFileTheLibraryKeeps) {
     CHECK(!plain.empty() && plain != installed);
     CHECK(missing == plain);
 
+    // A view that drew without the file, which was not there yet, draws with it once told to look again.
+    {
+        Picture background, out;
+        background.width = 640;
+        background.height = 360;
+        background.bgra.assign((size_t)640 * 360 * 4, 0);
+        SkinPreview kept;
+        auto again = [&] {
+            CHECK(kept.Render(background, skin::Resolve(Format1Clock(), {{L"font", id}}), ClockStyle{}, us, now, &out));
+            return out.bgra;
+        };
+        const std::wstring path = files::FontPath(id, L"ttf"), away = path + L".away";
+        CHECK(MoveFileW(path.c_str(), away.c_str()));
+        CHECK(again() == plain);
+        CHECK(MoveFileW(away.c_str(), path.c_str()));
+        kept.ForgetFonts();
+        CHECK(again() == file);
+    }
+
     // A view that has drawn with the file does not keep it from being removed (store::RemoveFile, in
     // the elevated helper, while the settings app still shows a preview).
     {

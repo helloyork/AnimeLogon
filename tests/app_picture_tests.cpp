@@ -14,9 +14,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/alcrender.h"
@@ -25,8 +27,10 @@
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/i18n.h"
 #include "animelogon/monitors.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
@@ -36,7 +40,11 @@
 #include "animelogon/wallpaper.h"
 
 #include "format1_builtins.h"
+#include "json.h"
 #include "library.h"
+#include "livepanels.h"
+#include "oneminute.h"
+#include "parts.h"
 #include "pictures.h"
 #include "wall.h"
 
@@ -170,10 +178,13 @@ std::vector<std::wstring> FilesIn(const std::wstring &dir) {
     return names;
 }
 
-// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing.
+// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing. A file still
+// being written (Keep writes `<name>.<thread>.part` and then renames it) is not counted: on a busy machine
+// the poll can come while it is there.
 std::wstring OneFileIn(const std::wstring &dir, const std::wstring &was = L"") {
     for (int tries = 0; tries < 500; ++tries) {
-        const std::vector<std::wstring> names = FilesIn(dir);
+        std::vector<std::wstring> names = FilesIn(dir);
+        names.erase(std::remove_if(names.begin(), names.end(), [](const std::wstring &n) { return n.size() > 5 && n.compare(n.size() - 5, 5, L".part") == 0; }), names.end());
         if (names.size() == 1 && names[0] != was) return names[0];
         Sleep(20);
     }
@@ -363,6 +374,49 @@ TEST(AppPicturesKeepAVideosFirstFrameForTheNextStart) {
         CHECK(GetFileAttributesW(cache.c_str()) == INVALID_FILE_ATTRIBUTES);
     }
     secure::RemoveTree(cache);
+    DeleteFileW(path.c_str());
+    if (mf) MFShutdown();
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A theme drawn on another thread, as the library draws its pictures, the moment its wallpaper starts being read: the
+// first frame is waited for there, not where the drawing was asked for, and the picture, with the clock over it, is
+// the one Theme draws.
+TEST(AppPicturesDrawAThemeAsideAsTheyDrawIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool mf = SUCCEEDED(MFStartup(MF_VERSION));
+    wchar_t temp[MAX_PATH] = L"";
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"animelogon-aside-" + std::to_wstring(GetCurrentProcessId()) + L".mp4";
+    if (!mf || !SolidClip(path)) {
+        std::printf("  skipped: Media Foundation cannot encode H.264 here\n");
+    } else {
+        VideoThemeStores stores(path);
+        // Drawn again should the minute change between the two pictures: the clock shows it.
+        bool same = false;
+        for (int tries = 0; tries < 2 && !same; ++tries) {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, L"");
+            SYSTEMTIME before{}, after{};
+            GetLocalTime(&before);
+            const std::function<bool(Picture *)> drawing =
+                pictures.ThemeAside(library.Edited(kTheme), 320, 180, app::Draw::Everything, {}, kTheme, {});
+            Picture aside, drawn;
+            bool ok = false;
+            std::thread([&] {
+                const HRESULT there = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                ok = drawing && drawing(&aside);
+                if (SUCCEEDED(there)) CoUninitialize();
+            }).join();
+            CHECK(ok && Orange(aside));
+            CHECK(pictures.Theme(library.Edited(kTheme), 320, 180, app::Draw::Everything, &drawn, nullptr, nullptr, L"", nullptr, kTheme));
+            GetLocalTime(&after);
+            same = aside.width == drawn.width && aside.height == drawn.height && aside.bgra == drawn.bgra;
+            if (!same) CHECK(tries == 0 && before.wMinute != after.wMinute);
+        }
+        CHECK(same);
+    }
     DeleteFileW(path.c_str());
     if (mf) MFShutdown();
     if (SUCCEEDED(co)) CoUninitialize();
@@ -598,6 +652,70 @@ size_t PixelsDrawn(const Picture &p) {
 constexpr unsigned kReadAtOnce = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
 
 }  // namespace
+
+// A component that blends with the wallpaper, where the page plays the wallpaper: left out of the picture of
+// the components, drawn from frames of its own over nothing, and said to be laid over the wallpaper by its
+// blend. Laid so as CSS's mix-blend-mode lays it, it is what the logon screen draws.
+TEST(AppSaysHowThePageBlendsAComponentWithAWallpaperItPlays) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    constexpr UINT W = 960, H = 540;
+    const auto multiply = [](double b, double s) { return b * s; };
+    const auto screen = [](double b, double s) { return b + s - b * s; };
+    const auto hard = [=](double b, double s) { return s <= 0.5 ? multiply(b, 2 * s) : screen(b, 2 * s - 1); };
+    const auto overlay = [=](double b, double s) { return hard(s, b); };
+    const auto difference = [](double b, double s) { return std::fabs(b - s); };
+    const auto soft = [](double b, double s) {
+        const double d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : std::sqrt(b);
+        return s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * (d - b);
+    };
+    using Lay = std::function<double(double, double)>;
+    const std::vector<std::pair<const char *, Lay>> modes = {{"overlay", overlay}, {"soft-light", soft}, {"screen", screen}, {"multiply", multiply}, {"difference", difference}};
+    for (const auto &[mode, lay] : modes) {
+        BuiltInThemeStores stores(kTheme, std::string("<theme format=\"1\" name=\"W\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                                                      "<component id=\"date\" ref=\"date_card\"><set key=\"p1.anchor\" value=\"center\"/><set key=\"card.blur\" value=\"0\"/><set key=\"reflection.edge\" value=\"left\"/><set key=\"reflection.opacity\" value=\"0.8\"/><set key=\"blend.mode\" value=\"") +
+                                              mode + "\"/></component><component id=\"plain\" ref=\"text\"><set key=\"content.title\" value=\"Words\"/></component></theme>");
+        app::Library library(stores);
+        app::LivePanels live(library);
+        app::Pictures pictures(library);
+        const theme::Theme t = library.Edited(kTheme);
+        // The words over it, which blend with nothing, are drawn from frames with it.
+        CHECK(live.Panels(t).empty() && live.Panels(t, false, true) == (std::vector<std::wstring>{L"date.p1", L"plain.p1"}));
+        theme::Theme alone = t;
+        alone.components.resize(1);
+        Picture whole, wallpaper, frame;
+        std::vector<app::Bound> bounds;
+        CHECK(pictures.Theme(alone, W, H, app::Draw::Everything, &whole, &bounds) && pictures.Theme(alone, W, H, app::Draw::WallpaperOnly, &wallpaper));
+        CHECK(!bounds.empty() && ToUtf8(skin::CssName(bounds.front().blend)) == mode);
+        RECT where{};
+        int next = 0;
+        bool same = false;
+        skin::Blend blend = skin::Blend::Normal;
+        CHECK(live.Frame(L"stage", t, L"date", 1, W, H, nullptr, true, &frame, &where, nullptr, &next, nullptr, nullptr, &blend) && ToUtf8(skin::CssName(blend)) == mode);
+        // Also where nothing changed, and for a component that is laid over as any.
+        blend = skin::Blend::Normal;
+        CHECK(live.Frame(L"stage", t, L"date", 1, W, H, nullptr, true, &frame, &where, &same, &next, nullptr, nullptr, &blend) && ToUtf8(skin::CssName(blend)) == mode);
+        Picture other;
+        RECT there{};
+        CHECK(live.Frame(L"stage", t, L"plain", 1, W, H, nullptr, true, &other, &there, nullptr, &next, nullptr, nullptr, &blend) && blend == skin::Blend::Normal);
+        int most = 0;
+        size_t drawn = 0;
+        for (UINT y = 0; y < frame.height; ++y)
+            for (UINT x = 0; x < frame.width; ++x) {
+                const uint8_t *s = &frame.bgra[((size_t)y * frame.width + x) * 4];
+                const size_t at = ((size_t)(where.top + y) * W + where.left + x) * 4;
+                const double a = s[3] / 255.0;
+                drawn += s[3] > 100;
+                for (int c = 0; c < 3; ++c) {
+                    const double b = wallpaper.bgra[at + c] / 255.0, own = a > 0 ? std::min(1.0, s[c] / 255.0 / a) : 0.0;
+                    const double laid = (1 - a) * b + a * lay(b, own);
+                    most = std::max(most, std::abs((int)std::lround(laid * 255) - (int)whole.bgra[at + c]));
+                }
+            }
+        std::printf("  %s: %zu pixels, at most %d levels apart\n", mode, drawn, most);
+        CHECK(drawn > 1000 && most <= 4);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
 
 // The lock-screen preview draws format 2 components -- every built-in one is -- with the data this
 // computer gives (Host::LockData), as the person's own lock screen would: a battery at 42 % and a
@@ -884,7 +1002,7 @@ TEST(SkinPanelsLeaveOutTrimShiftAndPlate) {
 }
 
 // A panel may hang past its display's edges by up to three quarters of its box in each direction;
-// a box as long as the display or longer is centred on it. The moves are whole pixels.
+// a format 1 box as long as the display or longer is centred on it. The moves are whole pixels.
 TEST(PanelShiftKeepsAQuarterOfTheBoxOnTheDisplay) {
     CHECK(PanelShift(100.0f, 200.0f, 1000.0f) == 0.0f);   // on the display
     CHECK(PanelShift(-75.0f, 25.0f, 1000.0f) == 0.0f);    // three quarters before its start
@@ -895,6 +1013,17 @@ TEST(PanelShiftKeepsAQuarterOfTheBoxOnTheDisplay) {
     CHECK(PanelShift(975.5f, 1075.5f, 1000.0f) == -1.0f);
     CHECK(PanelShift(300.0f, 1500.0f, 1000.0f) == -400.0f);  // longer than the display: centred
     CHECK(PanelShift(0.0f, 1000.0f, 1000.0f) == 0.0f);
+    // A format 2 panel is placed by its offsets however large, a quarter of the display covered; one as
+    // long as the display, up to a pixel longer (a band or a spectrum across it), is centred on it.
+    CHECK(PanelShift(100.0f, 200.0f, 1000.0f, true) == 0.0f);
+    CHECK(PanelShift(-300.0f, -200.0f, 1000.0f, true) == 225.0f);  // smaller than the display, as before
+    CHECK(PanelShift(300.0f, 1500.0f, 1000.0f, true) == 0.0f);  // longer than the display: where it is
+    CHECK(PanelShift(-1100.0f, 100.0f, 1000.0f, true) == 150.0f);  // a quarter of the display covered
+    CHECK(PanelShift(900.0f, 2100.0f, 1000.0f, true) == -150.0f);
+    CHECK(PanelShift(-3000.0f, 1000.0f, 1000.0f, true) == 0.0f);  // four displays long, covering it
+    CHECK(PanelShift(-5000.0f, -1000.0f, 1000.0f, true) == 1250.0f);
+    CHECK(PanelShift(100.0f, 1100.5f, 1000.0f, true) == -100.0f);  // as long as the display: centred
+    CHECK(PanelShift(100.0f, 1101.5f, 1000.0f, true) == 0.0f);
 }
 
 TEST(SkinPanelsMayHangPastTheirDisplay) {
@@ -963,6 +1092,127 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
     for (const wchar_t *offset : {L"0", L"50", L"-50"}) {
         const SkinView::Bound centred = place(big, {{L"p1.offset-y", offset}});
         CHECK(tall(centred) > 360.0f && std::fabs(centred.rect.top + centred.rect.bottom - 360.0f) <= 1.5f);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// On a display narrower than 16:9 a panel that would reach past a side further than it would on a
+// 16:9 display of the same height is moved in from the side it is anchored to, by as much as its
+// margin there lost, then drawn smaller about its point; nothing changes on a display 16:9 or wider,
+// nor for a panel placed with its point past the side.
+TEST(PanelFitBringsAPanelBackOntoANarrowerDisplay) {
+    auto same = [](const PanelFitting &f, float scale, float shift) {
+        return std::fabs(f.scale - scale) < 1e-4f && std::fabs(f.shift - shift) < 1e-3f;
+    };
+    // 16:9 and wider: as placed, also hanging past a side.
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 2000.0f, 1920.0f, 1080.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 2000.0f, 2560.0f, 1080.0f), 1.0f, 0.0f));
+    // Portrait, centred at 540: reaching 160 pixels past the right side, smaller about its point.
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 700.0f, 1080.0f, 1920.0f), 540.0f / 700.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 700.0f, 300.0f, 1080.0f, 1920.0f), 540.0f / 700.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 500.0f, 500.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 540.4f, 1080.0f, 1920.0f), 1.0f, 0.0f));  // within half a pixel
+    // Anchored right, 75.6 pixels in, with 100 pixels to its right (a hung AM/PM): moved in, as large.
+    // The margin went by 1080 rather than 1920 pixels, so it may move in by up to 58.8.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 400.0f, 100.0f, 1080.0f, 1920.0f), 1.0f, -24.4f));
+    // With 200 to its right it hangs 65.6 past the right side of a 16:9 display 1920 high (its margin
+    // there 134.4), and may here too: moved in by the 58.8.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 400.0f, 200.0f, 1080.0f, 1920.0f), 1.0f, -58.8f));
+    // No further in than the left side has room for (4.4), then smaller about where its point is now.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 1000.0f, 200.0f, 1080.0f, 1920.0f), (80.0f + 65.6f) / 200.0f, -4.4f));
+    // Anchored left, the same the other way; no further than the other side has room for.
+    CHECK(same(PanelFit(0, 0.0f, 7.0f, 100.0f, 400.0f, 1080.0f, 1920.0f), 1.0f, 24.4f));
+    CHECK(same(PanelFit(0, 0.0f, 7.0f, 100.0f, 990.0f, 1080.0f, 1920.0f), 0.9f, 14.4f));
+    // Its point past the right side: hanging there on purpose, as placed.
+    CHECK(same(PanelFit(2, 10.0f, 7.0f, 400.0f, 100.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, -50.0f, 7.0f, 300.0f, 300.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    // Centred 40% right of the middle, it hangs 158 pixels past the right side of a 16:9 display
+    // 1920 high (3413 wide): it may hang as far here, and no further.
+    const float made = 1920.0f * 16.0f / 9.0f, there = made / 2.0f + 0.4f * made, allowed = there + 500.0f - made;
+    CHECK(same(PanelFit(1, 40.0f, 7.0f, 100.0f, 500.0f, 1080.0f, 1920.0f), (108.0f + allowed) / 500.0f, 0.0f));
+    // 4:3: a panel that fits is as placed.
+    CHECK(same(PanelFit(1, 2.0f, 7.0f, 300.0f, 400.0f, 1440.0f, 1080.0f), 1.0f, 0.0f));
+}
+
+// A clock placed for a landscape display stays on a portrait one: centred a little right of the middle
+// and large, as a theme made on a 16:9 display may have it, its hung AM/PM no longer runs off the right
+// side; anchored top-right, it is moved in rather than cut off; on the landscape display it is as before.
+TEST(ClocksPlacedOnLandscapeDisplaysStayOnPortraitOnes) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    SYSTEMTIME now{};
+    now.wYear = 2026;
+    now.wMonth = 12;
+    now.wDay = 10;
+    now.wDayOfWeek = 4;
+    now.wHour = 8;
+    now.wMinute = 27;
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock", &clock));
+    // The picture, and the columns from its left and right edges in which something bright is drawn.
+    auto draw = [&](int width, int height, std::map<std::wstring, std::wstring> values, int *left, int *right, SkinView::Bound *p1) {
+        Picture background, out;
+        background.width = width;
+        background.height = height;
+        background.bgra.assign((size_t)width * height * 4, 0);
+        values[L"shadow.opacity"] = L"0";
+        std::vector<SkinView::Bound> bounds;
+        CHECK(preview.Render(background, skin::Resolve(clock, values), ClockStyle{}, us, now, &out, &bounds));
+        *left = width, *right = -1;
+        for (int y = 0; y < (int)out.height; ++y)
+            for (int x = 0; x < (int)out.width; ++x)
+                if (out.bgra[((size_t)y * out.width + x) * 4 + 1] > 128) *left = std::min(*left, x), *right = std::max(*right, x);
+        const auto b = std::find_if(bounds.begin(), bounds.end(), [](const SkinView::Bound &b) { return b.key == L"p1"; });
+        CHECK(b != bounds.end());
+        if (b != bounds.end()) *p1 = *b;
+    };
+    const std::map<std::wstring, std::wstring> centred = {{L"p1.anchor", L"center"}, {L"p1.offset-x", L"2"}, {L"p1.offset-y", L"18"}, {L"p1.size", L"22"}};
+    int left = 0, right = 0;
+    SkinView::Bound wide, upright;
+    draw(640, 360, centred, &left, &right, &wide);
+    CHECK(left > 0 && right < 639);
+    draw(360, 640, centred, &left, &right, &upright);
+    // On it, and no smaller than it has to be: its AM/PM ends within a few pixels of the right side,
+    // not at the last column, where it was cut off.
+    CHECK(left > 0 && right <= 360 - 3 && right >= 360 - 6);
+    // Smaller about its point: the middle of the time stays 2% right of the display's.
+    CHECK(std::fabs(upright.holdX[1] - (180.0f + 0.02f * 360.0f)) <= 1.5f);
+    CHECK(upright.rect.bottom - upright.rect.top < (wide.rect.bottom - wide.rect.top) * 640.0f / 360.0f * 0.9f);
+    // Anchored top-right: moved in from the right side rather than cut off there, as large as it is
+    // anchored top-left, where it fits.
+    SkinView::Bound top, other;
+    draw(360, 640, {{L"p1.anchor", L"top-left"}}, &left, &right, &other);
+    draw(360, 640, {{L"p1.anchor", L"top-right"}}, &left, &right, &top);
+    CHECK(right <= 360 - 3 && right >= 360 - 6);
+    CHECK(top.holdX[2] < 360.0f - 0.07f * 360.0f - 0.5f);  // the time's right edge is in from the margin
+    CHECK(std::fabs((top.rect.bottom - top.rect.top) - (other.rect.bottom - other.rect.top)) <= 0.5f);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The wallpaper placed on another thread, as the lock-screen preview's opening picture is, is the same
+// picture Theme draws of it: at the theme's brightness and blur, and black for none.
+TEST(AppPicturesPlaceTheWallpaperAsideAsTheyDrawIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    OneThemeStores stores;
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    theme::Theme t = library.Edited(kTheme);
+    t.brightness = 0.7f;
+    t.blur = 2.5f;
+    for (int none = 0; none < 2; ++none) {
+        if (none) t.wallpaper = kNoWallpaper;
+        Picture drawn, placed;
+        CHECK(pictures.Theme(t, 320, 180, app::Draw::WallpaperOnly, &drawn, nullptr, nullptr, L"", nullptr, kTheme));
+        const std::function<bool(Picture *)> place = pictures.WallpaperAside(t, 320, 180, {}, kTheme);
+        CHECK(place != nullptr);
+        bool ok = false;
+        std::thread([&] {
+            const HRESULT there = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            ok = place && place(&placed);
+            if (SUCCEEDED(there)) CoUninitialize();
+        }).join();
+        CHECK(ok && placed.width == drawn.width && placed.height == drawn.height && placed.bgra == drawn.bgra && !drawn.bgra.empty());
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }
@@ -1188,4 +1438,210 @@ TEST(AppPicturesASceneThemeFromTheStillDrawnWithItsValues) {
     stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.tint = #ff0000\r\n";
     library.Reload();
     CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && red(p) && pictures.Drawn().empty());
+}
+
+// A plugin's theme with a component under its layers (plugin.h <layers>): the theme's page names the layers in the
+// window's language and moves components among them, and its pictures show the component where the cover its program
+// drew with the still leaves the picture free; with a still that has none, over everything.
+TEST(AppPicturesShowComponentsBetweenAPluginsLayers) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"plugin-layers-" + RandomHex(6);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring box;
+        HRESULT co;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(box);
+            if (SUCCEEDED(co)) CoUninitialize();
+        }
+    } leave{box, co};
+    const auto write = [](const std::wstring &path, const void *bytes, size_t size) {
+        paths::CreateDirectories(path.substr(0, path.find_last_of(L'\\')));
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD n = 0;
+        const bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, bytes, (DWORD)size, &n, nullptr) && n == size;
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        return ok;
+    };
+
+    const std::wstring id = L"5555555555555555";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"5555555555555555\" version=\"2.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"320\" height=\"180\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
+        "<layers replaces=\"in-front\"><layer id=\"people\" label=\"Renwu\"><tr lang=\"en\" label=\"People\"/></layer>"
+        "<layer id=\"desks\" label=\"Kezhuo\"/></layers><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    struct PluginStore : ThemeStore {
+        WallpaperInfo wallpaper;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            if (theme != kTheme) return false;
+            return theme::Parse("<theme format=\"1\" name=\"P\"><wallpaper ref=\"5555555555555555\" fit=\"fill\"/>"
+                                "<component id=\"clock\" ref=\"clock\"><set key=\"p1.anchor\" value=\"center\"/><set key=\"size\" value=\"30\"/></component></theme>",
+                                theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &ref, WallpaperInfo *info, std::wstring *) const override {
+            if (ref != wallpaper.id) return false;
+            *info = wallpaper;
+            return true;
+        }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct PluginStores : app::Stores {
+        PluginStore store;
+        std::wstring settings;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {kTheme, L"P", L"", false}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {store.wallpaper}; }
+        std::vector<ComponentEntry> Components() const override { return {{L"clock", L"C", L"", true}, {L"countdown", L"D", L"", true}}; }
+        Settings ReadSettings() const override { return ParseSettings(settings); }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    WallpaperInfo &w = stores.store.wallpaper;
+    w.id = id;
+    w.kind = WallpaperKind::Plugin;
+    w.width = 320, w.height = 180;
+    w.pluginVersion = L"2.0", w.pluginContract = 1;
+    w.pluginLayers = {L"people", L"desks"}, w.pluginLayersReplace = L"in-front";
+    w.pluginPath = WallpaperDir(id) + L"\\plugin.xml";
+    w.imagePath = WallpaperDir(id) + L"\\still.bmp";
+    stores.settings = L"theme = " + kTheme + L"\r\n";
+    constexpr int kW = 320, kH = 180;
+    std::vector<uint8_t> picture((size_t)kW * kH * 4), cover((size_t)kW * kH * 4, 0);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            uint8_t *q = &picture[((size_t)y * kW + x) * 4];
+            q[0] = (uint8_t)(x * 255 / kW), q[1] = 60, q[2] = (uint8_t)(y * 255 / kH), q[3] = 255;
+            // The people over the left half, and the desks over the lower part of that.
+            if (x < kW / 2) cover[((size_t)y * kW + x) * 4 + 2] = 255;
+            if (x < kW / 2 && y >= kH / 2) cover[((size_t)y * kW + x) * 4 + 1] = 255;
+        }
+    const std::vector<uint8_t> bmp = bitmap::Build(kW, kH, picture.data(), picture.size());
+    CHECK(write(w.pluginPath, xml.data(), xml.size()) && write(w.imagePath, bmp.data(), bmp.size()));
+    const std::wstring still = PluginStillPath(kTheme, id, L"2.0", 0, {});
+    CHECK(write(still, bmp.data(), bmp.size()));
+
+    app::Library library(stores);
+    CHECK(library.Open(kTheme));
+    using Ids = std::vector<std::wstring>;
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"clock", L"people", L"desks"}));
+    const auto opened = [&] {
+        i18n::UseText(i18n::Lang::En, "{}", "{}");
+        json::Writer writer;
+        library.WriteOpen(writer);
+        i18n::Use(i18n::Lang::ZhHans);
+        json::Value v;
+        CHECK(json::Parse(writer.text(), &v));
+        return v;
+    };
+    const json::Value page = opened();
+    CHECK(page[L"layers"].size() == 2 && page[L"layers"][0][L"name"].Str() == L"People" && page[L"layers"][1][L"name"].Str() == L"Kezhuo");
+    CHECK(page[L"stack"].size() == 3 && page[L"stack"][0][L"highest"].Num() == 2);
+
+    // What is drawn: `half`, whether the left half is as the wallpaper alone.
+    struct Shown {
+        Picture p;
+        bool left = false, lowLeft = false, right = false;
+    };
+    const auto drawn = [&](float blur) {
+        InOneMinute();  // the theme has a clock
+        app::Pictures pictures(library);
+        theme::Theme t = library.Edited(kTheme), bare = t, over = t;
+        t.blur = bare.blur = over.blur = blur;
+        for (theme::Instance &i : bare.components) i.visible = false;
+        over.layers.clear();
+        Picture alone, all;
+        Shown s;
+        CHECK(pictures.Theme(t, kW, kH, app::Draw::Everything, &s.p, nullptr, nullptr, L"", nullptr, kTheme));
+        CHECK(pictures.Theme(bare, kW, kH, app::Draw::Everything, &alone, nullptr, nullptr, L"", nullptr, kTheme));
+        CHECK(pictures.Theme(over, kW, kH, app::Draw::Everything, &all, nullptr, nullptr, L"", nullptr, kTheme));
+        const auto same = [&](const Picture &a, RECT r) {
+            for (LONG y = r.top; y < r.bottom; ++y)
+                for (LONG x = r.left; x < r.right; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        if (std::abs(a.bgra[((size_t)y * kW + x) * 4 + c] - s.p.bgra[((size_t)y * kW + x) * 4 + c]) > 1) return false;
+            return true;
+        };
+        // Beside the edge by more than the blur reaches.
+        const RECT upper{0, 0, kW / 2 - 8, kH / 2 - 8}, lower{0, kH / 2 + 8, kW / 2 - 8, kH}, right{kW / 2 + 8, 0, kW, kH};
+        CHECK(!same(Picture{kW, kH, std::vector<uint8_t>((size_t)kW * kH * 4, 0)}, right));
+        s.left = same(alone, upper) && !same(all, upper);
+        s.lowLeft = same(alone, lower) && !same(all, lower);
+        s.right = same(all, right) && !same(alone, right);
+        return s;
+    };
+    // Its still has no cover yet: the clock over everything.
+    Shown s = drawn(0);
+    CHECK(!s.left && !s.lowLeft && s.right);
+    const std::vector<uint8_t> piece = bitmap::BuildPiece(kW, kH, cover.data(), cover.size());
+    CHECK(PluginStillCovers(still, 2).size() == 1 && write(PluginStillCovers(still, 2)[0], piece.data(), piece.size()));
+    for (const float blur : {0.0f, 1.0f}) {
+        s = drawn(blur);
+        CHECK(s.left && s.lowLeft && s.right);
+    }
+    // Between the two, and over both.
+    CHECK(library.MoveTo(L"clock", 1) && library.Edited(kTheme).Stack() == (Ids{L"people", L"clock", L"desks"}));
+    s = drawn(0);
+    CHECK(!s.left && s.lowLeft && s.right);
+    CHECK(library.MoveTo(L"clock", 2) && library.Edited(kTheme).Stack() == (Ids{L"people", L"desks", L"clock"}));
+    s = drawn(0);
+    CHECK(!s.left && !s.lowLeft && s.right);
+    // Back where it was keeps no order; one added lies over the layers.
+    CHECK(library.MoveTo(L"clock", 0) && !library.settings().OverridesFor(kTheme).order);
+    const std::wstring added = library.AddInstance(L"countdown");
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"clock", L"people", L"desks", added}));
+    // A theme that had switched off what the layers replace has them under its components.
+    stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.in-front = off\r\n";
+    library.Reload();
+    CHECK(library.Edited(kTheme).Stack() == (Ids{L"people", L"desks", L"clock"}));
+}
+
+// A frame that comes with its pieces is blurred only where each reaches, and shows what the whole pictures blurred show:
+// on one display, and on a wall of two, each blurred by itself.
+TEST(AFrameInPiecesIsBlurredAsItsPicture) {
+    constexpr int kW = 320, kH = 180;
+    std::vector<uint8_t> back((size_t)kW * kH * 4);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            uint8_t *q = &back[((size_t)y * kW + x) * 4];
+            q[0] = (uint8_t)(x * 255 / kW), q[1] = (uint8_t)((x / 16 + y / 16) % 2 ? 220 : 30), q[2] = (uint8_t)(y * 255 / kH), q[3] = 255;
+        }
+    // One that covers, with a soft edge, and one of light alone, which reaches the picture's corner.
+    const auto disc = [](RECT area, int covers) {
+        scene::PiecePixels p;
+        p.area = area;
+        const int w = area.right - area.left, h = area.bottom - area.top;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const float d = std::hypot((x + 0.5f) / w * 2 - 1, (y + 0.5f) / h * 2 - 1), a = std::clamp((1 - d) * 4, 0.0f, 1.0f);
+                for (int c : {200, 120, 60, covers}) p.bgra.push_back((uint8_t)std::lround(a * c));
+            }
+        return p;
+    };
+    const std::vector<scene::PiecePixels> pieces{disc({101, 33, 190, 141}, 255), disc({251, 121, 320, 180}, 0)};
+    const std::vector<app::Screen> wall{{{0, 0, 160, 180}, true, true}, {{160, 0, 320, 180}, true, false}};
+    for (const std::vector<app::Screen> &screens : {std::vector<app::Screen>{}, wall})
+        for (float percent : {0.3f, 1.5f, 4.0f}) {
+            app::Parts whole;
+            CHECK(app::PlaceParts(app::PartsOf(kW, kH, back, pieces), Scaling::Stretch, Focus{}, 1.0f, percent, kW, kH, screens, &whole));
+            std::vector<uint8_t> blurred = back;
+            std::vector<scene::PiecePixels> some = pieces;
+            app::BlurFrame(&blurred, &some, kW, kH, percent, screens);
+            const app::Parts got = app::PartsOf(kW, kH, blurred, some);
+            const auto off = [](const Picture &a, const Picture &b) {
+                int most = a.bgra.size() == b.bgra.size() ? 0 : 999;
+                for (size_t i = 0; most < 999 && i < a.bgra.size(); ++i) most = std::max(most, std::abs(a.bgra[i] - b.bgra[i]));
+                return most;
+            };
+            CHECK(got.pieces.size() == 2 && whole.pieces.size() == 2 && off(got.back, whole.back) == 0);
+            for (size_t k = 0; k < 2 && k < got.pieces.size(); ++k) CHECK(off(got.pieces[k], whole.pieces[k]) <= 1);
+            // The smallest blur leaves them small.
+            if (screens.empty() && percent < 1) CHECK(some[0].area.left > 80 && some[0].area.right < 210);
+        }
 }

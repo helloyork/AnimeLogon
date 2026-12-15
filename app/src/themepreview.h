@@ -15,8 +15,8 @@
 // preview is made, and the battery, what is playing, the volume and the like are the samples the
 // theme page shows (data::Sample). A format 2 component sees a locked screen whose user has no name.
 //
-// Neither is drawn for a scene, which this release does not offer, or a plugin, whose engine
-// draws its frames live.
+// Neither is drawn for a plugin, whose engine draws its frames live, and no clip for a scene, which this
+// release does not offer: a scene's cover is the moment its still is of.
 #pragma once
 
 #include <windows.h>
@@ -36,6 +36,8 @@ namespace app::themepreview {
 
 // Both are 1080p, whatever the displays: what Steam, Bilibili, X and Discord all show well.
 constexpr UINT kWidth = 1920, kHeight = 1080;
+// But for an item's preview on the Workshop, which Steam shows square: a lock screen this wide and high.
+constexpr UINT kSide = 1080;
 // The Workshop takes an item's preview as a JPG, PNG or GIF "less than 1 Megabyte" (SubmitItemUpdate
 // fails with k_EResultLimitExceeded otherwise): the cover keeps under this, however a megabyte is
 // counted.
@@ -64,10 +66,13 @@ struct Made {
 
 // The cover of theme `themeId` as `settings` has it: its lock screen as it first comes up -- the first
 // frame of a video -- with every component in place, as a JPEG of kWidth x kHeight (smaller only if
-// nothing else keeps it under kCoverBytes), written to `path`. What publishing to the Workshop hands
+// nothing else keeps it under kCoverBytes), or with `square` kSide x kSide, written to `path`. What publishing to the Workshop hands
 // SetItemPreview. Call with COM initialised.
 Made Cover(const animelogon::Settings &settings, const std::wstring &themeId, const animelogon::ThemeStore &store,
-           const std::wstring &path);
+           const std::wstring &path, bool square = false);
+// The picture file `from` as a JPEG under kCoverBytes at `to`, in its own proportions; false when it
+// cannot be read or written.
+bool FitCover(const std::wstring &from, const std::wstring &to);
 
 struct ClipOptions {
     transcode::Path path = transcode::Path::Auto;
@@ -93,11 +98,13 @@ void NamesIn(const std::wstring &folder, const std::wstring &name, std::wstring 
 // lets them give way to whatever the person is doing meanwhile. The child is this program started with
 // kChildSwitch; it reads the stores as this process does (the sandbox too), the settings as given here,
 // and writes into a directory of its own, from which the files are moved to `coverPath` and `clipPath`
-// once both are made. Cancelled or failed, neither is left there.
+// once both are made. Cancelled or failed, neither is left there. With no `clipPath`, only the cover
+// is made, square: an item's preview on the Workshop. `root`: the theme is in the stores there, laid out as a
+// sandbox's (paths.h), instead.
 constexpr const wchar_t *kChildSwitch = L"--theme-preview";
 Made MakeApart(const animelogon::Settings &settings, const std::wstring &themeId, const std::wstring &coverPath,
                const std::wstring &clipPath, const std::atomic<bool> &cancel,
-               const std::function<void(double)> &progress, const std::wstring &program = L"");
+               const std::function<void(double)> &progress, const std::wstring &program = L"", const std::wstring &root = L"");
 // The child's side, given the arguments after kChildSwitch; returns its exit code.
 int RunChild(const std::vector<std::wstring> &args);
 

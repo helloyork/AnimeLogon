@@ -30,10 +30,55 @@ add_executable(import_cli import_cli.cpp
 target_include_directories(import_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(import_cli PRIVATE ${staging_libraries})
 
+# A theme drawn as the logon screen draws it, by the overlay's own presenter, and by the settings app's
+# pictures beside it.
+include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
+include(${PROJECT_SOURCE_DIR}/overlay/shaders/shaders.cmake)
+add_executable(lock_picture lock_picture.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/gpublur.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/picture.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/plan.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/scenes.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/wallhealth.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/parts.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/library.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/json.cpp
+    ${tool_locales})
+animelogon_overlay_shaders(lock_picture)
+target_include_directories(lock_picture PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(lock_picture PRIVATE animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mfplat mfreadwrite
+    mfuuid ole32)
+
 add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 # A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.
 target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie ole32)
+
+# A picture bent by bones (animelogon/rig.h), drawn on the processor; also times it and fuzzes its reader.
+add_executable(rig_preview rig_preview.cpp)
+target_link_libraries(rig_preview PRIVATE animelogon_common ole32)
+
+# The Editor's eye finder on a picture file, for measuring it against lines placed by hand.
+add_executable(eye_finder eye_finder.cpp ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp)
+target_include_directories(eye_finder PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(eye_finder PRIVATE animelogon_common ole32)
+
+# The eyes it makes to close, of a picture file and their lines.
+add_executable(eye_maker eye_maker.cpp ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp ${PROJECT_SOURCE_DIR}/app/src/eyefinder.cpp)
+target_include_directories(eye_maker PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(eye_maker PRIVATE animelogon_common ole32)
+
+# An area of a picture painted, picked and cut out (animelogon/paint.h) as a text says, written as PNG.
+add_executable(paint_preview paint_preview.cpp)
+target_link_libraries(paint_preview PRIVATE animelogon_common ole32)
 
 # The components' own data through the AnimeLogon service, as the Feed page reads and writes it.
 add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/app/src/feeddata.cpp)
@@ -90,7 +135,7 @@ target_link_libraries(backend_probe PRIVATE animelogon_common ws2_32 winhttp iph
 add_executable(network_probe network_probe.cpp)
 target_link_libraries(network_probe PRIVATE animelogon_backend_link)
 add_dependencies(network_probe fetcher backend)
-add_executable(scene_preview scene_preview.cpp
+add_executable(scene_preview scene_preview.cpp scene_live.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
@@ -102,7 +147,7 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(scene_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua animelogon_web_host mfplat mfreadwrite
-                      mfuuid ole32 d3d11 dxgi)
+                      mfuuid ole32 d3d11 dxgi winmm windowscodecs)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 

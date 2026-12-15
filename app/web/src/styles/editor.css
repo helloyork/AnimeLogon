@@ -1,4 +1,4 @@
-/* A theme's page: the line under the app bar, the stage, and the panel beside it. */
+/* The pages with a stage -- a theme's, a project's: the line under the app bar, the stage, and the panel beside it. */
 .themepage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .subhead {
   flex: none;
@@ -12,6 +12,7 @@
 }
 .subhead .crumbs { font-size: 15px; line-height: 22px; }
 .subhead .state { flex: none; margin-left: var(--s1); }
+.subhead .by { flex: 0 1 auto; min-width: 0; }
 .subhead .tools { flex: none; display: flex; align-items: center; gap: var(--s1); margin-left: auto; }
 .vsep { width: 1px; height: 20px; margin: 0 var(--s2); background: var(--border-strong); }
 .editor { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
@@ -21,8 +22,10 @@
    and no further: not over the toolbar or the panel beside it. */
 .stage-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-stage); }
 .well { position: absolute; inset: 0; }
-/* The middle button held drags the zoomed stage (Canvas.tsx). */
-.well.panning, .well.panning .stage { cursor: grabbing; }
+/* The middle button held drags the zoomed stage, and the left one with the space bar (Canvas.tsx). */
+.well.movable, .well.movable .stage * , .well.movable .stage { cursor: grab; }
+.well.panning, .well.panning .stage *, .well.panning .stage { cursor: grabbing; }
+.well:is(.movable, .panning) .brush-pen { visibility: hidden; }
 .stage {
   position: absolute;
   border-radius: var(--r-md);
@@ -96,6 +99,8 @@
    the box. */
 .handle.turn { left: calc(50% - 5px); top: -34px; width: 10px; height: 10px; border-radius: 50%; cursor: grab; }
 .handle.turn:active { cursor: grabbing; }
+/* A corner dragged on its own, to lay a panel or its reflection on something in the wallpaper. */
+.handle.lay { width: 10px; height: 10px; border-radius: 50%; cursor: move; }
 .turn-stem {
   position: absolute;
   left: calc(50% - .5px);
@@ -106,6 +111,14 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
   pointer-events: none;
 }
+/* The box round a tilted panel (TiltedBox.tsx), drawn as the others are. */
+.tilted { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.tilted.sel { z-index: 4; }
+.tilted polygon, .tilted line { fill: none; stroke: #fff; stroke-width: 1; stroke-linejoin: round; }
+.tilted .under { stroke: rgba(0, 0, 0, .5); stroke-width: 3; }
+.tilted.hov polygon:not(.under) { stroke: rgba(255, 255, 255, .85); stroke-dasharray: 3 3; }
+.tilted.hov .under { stroke: rgba(0, 0, 0, .35); }
+.tilted.mirror polygon:not(.under) { stroke-dasharray: 4 3; }
 .marks { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .readout {
   position: absolute;
@@ -138,8 +151,8 @@
 }
 .stage-foot > svg { width: 14px; height: 14px; }
 /* How far the stage is zoomed, across from the line about the display. */
-.stage-zoom { position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
-.stage-zoom .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
+.stage-zoom { display: flex; align-items: center; position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.stage-zoom .btn.num { min-width: 52px; font-variant-numeric: tabular-nums; }
 
 /* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {
@@ -195,27 +208,41 @@
 .sec-h > svg { flex: none; margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
 .sec-h > .sec-sum + svg { margin-left: 0; }
 .sec.closed .sec-h > svg { transform: rotate(-90deg); }
+.sec.turned { position: relative; }
+.sec-turn { position: absolute; z-index: 1; right: 34px; top: 10px; display: flex; }
+.sec.turned .sec-h > .sec-sum { padding-right: 44px; }
+.sec-h:disabled { cursor: default; }
 .sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
 .sec-b[hidden] { display: none; }
 
-/* Values: a column of labels, a column of controls, each control with room for its reset button. */
-.props { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
+/* Values: a column of labels, a column of controls, each control with room for its reset button. The controls begin and
+   end at the same two lines in every panel, also where a key frame mark stands before the label and what the value is
+   bound to after the control (scene.css .scene-props): --label is as wide as those two columns and the gap between them. */
+:root { --label: 84px; }
+.props { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
 /* A scene's own group of settings: a heading across the grid, in the labels' size. */
 .props .pgroup { grid-column: 1 / -1; margin-top: var(--s2); font-size: 12px; line-height: 18px; }
 /* Labels in English and Japanese run longer than the six characters the column is cut for: eight
    Japanese characters (コンポーネントの) to a line. Wider, it would squeeze the sliders. */
-:root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 96px minmax(0, 1fr); }
+:root:is(:lang(en), :lang(ja)) { --label: 102px; }
 /* A label too long for its column wraps into lines of even length, its control centred beside them;
-   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), any word too long for
-   a line inside it. */
+   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), Chinese between its words
+   (fields.tsx Words), any word too long for a line inside it. */
 .plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; text-wrap: balance; cursor: default; }
 :root:lang(ja) .plabel { word-break: auto-phrase; }
+:root:lang(zh) .plabel { word-break: keep-all; }
 .plabel.top { align-self: start; padding-top: 5px; }
+/* A number dragged by its label (fields.tsx Prop `scrub`). */
+.plabel.scrub { cursor: ew-resize; touch-action: none; user-select: none; }
 .pctl { display: flex; align-items: center; gap: var(--s1); min-width: 0; min-height: var(--h-sm); }
 .pmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
 .pmain > .select,
 .pmain > .seg,
 .pmain > .field:not(.num) { flex: 1; min-width: 0; }
+/* Every number beside a slider is as wide as the next one's, its unit at its end, so that the sliders are of one length; a
+   long unit still has the room it takes. */
+.pmain > .slider + .field.num { min-width: 78px; justify-content: space-between; }
+.pmain > .switch { margin-left: auto; }
 .preset { flex: none; display: flex; justify-content: center; width: 20px; }
 /* A value set under the switch above it, which turns it on: the strength of a backdrop. */
 .plabel.sub { padding-left: 10px; }
@@ -270,7 +297,7 @@
 .pcolor-row > .field { flex: 1; min-width: 0; }
 .chip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .45); cursor: pointer; }
 .swatches { display: flex; gap: 6px; }
-.swatches button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
+.swatches button { flex: 0 1 20px; min-width: 0; aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
 .swatches button[aria-checked=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 /* Fluent's colour area is at least 300 px wide; the layer holds it with its padding. */
 .picker { display: flex; flex-direction: column; gap: var(--s3); width: 332px; }
@@ -305,12 +332,21 @@
 }
 .gstop.on { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 0 0 3.5px var(--accent); z-index: 1; }
 .gstop:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* Bands: each is pressed to choose it, and the edges between them are dragged. */
+.gbar.bands { margin: 0; cursor: default; }
+.gband { position: absolute; inset: 0 auto; padding: 0; border: 0; border-radius: var(--r-xs); background: none; cursor: pointer; }
+.gband.on { z-index: 1; box-shadow: 0 0 0 1.5px var(--surface-1), 0 0 0 3.5px var(--accent); }
+.gband:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.gedge { position: absolute; z-index: 2; top: -3px; bottom: -3px; width: 13px; padding: 0; border: 0; background: none; transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
+.gedge::before { content: ''; position: absolute; inset: 0 4px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 1px 3px rgba(0, 0, 0, .35); }
+.gedge:focus-visible { outline: none; }
+.gedge:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
 .gedit { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
 /* The value box holds #RRGGBBAA: nine characters of the mono face, the chip, the gap and the padding. */
 .gedit > .field.mono { flex: 1 0 calc(9ch + 16px + var(--s1) + 20px); min-width: 0; }
 /* The presets share the row's width, so all of them fit on one row in every language. */
 .gpresets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
-.gpresets button { width: auto; height: 16px; border-radius: var(--r-xs); }
+.gpresets button { aspect-ratio: auto; width: auto; height: 16px; border-radius: var(--r-xs); }
 .gpresets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 
 /* Lists: components, parts, a scene's layers; their highlight reaches nearer the card's edges. */
@@ -352,29 +388,8 @@
 /* The chevron after a part's switch, where the row's button ends before the switch: in line with
    the chevrons inside the buttons of the rows without one. */
 .item > .chev-after { flex: none; display: grid; place-items: center; margin-right: var(--s2); cursor: pointer; }
-/* The list of components: a row's icon box, outside its button, is its grip. Under the pointer, or
-   with the keyboard on it, it shows the grip's dots in place of the icon; the name is where the names
-   of the other lists are. Dragged, the row follows the pointer and those it passes make room. */
-.item > .grip { margin-left: var(--s2); padding: 0; border: 0; font: inherit; cursor: grab; touch-action: none; }
-.item > .grip + .go { padding-left: 2px; }
-.item > .grip .glyph { display: grid; place-items: center; }
-.item > .grip .dots { display: none; color: var(--text-2); }
-.item:hover > .grip .glyph, .item > .grip:focus-visible .glyph, .item.lifted > .grip .glyph { display: none; }
-.item:hover > .grip .dots, .item > .grip:focus-visible .dots, .item.lifted > .grip .dots { display: block; }
-.item > .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.list.reordering, .list.reordering * { cursor: grabbing; }
-.list.reordering > .item:not(.lifted) { background: transparent; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
-.list.reordering > .item.lifted { position: relative; z-index: 1; background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
-@media (prefers-reduced-motion: reduce) { .list.reordering > .item:not(.lifted) { transition: none; } }
-/* Under the list: adding a component, and giving these components to other themes. Ghost buttons,
-   their text in line with the list's. */
+/* Under a list: adding to it. Ghost buttons, their text in line with the list's. */
 .sec-b > .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); margin-left: -6px; }
-
-/* The wallpaper: its picture, its name, and a way to change it. */
-.wp { display: flex; align-items: center; gap: var(--s3); }
-.wp .pic { flex: none; width: 104px; aspect-ratio: 16 / 9; border-radius: var(--r-sm); object-fit: cover; background: #000; outline: 1px solid var(--border); outline-offset: -1px; }
-.wp .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
-.wp .nm { font-weight: 600; }
 
 @media (max-width: 900px) {
   .editor { grid-template-columns: minmax(0, 1fr) 320px; }

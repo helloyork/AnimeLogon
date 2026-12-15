@@ -7,7 +7,7 @@
 Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the value of one of the scene's settings.
 
 - **Default**: the value when the attribute is not written.
-- **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is moved as `<effect id>.<attribute>`, so the effect needs an `id`.
+- **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is moved as `<effect id>.<attribute>`, so the effect needs an `id`; a sway's, by a motion in its bone, as `sway.<attribute>`.
 - Distances in effects are fractions of the node's box height unless said otherwise.
 
 ## Every node
@@ -30,9 +30,10 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `scale-x` | number, 0 to 100 | `1` | yes | Grows or shrinks it across only, on top of `scale`. |
 | `scale-y` | number, 0 to 100 | `1` | yes | Grows or shrinks it down only, on top of `scale`. |
 | `opacity` | number, 0 to 1 | `1` | yes | Opacity of everything the node draws. A group with an opacity below 1 is drawn as one picture and then faded. |
-| `blend` | `normal` `add` `screen` `multiply` | `normal` | no | How it lands on what is below: over it (`normal`), adding light (`add`), lightening (`screen`) or darkening (`multiply`). |
+| `blend` | `normal` `darken` `multiply` `color-burn` `linear-burn` `lighten` `screen` `color-dodge` `add` `overlay` `soft-light` `hard-light` `vivid-light` `linear-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` | `normal` | no | How its colours are combined with what is below it, by the formulas image editors use: over it (`normal`); darkening (`darken` `multiply` `color-burn` `linear-burn`); lightening (`lighten` `screen` `color-dodge`, and `add`, which adds light); more contrast (`overlay` `soft-light` `hard-light` `vivid-light` `linear-light`); the difference (`difference` `exclusion`); or one part of the colour (`hue` `saturation` `color` `luminosity`). All but `normal`, `add`, `screen` and `multiply` read what is below: see [Blend modes](scene-format.md#blend-modes). |
 | `depth` | number, 0 to 1 | `1` | no | How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top level take part; a group's children move with the group. A full-screen overlay should say `0`. |
 | `mask` | a `<mask>` asset's id | — | no | A mask over the node's box: it shows where the mask is white and is hidden where it is black. |
+| `attach` | the id of a layer with a rig, or `layer/bone` | — | no | The layer with a rig it goes with: `layer/bone`, with one of its bones, as a thing that is worn; `layer`, with its mesh, bent as the picture under it is. `x`, `y`, `width` and `height` are then in the units of that layer's box. See *Attaching a layer* in scene-format.md. |
 
 ## `<layer>`
 
@@ -42,6 +43,7 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `fps` | number, 1 to 60 | `24` | no | Frames a second of a frame sequence. |
 | `repeat` | `once` `loop` `bounce` | `loop` | no | How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back. |
 | `gap` | seconds, `min-max` or one number | — | no | A frame sequence rests on its first frame this long between runs, a different time from the range each run. `2.5-6` with `repeat="bounce"` blinks an eye. |
+| `rig` | a `<rig>` asset's id | — | no | What bends the layer: a mesh over its picture, with bones and perhaps shapes. `<bone>`s inside the layer move the bones, `<shape>`s weigh the shapes. The picture is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for. |
 
 ## `<fill>`
 
@@ -55,23 +57,23 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 
 | Attribute | Value | Default | Moves | Description |
 |---|---|---|---|---|
-| `source` | an `<image>` or `<frames>` asset's id | — | no | What each particle looks like. Unwritten: a soft dot, or a streak when `stretch` is above 0. |
+| `source` | an `<image>` or `<frames>` asset's id, or up to 8 of them apart by spaces | — | no | What each particle looks like. Unwritten: a soft dot, or a streak when `stretch` is above 0. Several pictures apart by spaces: each particle wears one of them, as many each. |
 | `preset` | `rain` `snow` `petals` `fireflies` `stars` `dust` | — | no | A set of defaults (see Presets below). Anything written on the element wins. |
 | `rate` | number, 0 to 5000 | `20` | yes | Particles born a second, at most `max` alive at once. The user's particle density setting thins them. |
 | `lifetime` | number, 0.1 to 60 | `4` | no | Seconds each particle lives, give or take a fifth. |
-| `emit` | `top` `bottom` `left` `right` `point` `line` `area` | `top` | no | Where they are born: just outside one edge of the box, at its centre (`point`), along its middle across (`line`), or anywhere in it (`area`). |
-| `speed` | number, 0 to 10000 | `100` | yes | Speed at birth, in points a second, give or take a fifth. |
+| `emit` | `top` `bottom` `left` `right` `point` `line` `area` `mask` | `top` | no | Where they are born: just outside one edge of the box, at its centre (`point`), along its middle across (`line`), anywhere in it (`area`), or where `emit-mask` is bright (`mask`). |
+| `speed` | number, 0 to 10000 | `100` | yes | Speed at birth, in points a second; each particle's own is `speed-random` times it. |
 | `angle` | number, -360 to 360 | `90` | no | Direction at birth, in degrees: 0 right, 90 down, 180 left, 270 up. |
 | `spread` | number, 0 to 360 | `10` | no | Directions at birth spread over this many degrees around `angle`. |
 | `gravity` | number, -10000 to 10000 | `0` | no | Downward pull, in points a second each second; negative pulls up. |
 | `wind` | number, -10000 to 10000 | `0` | yes | The air's drift across, in points a second; particles move with it. |
 | `drag` | number, 0 to 10 | `0` | no | How fast a particle's own speed fades, a second; with gravity it settles at gravity / drag. |
-| `spin` | number, -3600 to 3600 | `0` | no | Degrees a second each particle turns, half to twice as fast and either way. Each starts at a random angle. |
-| `size` | number, 0 to 2000 | `16` | yes | Size in points, give or take 30 percent. |
-| `size-end` | number, 0 to 2000 | — | no | Size at the end of a particle's life; unwritten, the same as `size`. |
-| `opacity-end` | number, 0 to 1 | — | no | Opacity at the end of a particle's life; unwritten, 1. |
+| `spin` | number, -3600 to 3600 | `0` | no | Degrees a second each particle turns, either way and as many times as fast as `spin-random` picks. Each starts at an angle `rotation-random` picks. |
+| `size` | number, 0 to 2000 | `16` | yes | Size in points; each particle's own is `size-random` times it. |
+| `size-end` | number, 0 to 2000 | — | no | Size at the end of a particle's life; unwritten, the same as `size`. An `<over-life>` curve for the size takes its place. |
+| `opacity-end` | number, 0 to 1 | — | no | Opacity at the end of a particle's life; unwritten, 1. An `<over-life>` curve for the opacity takes its place. |
 | `color` | colour, `#RRGGBB` or `#RRGGBBAA` | `#FFFFFF` | yes | Colour, which also tints a picture. |
-| `color-end` | colour, `#RRGGBB` or `#RRGGBBAA` | — | no | Colour at the end of a particle's life; unwritten, the same as `color`. |
+| `color-end` | colour, `#RRGGBB` or `#RRGGBBAA` | — | no | Colour at the end of a particle's life; unwritten, the same as `color`. An `<over-life>` curve for the colour takes its place. |
 | `fade` | number, 0 to 0.5 | `0.1` | no | Share of a particle's life it fades in over, and out over at the end. |
 | `seed` | whole number, 0 to 1e+06 | `1` | no | Picks which pseudo-random particles appear. Two emitters with the same settings and seed look the same. |
 | `max` | whole number, 1 to 20000 | `2000` | no | Most particles alive at once. All emitters together hold at most 20 000. |
@@ -79,6 +81,64 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `sway` | number, 0 to 1000 | `0` | yes | Side-to-side drift, in points, each particle at its own pace (2 to 5 seconds a swing); half as much up and down. |
 | `twinkle` | number, 0 to 1 | `0` | yes | How far each particle's brightness rises and falls, at its own pace. |
 | `stretch` | number, 0 to 1 | `0` | no | Draws each particle as a streak along its motion, as long as it moves in this many seconds. |
+| `size-random` | two numbers, 0 to 10 | `0.7 1.3` | no | From and to: each particle's size is `size` times a number picked between them. `0.4 1.6` makes some small and a few large. |
+| `speed-random` | two numbers, 0 to 10 | `0.8 1.2` | no | From and to: each particle's speed at birth is `speed` times a number picked between them. |
+| `opacity-random` | two numbers, 0 to 1 | `1 1` | no | From and to: each particle is as opaque as a number picked between them times what it would be. `0.5 1` makes some faint. |
+| `rotation-random` | two numbers, -360 to 360 | `0 360` | no | From and to, in degrees: the angle each particle starts at, picked between them. `-15 15` keeps them nearly upright. |
+| `spin-random` | two numbers, 0 to 10 | `0.5 1.5` | no | From and to: each particle turns `spin` times a number picked between them, either way. |
+| `distance` | two numbers, 0 to 1 | `0 0` | no | From and to: how far away each particle is, picked between them, 0 as near as written and 1 four times as far. A farther one is smaller, fainter and slower by as much, and stays as much longer, so as many are in the air at once; with the `normal` blend the farther ones are drawn first. `0 0` puts them all as near as written. |
+| `focus` | number, 0 to 1 | `0` | yes | The distance that is sharp, 0 to 1, as `distance` counts it. |
+| `defocus` | number, 0 to 1 | `0` | yes | How soft particles away from `focus` are: at 1, one a whole distance from it is blurred over its own size. 0 leaves every particle sharp. |
+| `emit-mask` | a `<mask>` asset's id | — | no | With `emit="mask"`, the mask they are born on, laid over the box: as many are born in a place as it is bright there, none where it is black. |
+| `turbulence` | number, 0 to 10000 | `0` | yes | How far eddies carry each particle about the way it goes, in points: up to about twice this each way. 0 leaves them be. |
+| `turbulence-scale` | number, 1 to 100000 | `200` | no | How large an eddy is, in points: neighbours a fraction of this apart are carried alike. |
+| `turbulence-speed` | number, 0 to 100 | `0.5` | no | How fast the eddies change, a second: 0 keeps them where they are, so particles follow the same paths through them. |
+| `vortex` | number, -3600 to 3600 | `0` | no | Degrees a second each particle turns about `vortex-center` as it ages, clockwise; less than 0 the other way. 0 is no whirl. |
+| `vortex-center` | two numbers, -1 to 2 | `0.5 0.5` | no | The whirl's centre, as fractions of the box across and down; it may lie outside it. |
+| `vortex-radius` | number, 1 to 100000 | `300` | no | How far from the centre, in points, the whirl turns half as fast as at it; farther out, slower still. |
+
+## `<over-life>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `property` | `size` `opacity` `color` | — | no | Which of a particle's values the curve multiplies over its life: its `size`, its `opacity` or its `color`. Each `<key>`'s `at` is how far through its life, 0 at its birth to 1 at its end, and its `value` a multiple (a colour multiplies each channel); `ease` as in `<keys>`. |
+
+## `<bone>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `rotation` | number, -36000 to 36000 | `0` | yes | Degrees clockwise about the bone's head, from how it is at rest. What hangs from the bone turns with it. |
+| `x` | number, -10 to 10 | `0` | yes | Moved across, in widths of the layer's box, as the bone it hangs from is turned. |
+| `y` | number, -10 to 10 | `0` | yes | Moved down, in heights of the layer's box. |
+| `scale-x` | number, 0 to 100 | `1` | yes | Longer or shorter along the bone, with what hangs from it. |
+| `scale-y` | number, 0 to 100 | `1` | yes | Wider or narrower across the bone, with what hangs from it. |
+
+## `<sway>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `strength` | number, 0 to 180 | `12` | yes | How far the tip turns to either side at most, in degrees, however many bones there are. The root hardly moves. |
+| `period` | number, 0.1 to 3600 | `6` | no | Seconds until everything repeats exactly. |
+| `swings` | whole number, 1 to 64 | `1` | no | Swings to and fro in one period. With several, each is a little different: `period="12" swings="3"` looks less mechanical than `period="4"`. |
+| `lag` | number, 0 to 4 | `0.3` | yes | How far the tip is behind the root, in swings: the wave that runs down the strand. |
+| `irregularity` | number, 0 to 1 | `0.3` | yes | 0 swings evenly; 1 hardly repeats within the period. |
+| `lean` | number, -180 to 180 | `0` | yes | How far the tip is turned all the time, in degrees, as by a steady wind. |
+| `phase` | number, 0 to 1 | `0` | yes | A head start, in swings. Strands side by side look best 0.05 to 0.1 apart. |
+| `seed` | whole number, 0 to 1e+06 | `0` | no | Picks another irregularity. |
+
+## `<shape>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `weight` | number, 0 to 1 | `0` | yes | How much of the rig's shape the layer shows: 0 none of it, 1 all of it, between in proportion. The shape moves the points first; the bones then bend them from there. |
+
+## Effects
+
+Every effect takes these, an author's shader (`source`) too.
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `mix` | number, 0 to 1 | `1` | yes | How much of the effect shows over the picture as it was before it: 1 all of it, 0 none, in between a blend of the two pictures, so that what an effect pushes is then seen in both places. To push less, lower the effect's own strength. Where the effect has a mask, only the masked part changes anyway. At 0 it is not worked out. |
 
 ## Built-in effects
 
@@ -107,7 +167,7 @@ Grows a little about a point and back: breathing. Use a mask over the chest.
 
 ### `wave`
 
-A sine wave travelling across or down it: a flag, a water surface.
+A sine wave travelling across or down it: a flag.
 
 | Attribute | Value | Default | Moves | Description |
 |---|---|---|---|---|
@@ -136,6 +196,19 @@ Streaks of disturbance running along a direction: a waterfall, drifting cloud.
 | `direction` | number, -360 to 360 | `90` | no | Direction of the flow in degrees: 0 right, 90 down. |
 | `speed` | number, 0 to 10 | `0.2` | yes | How fast the streaks run, in box heights a second. |
 | `amount` | number, 0 to 0.2 | `0.02` | yes | How far the streaks disturb the picture. |
+
+### `water`
+
+The surface of water below a horizon: ripples in perspective that break what is mirrored in it into rows, with glints where it is bright. Mask out the shore and whoever stands in it.
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `horizon` | two numbers, -1 to 2 | `0.5 0.5` | no | How far down the box the horizon is at its left side and at its right side, as fractions of its height. Nothing above that line is moved. It may be above the box, for water seen from higher up. |
+| `strength` | number, 0 to 1 | `0.5` | yes | How much the surface ripples: 0.1 is calm water or a wet street, 0.9 rough. |
+| `size` | number, 0.1 to 10 | `1` | no | The size of the ripples, 1 being the usual one. They are in perspective: the nearer to the horizon the smaller. |
+| `speed` | number, 0 to 10 | `1` | no | How fast they move, 1 being the usual pace. 0 stands still. |
+| `direction` | number, -360 to 360 | `60` | no | Where they move to, in degrees: 0 right, 90 towards the viewer. |
+| `glints` | number, 0 to 1 | `0.5` | yes | How strongly light glints on the ripples where the picture is bright (0 to 1). |
 
 ### `pan`
 
@@ -254,6 +327,52 @@ Film grain, fresh 24 times a second.
 | `amount` | number, 0 to 1 | `0.1` | yes | How strong the grain is. |
 | `size` | number, 0.5 to 4 | `1` | yes | The size of a grain, in screen pixels. |
 
+## The timeline
+
+The main timeline's length, clips and keys; how they fit together is in [scene-format.md](scene-format.md).
+
+### `<scene>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `length` | number, 0.1 to 3600 | `12` | no | The main timeline, in seconds: `<keys>` that follow neither a `duration`, a `clip` nor `by` run along it, over and over. |
+
+### `<clip>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `length` | number, 0.01 to 3600 | — | no | Seconds of one run. Its keys' `at` are from 0 to this. Needed unless the clip follows `by`. |
+| `repeat` | `once` `loop` `bounce` | `loop` | no | `once` holds the last keys after one run; `loop` runs again; `bounce` runs there and back. |
+| `delay` | number, 0 to 3600 | `0` | no | Seconds after the scene starts before the first run. |
+| `gap` | seconds, `min-max` or one number | — | no | Rests at the first keys between runs, for a time picked anew each time from this range: `3-6`. Every `<keys>` in the clip rests and runs at the same moments. |
+| `seed` | whole number, 0 to 1e+06 | `0` | no | Picks other rests. Without it a clip's rests come from its id, so clips with the same `gap` still rest at different moments. |
+| `by` | a number data name, or a number setting's `$id` | — | no | Follows this input instead of time: its keys' `at` are values of it, as `clock.day` 0 to 1 or `wake`. Takes none of the time's attributes. |
+| `smoothing` | number, 0 to 1 | `0.5` | no | With `by="audio.*"`, how gently it follows the sound, as a `<drive>`'s. |
+
+### `<keys>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `duration` | number, 0.01 to 3600 | — | no | Seconds of a run of the keys' own, with `repeat`, `delay` and `gap`, as a clip of their own. |
+| `repeat` | `once` `loop` `bounce` | `loop` | no | With `duration`: as a clip's. |
+| `delay` | number, 0 to 3600 | `0` | no | With `duration`: as a clip's. |
+| `gap` | seconds, `min-max` or one number | — | no | With `duration`: as a clip's, its rests the keys' own. |
+| `clip` | a `<clip>`'s id | — | no | Follows that clip's time or input, as every `<keys>` in it does. |
+| `by` | a number data name, or a number setting's `$id` | — | no | Follows this input: the keys' `at` are its values, and between them the value follows the curve the keys and their eases make. Below the first and above the last the value holds. |
+| `smoothing` | number, 0 to 1 | `0.5` | no | With `by="audio.*"`, how gently it follows the sound, as a `<drive>`'s. |
+| `add` | `true` `false` | `false` | no | `true` adds the keys' value, times `weight`, to what the property is otherwise, instead of setting it. A property takes any number of additive keys besides one `<keys>` or `<drive>` that sets it. An additive `<keys>` may have an `id`. |
+| `weight` | number, 0 to 1 | `1` | yes | With `add`: how much of the keys' value is added. Moved as `<id>.weight` by a motion beside the keys, which needs the keys' `id`. |
+
+### `<key>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `at` | number | — | no | Seconds into what the keys follow, from 0 to its length; or with an input, a value of it. In order. |
+| `value` | a value of the property, or its `$id` | — | no | The property's value at `at`. |
+| `ease` | `linear` `smooth` `in` `out` `step` `bezier` `auto` | `linear` | no | How the value goes from this key to the next: `linear`, `smooth`, `in` (slow, then fast), `out` (fast, then slow), `step` (holds, then jumps), `bezier`, or `auto`, a smooth curve through the keys that never goes past any of them and is flat at the first and the last. |
+| `bezier` | four numbers, `x1 y1 x2 y2`; the x 0 to 1 | — | no | With `ease="bezier"`: the curve's two control points, as CSS's `cubic-bezier`. Their heights are parts of the change to the next key's value, so between two keys of the same value the curve is flat. |
+| `handles` | four numbers, `x1 v1 x2 v2`; the x 0 to 1 | — | no | With `ease="bezier"`, in place of `bezier`: the curve's two control points with their heights in the property's own value. `x1` and `x2` are parts of the way to the next key, `v1` is added to this key's value and `v2` to the next key's, so the curve can rise and come back between two keys of the same value. For keys of one number each. |
+
 ## Particle presets
 
 What each `preset` writes for the attributes the element leaves out.
@@ -279,7 +398,7 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | `battery.level` | number | The battery's charge, 0 to 1. On a PC without a battery it has no value. |
 | `media.progress` | number | How far through the playing track, 0 to 1. |
 | `date.month` | number | The month, 1 to 12. |
-| `audio.level` | number | How loud what the PC plays is, 0 to 1, smoothed. |
+| `audio.level` | number | How loud what the PC plays is, 0 to 1. A `<drive>` smooths it by its `smoothing`; a `when` and a shader read it as it is heard. |
 | `audio.bass` | number | The same for the low notes. |
 | `audio.mid` | number | The same for the middle. |
 | `audio.treble` | number | The same for the high notes. |
@@ -293,21 +412,26 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 
 | What | At most |
 |---|---|
-| `scene.xml` | 256 KB, UTF-8 |
+| `scene.xml` | 512 KB, UTF-8 |
 | Nodes, groups included | 64 |
 | Group nesting | 4 levels |
 | Effects on one node | 8 |
 | Effects in the scene | 32 |
 | Particle emitters | 8 |
 | Particles, all emitters' `max` together | 20000 |
+| Pictures one emitter wears | 8 |
+| Keys in one `<over-life>` | 32 |
 | Pictures and masks (a frame sequence counts once) | 32 |
 | Frames in one sequence | 120 |
 | Videos | 1 |
 | Lottie animations | 4, 16 MB each |
 | Shaders | 8, 64 KB of source each |
 | Sounds | 16, 30 seconds and 32 MB each |
-| Settings | 32 |
-| Motions on one node | 16 |
-| Keys in one `<keys>` | 64 |
+| Rigs | 8, 64 bones, 8192 vertices and 16 shapes each, 32768 vertices together |
+| Settings | 64 |
+| Motions on one node, on one bone, on one shape, or on the camera | 64 |
+| Keys in one `<keys>` | 256 |
+| Keys in the scene, `<over-life>` keys among them | 8192 |
+| Clips | 64 |
 | Video memory of all pictures once compressed | 512 MB (300 MB or less is best) |
 | A picture's longer side | 8192 pixels; larger ones are scaled down when imported |

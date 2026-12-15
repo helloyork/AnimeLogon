@@ -29,6 +29,9 @@ export function setLang(next: string) {
   document.documentElement.dataset.lang = next;
 }
 
+// Whether there is a string of that key, for one made from a name that may be newer than the strings.
+export const known = (key: string): key is Key => key in zhHans;
+
 type Vars = Record<string, string | number>;
 const fill = (s: string, vars?: Vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s);
 
@@ -37,6 +40,9 @@ const fill = (s: string, vars?: Vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) 
 export function t(key: Key, vars?: Vars): string {
   return fill(TABLES[lang][key] ?? zhHans[key] ?? key, vars);
 }
+
+// The string for `key` in every language there is one in, for a search that finds a thing by any of its names.
+export const everyLanguage = (key: string): string[] => Object.values(TABLES).map(table => table[key]).filter((s): s is string => !!s);
 
 // A count: `key` for any number, `key.one` for exactly one where the language has it (English).
 export function tn(key: Key, n: number, vars?: Vars): string {

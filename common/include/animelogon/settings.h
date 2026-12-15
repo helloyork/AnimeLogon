@@ -110,6 +110,9 @@ constexpr size_t kRecentMax = kTrayRecentMax;
 // The themes marked as favourites come first wherever themes are chosen from; settings.ini
 // remembers up to kFavoritesMax of them.
 constexpr size_t kFavoritesMax = 1024;
+// The theme library lists the themes in the order the person arranged them in; settings.ini remembers
+// the places of up to kThemeOrderMax of them.
+constexpr size_t kThemeOrderMax = 1024;
 
 // The plugins (plugin.h) whose program is not to be started; settings.ini remembers up to
 // kDisabledPluginsMax of them.
@@ -299,10 +302,13 @@ struct ThemeOverrides {
     std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or library file ids (IsMusicRef)
     std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
     std::optional<float> musicCrossfade;  // theme.<theme id>.music-crossfade: a music file's loop, seconds
-    // theme.<theme id>.order: the order the theme's component instances are drawn in, the one at the
-    // bottom first, comma-separated instance ids, each once, at most 64 (theme::kMaxInstances). An
-    // instance it leaves out is drawn over those it names, in the theme's own order; an id that names
-    // no instance of the theme is passed over (theme::Edited).
+    // theme.<theme id>.order: the order the theme's component instances and its layers (theme.h <layer>)
+    // are drawn in, the one at the bottom first, comma-separated ids, each once, at most 128
+    // (theme::kMaxInstances and kMaxSceneLayers). An instance it leaves out is drawn over those it names, in
+    // the theme's own order; a layer it leaves out, directly over the topmost instance it names that the
+    // theme has under that layer, or at the bottom when it names none of them. The layers keep their own
+    // order among themselves: where this has them otherwise, they take the places it gives layers in
+    // their own order. An id that names neither is passed over (theme::Edited).
     std::optional<std::vector<std::wstring>> order;
     // theme.<theme id>.wallpaper_interactive: whether a web wallpaper takes clicks on the logon screen
     // -- in the regions it declares, or anywhere on it when it declares none -- instead of being woken
@@ -361,6 +367,10 @@ struct Settings {
     // `favorites`: the themes marked as favourites, comma-separated, in the order they were marked,
     // at most kFavoritesMax. Only the settings app reads it.
     std::vector<std::wstring> favorites;
+    // `theme_order`: the installed themes as the person arranged them in the theme library,
+    // comma-separated, at most kThemeOrderMax. A theme it does not name comes after those it does; empty,
+    // the themes are in the order they are found in. Only the settings app reads it.
+    std::vector<std::wstring> themeOrder;
     // `disabled_plugins`: the installed plugins whose program is not started, by their ids,
     // comma-separated, at most kDisabledPluginsMax. A theme of one shows the plugin's still picture,
     // with its components, and gives way when woken as any theme does; nothing of the plugin's runs,

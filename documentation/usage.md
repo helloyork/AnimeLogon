@@ -1,0 +1,52 @@
+# Using AnimeLogon
+
+[中文](usage.zh-CN.md) · [Documentation](README.md)
+
+## Lock screen
+
+The lock screen appears when the computer is locked (<kbd>Win</kbd>+<kbd>L</kbd>) or started, and shows
+the current theme. Any key or a click opens the Windows sign-in screen.
+
+## Themes
+
+| Task | Steps |
+|---|---|
+| Apply a theme | Click it under **Themes**. |
+| Import a theme | Select **Import… > Theme**. Sources: videos, pictures, scenes (`.alscene`), theme packages (`.altheme`) and web page folders. **Import… > Wallpaper Engine** lists its video and web wallpapers. The imported theme is applied immediately. |
+| Edit the wallpaper and components | Select **Customize** on the theme. |
+| Copy, rename or export a theme | Open **Edit** in the theme's menu. **Export theme package…** saves an `.altheme` file. |
+| Create a theme in the Editor | Select **Create a wallpaper**. The Editor opens in a separate window, stores the work as a project and builds a theme from it. **Export theme package…** saves the project as an `.altheme` file for other computers. |
+
+Double-clicking an `.altheme` file also imports it.
+
+## Components
+
+Components are added with **Import… > Component** or on the **Components** page. Double-clicking an
+`.alcomp` file also imports it.
+
+## Theme rotation
+
+Rotation requires two or more themes under **Rotation**, at the bottom of the **Themes** page. Themes
+switch at a set interval (5 minutes or longer), at each lock or by time period, and the sign-in screen
+background switches with them. Switching takes place only while a user is signed in and the computer is
+unlocked.
+
+## Language
+
+**Settings > General > Display language** offers 简体中文, 繁體中文, English, 日本語 and **Same as
+Windows**. The default is the language used in the setup program.
+
+## System tray
+
+Clicking the tray icon opens AnimeLogon; right-clicking it lists recently used themes. **Settings >
+System tray** hides the icon and sets the number of themes listed.
+
+## Network access
+
+| When | Connects to | Purpose |
+|---|---|---|
+| The AnimeLogon window opens | GitHub and the GitCode mirror | Checks for a new version. Can be turned off under **Settings > About > Check for updates**. |
+| **Discover** opens | GitHub and the GitCode mirror | Reads the message shown on the page. |
+
+Both requests send only the program's name and version. When a new version is available, the window links
+to its setup program on whichever of the two sites is reachable.

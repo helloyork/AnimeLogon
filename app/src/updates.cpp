@@ -4,12 +4,14 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <cwctype>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
+#include "base64.h"
 #include "json.h"
 
 #pragma comment(lib, "winhttp.lib")
@@ -33,6 +35,10 @@ constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
 constexpr const wchar_t *kSwitch = L"CheckForUpdates";
 // A release's answer is a few tens of kilobytes, most of it its notes.
 constexpr size_t kMostBytes = 2u << 20;
+constexpr DWORD kTimeout = 10000;
+// discover.json is a line or two, and the Discover page waits for it.
+constexpr size_t kMostDiscoverBytes = 16u << 10;
+constexpr DWORD kDiscoverTimeout = 5000;
 
 std::wstring SetupName(const std::wstring &version) { return L"AnimeLogon-" + version + L"-setup.exe"; }
 
@@ -87,21 +93,24 @@ std::wstring DownloadLink(const Place &place, const std::wstring &version) {
 
 std::wstring PageLink(const Place &place, const std::wstring &version) { return std::wstring(place.pageBase) + L"v" + version; }
 
-// --- the check -------------------------------------------------------------------------------
+// --- asking over https -----------------------------------------------------------------------
 
-struct Check::State {
+namespace net {
+
+// Requests over https that another thread can stop: the update check's and the reading of
+// discover.json.
+struct Requests {
     std::wstring agent;
     std::mutex m;
     bool stopping = false;
-    // Requests waiting on the network, which ~Check closes to end them: WinHTTP ends a blocked call
+    // Requests waiting on the network, which Stop closes to end them: WinHTTP ends a blocked call
     // on a request whose handle is closed. Whoever takes one out of the list closes it.
     std::vector<HINTERNET> requests;
-    Answer answer;
-    std::thread thread;
 
-    // GET `url` (https only). With `probe`, only its first byte is asked for and nothing is read:
-    // whether it answers is the point. False when it could not be reached, with WinHTTP's `error`.
-    bool Get(const std::wstring &url, bool probe, DWORD *status, std::string *body, DWORD *error) {
+    // GET `url` (https only), waiting at most `timeout` ms for each step and reading at most `most`
+    // bytes. With `probe`, only its first byte is asked for and nothing is read: whether it answers
+    // is the point. False when it could not be reached, with WinHTTP's `error`.
+    bool Get(const std::wstring &url, bool probe, DWORD timeout, size_t most, DWORD *status, std::string *body, DWORD *error) {
         *error = ERROR_SUCCESS;
         URL_COMPONENTS parts{};
         parts.dwStructSize = sizeof(parts);
@@ -120,7 +129,7 @@ struct Check::State {
             *error = GetLastError();
             return false;
         }
-        WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
+        WinHttpSetTimeouts(session, (int)timeout, (int)timeout, (int)timeout, (int)timeout);
         HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);
         HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER,
                                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
@@ -155,7 +164,7 @@ struct Check::State {
             DWORD got = 0;
             if (!WinHttpReadData(request, buffer, sizeof(buffer), &got)) *error = GetLastError(), ok = false;
             else if (!got) break;
-            else if (body->size() + got > kMostBytes) *error = ERROR_FILE_TOO_LARGE, ok = false;
+            else if (body->size() + got > most) *error = ERROR_FILE_TOO_LARGE, ok = false;
             else body->append(buffer, got);
         }
         if (request) {
@@ -171,13 +180,30 @@ struct Check::State {
         return ok;
     }
 
+    // Ends every request still waiting, and keeps new ones from starting.
+    void Stop() {
+        std::lock_guard<std::mutex> hold(m);
+        stopping = true;
+        for (HINTERNET request : requests) WinHttpCloseHandle(request);
+        requests.clear();
+    }
+};
+
+}  // namespace net
+
+// --- the check -------------------------------------------------------------------------------
+
+struct Check::State : net::Requests {
+    Answer answer;
+    std::thread thread;
+
     // The latest release at `place`; false when it did not answer with one.
     bool Ask(const Place &place, Release *release) {
         DWORD status = 0, error = 0;
         std::string body;
         const std::wstring url = std::wstring(L"https://") + place.host + place.path;
         const ULONGLONG start = GetTickCount64();
-        if (!Get(url, false, &status, &body, &error)) {
+        if (!Get(url, false, kTimeout, kMostBytes, &status, &body, &error)) {
             ALOG(L"update: %s could not be reached (%lu, after %llu ms)", place.host, error, GetTickCount64() - start);
             return false;
         }
@@ -196,7 +222,7 @@ struct Check::State {
     bool Answers(const std::wstring &url) {
         DWORD status = 0, error = 0;
         const ULONGLONG start = GetTickCount64();
-        const bool reached = Get(url, true, &status, nullptr, &error), ok = reached && (status == 200 || status == 206);
+        const bool reached = Get(url, true, kTimeout, 0, &status, nullptr, &error), ok = reached && (status == 200 || status == 206);
         if (reached) ALOG(L"update: %s %s (%lu, %llu ms)", url.c_str(), ok ? L"answers" : L"does not answer", status, GetTickCount64() - start);
         else ALOG(L"update: %s could not be reached (%lu, after %llu ms)", url.c_str(), error, GetTickCount64() - start);
         return ok;
@@ -251,12 +277,7 @@ Check::Check(std::wstring own, bool mirrorFirst, HWND window, UINT done) : state
 }
 
 Check::~Check() {
-    {
-        std::lock_guard<std::mutex> hold(state_->m);
-        state_->stopping = true;
-        for (HINTERNET request : state_->requests) WinHttpCloseHandle(request);
-        state_->requests.clear();
-    }
+    state_->Stop();
     if (state_->thread.joinable()) state_->thread.join();
 }
 
@@ -274,6 +295,202 @@ bool Enabled() {
 DWORD SetEnabled(bool on) {
     const DWORD value = on ? 1 : 0;
     return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, kSwitch, REG_DWORD, &value, sizeof(value));
+}
+
+// --- the Discover page without Steam ---------------------------------------------------------
+
+// GitCode's copy is read through its contents API, which answers anyone. Its other addresses do
+// not serve the file: gitcode.com/<owner>/<repo>/raw/... answers with the site's HTML,
+// raw.gitcode.com/.../raw/main/... refuses .json files (403, "no preview yet"), and the address it
+// gives for a file's own bytes names that version's blob, so it changes with each one. The mirror's
+// default branch is main, as it was created.
+const wchar_t *const kDiscoverUrls[2] = {
+    L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json",
+    L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main"};
+// The places above as the page names them.
+static const wchar_t *const kDiscoverHosts[2] = {L"github.com", L"gitcode.com"};
+
+bool IsDiscoverLink(std::wstring_view url) {
+    constexpr std::wstring_view kScheme = L"https://";
+    if (url.size() <= kScheme.size() || url.size() > 2048 || _wcsnicmp(url.data(), kScheme.data(), kScheme.size()) != 0) return false;
+    // Nothing a browser or the shell reads in another way: spaces, quotes, backslashes, controls.
+    for (const wchar_t c : url)
+        if (c <= L' ' || c > L'~' || c == L'"' || c == L'\\') return false;
+    // The host, up to where the path, query or fragment begins: a name, and at most a port. An
+    // account ("name@") would let the link read as one host and open another.
+    const std::wstring_view rest = url.substr(kScheme.size());
+    const std::wstring_view authority = rest.substr(0, rest.find_first_of(L"/?#"));
+    const size_t colon = authority.find(L':');
+    const std::wstring_view host = authority.substr(0, colon);
+    if (host.empty() || host.front() == L'.' || host.front() == L'-' || host.back() == L'.' || host.back() == L'-' ||
+        host.find(L'.') == std::wstring_view::npos)
+        return false;
+    for (const wchar_t c : host)
+        if (!iswalnum(c) && c != L'.' && c != L'-') return false;
+    if (colon != std::wstring_view::npos) {
+        const std::wstring_view port = authority.substr(colon + 1);
+        if (port.empty() || port.size() > 5) return false;
+        for (const wchar_t c : port)
+            if (c < L'0' || c > L'9') return false;
+    }
+    return true;
+}
+
+bool IsStoreLink(std::wstring_view url) {
+    constexpr std::wstring_view kStore = L"https://store.steampowered.com";
+    if (!IsDiscoverLink(url) || url.size() < kStore.size() || _wcsnicmp(url.data(), kStore.data(), kStore.size()) != 0) return false;
+    // The host ends there, with no port.
+    return url.size() == kStore.size() || url[kStore.size()] == L'/' || url[kStore.size()] == L'?' || url[kStore.size()] == L'#';
+}
+
+namespace {
+
+// One line of discover.json's text: line breaks, tabs and other controls become spaces, runs of
+// spaces one, and it is cut at kMostDiscoverLine characters (never inside a character written as a
+// pair). Empty when nothing is left.
+std::wstring OneLine(std::wstring_view s) {
+    std::wstring out;
+    for (const wchar_t c : s) {
+        const bool space = c < L' ' || c == L' ' || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
+        if (space) {
+            if (!out.empty() && out.back() != L' ') out += L' ';
+        } else {
+            out += c;
+        }
+    }
+    if (out.size() > kMostDiscoverLine) {
+        size_t n = kMostDiscoverLine;
+        if (IS_HIGH_SURROGATE(out[n - 1])) --n;
+        out.resize(n);
+    }
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+}
+
+// A language tag as the page knows them ("zh-Hans", "en"): letters, digits and hyphens.
+bool IsLanguageTag(std::wstring_view tag) {
+    if (tag.empty() || tag.size() > 16) return false;
+    for (const wchar_t c : tag)
+        if (!(c < 0x80 && (iswalnum(c) || c == L'-'))) return false;
+    return true;
+}
+
+// `text` or `button`: one string for every language (tag ""), or a string for each language tag.
+std::vector<std::pair<std::wstring, std::wstring>> ReadLines(const json::Value &v) {
+    std::vector<std::pair<std::wstring, std::wstring>> lines;
+    if (v.IsString()) {
+        std::wstring line = OneLine(v.Str());
+        if (!line.empty()) lines.emplace_back(L"", std::move(line));
+    } else if (v.IsObject()) {
+        for (const auto &[tag, value] : v.Members()) {
+            if (lines.size() == 16) break;
+            if (!IsLanguageTag(tag) || !value.IsString()) continue;
+            std::wstring line = OneLine(value.Str());
+            if (!line.empty()) lines.emplace_back(tag, std::move(line));
+        }
+    }
+    return lines;
+}
+
+}  // namespace
+
+bool FromGitCodeContents(std::wstring_view answer, std::string *file) {
+    json::Value v;
+    std::vector<uint8_t> bytes;
+    if (!json::Parse(answer, &v) || !v.IsObject() || v[L"type"].Str() != L"file" || v[L"encoding"].Str() != L"base64" ||
+        !app::FromBase64(v[L"content"].Str(), &bytes))
+        return false;
+    file->assign(bytes.begin(), bytes.end());
+    return true;
+}
+
+bool ReadDiscover(std::wstring_view text, DiscoverContent *content) {
+    *content = {};
+    if (!text.empty() && text[0] == L'\xFEFF') text.remove_prefix(1);  // a byte order mark, as Notepad writes one
+    json::Value v;
+    if (!json::Parse(text, &v) || !v.IsObject() || !v[L"format"].IsNumber() || v[L"format"].Num() < 1) return false;
+    // A later format may say what this version cannot read: it is shown none of it.
+    if (v[L"format"].Num() != 1) return true;
+    content->text = ReadLines(v[L"text"]);
+    if (IsDiscoverLink(v[L"link"].Str())) {
+        content->link = v[L"link"].Str();
+        content->button = ReadLines(v[L"button"]);
+    }
+    return true;
+}
+
+namespace {
+
+// The first `most` bytes of a small file, or false when it cannot be read or is larger.
+bool ReadSmallFile(const std::wstring &file, size_t most, std::string *bytes) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    std::string data(most + 1, '\0');
+    DWORD got = 0;
+    const bool ok = ReadFile(h, data.data(), (DWORD)data.size(), &got, nullptr) && got <= most;
+    CloseHandle(h);
+    if (!ok) return false;
+    data.resize(got);
+    *bytes = std::move(data);
+    return true;
+}
+
+}  // namespace
+
+struct DiscoverCheck::State : net::Requests {
+    DiscoverAnswer answer;
+    std::thread thread;
+};
+
+DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring file, HWND window, UINT done)
+    : state_(std::make_shared<State>()) {
+    state_->agent = L"AnimeLogon/" + own;
+    std::shared_ptr<State> s = state_;
+    state_->thread = std::thread([s, mirrorFirst, file, window, done] {
+        const int order[2] = {mirrorFirst ? 1 : 0, mirrorFirst ? 0 : 1};
+        DiscoverAnswer a;
+        a.done = true;
+        if (!file.empty()) {
+            std::string body;
+            if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.content)) a.host = L"file";
+            else ALOG(L"discover: %s is not a discover.json", file.c_str());
+        }
+        for (int k = 0; file.empty() && k < 2 && a.host.empty(); ++k) {
+            const int i = order[k];
+            DWORD status = 0, error = 0;
+            std::string body;
+            const ULONGLONG start = GetTickCount64();
+            // GitCode's API sends the file in base64 inside JSON: a third again as large, and more.
+            const size_t most = i == 1 ? 2 * kMostDiscoverBytes : kMostDiscoverBytes;
+            if (!s->Get(kDiscoverUrls[i], false, kDiscoverTimeout, most, &status, &body, &error))
+                ALOG(L"discover: %s could not be reached (%lu, after %llu ms)", kDiscoverHosts[i], error, GetTickCount64() - start);
+            else if (status != 200)
+                ALOG(L"discover: %s answered %lu", kDiscoverHosts[i], status);
+            else if (i == 1 && (!FromGitCodeContents(animelogon::FromUtf8(body), &body) || body.size() > kMostDiscoverBytes))
+                ALOG(L"discover: %s answered with no file", kDiscoverHosts[i]);
+            else if (!ReadDiscover(animelogon::FromUtf8(body), &a.content))
+                ALOG(L"discover: %s answered with no discover.json", kDiscoverHosts[i]);
+            else
+                a.host = kDiscoverHosts[i];
+        }
+        if (!a.host.empty())
+            ALOG(L"discover: %s says %zu line(s), %s", a.host.c_str(), a.content.text.size(),
+                 a.content.link.empty() ? L"no link" : a.content.link.c_str());
+        std::lock_guard<std::mutex> hold(s->m);
+        if (s->stopping) return;
+        s->answer = std::move(a);
+        PostMessageW(window, done, 0, 0);
+    });
+}
+
+DiscoverCheck::~DiscoverCheck() {
+    state_->Stop();
+    if (state_->thread.joinable()) state_->thread.join();
+}
+
+DiscoverAnswer DiscoverCheck::answer() const {
+    std::lock_guard<std::mutex> hold(state_->m);
+    return state_->answer;
 }
 
 }  // namespace updates

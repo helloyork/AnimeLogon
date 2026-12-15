@@ -297,16 +297,16 @@ TEST(alchtml_pointer_events_on_any_element) {
     // Any element drawn as a box of its own takes on:pointerdown, -up, -enter and -leave; one with a
     // press or a release takes presses, one only entered and left does not; a <button> takes them too.
     const std::wstring markup =
-        L"<div anchor=\"center\" size=\"10\" on:pointerenter={Theme.next()} on:pointerleave={Theme.previous()}>"
+        L"<div anchor=\"center\" size=\"10\" on:pointerenter={Component.nextPage()} on:pointerleave={Component.previousPage()}>"
         L"<span on:pointerdown={Wallpaper.toggleMute()}>a</span>"
-        L"<button on:click={Theme.next()} on:pointerup={Theme.previous()}>b</button></div>"
+        L"<button on:click={Component.nextPage()} on:pointerup={Component.previousPage()}>b</button></div>"
         L"<style>div:hover { opacity: 0.5 }</style>";
     const skin::Resolved r = Render(markup);
     CHECK(r.buttons.size() == 3);
     if (r.buttons.size() != 3) return;
-    CHECK(!r.buttons[0].presses && r.buttons[0].pointerEnter == L"theme.next" && r.buttons[0].pointerLeave == L"theme.previous");
+    CHECK(!r.buttons[0].presses && r.buttons[0].pointerEnter == L"component.page.next" && r.buttons[0].pointerLeave == L"component.page.previous");
     CHECK(r.buttons[1].presses && r.buttons[1].pointerDown == L"wallpaper.mute.toggle" && r.buttons[1].action.empty());
-    CHECK(r.buttons[2].presses && r.buttons[2].action == L"theme.next" && r.buttons[2].pointerUp == L"theme.previous");
+    CHECK(r.buttons[2].presses && r.buttons[2].action == L"component.page.next" && r.buttons[2].pointerUp == L"component.page.previous");
     const skin::Box *panel = r.panels.empty() ? nullptr : r.panels[0].root.get();
     const skin::Box *span = Tagged(r, L"span"), *button = Tagged(r, L"button");
     CHECK(panel && panel->pointer && panel->button == 0 && span && span->pointer && span->button == 1);
@@ -322,11 +322,11 @@ TEST(alchtml_pointer_events_on_any_element) {
     CHECK(panel && panel->style.opacity == 1.0f);
 
     // What a button holds is pressed as the button; a slider and an SVG's parts take none.
-    CHECK(Fails(L"<div><button on:click={Theme.next()}><span on:pointerenter={Theme.next()}>x</span></button></div>", L"button itself"));
-    CHECK(Fails(L"<div><input type=\"range\" bind:value={Wallpaper.volume} on:pointerdown={Theme.next()}/></div>", L"box of its own"));
-    CHECK(Fails(L"<div><svg viewBox=\"0 0 1 1\"><circle cx=\"0.5\" cy=\"0.5\" r=\"0.5\" on:pointerup={Theme.next()}/></svg></div>",
+    CHECK(Fails(L"<div><button on:click={Component.nextPage()}><span on:pointerenter={Component.nextPage()}>x</span></button></div>", L"button itself"));
+    CHECK(Fails(L"<div><input type=\"range\" bind:value={Wallpaper.volume} on:pointerdown={Component.nextPage()}/></div>", L"box of its own"));
+    CHECK(Fails(L"<div><svg viewBox=\"0 0 1 1\"><circle cx=\"0.5\" cy=\"0.5\" r=\"0.5\" on:pointerup={Component.nextPage()}/></svg></div>",
                 L"box of its own"));
-    CHECK(Fails(L"<div on:hover={Theme.next()}>x</div>", L"on:pointerenter"));
+    CHECK(Fails(L"<div on:hover={Component.nextPage()}>x</div>", L"on:pointerenter"));
 }
 
 TEST(alchtml_pointer_is_where_it_is_over_each_panel) {
@@ -360,9 +360,9 @@ TEST(alchtml_pointer_is_where_it_is_over_each_panel) {
     // On the screen, each element with pointer events is where it can be hovered or pressed, and
     // the panels' boxes are where Pointer is measured from.
     Canvas canvas;
-    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\" style=\"display: flex; gap: 1rem\" on:pointerenter={Theme.next()}>"
-                      L"<div style=\"width: 2rem; height: 1rem\" on:pointerdown={Theme.next()}></div>"
-                      L"<button style=\"width: 2rem; height: 1rem\" on:click={Theme.next()}></button></div>"));
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\" style=\"display: flex; gap: 1rem\" on:pointerenter={Component.nextPage()}>"
+                      L"<div style=\"width: 2rem; height: 1rem\" on:pointerdown={Component.nextPage()}></div>"
+                      L"<button style=\"width: 2rem; height: 1rem\" on:click={Component.nextPage()}></button></div>"));
     canvas.Draw();
     const std::vector<SkinView::Region> regions = canvas.view.Regions(0);
     CHECK(regions.size() == 3);

@@ -10,10 +10,15 @@
 // `next`), and a panel in which nothing moves and nothing changed is not drawn again. A web wallpaper's page that listens to what plays hears the same
 // sound (Heard), and the default output is listened to only while the page keeps asking, stopping a
 // few seconds after it stops.
+//
+// What a panel shows is settled where it is asked for, on the window's thread; drawing it and reading it
+// back from the graphics card, which for a panel as large as the display takes several milliseconds, may be
+// done on another (Ask), so that neither the window nor the wallpaper's frames wait for it.
 #pragma once
 
 #include <windows.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -27,26 +32,39 @@
 namespace app {
 
 class Library;
+struct Division;
 struct LockMoment;
 
 // How long after a frame of a panel in which nothing moves the page asks again, in milliseconds: soon
 // enough for a spectrum to rise as music starts and an animation to start as what it reads changes.
 constexpr int kLiveIdleMs = 250;
-// The most frames a second a moving panel is drawn in a preview, whatever the components' cap: each
-// frame goes to the page as a picture in a resource response, which the page decodes and shows, and at
-// sixty a second one record turning took most of a processor between this program and the browser's
-// (at thirty, about half that). Thirty is also what the previews' spectra have always been drawn at.
-constexpr int kLivePreviewFps = 30;
+// The most frames a second a moving panel is drawn in a preview, whatever the components' cap: what the
+// lock screen's components move at on mains power unless that is changed. A faster display gets no more,
+// as every frame is read back from the graphics card and copied for the page: at sixty a second a spectrum
+// as large as a 2560 x 1440 display takes about 40% of a processor more than at thirty.
+constexpr int kLivePreviewFps = 60;
 
 class LivePanels {
 public:
     explicit LivePanels(const Library &library) : library_(library) {}
 
+    // Where panels are drawn from now on: `aside` runs what it is given on one thread, one after another, always the
+    // same, and what Ask returns has to be run there too. Views no longer needed are let go of there. Until it is
+    // set, everything is done on the thread that asks.
+    void DrawAside(std::function<void(std::function<void()>)> aside) { aside_ = std::move(aside); }
+
     // The panels of `theme`'s visible instances that hold a spectrum or move on their own, as
     // "<instance>.p<n>" (a format 2 one by its place among its markup's panels): the still pictures
     // leave them unseen (Pictures::Theme), in their places, and the page lays the moving ones over
-    // them.
-    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme) const;
+    // them. With `blending`, for a picture of the components alone over a wallpaper the page plays,
+    // those that blend with the wallpaper too (skin::Panel::blend): in that picture they would have
+    // nothing to blend with, so the page blends each from frames of its own. Without `moving`, where
+    // nothing is to move, only those of them that are still.
+    // With each of them every panel higher in the theme's order, whatever it holds: left in the picture, it
+    // would be seen under the frames laid over that. `division`: how the wallpaper is divided for the
+    // components to lie in it, if it is -- each level has a picture of its own, so only those on the same one.
+    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme, bool moving = true, bool blending = false,
+                                     const Division *division = nullptr) const;
 
     // Panel `panel` (from 1) of instance `instance` of `theme`, as a display of `width` x `height`
     // shows it: the part of the picture it can touch, premultiplied, and where that is (`where`; an
@@ -62,10 +80,30 @@ public:
     // theme's, or cannot be drawn. `glasses`, if given, gets the glass of a frame drawn, in the
     // picture's pixels (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
     // `patch`, if given (with `same`): only the part of the frame that changed since the last one
-    // given, where it lies in the frame (LivePreview::Draw); empty for the whole frame.
+    // given, where it lies in the frame (LivePreview::Draw); empty for the whole frame. `blend`, if given:
+    // what the page is to lay it over what is under it with, also where nothing else changed.
     bool Frame(const std::wstring &stream, const animelogon::theme::Theme &theme, const std::wstring &instance, size_t panel,
                UINT width, UINT height, const LockMoment *lock, bool samples, animelogon::Picture *out, RECT *where, bool *same,
-               int *next, std::vector<animelogon::SkinView::Glass> *glasses = nullptr, RECT *patch = nullptr);
+               int *next, std::vector<animelogon::SkinView::Glass> *glasses = nullptr, RECT *patch = nullptr,
+               animelogon::skin::Blend *blend = nullptr);
+
+    // Frame's answer, its picture left where it is: the whole of the panel as it is now (LivePreview::Latest),
+    // until the next of its frames is drawn; of it only `patch` changed, unless that is empty. None of it
+    // while `drawn` is false, and only `next` and `blend` count where it is the `same`.
+    struct Drawn {
+        bool drawn = false, same = false;
+        int next = kLiveIdleMs;
+        int rate = 0;  // while it moves: the steps a second it is drawn at (LivePreview::SetRate)
+        const animelogon::Picture *picture = nullptr;
+        RECT where{}, patch{};
+        std::vector<animelogon::SkinView::Glass> glasses;
+        animelogon::skin::Blend blend = animelogon::skin::Blend::Normal;
+    };
+    // Frame in two steps: what the panel shows, taken now, and what draws it, to be run where DrawAside says.
+    // `fresh`: the whole of it, whatever it is, for a page that has not got the last one. Nothing to run when
+    // it is not one of the theme's.
+    std::function<Drawn()> Ask(const std::wstring &stream, const animelogon::theme::Theme &theme, const std::wstring &instance, size_t panel,
+                               UINT width, UINT height, const LockMoment *lock, bool samples, bool fresh);
 
     // The power the machine is on, which picks the components' frame rate cap; on mains power, not
     // saving energy, until told.
@@ -81,18 +119,30 @@ public:
     // Stops listening once no spectrum has been asked for in a while, and lets go of panels no longer
     // drawn. Called every half second or so.
     void Idle();
+    // Lets go of every panel: the next frame of each starts it afresh, with the library's font files as they are.
+    void Forget();
 
 private:
+    // A panel's view, touched only where it is drawn.
+    struct View {
+        std::unique_ptr<animelogon::LivePreview> preview;
+        std::function<void(animelogon::LivePreview &)> show;  // gives a view what the panel shows
+        unsigned shown = 0;                                   // the Entry::set it was given last
+    };
     struct Entry {
-        std::unique_ptr<animelogon::LivePreview> view;
-        std::wstring signature;  // what it shows: the component, its values, the size, the clock settings
+        std::shared_ptr<View> view = std::make_shared<View>();
+        unsigned set = 0;        // counts what it was set up to show
+        std::wstring signature;  // what that is: the component, its values, the size, the clock settings
         int paused = 0;          // its component's <meta paused> (alc::Paused)
         bool listens = false;    // it holds a spectrum
         animelogon::data::Snapshot sample;  // the made-up data it shows, made when it was set up
         ULONGLONG used = 0;
     };
 
+    void LetGo(Entry *entry);
+
     const Library &library_;
+    std::function<void(std::function<void()>)> aside_;
     std::map<std::wstring, Entry> views_;
     bool onBattery_ = false, saver_ = false;
     animelogon::AudioCapture capture_;

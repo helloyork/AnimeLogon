@@ -9,11 +9,17 @@
 // memory only.
 #pragma once
 
+#include <windows.h>
+
 #include <map>
 #include <string>
 
 #include "animelogon/wallhealth.h"
 #include "plan.h"
+
+// A scene or a web page started in Windows' first minutes starts while everything else does, and may
+// take this long until it first shows something before that counts as a failure.
+constexpr ULONGLONG kWindowsStartsMs = 3 * 60000, kPrepareStartingMs = 60000;
 
 class WallpaperHealth {
 public:

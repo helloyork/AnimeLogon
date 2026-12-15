@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft16Regular, Search16Regular } from '@fluentui/react-icons';
 import { t as tr, tn } from '../i18n';
 import { send } from '../native';
+import { pv } from '../preview';
 import { addComponent, getState, setState, setTab, useStore } from '../store';
 import { Button, IconButton, Select } from '../ui/controls';
 import { byKind, byline, ComponentPicture, type Filter, KINDS, kindName, kindOf, matches, passes, sorted } from '../components/shared';
@@ -22,6 +23,15 @@ export function AddPanel() {
   const groups = useMemo(() => byKind(sorted(all.filter(c => passes(c, filter) && matches(c, query)), 'default')), [all, filter, query]);
   const back = () => setState({ adding: false, addHover: null });
 
+  // Under every layer of a project's picture, the one pointed at is shown there: the stage is divided under the lowest
+  // layer while the list is open (host.cpp Divided), as it is once one is added.
+  const under = s.addUnder && !!s.project;
+  useEffect(() => {
+    if (!under) return;
+    send('addingUnder', { on: true, seq: ++pv.seq });
+    return () => send('addingUnder', { on: false, seq: ++pv.seq });
+  }, [under]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || getState().dialogs.length || document.querySelector('[role="listbox"]')) return;
@@ -37,7 +47,7 @@ export function AddPanel() {
     <aside className="inspector addpanel" aria-label={tr('inspector.add')}>
       <div className="addpanel-head">
         <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={back} />
-        <h2 className="ttl">{tr('inspector.add')}</h2>
+        <h2 className="ttl">{tr(s.addUnder ? 'inspector.add_under' : 'inspector.add')}</h2>
         <span className="t-cap">{tn('add.room', room)}</span>
       </div>
       <div className="addpanel-find">

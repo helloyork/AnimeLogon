@@ -12,6 +12,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
+#include "animelogon/previewdevice.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
@@ -19,6 +20,7 @@
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
+#include "answering.h"
 #include "feedcards.h"
 #include "format1_builtins.h"
 #include "importable.h"
@@ -27,6 +29,8 @@
 #include "livepanels.h"
 #include "pictures.h"
 #include "lockcontest.h"
+#include "parts.h"
+#include "restarts.h"
 #include "staging.h"
 #include "traymenu.h"
 
@@ -192,6 +196,18 @@ std::wstring Set(const app::Library &l, const std::wstring &theme, const std::ws
     return it == values.end() ? L"" : it->second;
 }
 
+// Whether this thread's previews draw on WARP, or on the Basic Render Driver a computer without a
+// graphics card is given, rather than on a card.
+bool PreviewsDrawOnTheProcessor() {
+    const std::shared_ptr<PreviewDevice> shared = SharedPreviewDevice();
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+    DXGI_ADAPTER_DESC1 d{};
+    return shared && SUCCEEDED(shared->device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&adapter1)) &&
+           SUCCEEDED(adapter1->GetDesc1(&d)) && ((d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (d.VendorId == 0x1414 && d.DeviceId == 0x8c));
+}
+
 }  // namespace
 
 // The Component data page has a card for each component of the library's themes that declares <feed>,
@@ -234,15 +250,15 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
         "<component format=\"1\" name=\"Two\"><panel><line><text value=\"{time}\"/></line></panel>"
         "<panel anchor=\"bottom-left\"><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
-                                   "<component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
+                                   "<component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
                                    "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/>"
                                    "<component id=\"glass\" ref=\"0a7a0a7a0a7a0a7a\"/></theme>";
     app::Library library(stores);
     const app::LivePanels spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
     const std::vector<std::wstring> moving = spectra.Panels(t);
-    CHECK(moving == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
+    CHECK(moving == (std::vector<std::wstring>{L"two.p2", L"bars.p1", L"glass.p1"}));
     // The picture leaves them unseen, format 1 and 2 alike, but they keep their bounds, by which the
     // page picks and drags them; the clock and the time of the second are drawn.
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -275,6 +291,68 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// The page lays the frames of the panels that move over the picture of the others. A component over one that
+// moves is therefore drawn from frames as well, whatever it holds, and is seen over it, as on the logon
+// screen; one under it stays in the picture. Where the wallpaper is divided for components to lie in it, each
+// level has a picture of its own, and only those on the same level are.
+TEST(AppKeepsComponentsInTheirOrderRoundOneThatMoves) {
+    auto stores = Stores();
+    // A red box with an animation that changes nothing, so that each of its frames is the same, and a smaller
+    // blue one in the middle of it.
+    stores.store.components[L"0c8c0c8c0c8c0c8c"] =
+        "<meta format=\"2\" name=\"Moves\"/><div class=\"box\" anchor=\"center\" size=\"10\"></div>"
+        "<style>.box { width: 4rem; height: 2rem; background: #FF0000; animation: hold 2s linear infinite; }"
+        " @keyframes hold { from { opacity: 1 } to { opacity: 1 } }</style>";
+    stores.store.components[L"0d8d0d8d0d8d0d8d"] =
+        "<meta format=\"2\" name=\"Still\"/>"
+        "<div anchor=\"center\" size=\"10\" style=\"width: 2rem; height: 1rem; background: #0000FF\"></div>";
+    const std::string moves = "<component id=\"moves\" ref=\"0c8c0c8c0c8c0c8c\"/>", still = "<component id=\"still\" ref=\"0d8d0d8d0d8d0d8d\"/>";
+    const std::string head = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>";
+    using Parts = std::vector<std::wstring>;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (const bool over : {true, false}) {
+        stores.store.themes[kThemeU] = head + (over ? moves + still : still + moves) + "</theme>";
+        app::Library library(stores);
+        app::LivePanels live(library);
+        app::Pictures pictures(library);
+        const theme::Theme t = library.Edited(kThemeU);
+        const Parts panels = live.Panels(t);
+        CHECK(panels == (over ? Parts{L"moves.p1", L"still.p1"} : Parts{L"moves.p1"}));
+        // Where nothing is to move all of them are in the picture, in their order there.
+        CHECK(live.Panels(t, false, true).empty());
+        app::Division division;
+        division.cuts.resize(1);
+        division.cuts[0].over = 1;  // a piece of the wallpaper between the two
+        CHECK(live.Panels(t, true, false, &division) == Parts{L"moves.p1"});
+        division.cuts[0].over = 2;  // one over both
+        CHECK(live.Panels(t, true, false, &division) == panels);
+
+        // As the page puts them together, the picture is the one drawn of all of them at once.
+        constexpr UINT W = 960, H = 540;
+        Picture whole, laid;
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &whole));
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &laid, nullptr, nullptr, L"", nullptr, L"", &panels));
+        for (const std::wstring &part : panels) {
+            Picture frame;
+            RECT where{};
+            int next = 0;
+            CHECK(live.Frame(L"stage", t, part.substr(0, part.find(L'.')), 1, W, H, nullptr, true, &frame, &where, nullptr, &next));
+            for (UINT y = 0; y < frame.height; ++y)
+                for (UINT x = 0; x < frame.width; ++x) {
+                    const uint8_t *s = &frame.bgra[((size_t)y * frame.width + x) * 4];
+                    uint8_t *d = &laid.bgra[((size_t)(where.top + y) * W + where.left + x) * 4];
+                    for (int c = 0; c < 4; ++c) d[c] = (uint8_t)std::min(255, s[c] + d[c] * (255 - s[3]) / 255);
+                }
+        }
+        const uint8_t *middle = &laid.bgra[((size_t)(H / 2) * W + W / 2) * 4];
+        CHECK(middle[3] == 255 && middle[over ? 0 : 2] == 255 && middle[over ? 2 : 0] == 0);
+        int most = 0;
+        for (size_t i = 0; i < whole.bgra.size() && i < laid.bgra.size(); ++i) most = std::max(most, std::abs(whole.bgra[i] - laid.bgra[i]));
+        CHECK(whole.bgra.size() == laid.bgra.size() && most <= 2);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The panels that move on their own -- a CSS animation (the record's label, a recording dot), words
 // scrolling round -- are left out of the stage's picture and drawn from frames, as the spectra are.
 // While one moves, its next frame is worth asking for a step of the components' frame rate cap later,
@@ -293,10 +371,9 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
         "<style>.turn { display: inline-block; animation: turn 2s linear infinite; }"
         " @keyframes turn { from { rotate: 0deg } to { rotate: 360deg } }</style>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"vinyl\" ref=\"vinyl\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"frame\" ref=\"hud\"/>"
+                                   "<component id=\"two\" ref=\"0d7d0d7d0d7d0d7d\"/><component id=\"vinyl\" ref=\"vinyl\"/>"
                                    "<component id=\"hud\" ref=\"hud\"><set key=\"content.dot\" value=\"true\"/></component>"
-                                   "<component id=\"frame\" ref=\"hud\"/>"
-                                   "<component id=\"two\" ref=\"0d7d0d7d0d7d0d7d\"/>"
                                    "<component id=\"glassy\" ref=\"vinyl\"><set key=\"plate\" value=\"true\"/></component>"
                                    "<component id=\"words\" ref=\"text\"><set key=\"content.title\" value=\"A title much too long "
                                    "to stand in the room it is given, so it goes round\"/><set key=\"layout.overflow\" value=\"marquee\"/></component>"
@@ -308,7 +385,9 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     const std::vector<std::wstring> moving = live.Panels(t);
     auto listed = [&](const std::wstring &part) { return std::find(moving.begin(), moving.end(), part) != moving.end(); };
     CHECK(listed(L"vinyl.p1") && listed(L"hud.p1") && listed(L"words.p1") && listed(L"two.p2"));
-    CHECK(!listed(L"clock.p1") && !listed(L"plain.p1") && !listed(L"frame.p1") && !listed(L"two.p1"));
+    CHECK(!listed(L"clock.p1") && !listed(L"frame.p1") && !listed(L"two.p1"));
+    // What lies over one that moves is drawn from frames too, though nothing in it moves.
+    CHECK(listed(L"plain.p1"));
 
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Picture first, later;
@@ -352,14 +431,25 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     CHECK(!same && next == 1000 / app::kLivePreviewFps && where.left > 480 && where.top > 270);
     CHECK(live.Frame(L"stage", t, L"two", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
     CHECK(!same && next == app::kLiveIdleMs && where.right < 480 && where.bottom < 270);
-    // A clock showing no seconds moves not at all: asked again in a while, and not drawn again.
+    // A clock showing no seconds moves not at all: asked again in a while, and not drawn again. All within
+    // one minute, which changes what it shows.
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    if (now.wSecond >= 50) Sleep((60 - now.wSecond) * 1000);
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
     CHECK(!same && next == app::kLiveIdleMs && first.width > 0);
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next));
     CHECK(same && next == app::kLiveIdleMs);
     // A page that has not got the last frame (a preview opened again) gets it drawn all the same.
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, nullptr, &next));
-    CHECK(later.width == first.width && later.bgra == first.bgra);
+    // Drawn the second time from the image kept of it, it is the same pixel for pixel on a graphics
+    // card. Drawn on the processor (a hosted runner has no card), its shadow is rounded a level either
+    // way by where on a surface it falls, as in DrawnFromItsImage (alcmotion_tests.cpp).
+    CHECK(later.width == first.width && later.height == first.height && later.bgra.size() == first.bgra.size());
+    int most = 0;
+    for (size_t i = 0; i < first.bgra.size() && i < later.bgra.size(); ++i)
+        most = std::max(most, std::abs(first.bgra[i] - later.bgra[i]));
+    CHECK(most <= (PreviewsDrawOnTheProcessor() ? 1 : 0));
 
     // On the battery its cap is what the settings say there: 15 frames a second here.
     live.SetPower(true, false);
@@ -390,6 +480,76 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     playing.data.media = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime).media;
     CHECK(live.Frame(L"lock", t, L"vinyl", 1, 960, 540, &playing, false, &first, &where, &same, &next));
     CHECK(!same && next == 1000 / app::kLivePreviewFps);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// Panels may be drawn on a thread of their own, where their views live: what asks for one only says what it shows,
+// and what comes is what drawing it at once gives.
+TEST(AppDrawsMovingPanelsAside) {
+    auto stores = Stores();
+    stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<component id=\"plain\" ref=\"text\"><set key=\"content.title\" value=\"Still\"/></component>"
+                                   "<component id=\"vinyl\" ref=\"vinyl\"/></theme>";
+    app::Library library(stores);
+    const theme::Theme t = library.Edited(kThemeU);
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    app::LivePanels here(library), live(library);
+    {
+        app::Answering aside(window, WM_APP + 1);
+        int letGo = 0;
+        live.DrawAside([&](std::function<void()> job) {
+            ++letGo;
+            aside.Run(0, [job = std::move(job)] {
+                job();
+                return std::vector<uint8_t>();
+            });
+        });
+        // What is drawn there, taken while it is still there: the next frame of the panel goes over it.
+        const auto draw = [&](const std::wstring &instance, bool fresh, Picture *out, bool *drawn) {
+            app::LivePanels::Drawn d;
+            const auto job = live.Ask(L"stage", t, instance, 1, 960, 540, nullptr, false, fresh);
+            *drawn = false;
+            if (!job) return d;
+            const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            aside.Run(0, [&] {
+                d = job();
+                if (d.drawn && !d.same) *out = *d.picture;
+                SetEvent(done);
+                return std::vector<uint8_t>();
+            });
+            CHECK(WaitForSingleObject(done, 30000) == WAIT_OBJECT_0);
+            CloseHandle(done);
+            *drawn = d.drawn;
+            return d;
+        };
+        Picture there, at;
+        RECT where{};
+        bool drawn = false;
+        int next = 0;
+        CHECK(here.Frame(L"stage", t, L"plain", 1, 960, 540, nullptr, false, &at, &where, nullptr, &next));
+        app::LivePanels::Drawn d = draw(L"plain", true, &there, &drawn);
+        CHECK(drawn && !d.same && d.next == app::kLiveIdleMs && EqualRect(&d.where, &where) && IsRectEmpty(&d.patch));
+        CHECK(there.width == at.width && there.height == at.height && there.bgra.size() == at.bgra.size());
+        int most = 0;
+        for (size_t i = 0; i < at.bgra.size() && i < there.bgra.size(); ++i) most = std::max(most, std::abs(at.bgra[i] - there.bgra[i]));
+        CHECK(most <= (PreviewsDrawOnTheProcessor() ? 1 : 0));
+        // Nothing in it changed, and it is said so; asked for afresh, it is the whole of it again.
+        CHECK(draw(L"plain", false, &there, &drawn).same && drawn);
+        CHECK(!draw(L"plain", true, &there, &drawn).same && drawn && there.bgra.size() == at.bgra.size());
+        d = draw(L"vinyl", true, &there, &drawn);
+        CHECK(drawn && !d.same && d.next == 1000 / app::kLivePreviewFps);
+        // Not one of the theme's: there is nothing to draw.
+        draw(L"gone", true, &there, &drawn);
+        CHECK(!drawn);
+        // The views go where they were drawn, and are made again when they are asked for again.
+        CHECK(letGo == 0);
+        live.Forget();
+        CHECK(letGo == 2);
+        CHECK(!draw(L"plain", false, &there, &drawn).same && drawn);
+        live.Forget();
+    }
+    DestroyWindow(window);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
@@ -732,25 +892,26 @@ TEST(AppJsonWritesWhatItReads) {
 
 TEST(AppImportOpensTheFileDialogOnTheKindChosen) {
     using namespace app::importable;
-    CHECK(KindNamed(L"video") == Kind::Video && KindNamed(L"picture") == Kind::Picture && KindNamed(L"package") == Kind::Package);
+    CHECK(KindNamed(L"media") == Kind::Media);
+    CHECK(KindNamed(L"scene") == Kind::Scene && KindNamed(L"package") == Kind::Package);
     // A message without a kind, or with one this version does not know, gets every kind.
-    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"scene") == Kind::Any && KindNamed(L"Video") == Kind::Any);
+    CHECK(KindNamed(L"") == Kind::Any && KindNamed(L"hologram") == Kind::Any && KindNamed(L"Media") == Kind::Any);
     CHECK(Patterns(kPackages) == L"*.altheme");
     CHECK(Patterns(kVideos) == L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv");
 
-    const std::vector<Filter> video = ThemeFilters(Kind::Video);
-    CHECK(video.size() == 2 && std::string(video[0].name) == "filter.videos" && video[0].patterns == Patterns(kVideos));
-    CHECK(std::string(video[1].name) == "filter.all" && video[1].patterns == L"*.*");
-    const std::vector<Filter> picture = ThemeFilters(Kind::Picture);
-    CHECK(picture.size() == 2 && std::string(picture[0].name) == "filter.pictures" && picture[0].patterns == Patterns(kPictures));
+    // A video or a picture, both at once and then each alone, as for a theme's own wallpaper.
+    const std::vector<Filter> media = ThemeFilters(Kind::Media);
+    CHECK(media.size() == 4 && std::string(media[0].name) == "filter.media" && media[0].patterns == Patterns(kPictures) + L";" + Patterns(kVideos));
+    CHECK(media[1].patterns == Patterns(kPictures) && media[2].patterns == Patterns(kVideos) && media[3].patterns == L"*.*");
+    const std::vector<Filter> scene = ThemeFilters(Kind::Scene);
+    CHECK(scene.size() == 2 && std::string(scene[0].name) == "filter.scenes" && scene[0].patterns == L"*.alscene");
     const std::vector<Filter> package = ThemeFilters(Kind::Package);
     CHECK(package.size() == 2 && std::string(package[0].name) == "filter.themes" && package[0].patterns == L"*.altheme");
 
     // Every kind at once, as before kinds were asked for: all of them first, then each alone.
     const std::vector<Filter> any = ThemeFilters(Kind::Any);
-    CHECK(any.size() == 5 && std::string(any[0].name) == "filter.importable");
-    CHECK(any[0].patterns == Patterns(kPackages) + L";" + Patterns(kPictures) + L";" + Patterns(kVideos));
-    CHECK(any[0].patterns.find(L"alscene") == std::wstring::npos);  // scenes are not taken (staging::kTakesScenes)
+    CHECK(any.size() == 6 && std::string(any[0].name) == "filter.importable");
+    CHECK(any[0].patterns == Patterns(kPackages) + L";" + Patterns(kScenes) + L";" + Patterns(kPictures) + L";" + Patterns(kVideos));
     CHECK(std::string(any.back().name) == "filter.all");
     const std::vector<Filter> wallpaper = WallpaperFilters();
     CHECK(wallpaper.size() == 4 && wallpaper[0].patterns == Patterns(kPictures) + L";" + Patterns(kVideos));
@@ -976,6 +1137,31 @@ TEST(AppLibraryUndoesAGestureAsOneStep) {
     CHECK(l.Undo() && Own(l, kThemeT, L"clock").size() == 3);
 }
 
+// A page that fails as soon as it is loaded is loaded again three times, and then left.
+TEST(AppStartsWhatEndsAgainThreeTimesAMinute) {
+    app::Restarts r;
+    int started = 0;
+    for (uint64_t now = 1000; now < 30000; now += 500) started += r.Again(now);
+    CHECK(started == 3);
+    // Within any minute, not only while one end follows another: at 1000, 1500 and 2000 so far.
+    CHECK(!r.Again(60999) && r.Again(61000) && !r.Again(61400) && r.Again(61500) && r.Again(62000) && !r.Again(62001));
+    app::Restarts seldom;
+    for (uint64_t now = 0; now < 3600000; now += 20000) CHECK(seldom.Again(now));
+}
+
+TEST(AppLibraryLeavesNoStepOfAGestureGivenUp) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    l.Open(kThemeT);
+    CHECK(l.SetValue(L"clock", L"p1.offset-x", L"1") && l.SetValue(L"clock", L"p1.offset-x", L"2") && l.Undo());
+    for (const wchar_t *x : {L"5", L"6", L"7"}) CHECK(l.SetValue(L"clock", L"p1.offset-x", x, 7));
+    CHECK(!l.CanRedo() && !l.Cancel(8) && !l.Cancel(0) && l.Cancel(7) && !l.Cancel(7));
+    CHECK(Own(l, kThemeT, L"clock").at(L"p1.offset-x") == L"1");
+    // What could be redone before it still can, and before it there is the step there was.
+    CHECK(l.Redo() && Own(l, kThemeT, L"clock").at(L"p1.offset-x") == L"2" && !l.CanRedo());
+    CHECK(l.Undo() && l.Undo() && !l.CanUndo());
+}
+
 TEST(AppLibraryAddsHidesAndRemovesInstances) {
     FakeStores s = Stores();
     app::Library l(s);
@@ -1052,7 +1238,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
 }
 
 // The order a theme's components are drawn in: a component added goes over the others, the page
-// gives another order whole, and it is undone, saved, followed by removals and copies as any edit.
+// moves one at a time, and it is undone, saved, followed by removals and copies as any edit.
 TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     FakeStores s = Stores();
     const std::wstring kOther = L"00aa00aa00aa00aa";
@@ -1064,7 +1250,7 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
         return v;
     };
     using Ids = std::vector<std::wstring>;
-    CHECK(!l.SetOrder({L"clock"}));  // nothing open
+    CHECK(!l.MoveTo(L"clock", 0));  // nothing open
     CHECK(l.Open(kThemeT));
     // Added, over all the others: settings.ini keeps no order where it is the one they have anyway, and
     // one where the new instance's id would put it under one added before.
@@ -1073,20 +1259,17 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     const std::wstring other = l.AddInstance(kOther);
     CHECK(other < battery);
     CHECK(ids(kThemeT) == (Ids{L"clock", battery, other}) && l.settings().OverridesFor(kThemeT).order);
-    // Another order names each instance once, hidden ones too, and nothing else.
+    // Moved, past a hidden one too; the order kept names that one as well.
     CHECK(l.SetVisible(battery, false));
-    CHECK(!l.SetOrder({other, L"clock"}));
-    CHECK(!l.SetOrder({other, L"clock", L"clock"}));
-    CHECK(!l.SetOrder({other, L"clock", L"nobody"}));
-    CHECK(!l.SetOrder({L"clock", battery, other}));  // the order they have
-    CHECK(l.SetOrder({other, L"clock", battery}));
+    CHECK(!l.MoveTo(L"nobody", 0) && !l.MoveTo(other, 2));  // where it is
+    CHECK(l.MoveTo(other, 0));
     CHECK(ids(kThemeT) == (Ids{other, L"clock", battery}));
     CHECK(l.Undo() && ids(kThemeT) == (Ids{L"clock", battery, other}));
     CHECK(l.Redo() && ids(kThemeT) == (Ids{other, L"clock", battery}));
     // Removed, an instance leaves the order; back to the order they would have anyway, it is dropped.
     CHECK(l.RemoveInstance(other));
     CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
-    CHECK(l.SetOrder({battery, L"clock"}));
+    CHECK(l.MoveTo(battery, 0));
     // Saved and read back, as the logon screen reads it (ResolveTheme goes through theme::Edited).
     CHECK(l.Save());
     CHECK(s.written.find(L"theme." + kThemeT + L".order = " + battery + L",clock\r\n") != std::wstring::npos);
@@ -1098,6 +1281,163 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     // Given to another theme, the components keep their order there.
     CHECK(l.CopyComponents({kThemeU}) == 1);
     CHECK(ids(kThemeU) == (Ids{battery, L"clock"}));
+}
+
+namespace {
+
+// A theme with two layers among its components: ring, hills, moon (hidden), girl, clock from the bottom up.
+const std::wstring kThemeL = L"1a1a1a1a1a1a1a1a";
+const std::string kHillsShape(64, 'a'), kGirlShape(64, 'b');
+void AddLayered(FakeStores *s) {
+    s->store.themes[kThemeL] =
+        "<theme format=\"3\" name=\"L\"><wallpaper ref=\"" + ToUtf8(kWallpaperX) + "\" fit=\"fill\"/>"
+        "<component id=\"ring\" ref=\"0a7b0a7b0a7b0a7b\"/>"
+        "<layer id=\"hills\" name=\"The hills\" shape=\"" + kHillsShape + "\"/>"
+        "<component id=\"moon\" ref=\"0a7b0a7b0a7b0a7b\" visible=\"false\"/>"
+        "<layer id=\"girl\" name=\"Girl\" shape=\"" + kGirlShape + "\"/>"
+        "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"/></theme>";
+}
+using Ids = std::vector<std::wstring>;
+
+}  // namespace
+
+// The page is given the theme's layers and the whole stack, with where each item may go; it moves one item
+// at a time, as theme::Moved has it.
+TEST(AppLibraryGivesThePageTheStackAndMovesItsItems) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    app::Library l(s);
+    CHECK(!l.MoveTo(L"ring", 1));  // nothing open
+    CHECK(l.Open(kThemeL));
+    auto state = [&] {
+        json::Writer w;
+        l.WriteOpen(w);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        return v;
+    };
+    json::Value v = state();
+    const auto &layers = v[L"layers"].Items();
+    CHECK(layers.size() == 2 && layers[0][L"id"].Str() == L"hills" && layers[0][L"name"].Str() == L"The hills");
+    CHECK(layers[0][L"picture"].Str() == L"shape/" + kThemeL + L"/hills/aaaaaaaaaaaaaaaa.png" && layers[1][L"id"].Str() == L"girl");
+    struct Want {
+        const wchar_t *id, *kind;
+        int lowest, highest, backward, forward;  // -1: null
+    };
+    auto is = [](const json::Value &stack, const std::vector<Want> &want) {
+        bool same = stack.Items().size() == want.size();
+        for (size_t n = 0; same && n < want.size(); ++n) {
+            const json::Value &i = stack.Items()[n];
+            auto step = [&](const wchar_t *key) { return i[key].IsNull() ? -1 : (int)i[key].Num(); };
+            same = i[L"id"].Str() == want[n].id && i[L"kind"].Str() == want[n].kind && (int)i[L"lowest"].Num() == want[n].lowest &&
+                   (int)i[L"highest"].Num() == want[n].highest && step(L"backward") == want[n].backward && step(L"forward") == want[n].forward;
+            if (!same) std::printf("stack[%zu] differs\n", n);
+        }
+        return same;
+    };
+    // A layer passes no other layer; a step passes the hidden moon.
+    CHECK(is(v[L"stack"], {{L"ring", L"component", 0, 4, -1, 1},
+                           {L"hills", L"layer", 0, 2, 0, 2},
+                           {L"moon", L"component", 0, 4, 1, 3},
+                           {L"girl", L"layer", 2, 4, 2, 4},
+                           {L"clock", L"component", 0, 4, 3, -1}}));
+    // Up past both layers; held to where a layer may go; one step to undo each.
+    CHECK(l.MoveTo(L"ring", 3) && l.Edited(kThemeL).Stack() == (Ids{L"hills", L"moon", L"girl", L"ring", L"clock"}));
+    CHECK(*l.settings().OverridesFor(kThemeL).order == (Ids{L"hills", L"moon", L"girl", L"ring", L"clock"}));
+    CHECK(l.MoveTo(L"hills", 99) && l.Edited(kThemeL).Stack() == (Ids{L"moon", L"hills", L"girl", L"ring", L"clock"}));
+    CHECK(!l.MoveTo(L"hills", 4) && !l.MoveTo(L"nobody", 0) && !l.MoveTo(L"clock", 4));
+    CHECK(l.Undo() && l.Undo() && !l.settings().OverridesFor(kThemeL).order && !l.CanUndo());
+    CHECK(l.Redo() && l.Redo() && l.MoveTo(L"hills", 0) && l.MoveTo(L"ring", 0));
+    CHECK(!l.settings().OverridesFor(kThemeL).order);  // the theme's own stack again
+    // A theme without layers has a stack of its components alone.
+    CHECK(l.Open(kThemeT));
+    v = state();
+    CHECK(v[L"layers"].Items().empty() && is(v[L"stack"], {{L"clock", L"component", 0, 0, -1, -1}}));
+}
+
+// Every change to a theme keeps its layers in the order settings.ini holds.
+TEST(AppLibraryKeepsLayersThroughEveryChange) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    app::Library l(s);
+    auto stack = [&](const std::wstring &theme) { return l.Edited(theme).Stack(); };
+    auto kept = [&](const std::wstring &theme) { return l.settings().OverridesFor(theme).order.value_or(Ids{}); };
+    CHECK(l.Open(kThemeL));
+    CHECK(l.NamedFiles().count(FromUtf8(kHillsShape)) && l.NamedFiles().count(FromUtf8(kGirlShape)));
+    // Added, over everything.
+    const std::wstring added = l.AddInstance(kBattery);
+    CHECK(stack(kThemeL) == (Ids{L"ring", L"hills", L"moon", L"girl", L"clock", added}) && kept(kThemeL).empty());
+    CHECK(l.MoveTo(added, 1));
+    const Ids under{L"ring", added, L"hills", L"moon", L"girl", L"clock"};
+    CHECK(stack(kThemeL) == under && kept(kThemeL) == under);
+    const std::wstring second = l.AddInstance(kBattery);
+    CHECK(stack(kThemeL).back() == second && stack(kThemeL).size() == 7);
+    // Added at a place of the stack: one step, also where the layers are not shown.
+    const std::wstring low = l.AddInstance(kBattery, 0);
+    CHECK(stack(kThemeL).front() == low && stack(kThemeL).size() == 8 && kept(kThemeL) == stack(kThemeL));
+    CHECK(l.Undo() && stack(kThemeL).size() == 7 && !l.Edited(kThemeL).Find(low));
+    CHECK(l.AddInstance(kBattery, 99) == low && stack(kThemeL).back() == low && l.Undo());
+    CHECK(l.SetWallpaper(kWallpaperY) && l.AddInstance(kBattery, 2) == low);
+    CHECK(stack(kThemeL) == (Ids{L"ring", added, low, L"moon", L"clock", second}));
+    CHECK(kept(kThemeL) == (Ids{L"ring", added, L"hills", low, L"moon", L"girl", L"clock", second}));
+    CHECK(l.Undo() && l.Undo() && stack(kThemeL).size() == 7);
+    // Values, hiding, the wallpaper's look, removal.
+    CHECK(l.SetValue(L"ring", L"accent", L"#FF0000") && l.ClearValues(L"ring", {L"accent"}) && l.SetVisible(L"ring", false));
+    CHECK(l.SetVisible(L"ring", true) && l.SetBlur(2.0f, 0) && l.SetFit(Scaling::Fit) && l.SetBrightness(0.5f, 0));
+    CHECK(kept(kThemeL).size() == 7 && kept(kThemeL) == stack(kThemeL));
+    CHECK(l.RemoveInstance(second) && stack(kThemeL) == under && kept(kThemeL) == under);
+    // Another wallpaper shows no layers, but settings.ini keeps where they are, also through edits made
+    // meanwhile: they are there again with the theme's own.
+    CHECK(l.SetWallpaper(kWallpaperY) && l.Edited(kThemeL).layers.empty() && kept(kThemeL) == under);
+    CHECK(stack(kThemeL) == (Ids{L"ring", added, L"moon", L"clock"}));
+    CHECK(l.MoveTo(L"clock", 1) && kept(kThemeL) == (Ids{L"ring", L"clock", added, L"hills", L"moon", L"girl"}));
+    CHECK(l.MoveTo(L"clock", 3) && kept(kThemeL) == (Ids{L"ring", added, L"hills", L"moon", L"clock", L"girl"}));
+    CHECK(l.MoveTo(L"clock", 0) && kept(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
+    CHECK(l.SetWallpaper(kWallpaperX) && stack(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
+    // Saved and read back.
+    CHECK(l.Save());
+    CHECK(s.written.find(L"theme." + kThemeL + L".order = clock,ring," + added + L",hills,moon,girl\r\n") != std::wstring::npos);
+    CHECK(l.Reset() && kept(kThemeL).empty() && stack(kThemeL) == (Ids{L"ring", L"hills", L"moon", L"girl", L"clock"}));
+    CHECK(l.Undo() && stack(kThemeL).size() == 6);
+}
+
+// A layer's id is never an instance's: not of one added, of one copied from another theme, nor of one the
+// person had added to the theme a new one takes the place of. The layers of a theme given another's
+// components stay.
+TEST(AppLibraryKeepsInstancesOffLayersIds) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    const std::wstring kThemeV = L"cccccccccccccccc";
+    s.store.themes[kThemeV] =
+        "<theme format=\"3\" name=\"V\"><wallpaper ref=\"" + ToUtf8(kWallpaperX) + "\" fit=\"fill\"/>"
+        "<component id=\"bar\" ref=\"0a7b0a7b0a7b0a7b\"/><layer id=\"clock\" name=\"A clock tower\" shape=\"" + kGirlShape + "\"/>"
+        "<component id=\"top\" ref=\"0a7b0a7b0a7b0a7b\"/></theme>";
+    app::Library l(s);
+    CHECK(l.Open(kThemeV) && l.AddInstance(kClockComponent) == L"clock-2");
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"clock", L"top", L"clock-2"}));
+    // L's ring and hidden moon take the places of V's two, its clock is added; the tower stays over the bar.
+    CHECK(l.Open(kThemeL) && l.CopyComponents({kThemeV}) == 1);
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"clock", L"top", L"clock-2"}));
+    CHECK(!l.Edited(kThemeV).Find(L"top")->visible && l.Edited(kThemeV).Find(L"clock-2")->ref == kClock1);
+    // T's clock and one more go to V, which the person has given another stack: what is left over is
+    // hidden at the bottom, and the tower stays over the bar.
+    CHECK(l.Open(kThemeV) && l.MoveTo(L"clock", 2));
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"top", L"clock", L"clock-2"}));
+    CHECK(l.Open(kThemeT) && l.AddInstance(kBattery).size() && l.CopyComponents({kThemeV}) == 1);
+    const theme::Theme v = l.Edited(kThemeV);
+    CHECK(v.components.size() == 2 && v.layers.size() == 1 && v.layers[0].over == 2);
+    // T, with a component added under the id V has a layer under, gives way to V.
+    CHECK(l.Open(kThemeU) && l.settings().OverridesFor(kThemeU).instances.empty());
+    FakeStores before = Stores();
+    AddLayered(&before);
+    before.settings += L"theme." + kThemeT + L".girl.ref = " + kBattery + L"\r\ntheme." + kThemeT + L".girl.accent = #FF0000\r\n" +
+                       L"theme." + kThemeT + L".order = girl,clock\r\n";
+    app::Library m(before);
+    CHECK(m.Edited(kThemeT).Stack() == (Ids{L"girl", L"clock"}));
+    m.Move(kThemeT, kThemeL);
+    const theme::Theme now = m.Edited(kThemeL);
+    CHECK(now.Find(L"girl-2") && now.Find(L"girl-2")->sets.at(L"accent") == L"#FF0000" && now.FindLayer(L"girl") && !now.Find(L"girl"));
+    CHECK(now.components.front().id == L"girl-2" && now.components.size() == 4);
 }
 
 // A countdown added to a theme -- the open one or another -- counts down to the next 1 January rather
@@ -1629,6 +1969,7 @@ TEST(AppLibraryFoldsAStrengthIntoItsSwitch) {
     v = Opened(l);
     const json::Value &moved = (*ById(v[L"instances"][0][L"settings"], L"id", L"shade"))[L"strength"];
     CHECK(app::SameValue(moved[L"value"].Str(), L"0.5") && moved[L"modified"].Bool());
+    CHECK(app::SameValue(moved[L"own"].Str(), L"0.22"));
     CHECK(!Offered(v[L"instances"][0], L"p1.b.opacity"));
     // Back to the switch's own value is no override.
     CHECK(l.SetValue(L"clock", L"p1.b.opacity", L"0.22", 3));
@@ -1707,6 +2048,28 @@ TEST(AppLibraryMarksChangedOnlyWhatCanBePutBack) {
     CHECK((*Offered(v[L"instances"][0], L"p1.anchor"))[L"modified"].Bool());
     CHECK(l.ClearValues(L"clock", {L"p1.anchor"}));
     CHECK(Own(l, kThemeT, L"clock").size() == 1 && Own(l, kThemeT, L"clock").count(L"color"));
+}
+
+// A value set by hand comes with what it would be otherwise, and is taken away when it is set to that: how the page
+// puts a tilt or a turn back and the offsets that keep the middle in place with it, in one step.
+TEST(AppLibrarySaysWhatAChangedValueWouldBeOtherwise) {
+    const std::wstring kTilted = L"0c7c0c7c0c7c0c7d";
+    FakeStores s = Stores();
+    s.store.components[kTilted] = "<meta format=\"2\" name=\"Tilted\"/>\n<div rotate-y=\"20\"><p>x</p></div>\n";
+    s.store.themes[kThemeU] = "<theme format=\"2\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"a\" ref=\"0c7c0c7c0c7c0c7d\"/>"
+                              "<component id=\"b\" ref=\"0c7c0c7c0c7c0c7d\"><set key=\"p1.rotate-y\" value=\"-30\"/></component></theme>";
+    app::Library l(s);
+    l.Open(kThemeU);
+    json::Value v = Opened(l);
+    CHECK((*Offered(v[L"instances"][0], L"p1.rotate-y"))[L"own"].IsNull());
+    for (const wchar_t *id : {L"a", L"b"}) CHECK(l.SetValue(id, L"p1.rotate-y", L"55"));
+    v = Opened(l);
+    const json::Value &a = *Offered(v[L"instances"][0], L"p1.rotate-y"), &b = *Offered(v[L"instances"][1], L"p1.rotate-y");
+    CHECK(app::SameValue(a[L"value"].Str(), L"55") && app::SameValue(a[L"own"].Str(), L"20"));
+    CHECK(app::SameValue(b[L"value"].Str(), L"55") && app::SameValue(b[L"own"].Str(), L"-30"));
+    CHECK(l.SetValue(L"a", L"p1.rotate-y", a[L"own"].Str()) && l.SetValue(L"b", L"p1.rotate-y", b[L"own"].Str()));
+    CHECK(Own(l, kThemeU, L"a").empty() && Own(l, kThemeU, L"b").empty());
 }
 
 // A setting that feeds one attribute and nothing else is all there is to that value: the spectrum's
@@ -1914,6 +2277,49 @@ TEST(AppLibraryRemembersTheFavourites) {
     CHECK(l.settings().favorites == List{L"dddddddddddddddd"});
     l.Forget(L"dddddddddddddddd");
     CHECK(l.settings().favorites.empty());
+}
+
+// The themes as the page is given them, in the order the person arranged them in.
+TEST(AppLibraryListsTheThemesAsArranged) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    const auto listed = [&] {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        List ids;
+        for (const json::Value &t : v[L"themes"].Items()) ids.push_back(t[L"id"].Str());
+        return ids;
+    };
+    List found;
+    for (const ThemeEntry &e : l.themes()) found.push_back(e.id);
+    CHECK(found.size() >= 3 && listed() == found);
+    const List back(found.rbegin(), found.rend());
+    const auto text = [](const List &ids) {
+        std::wstring joined;
+        for (const std::wstring &id : ids) joined += (joined.empty() ? L"" : L",") + id;
+        return joined;
+    };
+    CHECK(l.SetGlobal(L"themeOrder", text(back)) && l.settings().themeOrder == back && listed() == back);
+    CHECK(l.Save() && s.written.find(L"\r\ntheme_order = " + text(back) + L"\r\n") != std::wstring::npos);
+    // One gone by now is passed over, one named twice has its first place, and one not named comes last.
+    CHECK(l.SetGlobal(L"themeOrder", L"eeeeeeeeeeeeeeee," + back[0] + L"," + back[1] + L"," + back[0]));
+    CHECK(l.settings().themeOrder == (List{back[0], back[1]}));
+    List rest{back[0], back[1]};
+    for (const std::wstring &id : found)
+        if (id != back[0] && id != back[1]) rest.push_back(id);
+    CHECK(listed() == rest);
+    CHECK(!l.SetGlobal(L"themeOrder", L"") && !l.SetGlobal(L"themeOrder", L"eeeeeeeeeeeeeeee") && listed() == rest);
+    // Renamed, a theme keeps its place; removed, it has none.
+    CHECK(l.SetGlobal(L"themeOrder", kThemeU + L"," + kThemeT));
+    l.Move(kThemeU, L"dddddddddddddddd");
+    CHECK(l.settings().themeOrder == (List{L"dddddddddddddddd", kThemeT}));
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().themeOrder == List{kThemeT});
 }
 
 TEST(AppLibraryKeepsTheThemeList) {

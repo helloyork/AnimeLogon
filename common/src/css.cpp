@@ -322,7 +322,13 @@ public:
             for (size_t k = begin; k < end; ++k)
                 if (t_[k].type == Type::Placeholder) d.hasPlaceholder = true;
             std::wstring why;
-            if (!IsProperty(d.property, &why)) return Fail(d.line, why);
+            bool unknown = false;
+            if (!IsProperty(d.property, &why, &unknown)) {
+                const bool first = error_ && error_->message.empty();
+                Fail(d.line, why);
+                if (first) error_->unknown = unknown;
+                return false;
+            }
             if (d.property.rfind(L"--", 0) != 0) {
                 std::wstring lower = d.property;
                 for (wchar_t &c : lower) c = (wchar_t)std::towlower(c);
@@ -669,7 +675,7 @@ bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration
     return ok;
 }
 
-bool IsProperty(std::wstring_view name, std::wstring *why) {
+bool IsProperty(std::wstring_view name, std::wstring *why, bool *unknown) {
     if (name.size() > 2 && name[0] == L'-' && name[1] == L'-') {
         for (size_t i = 2; i < name.size(); ++i) {
             const wchar_t c = name[i];
@@ -681,10 +687,9 @@ bool IsProperty(std::wstring_view name, std::wstring *why) {
         return true;
     }
     if (detail::FindProperty(name)) return true;
-    if (why) {
-        const wchar_t *reason = detail::Unsupported(name);
-        *why = reason ? std::wstring(reason) : std::wstring(name) + L" is not a property AnimeLogon takes";
-    }
+    const wchar_t *reason = detail::Unsupported(name);
+    if (why) *why = reason ? std::wstring(reason) : std::wstring(name) + L" is not a property AnimeLogon takes";
+    if (unknown) *unknown = !reason;
     return false;
 }
 
@@ -1094,10 +1099,15 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
         }
         if (it.declaration->property.rfind(L"--", 0) == 0) continue;
         if (it.declaration->property == L"text-align") alignWritten = true;
+        // em is the element's font size once settled, also between two declarations of it: a rule's
+        // font-size is applied again here before the element's own takes its place.
         apply(it, false);
-        // em in later values is the settled font size, whatever an earlier shorthand made it.
-        context.fontSize = s.fontSize;
     }
+
+    if (sources.ink == Sources::Ink::Over) s.inked = s.color.a > 0.0f;
+    else if (sources.ink == Sources::Ink::Unless &&
+             std::none_of(items.begin(), items.end(), [](const Item &it) { return it.origin >= 2 && it.declaration->property == L"color"; }))
+        s.inked = true;
 
     // Computed values that depend on others.
     for (int i = 0; i < 4; ++i)
@@ -1232,7 +1242,7 @@ bool operator==(const Style &a, const Style &b) {
            a.flexDirection == b.flexDirection && a.flexWrap == b.flexWrap && a.justifyContent == b.justifyContent &&
            a.alignItems == b.alignItems && a.alignSelf == b.alignSelf && a.alignContent == b.alignContent && a.rowGap == b.rowGap &&
            a.columnGap == b.columnGap && a.flexGrow == b.flexGrow && a.flexShrink == b.flexShrink && a.flexBasis == b.flexBasis &&
-           a.order == b.order && a.color == b.color && a.fontFamily == b.fontFamily && a.fontSize == b.fontSize &&
+           a.order == b.order && a.color == b.color && a.inked == b.inked && a.fontFamily == b.fontFamily && a.fontSize == b.fontSize &&
            a.fontWeight == b.fontWeight && a.fontStyle == b.fontStyle && a.numericFeatures == b.numericFeatures &&
            a.featureSettings == b.featureSettings && a.letterSpacing == b.letterSpacing && a.wordSpacing == b.wordSpacing &&
            a.lineHeight == b.lineHeight && a.lineHeightNumber == b.lineHeightNumber && a.textAlign == b.textAlign &&

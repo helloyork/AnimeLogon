@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<scene format="3" name="Lake" author="Brigitta Schneiter" width="1920" height="1080" still="6" length="60">
+  <assets>
+    <image id="image-1" file="lake.jpg"/>
+    <mask id="mask-1" file="water.png"/>
+  </assets>
+  <camera>
+    <keys property="scale">
+      <key at="0" value="1.03" ease="auto"/>
+      <key at="30" value="1.07" ease="auto"/>
+      <key at="60" value="1.03"/>
+    </keys>
+    <keys property="x">
+      <key at="0" value="-22" ease="auto"/>
+      <key at="30" value="22" ease="auto"/>
+      <key at="60" value="-22"/>
+    </keys>
+  </camera>
+  <layer id="layer-1" source="image-1" full="true">
+    <effect id="water-1" type="water" mask="mask-1" horizon="0.518 0.518" strength="0.45" size="0.6" speed="0.7" direction="80" glints="0.08"/>
+  </layer>
+</scene>

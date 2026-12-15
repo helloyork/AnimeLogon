@@ -9,7 +9,7 @@
 // frozen picture and the magnifier and says where the pointer pressed (pickAt). Escape, a right
 // press, a press anywhere off the stage or a change of the stage's size ends it without a colour.
 import { useSyncExternalStore } from 'react';
-import { ORIGIN, send } from '../native';
+import { discard, ORIGIN, send } from '../native';
 
 export interface Picking {
   seq: number;
@@ -113,7 +113,10 @@ export async function onSnapshot(m: { seq: number; ok: boolean }) {
   if (right - left < 1 || bottom - top < 1) return cancelPick();
   try {
     const response = await fetch(`${ORIGIN}snapshot?s=${m.seq}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(String(response.status));
+    if (!response.ok) {
+      discard(response);
+      throw new Error(String(response.status));
+    }
     const bitmap = await createImageBitmap(await response.blob());
     // The capture is of the whole page, at the screen's pixels; the page is window.innerWidth CSS
     // pixels wide.

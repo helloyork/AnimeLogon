@@ -9,21 +9,23 @@
 // Before it is woken, the components that take input work as on the lock screen (app/src/locksession.h):
 // once they are in, each is shown live, its buttons pressed, hovered and dragged with the lock screen's
 // own rules, and only a press nothing takes -- or a key no component takes -- wakes it. What they ask
-// of the machine is only shown: a slider moves, another theme is shown for theme.next; nothing
-// reaches the machine.
+// of the machine is only shown: a slider moves; nothing reaches the machine.
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
+import { blendOf, type Blend } from '../blend';
+import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
-import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
+import { askBody, bodyOf, discard, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
+import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
 import { Button, cx } from '../ui/controls';
 
 // What an input came to (host.cpp LockInput), by the number it was sent with.
-interface Answer { wake: boolean; took: boolean; theme: string }
+interface Answer { wake: boolean; took: boolean }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
@@ -67,7 +69,7 @@ export function SignIn({ still, slice }: { still: string; slice?: Slice }) {
   const { env } = useStore();
   return (
     <div className="lock-signin" aria-hidden="true">
-      <img className="lock-blur" src={still} alt="" style={slice && { ...within(slice), transformOrigin: `${((slice.x + slice.w / 2) * 100).toFixed(2)}% ${((slice.y + slice.h / 2) * 100).toFixed(2)}%` }} />
+      <img className="lock-blur" src={still || undefined} alt="" style={slice && { ...within(slice), transformOrigin: `${((slice.x + slice.w / 2) * 100).toFixed(2)}% ${((slice.y + slice.h / 2) * 100).toFixed(2)}%` }} />
       <div className="lock-box">
         {env.accountPicture ? (
           <img className="lock-avatar" src={ORIGIN + 'account'} alt="" />
@@ -113,7 +115,7 @@ function AfterWake({ still, slices, others }: { still: string; slices: Slice[]; 
       {slices.map(s => (
         <div key={s.key} className="lock-screen" style={box(s)}>
           {s.primary ? <SignIn still={still} slice={s} />
-            : others !== 'black' && <img className={cx('lock-still', others === 'blur' && 'blurred')} src={still} alt=""
+            : others !== 'black' && <img className={cx('lock-still', others === 'blur' && 'blurred')} src={still || undefined} alt=""
               style={{ ...within(s), transformOrigin: `${((s.x + s.w / 2) * 100).toFixed(2)}% ${((s.y + s.h / 2) * 100).toFixed(2)}%` }} />}
         </div>
       ))}
@@ -135,14 +137,17 @@ interface Entering {
   framed: boolean; // it is drawn from frames (MovingFrames), as it holds a spectrum or moves, and the page may move things
   instance: string;  // the placement it is a panel of
   takes: boolean;    // its component takes input: shown live once in (LiveComponent)
+  cover?: string;    // where what covers it is served, when a layer of the theme is over it (covers.tsx)
+  level?: number;    // how many pieces of the wallpaper lie under it (media.tsx ScenePiece)
   theme: string;
   query: string;  // what its pictures were asked for with
   url: string;
   box: number[];
   glass: PictureGlass | null;  // its glass, which the page draws under it (glass.tsx)
+  blend?: Blend;  // what it is blended with the wallpaper by (blend.ts)
 }
 
-type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass' | 'framed'>;
+type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass' | 'blend' | 'framed'>;
 const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 
 // Each visible panel's picture and entrance, fetched and decoded before anything comes in, so that
@@ -150,13 +155,17 @@ const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 // they are now, as this person's own lock screen would (host.cpp): what is playing is read once
 // the preview opens, so the panels wait for it, for at most three seconds. Panels that show what
 // is playing are drawn again every second; all are again as the clock turns (the query changes).
-// The pictures shown stay until the new ones are decoded, so nothing blinks.
+// The pictures shown stay until the new ones are decoded, so nothing blinks. `pieces`: how many the
+// wallpaper has for panels to lie between (media.tsx ScenePiece).
 function useEntering(id: string, query: string, wall: boolean) {
   const [parts, setParts] = useState<Entering[] | null>(null);
+  const [pieces, setPieces] = useState(0);
   const shownFor = useRef(id);
   useEffect(() => {
     let alive = true;
     const urls: string[] = [];
+    // What covers them, ready before they come in: what is put up later would miss the start of it.
+    const covers = new Map<string, ReturnType<typeof holdCover>>();
     if (shownFor.current !== id) {
       shownFor.current = id;
       setParts(null);
@@ -169,20 +178,25 @@ function useEntering(id: string, query: string, wall: boolean) {
         // would be drawn as on one display the wall's size, out of place: there it is the picture
         // placed on its display, as the theme page shows it. Its first frame is drawn afresh.
         const framed = (e.audio || e.moving) && motion() && !wall;
-        const r = await fetch(framed ? `${ORIGIN}moving/${id}/${e.part}.bmp?${q}&lock=1&fresh=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
-        if (!r.ok) return null;
-        const url = URL.createObjectURL(await r.blob());
+        const r = await askBody(framed ? `${ORIGIN}moving/${id}/${e.part}.bmp?${q}&lock=1&fresh=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
+        const body = await bodyOf(r);
+        if (!body) return null;
+        const url = URL.createObjectURL(body);
         urls.push(url);
         const img = new Image();
         img.src = url;
         await img.decode();
-        return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
+        if (e.cover && alive) {
+          if (!covers.has(e.cover)) covers.set(e.cover, holdCover(e.cover));
+          await covers.get(e.cover)!.ready;
+        }
+        return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r), blend: blendOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
       }
     };
     (async () => {
-      let list: { ready: boolean; parts: Panel[] } = { ready: false, parts: [] };
+      let list: { ready: boolean; parts: Panel[]; pieces?: number } = { ready: false, parts: [] };
       for (let tries = 0; alive && tries < 20; ++tries) {
         list = await fetch(`${ORIGIN}lock/${id}/entrance.json?${query}`).then(r => r.json()).catch(() => ({ ready: true, parts: [] }));
         if (list.ready) break;
@@ -194,6 +208,7 @@ function useEntering(id: string, query: string, wall: boolean) {
         if (d) out.push(d);
       }
       if (!alive) return;
+      setPieces(list.pieces ?? 0);
       setParts(out);
       const live = list.parts.filter(p => p.live && !((p.audio || p.moving) && motion() && !wall));
       for (let n = 1; alive && live.length; ++n) {
@@ -216,9 +231,10 @@ function useEntering(id: string, query: string, wall: boolean) {
     return () => {
       alive = false;
       urls.forEach(u => URL.revokeObjectURL(u));
+      covers.forEach(c => c.letGo());
     };
   }, [id, query, wall]);
-  return parts;
+  return { parts, pieces };
 }
 
 // A panel's picture: hidden and, for rise and zoom, set back until `go`; then it comes in after its
@@ -231,6 +247,7 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
   const [x0, y0, x1, y1] = p.box;
   if (gone) return null;
   const style: CSSProperties = {
+    mixBlendMode: p.blend,
     opacity: go && !woke ? 1 : 0,
     transform: go || still ? 'none' : away,
     transformOrigin: `${(((x0 + x1) / 2) * 100).toFixed(2)}% ${(((y0 + y1) / 2) * 100).toFixed(2)}%`,
@@ -244,8 +261,15 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
   };
   // Its glass under it, coming in and leaving with it: moved by a layer of its own and faded piece by
   // piece, as a faded layer would see nothing under it (glass.tsx).
+  // What covers it stays where it is as it comes in: the glass's goes back by as much.
+  const h = p.glass?.height ?? 0, w = p.glass?.width ?? 0;
+  const back: CSSProperties = {
+    transform: style.transform === 'none' ? 'none' : p.enter === 'rise' ? `translateY(${(-0.0035 * p.size * h).toFixed(3)}px)` : `scale(${1 / 0.9})`,
+    transformOrigin: `${(((x0 + x1) / 2) * w).toFixed(2)}px ${(((y0 + y1) / 2) * h).toFixed(2)}px`,
+    transition: style.transition,
+  };
   const glass = p.glass && (
-    <GlassLayer glass={p.glass.glass} width={p.glass.width} height={p.glass.height}
+    <GlassLayer glass={p.glass.glass} width={p.glass.width} height={p.glass.height} covers={p.cover ? { [p.instance]: p.cover } : undefined} back={back}
       style={{ transform: style.transform, transformOrigin: style.transformOrigin, transition: style.transition }}
       fade={{ shown: Number(style.opacity), transition: style.transition }} />
   );
@@ -253,24 +277,24 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
     return (
       <>
         {glass}
-        <div className="lock-fill" style={style}>
-          <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
-        </div>
+        <Covered by={p.cover} blend={p.blend}>
+          <div className="lock-fill" style={style}>
+            <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
+          </div>
+        </Covered>
       </>
     );
   return (
     <>
       {glass}
-      <img className="lock-fill" src={p.url} style={style} alt="" />
+      <Covered by={p.cover} blend={p.blend}><img className="lock-fill" src={p.url} style={style} alt="" /></Covered>
     </>
   );
 }
 
 // What a component's long press did, as a live frame's response says it (host.cpp lock/<theme>/live/).
 function answerOf(r: Response): Answer | null {
-  const wake = r.headers.get('X-Live-Wake') === '1';
-  const theme = r.headers.get('X-Live-Theme') || '';
-  return wake || theme ? { wake, took: false, theme } : null;
+  return r.headers.get('X-Live-Wake') === '1' ? { wake: true, took: false } : null;
 }
 
 // A component that takes input, live: the native side draws it as it is each moment, with the pointer
@@ -280,8 +304,8 @@ function answerOf(r: Response): Answer | null {
 // second while the person has just moved or pressed, and four times a second otherwise (a clock, what
 // plays); the answer is empty while nothing has changed. `onShown` once its first picture is up, for
 // its panels' still pictures to give way; `onAnswer` with what a long press did.
-function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
-  theme: string; instance: string; query: string; active: boolean;
+function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswer }: {
+  theme: string; instance: string; query: string; active: boolean; cover?: string;
   onShown: (instance: string) => void; onAnswer: (a: Answer) => void;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -289,6 +313,7 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   callbacks.current = { active, onShown, onAnswer };
   // Its glass, which the page draws under it (glass.tsx), as the last picture's response said it.
   const [glass, setGlass] = useState<PictureGlass | null>(null);
+  const [blend, setBlend] = useState<Blend>();
   useEffect(() => {
     let alive = true, timer = 0, url = '', fails = 0, shown = false, placed = '', glassSaid = '';
     const next = async () => {
@@ -299,8 +324,10 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
       }
       const started = performance.now();
       let moving = false, step = 16;
+      // Read where a picture came; given up otherwise (discard).
+      let r: Response | undefined;
       try {
-        const r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
+        r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
         if (!alive) return;
         moving = r.headers.get('X-Live-Moving') === '1';
         const said = Number(r.headers.get('X-Live-Next'));
@@ -329,6 +356,7 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
             glassSaid = said;
             setGlass(glassOf(r));
           }
+          setBlend(blendOf(r));
           const old = url;
           url = fresh;
           if (old) requestAnimationFrame(() => URL.revokeObjectURL(old));
@@ -340,6 +368,8 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
         } else if (r.status !== 204) ++fails;
       } catch {
         ++fails;
+      } finally {
+        discard(r);
       }
       const touched = performance.now() - lastInput < 1500;
       const every = touched ? 16 : moving ? step : 250;
@@ -354,8 +384,8 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   }, [theme, instance, query]);
   return (
     <>
-      {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} />}
-      <img ref={img} className="lock-live" alt="" draggable={false} />
+      {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} covers={cover ? { [instance]: cover } : undefined} />}
+      <Covered by={cover} blend={blend}><img ref={img} className="lock-live" style={{ mixBlendMode: blend }} alt="" draggable={false} /></Covered>
     </>
   );
 }
@@ -391,14 +421,16 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const characters = useRef<HTMLCanvasElement>(null);
   const t = themeOf(id);
   const shape = shapeOf(id);
-  const w = Math.min(2560, Math.round(screen.width * (window.devicePixelRatio || 1)));
-  const aspect = ratio || shape.width / shape.height, h = Math.round(w / aspect);
+  const dpr = window.devicePixelRatio || 1, aspect = ratio || shape.width / shape.height;
+  const [w, h] = fitted(aspect, screen.width * dpr, ratio ? screen.height * dpr : Infinity);
   // Spanning, the preview is the whole wall (unless shown as one display of another shape).
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
+  const still = useFetched(lockUrl(id, 'still', query));
   const video = !!t && t.wallpaperKind === 'video' && motion();
   const web = !!t && t.wallpaperKind === 'web';
-  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web);
+  // The open project's picture, once it is animated, is drawn as it is now; the stage's frames wait meanwhile.
+  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web || (s.project?.id === id && !!s.project.scene));
   const plugin = !!t && t.wallpaperKind === 'plugin';
   // Its pointer and its sound only where things may move; a web wallpaper's page has the pointer while
   // the lock screen's content takes input.
@@ -521,16 +553,20 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     pageHas.current = true;
     tell(e, true);
   };
-  const parts = useEntering(id, query, slices.length > 1);
+  const { parts, pieces } = useEntering(id, query, slices.length > 1);
+  // A picture in pieces is up with the frame they come in.
+  const slots = usePieceSlots();
+  const [framed, setFramed] = useState(false);
+  const up = started && (!pieces || framed);
   // As the logon screen does: the components start coming in once the wallpaper is up (moving,
   // for a video or a scene), each after its own delay. A frame later, so that each picture is
   // first drawn where it starts from.
   const [go, setGo] = useState(false);
   useEffect(() => {
-    if (!parts || !started || go) return;
+    if (!parts || !up || go) return;
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setGo(true)));
     return () => cancelAnimationFrame(frame);
-  }, [parts, started, go]);
+  }, [parts, up, go]);
   const close = () => setState({ lock: null });
 
   // The components that take input (none when the settings say components take none), and the
@@ -551,9 +587,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const state = useRef({ woke, input, liveQuery });
   state.current = { woke, input, liveQuery };
   const answer = (a: Answer) => {
-    if (state.current.woke) return;
-    if (a.theme) setState({ lock: { theme: a.theme, ratio } });
-    else if (a.wake) setWoke(true);
+    if (!state.current.woke && a.wake) setWoke(true);
   };
   const where = (e: { clientX: number; clientY: number }) => {
     const r = frame.current?.getBoundingClientRect();
@@ -656,8 +690,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       }}
       onDragStart={e => e.preventDefault()}>
       <div ref={frame} className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
-        {slices.length > 1 ? <AfterWake still={lockUrl(id, 'still', query)} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
-          : <SignIn still={lockUrl(id, 'still', query)} />}
+        {slices.length > 1 ? <AfterWake still={still} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
+          : <SignIn still={still} />}
         {/* A plugin's program, woken: its sign-in screen over the sketch, as it draws over Windows'
             own once it takes the screen over, under what the lock screen leaves behind. The same
             program as the lock screen's frames, which stop where they were. */}
@@ -667,25 +701,32 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         )}
 
         <div className="lock-fill" style={leaving}>
-          <img className="lock-fill" src={lockUrl(id, 'still', query)} alt="" />
+          <img className="lock-fill" src={still || undefined} alt="" />
           {video && (
             <WallpaperVideo wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} fade={false} onPlaying={() => setStarted(true)}
               style={fade(started, 0)} slices={slices} />
           )}
-          {scene && (
-            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
+          {(scene || pieces > 0) && (
+            // Its frame and the pieces over it are shown in the same moment, which a style put on only once it has come would miss.
+            // Under them meanwhile, the still this preview has fetched already.
+            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }} still={still}
+              style={plugin || web ? fade(started, 0) : undefined} slots={slots} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
               other components as its panels do. */}
-          {parts?.map((p, k) => (
-            <Fragment key={p.part}>
-              <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
-              {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
-                <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke}
-                  onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
-              )}
+          {Array.from({ length: MOST_PIECES + 1 }, (_, level) => (
+            <Fragment key={level}>
+              {parts?.map((p, k) => (p.level ?? 0) === level && (
+                <Fragment key={p.part}>
+                  <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
+                  {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
+                    <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke} cover={p.cover}
+                      onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
+                  )}
+                </Fragment>
+              ))}
+              {level < MOST_PIECES && <ScenePiece slots={slots} n={level} />}
             </Fragment>
           ))}
           {plugin && <canvas ref={characters} className="lock-characters" style={fade(started, 0)} />}

@@ -69,25 +69,44 @@ bool PluginInstalled(const std::wstring &id) {
 
 bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
                       const skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
-                      const std::string &room, std::wstring *path, std::wstring *why) {
+                      const std::string &room, size_t layers, std::wstring *path, std::wstring *why) {
     std::wstring reason;
     if (revision < 0) {
         if (why) *why = L"the engine gave no revision";
         return false;
     }
+    const auto read = [&](const std::wstring &from, std::vector<uint8_t> *bytes) -> const uint8_t * {
+        if (!bitmap::FitsLimits(width, height) || !secure::IsTrusted(from, &reason) ||
+            !secure::ReadFileBytes(from, bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4))
+            return nullptr;
+        return StillPixels(*bytes, width, height);
+    };
     std::vector<uint8_t> bytes;
-    const uint8_t *pixels = nullptr;
-    if (!bitmap::FitsLimits(width, height) || !secure::IsTrusted(out, &reason) ||
-        !secure::ReadFileBytes(out, &bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4) ||
-        !(pixels = StillPixels(bytes, width, height))) {
+    const uint8_t *pixels = read(out, &bytes);
+    if (!pixels) {
         if (why) *why = L"its still is missing, not administrators-only or not a " + Format(L"%dx%d", width, height) + L" bitmap";
         return false;
     }
     const std::vector<uint8_t> still = bitmap::Build(width, height, pixels, (size_t)width * height * 4);
     const std::wstring at = PluginStillPath(theme, pluginId, version, revision, values);
+    const std::vector<std::wstring> coversAt = PluginStillCovers(at, layers);
+    std::vector<std::vector<uint8_t>> covers;
+    for (size_t n = 0; n < coversAt.size(); ++n) {
+        std::vector<uint8_t> coverBytes;
+        const uint8_t *of = read(out + pluginipc::kCoverSuffixes[n], &coverBytes);
+        if (of) covers.push_back(bitmap::BuildPiece(width, height, of, (size_t)width * height * 4));
+        if (of && !covers.back().empty()) continue;
+        ALOG(L"plugin: %s's still came without how far its layers cover it (%s)", pluginId.c_str(), reason.empty() ? L"no such picture" : reason.c_str());
+        covers.clear();
+        break;
+    }
     const std::wstring dir = StillsDir();
     DWORD e = still.empty() || at.empty() ? ERROR_INVALID_DATA : ERROR_SUCCESS;
     if (e == ERROR_SUCCESS) e = secure::IsTrustedDirectory(dir, &reason) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
+    // The cover first, and none of an earlier still: whoever finds the still finds what belongs to it.
+    if (e == ERROR_SUCCESS)
+        for (const std::wstring &c : coversAt) DeleteFileW(c.c_str());
+    for (size_t n = 0; n < covers.size() && e == ERROR_SUCCESS; ++n) e = secure::WriteBytes(coversAt[n], covers[n].data(), covers[n].size());
     if (e == ERROR_SUCCESS) e = secure::WriteBytes(at, still.data(), still.size());
     if (e == ERROR_SUCCESS) {
         const std::string text = plugin::SerializeRoom({revision, room});
@@ -97,7 +116,7 @@ bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, c
         if (why) *why = Format(L"it could not be written (%lu)", e);
         return false;
     }
-    KeepOnlyStill(at);
+    KeepOnlyStill(at, coversAt);
     if (path) *path = at;
     return true;
 }
@@ -179,11 +198,12 @@ bool PluginStills::Want(const plan::Plan &plan, ID3D11Device *device, bool busy)
         due_.erase(it);
         return Start(job, device);
     }
-    // A theme whose still for its room, values and version is not there yet.
+    // A theme whose still for its room, values and version is not there yet, or is without how far the plugin's layers
+    // cover it where a component has come to lie under one: an engine on the lock screen writes that only when one does.
     for (const plan::Display &d : plan.displays) {
         const plan::Wallpaper &w = d.wallpaper;
-        if (w.source != plan::Source::Plugin || w.ownStill.empty() || w.path == w.ownStill || failed_.count(w.ownStill) ||
-            disabled(w.id))
+        if (w.source != plan::Source::Plugin || w.ownStill.empty() || failed_.count(w.ownStill) || disabled(w.id) ||
+            (w.path == w.ownStill && (!w.Covering() || w.hasStillCover)))
             continue;
         // Settings being tried out: the background keeps what it shows until they have been left alone.
         if (!pace_.Due(w.ownStill, now)) return true;
@@ -230,12 +250,13 @@ bool PluginStills::Start(const Job &job, ID3D11Device *device) {
     l.values = plugin::EngineValues(m, w.values, nullptr, plugin::LibraryFilePath);
     l.parts = plugin::EngineParts(m, w.values, l.width, l.height);
     l.advance = job.advance;
+    l.layers = (uint32_t)m.layers.size();
     l.stillOut = out_ = l.state + L"\\still.bmp";
     if (!paths::CreateDirectories(l.state)) {
         Fail(Format(L"its state directory cannot be made (%lu)", GetLastError()));
         return false;
     }
-    DeleteFileW(out_.c_str());
+    DeleteOut();
     if (!engine_.Start(device, l, &why)) {
         Fail(why);
         return false;
@@ -281,11 +302,14 @@ bool PluginStills::Finish(DWORD code) {
     std::wstring why, path;
     // The size asked for: Start checked it is one a still may have.
     if (!StorePluginStill(job.theme, w.id, w.pluginVersion, w.values, out_, engine_.width(), engine_.height(), revision,
-                          room, &path, &why)) {
+                          room, (size_t)w.pluginLayers, &path, &why)) {
         Fail(why);
         return false;
     }
-    DeleteFileW(out_.c_str());
+    DeleteOut();
+    // An engine that gives its stills no cover is not asked for one over and over.
+    for (const std::wstring &cover : PluginStillCovers(path, w.Covering() ? (size_t)w.pluginLayers : 0))
+        if (GetFileAttributesW(cover.c_str()) == INVALID_FILE_ATTRIBUTES) failed_.insert(path);
     ALOG(L"plugin: %s queued room %S (revision %ld) for theme %s's next screen; its still is %s, in %llu ms", w.id.c_str(),
          room.c_str(), revision, job.theme.c_str(), path.substr(path.find_last_of(L'\\') + 1).c_str(),
          GetTickCount64() - startedAt_);
@@ -299,9 +323,15 @@ bool PluginStills::Finish(DWORD code) {
     return true;
 }
 
+void PluginStills::DeleteOut() {
+    if (out_.empty()) return;
+    DeleteFileW(out_.c_str());
+    for (const wchar_t *suffix : pluginipc::kCoverSuffixes) DeleteFileW((out_ + suffix).c_str());
+}
+
 void PluginStills::Fail(const std::wstring &why) {
     engine_.Kill();
-    if (!out_.empty()) DeleteFileW(out_.c_str());
+    DeleteOut();
     if (job_) {
         // Not tried again for these values and room until the overlay starts afresh; an advance is
         // given up for this screen, and drawing again until the engine next asks for it.

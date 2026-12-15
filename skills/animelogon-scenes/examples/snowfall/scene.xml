@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Snow falling on a winter evening: two layers of snow at different depths and sizes, a snowy
      ground, and film grain over everything. The user picks how heavily it snows. -->
-<scene format="2" name="Snowfall" author="AnimeLogon" width="1920" height="1080" still="12">
+<scene format="3" name="Snowfall" author="AnimeLogon" width="1920" height="1080" still="12">
   <settings>
     <choice id="snow" label="Snow" default="steady">
       <option value="light" label="Light"/>

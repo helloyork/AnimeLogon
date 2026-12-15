@@ -7,8 +7,12 @@
 //
 // The layer must not be given an opacity, a filter, a mask or a clip-path, nor be put inside an
 // element that has one: that would make it the backdrop root, and the glass would see only what is
-// drawn inside it. A transform is fine.
-import { useEffect, useState, type CSSProperties } from 'react';
+// drawn inside it. A transform is fine, and so is a mask on a piece itself: the theme's layers over its
+// component cover it so (covers.tsx).
+import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useCover, type Covers } from './covers';
+import { discard } from './native';
+import { cssTilt, seen } from './tilt';
 import type { Glass } from './types';
 
 // A length in the picture's pixels as one of the layer's: the layer is a size container as tall as
@@ -20,39 +24,89 @@ function filterIn(filter: string, height: number) {
   return filter.replace(/(-?\d+(?:\.\d+)?)px/g, (_, n: string) => unit(Number(n), height));
 }
 
+// How a piece is turned and, in a tilted panel, seen: about its own middle, with lengths of the layer's.
+function placeOf(g: Glass, height: number) {
+  const turn = g.rotate ? `rotate(${g.rotate}deg)` : '';
+  if (!g.tilt) return turn || undefined;
+  const [a, b, d, e, gx, gy, mx, my, sx, sy] = g.tilt, px = (g.left + g.right) / 2, py = (g.top + g.bottom) / 2;
+  const move = (dx: number, dy: number) => `translate(${unit(dx, height)}, ${unit(dy, height)})`;
+  return `${move(mx + sx - px, my + sy - py)} ${cssTilt({ a, b, d, e, g: gx, h: gy }, v => unit(v, height))} ${move(px - mx, py - my)} ${turn}`;
+}
+
 // Each piece of `glass` over a picture `width` x `height` pixels that fills the layer. `fade` gives
 // each piece's opacity a share and a transition (a panel coming in or leaving); `style` is the layer's
-// own (a transform: it moves with the picture).
-export function GlassLayer({ glass, width, height, fade, style }: {
+// own (a transform: it moves with the picture). `covers` covers the pieces of the components it names; as
+// what covers them stays in its place while the layer moves, `back` is the transform that takes the layer's
+// back, in the picture's pixels, with the transition it has.
+export function GlassLayer({ glass, width, height, fade, style, covers, back }: {
   glass: Glass[]; width: number; height: number;
   fade?: { shown: number; transition?: string };
   style?: CSSProperties;
+  covers?: Covers;
+  back?: CSSProperties;
 }) {
   if (!glass.length || !width || !height) return null;
   return (
     <div className="glass-layer" style={style} aria-hidden="true">
       {glass.map((g, k) => {
-        const filter = filterIn(g.filter, height);
-        return (
-          <div key={k} className="glass-piece" style={{
-            left: `${((g.left / width) * 100).toFixed(4)}%`,
-            top: `${((g.top / height) * 100).toFixed(4)}%`,
-            width: `${(((g.right - g.left) / width) * 100).toFixed(4)}%`,
-            height: `${(((g.bottom - g.top) / height) * 100).toFixed(4)}%`,
-            borderRadius: `${unit(g.rx, height)} / ${unit(g.ry, height)}`,
-            transform: g.rotate ? `rotate(${g.rotate}deg)` : undefined,
-            backdropFilter: filter,
-            opacity: g.opacity * (fade ? fade.shown : 1),
-            transition: fade?.transition,
-          }} />
-        );
+        const piece: CSSProperties = {
+          left: `${((g.left / width) * 100).toFixed(4)}%`,
+          top: `${((g.top / height) * 100).toFixed(4)}%`,
+          width: `${(((g.right - g.left) / width) * 100).toFixed(4)}%`,
+          height: `${(((g.bottom - g.top) / height) * 100).toFixed(4)}%`,
+          borderRadius: `${unit(g.rx, height)} / ${unit(g.ry, height)}`,
+          transform: placeOf(g, height),
+          backdropFilter: filterIn(g.filter, height),
+          opacity: g.opacity * (fade ? fade.shown : 1),
+          transition: fade?.transition,
+        };
+        const by = covers?.[g.instance];
+        return by ? <CoveredPiece key={k} g={g} width={width} height={height} style={piece} by={by} back={back} /> : <div key={k} className="glass-piece" style={piece} />;
       })}
     </div>
   );
 }
 
-// The glass a picture's response says it has (host.cpp X-Part-Glass): its size and the pieces.
-export interface PictureGlass { width: number; height: number; glass: Glass[] }
+// A piece of glass under layers. Its mask's units are the piece's own box, so what covers the picture is
+// brought there from the picture's pixels: out of the piece's place and turn, and back from where the layer
+// has been moved to.
+function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: number; height: number; style: CSSProperties; by: string; back?: CSSProperties }) {
+  const cover = useCover(by);
+  const id = 'glass' + useId().replace(/[^\w-]/g, '-');
+  const w = g.right - g.left, h = g.bottom - g.top;
+  if (w <= 0 || h <= 0) return null;
+  if (!cover) return <div className="glass-piece" style={cover === null ? { ...style, visibility: 'hidden' } : style} />;
+  const box = seenPlane(g).translate(g.left + w / 2, g.top + h / 2).rotate(g.rotate ?? 0).translate(-w / 2, -h / 2).scale(w, h).inverse();
+  return (
+    <>
+      <div className="glass-piece" style={{ ...style, mask: `url(#${id})` }} />
+      <svg className="glass-cover">
+        <mask id={id} x="0" y="0" width="1" height="1" maskContentUnits="objectBoundingBox" style={{ maskType: 'alpha' }}>
+          <g transform={`matrix(${box.a} ${box.b} ${box.c} ${box.d} ${box.e} ${box.f})`}>
+            <g style={back}>
+              <use href={`#${cover.image}`} transform={`scale(${width} ${height})`} />
+            </g>
+          </g>
+        </mask>
+      </svg>
+    </>
+  );
+}
+
+// The plane a tilted piece is seen on, in the picture's pixels, as near as a transform without perspective
+// comes, which is all a mask takes: right at the piece's middle, so that what covers a steeply tilted piece is a
+// little off towards its sides. The logon screen draws it exactly.
+function seenPlane(g: Glass) {
+  if (!g.tilt) return new DOMMatrix();
+  const [pa, pb, pd, pe, pg, ph, mx, my, sx, sy] = g.tilt, t = { a: pa, b: pb, d: pd, e: pe, g: pg, h: ph }, cx = (g.left + g.right) / 2 - mx, cy = (g.top + g.bottom) / 2 - my;
+  const at = seen(t, { x: cx, y: cy }), right = seen(t, { x: cx + 1, y: cy }), down = seen(t, { x: cx, y: cy + 1 });
+  const a = right.x - at.x, b = right.y - at.y, c = down.x - at.x, d = down.y - at.y;
+  return new DOMMatrix([a, b, c, d, mx + sx + at.x - a * (cx + mx) - c * (cy + my), my + sy + at.y - b * (cx + mx) - d * (cy + my)]);
+}
+
+// The glass a picture's response says it has (host.cpp X-Part-Glass): its size and the pieces, and what
+// covers them, where the picture is of several components.
+export interface PictureGlass { width: number; height: number; glass: Glass[]; covers?: Covers }
 export function glassOf(r: Response): PictureGlass | null {
   const text = r.headers.get('X-Part-Glass');
   if (!text) return null;
@@ -73,7 +127,7 @@ export function LayerPicture({ url }: { url: string }) {
     (async () => {
       try {
         const r = await fetch(url, { cache: 'no-store' });
-        if (!r.ok || !alive) return;
+        if (!r.ok || !alive) return discard(r);
         const glass = glassOf(r);
         made = URL.createObjectURL(await r.blob());
         const img = new Image();
@@ -92,7 +146,7 @@ export function LayerPicture({ url }: { url: string }) {
   if (!shown) return null;
   return (
     <>
-      {shown.glass && <GlassLayer glass={shown.glass.glass} width={shown.glass.width} height={shown.glass.height} />}
+      {shown.glass && <GlassLayer glass={shown.glass.glass} width={shown.glass.width} height={shown.glass.height} covers={shown.glass.covers} />}
       <img src={shown.url} alt="" draggable={false} />
     </>
   );

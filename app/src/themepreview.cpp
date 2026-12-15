@@ -26,6 +26,7 @@
 #include "animelogon/files.h"
 #include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
+#include "animelogon/layers.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -44,7 +45,9 @@
 #include "nv12.h"
 #include "soundloop.h"
 
+#include "parts.h"
 #include "pictures.h"
+#include "scenestill.h"
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -356,15 +359,18 @@ int FactorFor(int w, int h, Scaling fit, UINT width, UINT height) {
 
 // --- The lock screen, frame by frame ----------------------------------------------------------------
 
-// The theme's lock screen at kWidth x kHeight: its wallpaper as it plays, and its components drawn
+// The theme's lock screen on a display of the size given: its wallpaper as it plays, and its components drawn
 // over it by one SkinView each on one Direct2D device, as the logon screen's component layer does
 // (overlay/src/componentlayer.cpp).
 class Stage {
 public:
-    bool Open(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, std::wstring *error) {
+    Stage(UINT width, UINT height) : width_(width), height_(height) {}
+
+    // `moving`: for more than how it first comes up.
+    bool Open(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, bool moving, std::wstring *error) {
         theme_ = Resolve(settings, themeId, store);
         if (theme_.themeId != themeId) return *error = Error("export.error.theme"), false;
-        if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene)
+        if (moving && theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene)
             return *error = Error("preview.error.scene"), false;
         if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Plugin)
             return *error = Error("preview.error.plugin"), false;
@@ -379,10 +385,11 @@ public:
             loop_ = main_.duration();
             crossfade_ = looping::CrossfadeSeconds(theme_.crossfade, loop_, main_.FrameSeconds());
             if (crossfade_ > 0.0 && !tail_.Open(theme_.wallpaper->videoPath)) crossfade_ = 0.0;
-            factor_ = FactorFor(main_.width(), main_.height(), theme_.fit, kWidth, kHeight);
+            factor_ = FactorFor(main_.width(), main_.height(), theme_.fit, width_, height_);
         } else if (!Still(error)) {
             return false;
         }
+        Layers();
 
         // The components, as the logon screen resolves and draws them (overlay/src/plan.cpp).
         if (!theme_.components.empty() && !Device()) return *error = Error("preview.error.draw"), false;
@@ -473,28 +480,32 @@ public:
     bool Draw(double t, bool entering, const spectrum::Frame *audio, double ahead, Picture *out) {
         if (!Wallpaper(t, out)) return false;
         if (views_.empty()) return true;
-        context_->UpdateSubresource(target_.Get(), 0, nullptr, out->bgra.data(), kWidth * 4, 0);
+        context_->UpdateSubresource(target_.Get(), 0, nullptr, out->bgra.data(), width_ * 4, 0);
         motion_ = t + ahead;
         const SYSTEMTIME local = Clock(t);
         const uint64_t utc = utc0_ + (uint64_t)std::llround(t * kTicks);
         bool ok = true;
-        for (auto &v : views_) {
-            v->SetEntrance(entering ? (float)t : -1.0f);
-            if (audio && v->Listens()) v->SetAudio(*audio);
-            v->Tick(local, utc);
-            ok = v->Draw(bitmap_.Get(), kWidth, kHeight, 0) && ok;
+        Picture wallpaper;  // as it is under the components, for the layers
+        if (steps_.size() > 1 && pieces_.empty()) wallpaper = *out;
+        for (const layers::Step &step : steps_) {
+            for (size_t i = step.first; i < step.last; ++i) {
+                SkinView &v = *views_[i];
+                v.SetEntrance(entering ? (float)t : -1.0f);
+                if (audio && v.Listens()) v.SetAudio(*audio);
+                v.Tick(local, utc);
+                ok = v.Draw(bitmap_.Get(), width_, height_, 0) && ok;
+            }
+            if (step.layer == layers::kNone) break;
+            // The layer over what is drawn so far, which the next components are drawn on.
+            if (!ok || !ReadBack(out)) return false;
+            Rows(height_, 1, [&](UINT y0, UINT y1) {
+                const size_t at = (size_t)y0 * width_, pixels = (size_t)(y1 - y0) * width_;
+                if (pieces_.empty()) layers::Cover(&out->bgra[at * 4], &wallpaper.bgra[at * 4], &shapes_[(size_t)step.layer][at], pixels);
+                else layers::LayOver(&out->bgra[at * 4], &pieces_[(size_t)step.layer].bgra[at * 4], pixels);
+            });
+            context_->UpdateSubresource(target_.Get(), 0, nullptr, out->bgra.data(), width_ * 4, 0);
         }
-        if (!ok) return false;
-        context_->CopyResource(staging_.Get(), target_.Get());
-        D3D11_MAPPED_SUBRESOURCE map{};
-        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-        for (UINT y = 0; y < kHeight; ++y) {
-            uint8_t *row = &out->bgra[(size_t)y * kWidth * 4];
-            memcpy(row, (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)kWidth * 4);
-            for (UINT x = 0; x < kWidth; ++x) row[x * 4 + 3] = 255;  // the target ignores alpha
-        }
-        context_->Unmap(staging_.Get(), 0);
-        return true;
+        return ok && ReadBack(out);
     }
 
     const ResolvedTheme &theme() const { return theme_; }
@@ -514,23 +525,113 @@ private:
         return st;
     }
 
+    // What has been drawn, into `out`.
+    bool ReadBack(Picture *out) {
+        context_->CopyResource(staging_.Get(), target_.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+        for (UINT y = 0; y < height_; ++y) {
+            uint8_t *row = &out->bgra[(size_t)y * width_ * 4];
+            memcpy(row, (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)width_ * 4);
+            for (UINT x = 0; x < width_; ++x) row[x * 4 + 3] = 255;  // the target ignores alpha
+        }
+        context_->Unmap(staging_.Get(), 0);
+        return true;
+    }
+
+    // The shapes of the theme's layers, placed as the wallpaper is, and the steps the stack is drawn in.
+    void Layers() {
+        // The picture as it is before it is placed: a frame of the video cut down by factor_, or the image.
+        const UINT w = video_ ? (UINT)(main_.width() / factor_) : imageW_, h = video_ ? (UINT)(main_.height() / factor_) : imageH_;
+        std::vector<size_t> over;
+        std::vector<bool> there;
+        if (!theme_.layers.empty() && !theme_.layers.front().own.empty()) {
+            // Layers by themselves: the picture is taken apart into what lies under them and each as it lies over
+            // that (parts.h).
+            Parts parts;
+            parts.back = std::move(image_);
+            parts.whole = true;
+            for (const ResolvedLayer &l : theme_.layers) {
+                std::vector<files::Shape> own(l.own.size());
+                files::Shape joined;
+                std::wstring why;
+                Picture piece;
+                bool read = true;
+                for (size_t i = 0; read && i < own.size(); ++i) read = files::ReadShape(l.own[i], &own[i], &why);
+                if (read && layers::Join(own, &joined)) piece = PieceOf(joined, parts.back.width, parts.back.height);
+                if (!piece.width) {
+                    ALOG(L"preview: layer %s: %s -- drawn without it", l.id.c_str(), why.c_str());
+                    continue;
+                }
+                over.push_back(l.over);
+                parts.pieces.push_back(std::move(piece));
+            }
+            return InParts(parts, over);
+        }
+        if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene) {
+            // Its own layers: the renderer draws it in as many pieces (scenestill.h).
+            std::vector<std::wstring> ids;
+            for (const ResolvedLayer &l : theme_.layers) {
+                ids.push_back(l.id);
+                over.push_back(l.over);
+            }
+            const std::wstring &scene = theme_.wallpaper->scenePath;
+            const std::atomic<bool> never{false};
+            scenestill::Still drawn;
+            std::wstring why;
+            Parts parts;
+            if (!ids.empty() && scenestill::Draw(scene.substr(0, scene.find_last_of(L'\\')), theme_.wallpaperValues, (int)imageW_, (int)imageH_, ids, never, &drawn, &why))
+                parts = PartsOf(drawn.width, drawn.height, drawn.back, drawn.pieces);
+            else if (!ids.empty()) ALOG(L"preview: the scene is drawn in one piece: %s", why.c_str());
+            if (parts.pieces.size() != over.size()) over.clear();
+            return InParts(parts, over);
+        }
+        for (const ResolvedLayer &l : theme_.layers) {
+            files::Shape shape;
+            std::wstring why;
+            std::vector<uint8_t> placed;
+            if (files::ReadShape(l.shape, &shape, &why))
+                placed = PlaceShape(shape, w, h, theme_.fit, theme_.focus, width_, height_, theme_.blur);
+            else ALOG(L"preview: layer %s: %s -- drawn without it", l.id.c_str(), why.c_str());
+            over.push_back(l.over);
+            there.push_back(!placed.empty());
+            shapes_.push_back(std::move(placed));
+        }
+        steps_ = layers::Steps(theme_.components.size(), over, there);
+    }
+
+    // The wallpaper in parts, each piece over as many components as `over` says; none, and it stays whole.
+    void InParts(const Parts &parts, std::vector<size_t> over) {
+        Parts placed;
+        if (!over.empty() && PlaceParts(parts, theme_.fit, theme_.focus, theme_.brightness, theme_.blur, width_, height_, {}, &placed)) {
+            still_ = std::move(placed.back);
+            pieces_ = std::move(placed.pieces);
+        } else {
+            over.clear();
+        }
+        steps_ = layers::Steps(theme_.components.size(), over, std::vector<bool>(over.size(), true));
+    }
+
     // A wallpaper that does not move, placed and looked as the theme says once.
     bool Still(std::wstring *error) {
         if (!theme_.wallpaper) {
-            still_.width = kWidth;
-            still_.height = kHeight;
-            still_.bgra.assign((size_t)kWidth * kHeight * 4, 0);
+            still_.width = width_;
+            still_.height = height_;
+            still_.bgra.assign((size_t)width_ * height_ * 4, 0);
             for (size_t i = 3; i < still_.bgra.size(); i += 4) still_.bgra[i] = 255;
         } else if (theme_.wallpaper->builtIn) {
-            still_.width = kWidth;
-            still_.height = kHeight;
-            still_.bgra = background::Pixels((int)kWidth, (int)kHeight);
+            still_.width = width_;
+            still_.height = height_;
+            still_.bgra = background::Pixels((int)width_, (int)height_);
         } else {
             Picture image;
-            if (!LoadPicture(theme_.wallpaper->imagePath, 0, &image) || !PlaceWallpaper(image, theme_.fit, kWidth, kHeight, &still_, theme_.focus)) {
+            if (!LoadPicture(theme_.wallpaper->imagePath, 0, &image) || !PlaceWallpaper(image, theme_.fit, width_, height_, &still_, theme_.focus)) {
                 ALOG(L"preview: the image %s cannot be read", theme_.wallpaper->imagePath.c_str());
                 return *error = Error("export.error.picture"), false;
             }
+            imageW_ = image.width;
+            imageH_ = image.height;
+            if (!theme_.layers.empty() && !theme_.layers.front().own.empty()) image_ = std::move(image);
         }
         Look(&still_);
         return true;
@@ -567,7 +668,7 @@ private:
                 source = &blended_;
             }
         }
-        if (!PlaceWallpaper(*source, theme_.fit, kWidth, kHeight, out, theme_.focus)) return false;
+        if (!PlaceWallpaper(*source, theme_.fit, width_, height_, out, theme_.focus)) return false;
         Look(out);
         return true;
     }
@@ -593,8 +694,8 @@ private:
             FAILED(factory_->CreateDevice(dxgi.Get(), &d2d_)))
             return false;
         D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = kWidth;
-        desc.Height = kHeight;
+        desc.Width = width_;
+        desc.Height = height_;
         desc.MipLevels = desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         desc.SampleDesc.Count = 1;
@@ -606,12 +707,18 @@ private:
         return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &staging_));
     }
 
+    const UINT width_, height_;
     ResolvedTheme theme_;
     bool video_ = false;
     VideoFeed main_, tail_;  // the time round on show, and the end of the one before under its start
     double loop_ = 0.0, crossfade_ = 0.0;
     int factor_ = 1;
     Picture still_, shown_, ending_, blended_;
+    UINT imageW_ = 0, imageH_ = 0;              // still_'s picture before it was placed
+    Picture image_;                             // that picture, when the theme's layers are by themselves
+    std::vector<std::vector<uint8_t>> shapes_;  // the theme's layers', placed (PlaceShape)
+    std::vector<Picture> pieces_;               // or its layers by themselves, over still_ (PlaceParts)
+    std::vector<layers::Step> steps_;           // of views_
     unsigned shownSerial_ = 0, endingSerial_ = 0;
 
     ComPtr<ID3D11Device> device_;
@@ -768,9 +875,9 @@ std::vector<uint8_t> CoverJpeg(const Picture &picture) {
                               {0.80f, false}, {0.72f, false}, {0.64f, false}, {0.56f, false}};
     // Pictures as busy as noise come out of 1280 x 720 at 0.64 just under the limit; 960 x 540 is for
     // what is busier still.
-    for (const UINT width : {kWidth, 1600u, 1280u, 960u}) {
+    for (const UINT twelfths : {12u, 10u, 8u, 6u}) {
         Picture sized;
-        const UINT height = width * kHeight / kWidth;
+        const UINT width = picture.width * twelfths / 12, height = picture.height * twelfths / 12;
         if (width == picture.width) sized = picture;
         else if (!PlaceWallpaper(picture, Scaling::Stretch, width, height, &sized)) return {};
         for (const Try &t : kTries) {
@@ -893,13 +1000,13 @@ struct MediaFoundation {
 
 }  // namespace
 
-Made Cover(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, const std::wstring &path) {
+Made Cover(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, const std::wstring &path, bool square) {
     Made made;
     const MediaFoundation mf;
-    Stage stage;
+    Stage stage(square ? kSide : kWidth, square ? kSide : kHeight);
     Picture picture;
     std::vector<uint8_t> jpeg;
-    if (!stage.Open(settings, themeId, store, &made.error)) {
+    if (!stage.Open(settings, themeId, store, false, &made.error)) {
         // said
     } else {
         stage.Settle(spectrum::Sample());
@@ -918,12 +1025,28 @@ Made Cover(const Settings &settings, const std::wstring &themeId, const ThemeSto
     return made;
 }
 
+bool FitCover(const std::wstring &from, const std::wstring &to) {
+    Picture picture;
+    if (!LoadPicture(from, 0, &picture) || !picture.width || !picture.height) return false;
+    // No larger than anything shows a preview.
+    const UINT longest = std::max(picture.width, picture.height);
+    if (longest > kWidth) {
+        const UINT width = std::max(1u, (UINT)((uint64_t)picture.width * kWidth / longest));
+        const UINT height = std::max(1u, (UINT)((uint64_t)picture.height * kWidth / longest));
+        Picture sized;
+        if (!PlaceWallpaper(picture, Scaling::Stretch, width, height, &sized)) return false;
+        picture = std::move(sized);
+    }
+    const std::vector<uint8_t> jpeg = CoverJpeg(picture);
+    return !jpeg.empty() && WriteFileBytes(to, jpeg.data(), jpeg.size());
+}
+
 Made Clip(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, const std::wstring &path,
           const std::atomic<bool> &cancel, const std::function<void(double)> &progress, const ClipOptions &options) {
     Made made;
     const MediaFoundation mf;
-    auto stage = std::make_unique<Stage>();
-    if (!stage->Open(settings, themeId, store, &made.error)) return made;
+    auto stage = std::make_unique<Stage>(kWidth, kHeight);
+    if (!stage->Open(settings, themeId, store, true, &made.error)) return made;
 
     // A video's own rate, from 24 to 60 frames a second; 30 for anything else.
     UINT32 fpsNum = stage->fpsNum(), fpsDen = stage->fpsDen();
@@ -964,9 +1087,9 @@ Made Clip(const Settings &settings, const std::wstring &themeId, const ThemeStor
     drawing.draw = [&](UINT32 index, uint8_t *nv12) {
         if (index == 0 && drawn) {
             // The processor starting again from the first frame: so does everything that moves.
-            stage = std::make_unique<Stage>();
+            stage = std::make_unique<Stage>(kWidth, kHeight);
             std::wstring why;
-            if (!stage->Open(settings, themeId, store, &why)) return false;
+            if (!stage->Open(settings, themeId, store, true, &why)) return false;
         }
         drawn = true;
         const double t = (double)index * fpsDen / fpsNum;
@@ -1037,7 +1160,7 @@ void NamesIn(const std::wstring &folder, const std::wstring &name, std::wstring 
 
 Made MakeApart(const Settings &settings, const std::wstring &themeId, const std::wstring &coverPath,
                const std::wstring &clipPath, const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-               const std::wstring &program) {
+               const std::wstring &program, const std::wstring &root) {
     Made made;
     auto fail = [&](const std::wstring &why) {
         made.error = why.empty() ? Error("preview.error.failed") : why;
@@ -1072,8 +1195,8 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
     if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) return fail(L"");
     const bool listed = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handed, sizeof(handed), nullptr, nullptr);
     std::wstring command = Quote(exe) + L" " + kChildSwitch;
-    for (const std::wstring &a : {std::wstring(i18n::Tag(i18n::Current())), log::Path(), paths::Sandbox(), settingsPath, themeId,
-                                  cover, clip, std::to_wstring((unsigned long long)(uintptr_t)stop.h)})
+    for (const std::wstring &a : {std::wstring(i18n::Tag(i18n::Current())), log::Path(), root.empty() ? paths::Sandbox() : root, settingsPath, themeId,
+                                  cover, clipPath.empty() ? std::wstring() : clip, std::to_wstring((unsigned long long)(uintptr_t)stop.h)})
         command += L" " + Quote(a.empty() ? L"-" : a);
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
@@ -1115,8 +1238,9 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
                 SetEvent(stop.h);
                 cancelledAt = GetTickCount64();
             }
-            if (cancelledAt && GetTickCount64() - cancelledAt > kCancelGraceMs) {
-                ALOG(L"preview: the child did not stop when asked; ending it");
+            // The cover alone is drawn in one go, which nothing stops, and leaves nothing to tidy.
+            if (cancelledAt && (clipPath.empty() || GetTickCount64() - cancelledAt > kCancelGraceMs)) {
+                if (!clipPath.empty()) ALOG(L"preview: the child did not stop when asked; ending it");
                 TerminateJobObject(job.h, 1);
                 return;
             }
@@ -1164,8 +1288,9 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
         return fail(L"");
     }
     if (!made.ok) return fail(made.error);
-    // Both made: into place, the clip last.
+    // All made: into place, the clip last.
     for (const auto &[from, to] : {std::make_pair(cover, coverPath), std::make_pair(clip, clipPath)}) {
+        if (to.empty()) continue;
         if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED)) {
             ALOG(L"preview: %s cannot be written (%lu)", to.c_str(), GetLastError());
             DeleteFileW(coverPath.c_str());
@@ -1209,9 +1334,9 @@ int RunChild(const std::vector<std::wstring> &args) {
             }
     });
     const ULONGLONG started = GetTickCount64();
-    Made made = Cover(settings, themeId, DiskStore(), coverPath);
+    Made made = Cover(settings, themeId, DiskStore(), coverPath, clipPath.empty());
     const double coverSeconds = (GetTickCount64() - started) / 1000.0;
-    if (made.ok) {
+    if (made.ok && !clipPath.empty()) {
         int last = -1;
         made = Clip(settings, themeId, DiskStore(), clipPath, cancel, [&](double f) {
             const int permille = (int)(std::clamp(f, 0.0, 1.0) * 1000);
@@ -1222,7 +1347,10 @@ int RunChild(const std::vector<std::wstring> &args) {
     }
     quit = true;
     watcher.join();
-    if (made.ok) {
+    if (made.ok && clipPath.empty()) {
+        ALOG(L"preview: the cover made in %.1f s", coverSeconds);
+        Say(out, "ok");
+    } else if (made.ok) {
         ALOG(L"preview: made in %.1f s (the cover %.1f s), the clip encoded on the %s", (GetTickCount64() - started) / 1000.0,
              coverSeconds, made.hardware ? L"graphics card" : L"processor");
         if (made.hardware) Say(out, "hw");

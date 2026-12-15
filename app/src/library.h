@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -48,6 +49,17 @@ public:
     }
     // Rewrites settings.ini, which users may rewrite but not create.
     virtual bool WriteSettings(const std::wstring &text) const = 0;
+    // What tells one theme.xml of a theme from a later one. An installed theme's never changes; a project's
+    // does whenever the layers of its picture do (projects.h).
+    virtual uint64_t ThemeStamp(const std::wstring &theme) const {
+        (void)theme;
+        return 0;
+    }
+    // Whether the theme's layers may pass one another: the picture they are of is being made, and follows.
+    virtual bool LayersPass(const std::wstring &theme) const {
+        (void)theme;
+        return false;
+    }
     // What tells one writing of settings.ini from another: its last write time and size. 0 when there
     // is none, or nothing to tell.
     virtual uint64_t SettingsStamp() const { return 0; }
@@ -101,6 +113,9 @@ public:
 
     const animelogon::Settings &settings() const { return set_; }
     const std::vector<animelogon::ThemeEntry> &themes() const { return themes_; }
+    // The same in the order the person arranged them in (settings.h `theme_order`), which is the one the
+    // page is given them in; those they never placed come last, as they are in themes().
+    std::vector<const animelogon::ThemeEntry *> Arranged() const;
     const std::vector<animelogon::WallpaperInfo> &wallpapers() const { return wallpapers_; }
     const std::vector<animelogon::ComponentEntry> &components() const { return components_; }
     const Stores &stores() const { return stores_; }
@@ -111,6 +126,7 @@ public:
     std::wstring Current() const;
     const animelogon::rotation::State &rotation() const { return rotation_; }
     // The theme as installed, and as shown: with settings.ini's overrides applied.
+    // A plugin's with the layers of its picture as installed (theme.h TakePluginLayers).
     animelogon::theme::Theme Own(const std::wstring &id) const;
     animelogon::theme::Theme Edited(const std::wstring &id) const;
     // The plugin a theme is bound to: the id of the plugin its theme.xml names as its wallpaper, or
@@ -206,7 +222,7 @@ public:
     // Every library file id (files.h) a theme or settings.ini names, as the elevated side's tidying
     // counts them (store.h RemoveUnnamedFiles): each installed theme's component values as it is
     // shown, its music and its own greeting's sounds, and every value settings.ini holds for any theme, installed or not, its
-    // wallpaper's, greeting sounds and music included.
+    // wallpaper's, greeting sounds and music included; and the shapes of each theme's layers.
     std::set<std::wstring> NamedFiles() const;
 
     // --- the theme open on its page ----------------------------------------------------------
@@ -225,9 +241,10 @@ public:
     bool SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture = 0);
     bool ClearValues(const std::wstring &instance, const std::vector<std::wstring> &keys, int gesture = 0);
     bool SetVisible(const std::wstring &instance, bool visible);
-    // Adds an instance of `component`, drawn over all the others; returns its id, or empty when the
-    // theme has no room.
-    std::wstring AddInstance(const std::wstring &component);
+    // Adds an instance of `component`, drawn over all the others and the theme's layers, or at place `to`
+    // of the stack it is then in, as MoveTo counts and holds it; returns its id, or empty when the theme
+    // has no room.
+    std::wstring AddInstance(const std::wstring &component, std::optional<size_t> to = std::nullopt);
     // The open theme's plugin's parts (plugin.h Instance): adds the next instance of part `part`,
     // returning its id (empty when the part holds as many as it may), or removes an instance the
     // person added, with everything kept for it. Each a step to undo.
@@ -235,7 +252,7 @@ public:
     bool RemovePart(const std::wstring &instance);
     // The same on any installed theme, from the component library: a step to undo only when it
     // is the open theme. settings.ini is not saved here.
-    std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component);
+    std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component, std::optional<size_t> to = std::nullopt);
 
     // --- the component library ----------------------------------------------------------------
     // Remembers an imported component as installed on its own (settings.h `standalone_components`),
@@ -249,12 +266,24 @@ public:
     // The theme an imported component came with: the first installed theme whose theme.xml names it,
     // unless the person installed it on their own. Empty for a built-in one and for one on its own.
     std::wstring BroughtBy(const std::wstring &component) const;
+    // Whether an installed plugin brought it to the library, or the theme it came with is a plugin's.
+    bool CameWithPlugin(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
-    // Draws the open theme's instances in the order `ids` gives, the one at the bottom first (settings.h
-    // ThemeOverrides::order). `ids` names each instance once, hidden ones too, and nothing else.
-    // False, and nothing changes, when it does not, or when it is the order they have now.
-    bool SetOrder(const std::vector<std::wstring> &ids);
+    // Moves one item of the open theme's stack, a component or a layer by its id, to place `to` of it,
+    // counted from the bottom and held to where the item may go (theme.h MoveRange, Moved), which
+    // ThemeOverrides::order keeps (settings.h). False, and
+    // nothing changes, when there is no such item or it is there already.
+    bool MoveTo(const std::wstring &item, size_t to);
+    // An item of a theme's stack (theme.h Theme::Stack), and where it may go: the places from `lowest` to
+    // `highest`, and where one step takes it, which passes the next item that is drawn there and any hidden
+    // ones on the way, or goes to that end where none is; its own place where it can go no further.
+    struct StackItem {
+        std::wstring id;
+        bool layer = false;
+        size_t lowest = 0, highest = 0, backward = 0, forward = 0;
+    };
+    std::vector<StackItem> StackOf(const animelogon::theme::Theme &edited) const;
     // Gives each theme of `targets` the open theme's components as they are now: the same
     // components, shown or hidden alike, with the same values, drawn in the same order. A target keeps its wallpaper, its fit
     // and focal point, its brightness and blur and its wake transition; the components and adjustments it had are replaced. The targets do
@@ -319,6 +348,9 @@ public:
     bool Reset();
     bool Undo();
     bool Redo();
+    // Puts back what the edits of a gesture did, when they were the last: there is then no step of it, and what
+    // could be redone before it still can. False when it did nothing.
+    bool Cancel(int gesture);
     bool CanUndo() const { return !undo_.empty(); }
     bool CanRedo() const { return !redo_.empty(); }
 
@@ -332,6 +364,9 @@ public:
     void WriteLibrary(json::Writer &w) const;
     // The open theme in detail, or null.
     void WriteOpen(json::Writer &w) const;
+    // A scene's settings as the theme page shows them, with `values` the person's: `settings`, each in the window's
+    // language, with its value, whether it was changed, and whether it is shown.
+    void WriteSceneSettings(json::Writer &w, const animelogon::scenegraph::Document &doc, const animelogon::scenegraph::Values &values) const;
     // A wallpaper's name as the page shows it, in the window's language: a plugin's as its plugin.xml
     // gives it.
     std::wstring WallpaperName(const std::wstring &ref) const;
@@ -346,6 +381,9 @@ private:
     // Keeps `o.order` (for theme `id`) to the instances there are, all of them, or drops it where it is
     // the order they would be drawn in without it.
     void TidyOrder(const std::wstring &id, animelogon::ThemeOverrides *o) const;
+    // The order (ThemeOverrides::order) that has `item` of theme `id` at place `to` of its stack, as MoveTo
+    // moves it. Empty when it has no such item.
+    std::vector<std::wstring> OrderWith(const std::wstring &id, const std::wstring &item, size_t to) const;
     void Touched(const std::wstring &id);
     // The overrides that give theme `target` the instances `want`, keeping the rest of its own.
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,
@@ -374,7 +412,7 @@ private:
     std::vector<animelogon::WallpaperInfo> wallpapers_;
     std::vector<animelogon::ComponentEntry> components_;
     // Read from the stores once per Reload.
-    mutable std::map<std::wstring, animelogon::theme::Theme> owns_;
+    mutable std::map<std::wstring, std::pair<uint64_t, animelogon::theme::Theme>> owns_;  // with its ThemeStamp
     mutable std::map<std::wstring, animelogon::skin::Skin> skins_;
     // Revision: the version of the last change to a theme, or to what every theme shares.
     unsigned version_ = 0, sharedVersion_ = 0;
@@ -382,6 +420,7 @@ private:
 
     std::wstring open_;
     std::vector<animelogon::ThemeOverrides> undo_, redo_;
+    std::vector<animelogon::ThemeOverrides> dropped_;  // what could be redone before the last step
     int gesture_ = 0;
 };
 

@@ -16,8 +16,14 @@
 //   furnished   as frames; woken, it takes the components it is handed (Command::furniture), says
 //               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
 //               (Status::furniture 1000), before it takes over
+//   layers      as frames, with a cover in front when one is asked for (Command::layerCount): from x = a
+//               quarter of the width on layer 0 or one over it, from half of it on layer 1, all of it there;
+//               of five layers or more the fifth is there too from three quarters on, and all that lie under it.
+//               Woken, it takes what it is handed under each layer and over them all, and says
+//               "under=<first texel>,<first texel> over=<first texel>", "-" for a texture not handed over
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
 //               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
+//   device      as frames, its room "device=<Command::soundDevice, as UTF-8>"
 //   stills      as frames; given --still-out, after its 3rd frame and again after its 30th it writes a
 //               still there as host mode may (Status::stillSequence): BGRA (revision & 255, 0x40, 0x80,
 //               255), revision 7 then 8, room "lit-7" then "lit-8", each written under another name
@@ -32,12 +38,18 @@
 // With --prepare it keeps a revision in --state's "revision" file, moved on by an advance (and by the
 // first call), names the room "room-<revision>", and writes the still to --still-out as a 32-bit
 // top-down BMP of BGRA (revision & 255, 0x40, 0x80, 255) with biSizeImage 0, as the real engine does.
+// With a layerCount it writes the still's cover first, at --still-out with `.cover` after it, as layers' cover,
+// and with more than four that of the rest with `.cover2`.
 //   badstill    the still is half as wide as asked
 //   unprepared  exits 0 without saying it prepared
 //   again       asks for its room drawn again in 90 s (Status::prepareAgainMs)
+//
+// With `--hold <file> <held> <wanted> <release>` it is no engine: it holds the file for heldfile.h, the
+// last three being inherited events.
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_4.h>
+#include <winioctl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -68,14 +80,13 @@ bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDX
            SUCCEEDED(t->As(&*mutex)) && SUCCEEDED(device->CreateRenderTargetView(t->Get(), nullptr, &*rtv));
 }
 
-// The components handed over at the wake (Command::furniture), taken as an engine that draws them
-// takes them: key 1, a copy, key 0. Says their first texel in the room, and that it draws them.
-void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
-    if (cmd->size < offsetof(ipc::Command, furniture) + sizeof(cmd->furniture) || !cmd->furniture) return;
+// Components handed over at the wake, taken as an engine that draws them takes them: key 1, a copy, key 0.
+// Their first texel; false when there are none.
+bool Handed(ID3D11Device *device, ID3D11DeviceContext *context, uint64_t handle, uint32_t *first) {
     ComPtr<ID3D11Texture2D> t, copy;
     ComPtr<IDXGIKeyedMutex> mutex;
     ComPtr<ID3D11RenderTargetView> rtv;
-    if (!Open(device, (HANDLE)(uintptr_t)cmd->furniture, &t, &mutex, &rtv) || mutex->AcquireSync(1, 1000) != S_OK) return;
+    if (!Open(device, (HANDLE)(uintptr_t)handle, &t, &mutex, &rtv) || mutex->AcquireSync(1, 1000) != S_OK) return false;
     D3D11_TEXTURE2D_DESC d{};
     t->GetDesc(&d);
     d.BindFlags = 0;
@@ -92,19 +103,53 @@ void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Comm
         }
     }
     mutex->ReleaseSync(0);
+    *first = texel;
+    return true;
+}
+
+// Says the first texel of Command::furniture in the room, and that it draws them.
+void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
+    uint32_t texel = 0;
+    if (cmd->size < offsetof(ipc::Command, furniture) + sizeof(cmd->furniture) || !Handed(device, context, cmd->furniture, &texel)) return;
     snprintf(st->room, sizeof(st->room), "furniture=%08x", texel);
     InterlockedExchange(&st->furniture, 1000);
 }
 
+// The same of those under each of two layers too.
+void FurnishLayers(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
+    char said[3][12];
+    const uint64_t handed[3] = {cmd->under[0], cmd->under[1], cmd->furniture};
+    for (int i = 0; i < 3; ++i) {
+        uint32_t texel = 0;
+        if (Handed(device, context, handed[i], &texel)) snprintf(said[i], sizeof(said[i]), "%08x", texel);
+        else strcpy_s(said[i], "-");
+    }
+    memset(st->room, 0, sizeof(st->room));
+    snprintf(st->room, sizeof(st->room), "under=%s,%s over=%s", said[0], said[1], said[2]);
+    InterlockedExchange(&st->furniture, 1000);
+}
+
+// The cover of `layers`, the `n`th picture of it for `count` layers, as a pixel at `x` of `w` has it: R for both
+// layers, G for the upper alone; the fifth is R of the second picture, over all four of the first.
+uint32_t CoverAt(UINT x, UINT w, uint32_t count, uint32_t n) {
+    const bool fifth = count > 4 && x >= w / 4 * 3;
+    if (n) return fifth ? 0x00ff0000u : 0;
+    return fifth ? 0xffffffffu : (x >= w / 4 ? 0x00ff0000u : 0) | (x >= w / 2 ? 0x0000ff00u : 0);
+}
+
 // A 32-bit top-down BMP of w x h, every pixel BGRA (blue, 0x40, 0x80, 255), with biSizeImage 0, as the
-// real engine writes its stills.
-bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue) {
+// real engine writes its stills; or with `layers` the `n`th picture of their cover.
+bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue, uint32_t layers = 0, uint32_t n = 0) {
     std::vector<BYTE> px((size_t)w * h * 4);
     for (size_t i = 0; i < px.size(); i += 4) {
         px[i] = blue;
         px[i + 1] = 0x40;
         px[i + 2] = 0x80;
         px[i + 3] = 255;
+    }
+    for (size_t i = 0; layers && i < px.size(); i += 4) {
+        const uint32_t c = CoverAt((UINT)(i / 4 % w), w, layers, n);
+        memcpy(&px[i], &c, 4);
     }
     BITMAPFILEHEADER fh{};
     BITMAPINFOHEADER ih{};
@@ -138,9 +183,44 @@ void HostStill(ipc::Status *st, const std::wstring &out, UINT w, UINT h, LONG re
     InterlockedIncrement(&st->stillSequence);
 }
 
+// Holds `path` with a batch oplock: whoever opens it waits until this handle closes. Sets `held` once it
+// does, `wanted` when somebody waits, and lets go at `release`, or 30 s after it started.
+int Hold(const wchar_t *path, HANDLE held, HANDLE wanted, HANDLE release) {
+    const ULONGLONG until = GetTickCount64() + 30000;
+    const auto left = [&] {
+        const ULONGLONG now = GetTickCount64();
+        return now < until ? (DWORD)(until - now) : 0;
+    };
+    OVERLAPPED broken{};
+    broken.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE file = INVALID_HANDLE_VALUE;
+    // The lock is refused while anybody else has the file open, as a virus scanner may for a moment.
+    for (bool locked = false; !locked;) {
+        file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        DWORD bytes = 0;
+        locked = file != INVALID_HANDLE_VALUE && !DeviceIoControl(file, FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0, &bytes, &broken) &&
+                 GetLastError() == ERROR_IO_PENDING;
+        if (locked) break;
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        if (!left() || WaitForSingleObject(release, 50) == WAIT_OBJECT_0) return 1;
+    }
+    SetEvent(held);
+    const HANDLE either[] = {release, broken.hEvent};
+    if (WaitForMultipleObjects(2, either, FALSE, left()) == WAIT_OBJECT_0 + 1) {
+        SetEvent(wanted);
+        WaitForSingleObject(release, left());
+    }
+    CloseHandle(file);
+    return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 6 && !wcscmp(argv[1], L"--hold")) {
+        const auto event = [&](int i) { return (HANDLE)(uintptr_t)_wcstoui64(argv[i], nullptr, 10); };
+        return Hold(argv[2], event(3), event(4), event(5));
+    }
     std::wstring behave = L"frames", state, stillOut;
     bool prepare = false, told = false;
     std::vector<HANDLE> handles;
@@ -176,6 +256,15 @@ int wmain(int argc, wchar_t **argv) {
         snprintf(st->room, sizeof(st->room), "shared=%d", GetConsoleProcessList(attached, 8) >= 2 ? 1 : 0);
         behave = L"frames";
     }
+    if (behave == L"device") {
+        memset(st->room, 0, sizeof(st->room));
+        const size_t n = wcsnlen(cmd->soundDevice, ipc::kSoundDeviceMax);
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, cmd->soundDevice, (int)n, nullptr, 0, nullptr, nullptr);
+        std::string text = "device=" + std::string((size_t)std::max(bytes, 0), '\0');
+        if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, cmd->soundDevice, (int)n, &text[7], bytes, nullptr, nullptr);
+        memcpy(st->room, text.data(), std::min(text.size(), sizeof(st->room) - 1));
+        behave = L"frames";
+    }
     if (prepare) {
         if (stillOut.empty() || state.empty() || !cmd->width || !cmd->height || cmd->mode != (uint32_t)ipc::Mode::Prepare)
             return (int)ipc::kExitBadCall;
@@ -200,6 +289,8 @@ int wmain(int argc, wchar_t **argv) {
         st->roomRevision = revision;
         if (behave == L"again") st->prepareAgainMs = 90000;
         const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
+        for (uint32_t n = 0; n < ipc::CoversOf(cmd->layerCount); ++n)
+            if (!WriteStill(stillOut + ipc::kCoverSuffixes[n], w, h, 0, cmd->layerCount, n)) return 1;
         if (!WriteStill(stillOut, w, h, (BYTE)(revision & 255))) return 1;
         if (behave != L"unprepared") InterlockedExchange(&st->state, ipc::kPrepared);
         return 0;
@@ -208,11 +299,12 @@ int wmain(int argc, wchar_t **argv) {
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, front;
-    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex;
-    ComPtr<ID3D11RenderTargetView> backRtv, frontRtv;
+    ComPtr<ID3D11Texture2D> back, front, cover2;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, cover2Mutex;
+    ComPtr<ID3D11RenderTargetView> backRtv, frontRtv, cover2Rtv;
     if (handles.size() < 4 || !Device(cmd->adapter, &device) || !Open(device.Get(), handles[2], &back, &backMutex, &backRtv) ||
-        !Open(device.Get(), handles[3], &front, &frontMutex, &frontRtv)) {
+        !Open(device.Get(), handles[3], &front, &frontMutex, &frontRtv) ||
+        (cmd->layerCount > 4) != Open(device.Get(), (HANDLE)(uintptr_t)cmd->cover2, &cover2, &cover2Mutex, &cover2Rtv)) {
         st->state = ipc::kFailed;
         wcscpy_s(st->error, L"the fake engine could not open the textures");
         return (int)ipc::kExitNoDevice;
@@ -232,6 +324,7 @@ int wmain(int argc, wchar_t **argv) {
             woken = true;
             st->wakeSeen = cmd->wake;
             if (behave == L"furnished") Furnish(device.Get(), context.Get(), cmd, st);
+            if (behave == L"layers") FurnishLayers(device.Get(), context.Get(), cmd, st);
             st->tookOverTick = tookOverAt = GetTickCount64();
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);
@@ -276,8 +369,17 @@ int wmain(int argc, wchar_t **argv) {
                 context->Flush();
                 frontMutex->ReleaseSync(1);
             }
+            const bool withCover = behave == L"layers" && cmd->layerCount && frontMutex->AcquireSync(0, 0) == S_OK;
+            for (uint32_t n = 0; withCover && n < ipc::CoversOf(cmd->layerCount); ++n) {
+                if (n && cover2Mutex->AcquireSync(0, 0) != S_OK) continue;
+                std::vector<uint32_t> cover((size_t)cmd->width * cmd->height);
+                for (size_t i = 0; i < cover.size(); ++i) cover[i] = CoverAt((UINT)(i % cmd->width), cmd->width, cmd->layerCount, n);
+                context->UpdateSubresource((n ? cover2 : front).Get(), 0, nullptr, cover.data(), cmd->width * 4, 0);
+                context->Flush();
+                (n ? cover2Mutex : frontMutex)->ReleaseSync(1);
+            }
             context->Flush();
-            st->front = withFront ? 1 : 0;
+            st->front = withFront ? 1 : withCover ? 2 : 0;
             backMutex->ReleaseSync(1);
             ++frame;
             InterlockedIncrement(&st->frames);

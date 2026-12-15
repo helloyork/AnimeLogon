@@ -3,6 +3,7 @@ add_library(animelogon_common STATIC
     src/alc.cpp
     src/alcmanifest.cpp
     src/alcplaces.cpp
+    src/alcgroups.cpp
     src/alcrender.cpp
     src/alctext.cpp
     src/audiocapture.cpp
@@ -25,6 +26,7 @@ add_library(animelogon_common STATIC
     src/hanforms.cpp
     src/music.cpp
     src/i18n.cpp
+    src/layers.cpp
     src/image.cpp
     src/instance.cpp
     src/library.cpp
@@ -42,18 +44,33 @@ add_library(animelogon_common STATIC
     src/others.cpp
     src/package.cpp
     src/paths.cpp
+    src/paint_area.cpp
+    src/paint_cut.cpp
+    src/paint_flow.cpp
+    src/paint_guide.cpp
+    src/paint_keep.cpp
+    src/paint_pick.cpp
+    src/paint_stroke.cpp
     src/pattern.cpp
     src/places.cpp
     src/plugin.cpp
     src/psl.cpp
     src/resolve.cpp
+    src/rig_asset.cpp
+    src/rig_mesh.cpp
+    src/rig_pose.cpp
+    src/rig_surface.cpp
+    src/rig_weights.cpp
     src/rotation.cpp
+    src/making.cpp
+    src/childjobs.cpp
     src/sandbox.cpp
     src/wallhealth.cpp
     src/webpak.cpp
     src/websettings.cpp
     src/sessiondata.cpp
     src/scenegraph.cpp
+    src/scenestage.cpp
     src/texture.cpp
     src/secure.cpp
     src/settings.cpp
@@ -64,6 +81,7 @@ add_library(animelogon_common STATIC
     src/spectrum.cpp
     src/text.cpp
     src/theme.cpp
+    src/timeformat.cpp
     src/wallpaper.cpp
     src/xml.cpp
     src/zones.cpp)

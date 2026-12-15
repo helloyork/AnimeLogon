@@ -99,7 +99,7 @@ TEST(WorkshopTakesVideoProjectsOnly) {
 TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
     wchar_t temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring lib = std::wstring(temp) + L"animelogon-workshop-test";
+    const std::wstring lib = std::wstring(temp) + L"animelogon-workshop-test-" + std::to_wstring(GetCurrentProcessId());
     animelogon::secure::RemoveTree(lib);
     const std::wstring content = lib + L"\\steamapps\\workshop\\content\\431960";
     const std::wstring mine = lib + L"\\steamapps\\common\\wallpaper_engine\\projects\\myprojects";

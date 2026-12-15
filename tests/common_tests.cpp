@@ -11,6 +11,8 @@
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
 #include "animelogon/gpu.h"
+#include "animelogon/library.h"
+#include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -20,6 +22,19 @@
 #include "transcode.h"
 
 using namespace animelogon;
+
+// The service starts with an early group only from the drive Windows is on (machine.h).
+TEST(ServiceGroupOnlyOnTheWindowsDrive) {
+    wchar_t windows[MAX_PATH]{};
+    CHECK(GetSystemWindowsDirectoryW(windows, MAX_PATH) > 0);
+    const std::wstring own(1, windows[0]), other = towupper(windows[0]) == L'D' ? L"E" : L"D";
+    const std::wstring lower(1, (wchar_t)towlower(windows[0]));
+    CHECK(std::wstring(machine::ServiceGroup(own + L":\\Program Files\\AnimeLogon\\launcher.exe")) == L"ProfSvc_Group");
+    CHECK(std::wstring(machine::ServiceGroup(lower + L":\\AnimeLogon\\launcher.exe")) == L"ProfSvc_Group");
+    CHECK(std::wstring(machine::ServiceGroup(other + L":\\AnimeLogon\\launcher.exe")).empty());
+    CHECK(std::wstring(machine::ServiceGroup(L"\\\\server\\share\\launcher.exe")).empty());
+    CHECK(std::wstring(machine::ServiceGroup(L"")).empty());
+}
 
 TEST(ParseIntRejectsGarbage) {
     long long v = 0;
@@ -361,7 +376,7 @@ int main(int argc, char **argv) {
     }
     // The strings in the language the expectations are written in, whatever this machine shows.
     i18n::Use(i18n::Lang::ZhHans);
-    return check::RunAll();
+    return check::RunAll(argc, argv);
 }
 
 TEST(SettingsKeepHowScenesAreDrawn) {
@@ -424,7 +439,7 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
 
     // The entries are named by the program's full path: the lock screen's first, then the settings
     // app's; one that keeps only other settings says nothing about the card.
-    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu";
+    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu-" + std::to_wstring(GetCurrentProcessId());
     RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
     HKEY hive = nullptr, entries = nullptr;
     CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, scratch.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &hive, nullptr) == ERROR_SUCCESS);
@@ -440,9 +455,20 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
     CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
     put(L"overlay.exe", L"GpuPreference=1;");
     CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    // With the programs once on the library's drive: what was given them there counts until the ones
+    // where they are now are given something.
+    library::UseForTests(L"Q:\\AnimeLogon\\Library");
+    const std::wstring before = L"GpuPreference=2;";
+    RegSetValueExW(entries, L"Q:\\AnimeLogon\\overlay.exe", 0, REG_SZ, reinterpret_cast<const BYTE *>(before.c_str()), (DWORD)((before.size() + 1) * sizeof(wchar_t)));
+    CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    for (const wchar_t *program : {L"overlay.exe", L"animelogon.exe"}) RegDeleteValueW(entries, (paths::ModuleDir() + program).c_str());
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    library::UseForTests(L"");
+    CHECK(gpu::WindowsPreference(hive) == Preference::None);
     RegCloseKey(entries);
     RegCloseKey(hive);
     RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\AnimeLogonTests");  // only once no other run's key is under it
 
     // A card this computer does not have is passed over for what Windows' settings ask.
     std::wstring why;
@@ -547,10 +573,11 @@ TEST(SettingsKeepTheTrayAndTheRecentThemes) {
     s.tray = false;
     s.trayRecent = 8;
     s.recent = {L"0123456789abcdef", L"default"};
+    s.themeOrder = {L"default", L"0123456789abcdef"};
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
-    CHECK(!t.tray && t.trayRecent == 8 && t.recent == s.recent);
+    CHECK(!t.tray && t.trayRecent == 8 && t.recent == s.recent && t.themeOrder == s.themeOrder);
     // What is not a theme's id is left out, the rest kept in order once; a count out of range
     // keeps the default.
     problems.clear();

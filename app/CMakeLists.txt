@@ -35,6 +35,26 @@ configure_file(src/web.rc.in ${CMAKE_CURRENT_BINARY_DIR}/web.rc @ONLY)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/web.rc PROPERTIES
     OBJECT_DEPENDS "${APP_WEB_DIR}/index.html;${APP_WEB_DIR}/app.css;${APP_WEB_DIR}/app.js")
 
+# The examples the Editor offers (src/examples.h), every file of theirs: beside the programs, where the program reads
+# them, as install.exe puts them in the install directory (installer/CMakeLists.txt, which goes by this list).
+set(example_files
+    lake.jpg lake/scene.xml lake/lake.jpg lake/water.png
+    aurora.jpg aurora/scene.xml aurora/sky.jpg aurora/stars.png aurora/light.png
+    snow.jpg snow/scene.xml snow/forest.jpg snow/mist.jpg snow/behind.png)
+set(example_copies "")
+foreach(file IN LISTS example_files)
+    set(from ${PROJECT_SOURCE_DIR}/res/examples/${file})
+    # Said here and by name: the Editor leaves out an example that is not whole, so a release would lose it quietly.
+    if(NOT EXISTS ${from})
+        message(FATAL_ERROR "A file of the Editor's examples is missing: ${from}")
+    endif()
+    set(to ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/examples/${file})
+    add_custom_command(OUTPUT ${to} COMMAND ${CMAKE_COMMAND} -E copy_if_different ${from} ${to} DEPENDS ${from} VERBATIM)
+    list(APPEND example_copies ${to})
+endforeach()
+add_custom_target(example_files DEPENDS ${example_copies})
+set(ANIMELOGON_EXAMPLE_FILES ${example_files} PARENT_SCOPE)
+
 set(config_src ${PROJECT_SOURCE_DIR}/config/src)
 animelogon_add_executable(app WIN32 LOCALES
     OUTPUT_NAME animelogon
@@ -44,20 +64,32 @@ animelogon_add_executable(app WIN32 LOCALES
         src/agentbackends.cpp
         src/agentpictures.cpp
         src/agentsession.cpp
+        src/answering.cpp
         src/componentlogs.cpp
         src/arguments.cpp
         src/diagnostics.cpp
         src/diagnostics_text.cpp
         src/frame.cpp
+        src/framepixels.cpp
         src/greeting.cpp
         src/feedcards.cpp
         src/feeddata.cpp
         src/host.cpp
+        src/effectthumbs.cpp
+        src/examples.cpp
+        src/host_area.cpp
+        src/host_effects.cpp
         src/host_feed.cpp
+        src/host_presets.cpp
         src/host_preview.cpp
+        src/host_project.cpp
+        src/host_publish.cpp
+        src/host_rig.cpp
+        src/host_stage.cpp
         src/host_steam.cpp
         src/library.cpp
         src/livepanels.cpp
+        src/livestage.cpp
         src/previewyield.cpp
         src/lockscreen.cpp
         src/locksession.cpp
@@ -65,11 +97,27 @@ animelogon_add_executable(app WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
+        src/parts.cpp
         src/pictures.cpp
+        src/presetstore.cpp
         src/placesearch.cpp
         src/callcli.cpp
+        src/eyefinder.cpp
+        src/eyemaker.cpp
         src/json.cpp
+        src/projectfolder.cpp
+        src/projectbuild.cpp
+        src/projects.cpp
+        src/inflate.cpp
+        src/psdfile.cpp
+        src/psdproject.cpp
         src/resources.cpp
+        src/rigedit.cpp
+        src/rigpaint.cpp
+        src/scenedrag.cpp
+        src/sceneedit.cpp
+        src/strand.cpp
+        src/scenestill.cpp
         src/stagedcapabilities.cpp
         src/steam_authors.cpp
         src/steam_client.cpp
@@ -81,6 +129,8 @@ animelogon_add_executable(app WIN32 LOCALES
         src/traymenu.cpp
         src/webpreview.cpp
         src/workshop.cpp
+        src/workshop_item.cpp
+        src/workshop_publish.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp
         ${config_src}/store.cpp
@@ -97,9 +147,10 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"
     LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
-         dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
-# steam/src for the app id the Steam helper is started with (appid.h), the only file of it used here.
+         crypt32 dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
+# steam/src for the app id the Steam helper is started with (appid.h) and the Workshop's age ratings (rating.h).
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
+add_dependencies(app example_files)
 # A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:
 # with the overlay's own header-only pieces of it (looping.h, soundloop.h, nv12.h).
 set_source_files_properties(src/themepreview.cpp PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)

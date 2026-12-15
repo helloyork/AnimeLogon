@@ -1,0 +1,12 @@
+# The renderer's video memory after many mask patches and whole pictures:
+#   scene_preview --live tools/live/memory.txt <output directory>
+open generated 3840 2160
+run 2 at 10: mark; paint hair 240; settle hair
+memory at the start
+run 300 at 60: paint hair 240
+memory after 300 mask patches
+run 1 at 1: settle hair
+run 100 at 10: replace back; replace hero; mark
+report while whole pictures are replaced
+memory after 100 turns of two pictures replaced
+compare

@@ -134,6 +134,8 @@ public:
     // The glass `instance` last drew in slot `slot` (SkinView::Glasses): drawn over nothing, as the
     // lock-screen preview draws it, the page draws it over its wallpaper.
     std::vector<animelogon::SkinView::Glass> Glasses(size_t instance, size_t slot) const;
+    // What `instance` is laid over what is under it with (skin::BlendOf), for the page to blend it there.
+    animelogon::skin::Blend Blend(size_t instance) const;
 
     // A sound to play: the file it is kept in, and how loud, 0..1.
     struct Sound {

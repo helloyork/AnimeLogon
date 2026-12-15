@@ -31,6 +31,8 @@ namespace {
 // app's (app/web/src/styles/tokens.css): a 4 px grid, 32 px controls, 6 px corners.
 constexpr float kWidth = 640, kHeight = 480;
 constexpr float kPad = 36, kFooter = 68, kButtonH = 32, kButtonMinW = 96, kButtonPadX = 20, kGap = 8;
+// A menu's glyph, and where its label starts: after the glyph and a gap.
+constexpr float kMenuGlyph = 16, kMenuLabelX = 12 + kMenuGlyph + kGap;
 constexpr float kTitleTop = 28, kRadius = 6;
 
 D2D1_COLOR_F Hex(unsigned rgb, float a = 1) {
@@ -105,6 +107,7 @@ struct Builder::Item {
     bool primary = false, enabled = true, checked = false, link = false, radio = false;
     float gap = 0;
     double fraction = 0;
+    wchar_t glyph = 0;
 };
 
 void Builder::Title(const std::wstring &text) { items_.push_back(std::make_shared<Item>(Item{Kind::Title, text})); }
@@ -113,9 +116,10 @@ void Builder::Subtitle(const std::wstring &text, Tone tone) {
     i->tone = tone;
     items_.push_back(i);
 }
-void Builder::HeaderMenu(int id, const std::wstring &label, const std::wstring &name) {
+void Builder::HeaderMenu(int id, const std::wstring &label, const std::wstring &name, wchar_t glyph) {
     auto i = std::make_shared<Item>(Item{Kind::HeaderMenu, label, name});
     i->id = id;
+    i->glyph = glyph;
     items_.push_back(i);
 }
 void Builder::Para(const std::wstring &text, Tone tone) {
@@ -197,6 +201,7 @@ struct Control {
     D2D1_RECT_F rect{};
     std::wstring label, detail;
     bool enabled = true, checked = false;
+    wchar_t glyph = 0;  // before a menu's label
 };
 
 // Something painted on the window itself.
@@ -436,8 +441,9 @@ void Window::Rebuild() {
     float menuW = 0;
     for (auto &it : b.items_)
         if (it->kind == Kind::HeaderMenu) {
-            menuW = std::max(kButtonMinW, m.TextWidth(it->text, m.button.Get()) + kButtonPadX + 28);
+            menuW = std::max(kButtonMinW, kMenuGlyph + kGap + m.TextWidth(it->text, m.button.Get()) + kButtonPadX + 28);
             Control c{it->id, ControlKind::Menu, D2D1::RectF(right - menuW, y + 2, right, y + 2 + kButtonH), it->text, it->detail};
+            c.glyph = it->glyph;
             m.controls.push_back(c);
         }
     for (auto &it : b.items_) {
@@ -775,10 +781,11 @@ LRESULT Window::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 RoundRect(t, all, kRadius, fill.Get(), stroke.Get());
             }
             if (c->kind == ControlKind::Menu) {
-                ComPtr<IDWriteTextLayout> l = m.Layout(c->label, m.button.Get(), w - 12 - 28, h);
-                t->DrawTextLayout(D2D1::Point2F(12, 0), l.Get(), text.Get());
-                const wchar_t chevron[2] = {kGlyphChevron, 0};
+                ComPtr<IDWriteTextLayout> l = m.Layout(c->label, m.button.Get(), w - kMenuLabelX - 28, h);
+                t->DrawTextLayout(D2D1::Point2F(kMenuLabelX, 0), l.Get(), text.Get());
+                const wchar_t glyph[2] = {c->glyph, 0}, chevron[2] = {kGlyphChevron, 0};
                 text->SetColor(p.text2);
+                t->DrawTextW(glyph, 1, m.icon.Get(), D2D1::RectF(12, 0, 12 + kMenuGlyph, h), text.Get());
                 t->DrawTextW(chevron, 1, m.iconSmall.Get(), D2D1::RectF(w - 28, 0, w - 8, h), text.Get());
             } else {
                 ComPtr<IDWriteTextLayout> l = m.Layout(c->label, m.button.Get(), w, h);

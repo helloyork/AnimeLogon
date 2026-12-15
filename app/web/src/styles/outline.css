@@ -1,0 +1,330 @@
+/* Everything a theme's lock screen is made of, top first (editor/Outline.tsx), the first section of a theme's
+   page; and the columns of the Editor, whose list is in scene.css. */
+
+/* A row of the stack: its icon box, outside its button, is its grip. Under the pointer, or
+   with the keyboard on it, it shows the grip's dots in place of the icon; the name is where the names
+   of the other lists are. Dragged, the row follows the pointer and those it passes make room. */
+.item > .grip { margin-left: var(--s2); padding: 0; border: 0; font: inherit; cursor: grab; touch-action: none; }
+.item > .grip + .go { padding-left: 2px; }
+.item > .grip .glyph { display: grid; place-items: center; }
+.item > .grip .dots { display: none; color: var(--text-2); }
+.item:hover > .grip .glyph, .item > .grip:focus-visible .glyph, .item.lifted > .grip .glyph { display: none; }
+.item:hover > .grip .dots, .item > .grip:focus-visible .dots, .item.lifted > .grip .dots { display: block; }
+.item > .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.list.reordering, .list.reordering * { cursor: grabbing; }
+.list.reordering > .item:not(.lifted) { background: transparent; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
+.list.reordering > .item.lifted { position: relative; z-index: 1; background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+@media (prefers-reduced-motion: reduce) { .list.reordering > .item:not(.lifted) { transition: none; } }
+/* A row of the one selected; a component that is not shown. */
+.stack > .item.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.item.hidden .tx, .item.hidden .glyph { opacity: .5; }
+
+/* The part of the wallpaper a layer is, over the rest of it, dimmed. */
+.layer-pic { position: relative; display: block; flex: none; width: 64px; height: 36px; overflow: hidden; border-radius: var(--r-xs); background: #000; }
+.layer-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mask-size: cover; mask-position: center; mask-repeat: no-repeat; }
+.layer-pic img:first-child { opacity: .22; filter: grayscale(1); }
+.layer-pic.plain { display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); }
+.layer-pic.layer-large { width: 100%; height: auto; aspect-ratio: 16 / 9; margin-bottom: var(--s3); border-radius: var(--r-sm); }
+
+/* A layer held at the next one: the line it is held at, and beside the list what holds it. */
+.stop-line { position: fixed; z-index: 5; height: 3px; border-radius: 2px; background: var(--warn); pointer-events: none; }
+.stop-tip:not(.sr) {
+  position: fixed;
+  z-index: 20;
+  padding: 4px 10px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 18, .92);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* --- on a theme's page --- */
+/* With layers, each a card of its own, the components are set in a little between them. */
+.outline { display: flex; flex-direction: column; gap: var(--s1); margin: 0 -4px; }
+.outline > .stack { margin: 0; gap: var(--s1); }
+.outline.layered > .stack > .item:not(.layer-row), .outline.layered > .add-row { margin-left: 14px; }
+.outline.layered > .add-row { width: calc(100% - 14px); }
+.outline .layer-row, .outline .ground { padding: 5px var(--s2) 5px 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-3); }
+.outline .layer-row:hover, .outline .layer-row.hover { background: var(--surface-hover); }
+.outline .layer-row.on { border-color: var(--accent); background: var(--surface-hover); }
+.outline .layer-row > .go { min-height: 36px; padding: 0; }
+.outline .layer-row .tx > :first-child, .outline .ground .tx > :first-child { font-weight: 600; }
+.stack > .item > .lgrip { display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-3); cursor: grab; touch-action: none; }
+.stack > .item:hover > .lgrip, .stack > .item.lifted > .lgrip { color: var(--text-1); }
+.stack > .item > .lgrip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.outline .list.reordering > .layer-row:not(.lifted) { background: var(--surface-3); }
+.outline .ground { gap: 10px; }
+.outline .ground .pic { flex: none; width: 64px; height: 36px; border-radius: var(--r-xs); object-fit: cover; background: #000; }
+.outline .ground .tx { font-size: 13px; line-height: 18px; }
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 var(--s3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+.add-row:hover { color: var(--text-1); background: var(--surface-3); }
+.add-row:disabled { opacity: .4; cursor: default; background: transparent; }
+.outline-copy { align-self: flex-start; }
+.wpchange { flex: none; display: flex; align-items: center; gap: var(--s1); }
+.ihead .top > .wpchange { margin-left: auto; }
+
+/* --- the Editor with a project open: the tools across the top, the list, the stage, what is selected all the
+   way down, and the timeline under the list and the stage --- */
+/* The columns as wide as they were dragged (editor/columns.tsx), but never so wide that they leave the stage
+   too little; --usual-* until then. The timeline as high as it was dragged, never so high that it leaves the
+   stage less than about 240 pixels; folded, its line of controls alone. */
+.project {
+  --usual-left: 232px;
+  --usual-right: 320px;
+  --usual-time: clamp(150px, 26vh, 300px);
+  --l: min(var(--left, var(--usual-left)), 26vw);
+  --r: min(var(--right, var(--usual-right)), 36vw);
+  --t: min(var(--time, var(--usual-time)), max(120px, calc(100vh - 400px)));
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: 44px minmax(0, 1fr) auto / var(--l) minmax(0, 1fr) var(--r);
+}
+.project.no-left { --l: 0px; }
+.project.no-right { --r: 0px; }
+.project.no-left > .layers, .project.no-right > .inspector { display: none; }
+.project > .toolstrip { grid-area: 1 / 1 / 2 / 4; }
+.project > .layers { grid-area: 2 / 1; }
+.project > .middle { grid-area: 2 / 2; }
+.project > .timeline { grid-area: 3 / 1 / 4 / 3; height: var(--t); }
+.project > .timeline.folded { height: auto; }
+.project > .inspector { grid-area: 2 / 3 / 4 / 4; }
+/* The edge a column shares with the stage: a line, with room around it to take hold of. The list's runs down
+   to the timeline, whose names are as wide as the list; what is selected runs all the way down. */
+.edge { position: absolute; top: 0; bottom: 0; z-index: 6; width: 9px; cursor: col-resize; touch-action: none; }
+/* Absolutely placed, each names both ends of its area: an end left out would be the page's edge. */
+.project > .edge.left { grid-area: 2 / 1 / 3 / 2; left: auto; right: -5px; }
+.project > .edge.right { grid-area: 2 / 3 / 4 / 4; left: -5px; }
+.edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background-color .12s; }
+.edge.right::after { left: 3px; }
+.edge:hover::after, .edge.held::after, .edge:focus-visible::after { width: 2px; background: var(--accent); }
+.edge:focus-visible { outline: none; }
+.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.toolstrip > .tools > * { flex: none; }
+.toolstrip .tool-options { display: flex; align-items: center; gap: var(--s1); }
+/* What gives way when the strip is narrower than what it holds (editor/BoneView.tsx useFit). */
+.toolstrip > .tools:not([data-fit="0"]) .word { display: none; }
+.toolstrip > .tools:is([data-fit="0"], [data-fit="1"]) > .tool-more,
+.toolstrip > .tools:is([data-fit="2"], [data-fit="3"]) > :is(.tool-options, .vsep),
+.toolstrip > .tools[data-fit="3"] > button[aria-pressed="false"] { display: none; }
+.pop.tools-pop { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); padding: var(--s3); }
+.pop.tools-pop .tool-row { display: flex; align-items: center; gap: var(--s1); }
+.pop.tools-pop .tool-row.wraps { flex-wrap: wrap; max-width: 320px; row-gap: var(--s2); }
+.pop.tools-pop .tool-field { margin-left: 0; }
+:is(.toolstrip, .tools-pop) .seg { flex: none; }
+:is(.toolstrip, .tools-pop) .seg button { flex: 1 0 auto; }
+.tool-field { display: flex; align-items: center; gap: 6px; margin-left: var(--s1); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.tool-field .select { min-width: 68px; }
+/* What folds the panels, side by side at the end of the strip: filled while its panel shows. */
+.toolstrip > .panels { flex: none; display: flex; gap: 2px; margin-left: auto; }
+.toolstrip > .panels > .fold { color: var(--text-2); }
+.toolstrip > .panels > .fold:hover { color: var(--text-1); }
+.toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+
+/* The timeline (editor/Timeline.tsx): a line of controls -- the buttons, the moment, how it plays, the length, automatic
+   keys, which tracks, the speed, the fold -- then the names of the tracks beside a ruler, and under them the dope
+   sheet (editor/DopeSheet.tsx), with the playhead running down through the ruler and the tracks. */
+.timeline {
+  --names: var(--l);
+  --key: #e8a33a;
+  --key-line: rgba(232, 163, 58, .55);
+  --still: #e8a33a;
+  --row-holder: color-mix(in srgb, var(--surface-2), transparent 30%);
+  --row-part: color-mix(in srgb, var(--surface-2), transparent 70%);
+  position: relative; z-index: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--bg);
+}
+@media (prefers-color-scheme: light) { .timeline { --key: #c7801a; --key-line: rgba(199, 128, 26, .55); --still: #c7801a; } }
+.project.no-left > .timeline { --names: 168px; }
+.time-line { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; height: 40px; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); overflow: hidden; }
+.timeline.folded .time-line { border-bottom: 0; }
+.time-line > * { flex: none; }
+.time-line > .grow { flex: 1; }
+.time-line .time-now, .time-line input.time-length {
+  width: 78px;
+  height: 26px;
+  margin: 0 0 0 var(--s1);
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-1);
+  font: 13px/24px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: text;
+}
+.time-line button.time-now:hover:not(:disabled) { background: var(--surface-hover); }
+.time-line button.time-now:disabled { color: var(--text-3); cursor: default; }
+.time-line input:is(.time-now, .time-length) { border-color: var(--accent); background: var(--field); outline: none; }
+.time-line .time-total { margin-right: var(--s2); color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* The clock stopped by a tool in use (toolhold.ts), and which. */
+.time-line .time-held {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; margin-right: var(--s2); padding: 0 8px 0 6px;
+  border-radius: 11px; background: color-mix(in srgb, var(--accent), transparent 85%); color: var(--accent); font-size: 12px; white-space: nowrap;
+}
+.time-line .time-held svg { width: 12px; height: 12px; }
+/* A switch among the buttons of a bar that is on. */
+.time-line .time-loop[aria-pressed="true"] { background: color-mix(in srgb, var(--accent), transparent 85%); color: var(--accent); }
+.time-line .time-loop + .time-loop { margin-left: 2px; }
+/* On, but not holding for the tracks selected. */
+.time-line .time-loop[aria-pressed="mixed"] { color: var(--warn); }
+/* What is dragged lands on, and what of that: one button beside the other. */
+.time-snap { display: inline-flex; align-items: center; margin-left: var(--s2); }
+.time-snap > .time-more { width: 16px; min-width: 16px; margin-left: -2px; color: var(--text-3); }
+.time-line .time-length { margin-left: var(--s1); }
+.time-line .time-auto { margin-left: var(--s1); }
+.time-line .time-auto svg { color: var(--text-3); }
+.time-line .time-auto.on { border-color: #c42b1c; background: #c42b1c; color: #fff; }
+.time-line .time-auto.on svg { color: #fff; }
+.time-line .time-shows { min-width: 120px; margin-left: var(--s2); }
+.time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
+.time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
+/* Never cut off with the rest of the line where a narrow window leaves it no room. */
+.time-line .time-fold { position: sticky; right: 0; z-index: 1; background: var(--surface-1); }
+.time-line .time-fold:hover { background: var(--surface-3); }
+/* Where there is no room for all of it in a line, what is said twice goes first: how long it is, which its button says,
+   and the word on the button for keys, which keeps its mark and its tip; then the steps of a frame, which have keys of
+   their own. The list of tracks and what holds the clock are cut short as far as that takes. */
+.time-line { container: time-line / inline-size; }
+.time-line .time-shows, .time-line .time-held { flex-shrink: 1; overflow: hidden; }
+@container time-line (max-width: 1050px) {
+  .time-line .time-total { display: none; }
+  .time-line .time-shows { min-width: 64px; }
+}
+@container time-line (max-width: 720px) {
+  .time-line button.time-length { display: none; }
+  .time-line .time-speed { min-width: 56px; }
+}
+@container time-line (max-width: 880px) {
+  .time-line .time-step { display: none; }
+  .time-line .time-shows > button { min-width: 0; }
+}
+@container time-line (max-width: 980px) {
+  .time-line .time-auto { min-width: 0; padding-inline: 7px; }
+  .time-line .time-auto > .said { display: none; }
+  .time-line .time-auto > span:has(> svg) { margin: 0; }
+}
+/* Room at either end for the first and last numbers, which are centred on their seconds. */
+.time-strip { position: relative; height: 32px; padding: 0 12px; touch-action: none; cursor: pointer; }
+.time-line > .time-strip { flex: 1; min-width: 96px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.time-strip[aria-disabled] { cursor: default; }
+.time-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.time-track { position: relative; height: 100%; }
+.time-track .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); pointer-events: none; }
+.time-track .tick.major { height: 8px; background: var(--text-3); }
+.time-track .tick > i { position: absolute; bottom: 10px; left: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; }
+.time-track .tick > i.before-end { transform: translateX(calc(-100% - 4px)); }
+.time-track .tick > i.after-end { transform: translateX(4px); }
+.time-head { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+.time-head::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 6px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.time-head[hidden] { display: none; }
+/* The still picture's moment and the end of the main timeline, on the ruler, each taken hold of to drag it. */
+.time-still-flag {
+  position: absolute; top: 2px; z-index: 1; padding: 0 4px; border-radius: 0 3px 3px 0; background: var(--still); color: #1b1300;
+  font-size: 10px; line-height: 13px; white-space: nowrap; cursor: ew-resize; touch-action: none;
+}
+/* The moment, while the flag is dragged; typed in its place once it is clicked. */
+.time-still-at { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.time-still-at[hidden] { display: none; }
+.time-still-input { position: absolute; top: 1px; z-index: 3; width: 72px; height: 16px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--field); color: var(--text-1); font-size: 11px; outline: none; }
+.time-end-grip { position: absolute; top: 0; bottom: 0; z-index: 1; width: 9px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
+.time-end-grip::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 3px; border-radius: 2px; background: var(--text-2); }
+.time-end-grip:hover::after { background: var(--accent); }
+/* The keys selected, from the first of them to the last (KeyRange.tsx): along the ruler's lower edge, over its ticks. */
+.key-range { position: absolute; bottom: 0; z-index: 2; height: 9px; min-width: 2px; border-radius: 3px; background: color-mix(in srgb, var(--accent), transparent 62%); cursor: grab; touch-action: none; }
+.key-range:hover, .key-range.held { background: color-mix(in srgb, var(--accent), transparent 45%); }
+.key-range.held { cursor: grabbing; }
+/* Taken hold of a little outside the range too, where it is short. */
+.key-range > .grip { position: absolute; top: 0; bottom: 0; left: -7px; width: 12px; cursor: ew-resize; touch-action: none; }
+.key-range > .grip.end { left: auto; right: -7px; }
+.key-range > .grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 4px; border-radius: 2px; background: var(--accent); }
+.key-range > .grip.end::after { left: auto; right: 6px; }
+/* The names and the ruler stay at the top while the tracks go under them. */
+.time-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template: 28px 1fr / var(--names) minmax(0, 1fr); overflow-x: hidden; overflow-y: auto; }
+.time-names-head { position: sticky; top: 0; z-index: 4; height: 28px; padding: 2px var(--s3) 0; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text-3); font-size: 12px; line-height: 24px; }
+.time-ruler { position: sticky; top: 0; z-index: 4; min-width: 0; }
+.time-ruler > .time-strip { height: 28px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-names { min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 12px; }
+.time-name { display: flex; align-items: center; gap: 2px; height: 24px; padding-right: var(--s2); border-bottom: 1px solid var(--border); color: var(--text-2); cursor: default; user-select: none; }
+.time-name.holder { background: var(--row-holder); color: var(--text-1); font-weight: 600; }
+.time-name.part { background: var(--row-part); color: var(--text-1); }
+.time-name.track { border-left: 2px solid transparent; }
+.time-name.picked { background: color-mix(in srgb, var(--accent), transparent 80%); color: var(--text-1); }
+.time-name .twist { flex: none; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--text-3); }
+.time-name button.twist:hover { background: var(--surface-hover); color: var(--text-1); }
+.time-name .tag { flex: none; margin-left: auto; padding: 0 4px; border-radius: 3px; background: var(--surface-2); color: var(--text-3); font-size: 10px; line-height: 14px; font-weight: 400; }
+.time-keys { position: relative; min-width: 0; background: var(--bg-stage); }
+.time-keys > canvas { position: sticky; z-index: 1; display: block; width: 100%; outline: none; touch-action: none; }
+.time-keys > canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The playhead, the still picture's moment and the end down through the tracks, on the ruler's scale; past the end, the
+   time the main timeline comes round again, darker. */
+.time-lane { position: absolute; top: 0; bottom: 0; left: 12px; right: 12px; z-index: 2; pointer-events: none; }
+.time-lane > .time-head::before { display: none; }
+.time-still { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--still); opacity: .8; }
+.time-end { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-3); }
+.time-past { position: absolute; top: 0; bottom: 0; right: -12px; background: rgba(0, 0, 0, .22); }
+/* The edge it shares with the stage and the list above it. */
+.edge.time { top: -5px; bottom: auto; left: 0; right: 0; width: auto; height: 9px; cursor: row-resize; }
+.edge.time::after { top: 4px; bottom: auto; left: 0; right: 0; width: auto; height: 1px; }
+.edge.time:hover::after, .edge.time.held::after, .edge.time:focus-visible::after { width: auto; height: 2px; }
+.layers { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 13px; line-height: 20px; }
+.layers-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.layers-list { flex: 1; min-height: 0; padding: var(--s2); overflow-x: hidden; overflow-y: auto; }
+.layers-foot { flex: none; padding: var(--s2); border-top: 1px solid var(--border); border-radius: 0; }
+.layers-list > .inote { padding: var(--s2); }
+
+/* Narrower, the columns give way before the stage does, and then the list goes over what is selected, in one
+   column beside the stage. */
+@media (max-width: 1366px) {
+  .project { --usual-left: 208px; --usual-right: 300px; }
+  /* Their labels and units run longer (editor.css .props). */
+  :root:lang(en) .project, :root:lang(ja) .project, :root:lang(zh-TW) .project { --usual-right: 320px; }
+}
+@media (max-width: 960px) {
+  .subhead .restore .word { display: none; }
+}
+@media (max-width: 720px) {
+  .subhead { gap: var(--s2); padding: 0 var(--s3); }
+  .subhead .split .word, .subhead .by { display: none; }
+  .subhead .vsep { margin: 0 var(--s1); }
+}
+@media (max-width: 880px) {
+  .project { grid-template: 44px minmax(0, 2fr) minmax(0, 3fr) auto / minmax(0, 1fr) var(--usual-right); }
+  .project > .toolstrip { grid-area: 1 / 1 / 2 / 3; }
+  .project > .middle { grid-area: 2 / 1 / 4 / 2; }
+  .project > .timeline { grid-area: 4 / 1 / 5 / 2; --names: 140px; }
+  .project > .layers { grid-area: 2 / 2; border-right: 0; border-left: 1px solid var(--border); }
+  .project > .inspector { grid-area: 3 / 2 / 5 / 3; border-top: 1px solid var(--border-strong); }
+  .project.no-left > .inspector { grid-row: 2 / 5; }
+  .project.no-right > .layers { grid-row: 2 / 5; }
+  .project.no-left.no-right { grid-template-columns: minmax(0, 1fr) 0; }
+  .edge:not(.time) { display: none; }
+}
+
+/* --- the Editor before a project is open --- */
+.new-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s3); }
+.new-tiles .kind:disabled { opacity: .5; cursor: default; }
+.new-where { display: flex; align-items: center; gap: var(--s2); margin-left: auto; min-width: 0; }
+.new-where .select { min-width: 240px; }
+.tcard .thumb-none { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
+.tcard .hit:disabled { opacity: .5; cursor: default; }

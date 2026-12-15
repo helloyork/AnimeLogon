@@ -118,7 +118,7 @@ bool DecodeServiceMessage(std::string_view bytes, ServiceMessage *out, std::wstr
 std::string EncodeAck(uint64_t seq);
 bool DecodeAck(std::string_view bytes, uint64_t *seq);
 
-// What a call or listen's exit code is (README, format-2.md): see callcli.cpp in the app.
+// What a call or listen's exit code is (documentation/command-line.md, format-2.md): see callcli.cpp in the app.
 constexpr int kExitDone = 0;        // the handler answered; listen --once: an event printed
 constexpr int kExitFailed = 1;      // the service could not be reached, or the connection was lost
 constexpr int kExitUsage = 2;       // the command line is not as the command takes it

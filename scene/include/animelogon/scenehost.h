@@ -5,9 +5,12 @@
 #include <wrl/client.h>
 #include "animelogon/lottiebake.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenepieces.h"
+#include "animelogon/scenestage.h"
 #include "animelogon/settings.h"
 
 namespace animelogon::scene {
+namespace ipc { struct Status; struct UpdateSection; }
 using scenegraph::File;
 using scenegraph::Files;
 struct Inputs {
@@ -15,6 +18,11 @@ struct Inputs {
     LONG videoSequence = 0;
     scenegraph::Inputs data;
     scenegraph::Values values;
+    // How the theme has the scene lie on the display: the frame is the display's picture, its bars too.
+    scenegraph::Framing framing;
+    // The scene in pieces (scenepieces.h): the id of the node, in no group, each begins with, from the bottom.
+    // At most as many as the renderer was started with room for; none for the whole scene in one picture.
+    std::vector<std::wstring> pieces;
 };
 // Where the automatic quality starts: what the import trial measured.
 struct Tier {
@@ -27,39 +35,80 @@ struct Options {
     // Importing turns a package's files into the library's (textures, checked Lottie files,
     // compiled shaders), then measures the trial; otherwise the files are the library's.
     bool importing = false;
+    // A scene being made: no files, but the updates Live (scenelive.h) sends while it is drawn.
+    bool live = false;
     Tier tier;
     Inputs initial;
     RenderQuality quality = RenderQuality::Auto;
     int videoMemory = 0;  // MB; 0 is chosen from the graphics card
     int particles = kParticlesMax;
+    // The most pieces the scene is ever asked for in (Inputs::pieces): at most PiecesFor the canvas.
+    size_t room = 0;
+    // scene.exe is made on a thread of its own (making.h), and Host::Arrive says when it is there: for a
+    // parent that must not wait.
+    bool aside = false;
 };
+// The most memory (commit) a renderer drawing a canvas this large in `room` pieces may hold before its sandbox refuses it
+// any more (host.cpp says what makes it up). `measures`: it times a trial of its own first (Tier::calibrated false).
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing);
 class Host {
 public:
     Host();
     ~Host();
     Host(const Host &) = delete;
     Host &operator=(const Host &) = delete;
+    // With Options::aside, true means only that scene.exe is being made: until it has arrived it draws
+    // nothing and has not failed.
     bool Start(ID3D11Device *device, const Files &files, int width, int height, const Options &options, std::wstring *why);
+    // Nonblocking. A scene.exe made aside does not run until this has said once that it is here.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
+    // One still being made is left to a thread, which waits for it and ends it.
     void Stop();
     // `fps` is the frame rate cap for now (settings.h FrameRateNow, with `display` made the
     // display's own rate).
     LONG SetRunning(bool running, const Inputs &inputs, float fps = 60, bool redraw = false);
     LONG FrameSequence() const;
+    // One frame on the side, of the scene at `inputs`, for whoever keeps a still of it: drawn between two of the frames
+    // it is asked for, or while it rests, and never shown by View(), which keeps the frame before it. Until it is drawn
+    // SetRunning changes nothing, so a scene that is running loses a frame or two to it. False when the scene is not
+    // Ready or one is being drawn already.
+    bool Sketch(const Inputs &inputs);
+    // Nonblocking, after Poll: its parts, the frame first and then its pieces, each the size of the scene, B G R A, once
+    // they have all come. A call takes no more of them than a frame of the display has time for. None: nothing was asked
+    // for, or it was let go of.
+    enum class Sketched { None, Waiting, Here };
+    Sketched TakeSketch(std::vector<std::vector<uint8_t>> *parts);
+    void DropSketch();
     // Nonblocking. Copies completed frames to a texture that the child cannot access.
     bool Poll();
     bool Ready() const;
     bool Failed(std::wstring *why) const;
     ID3D11ShaderResourceView *View() const;
+    // The pieces that belong over View()'s frame, the lowest first, each as large as the frame: always those
+    // of the same moment. `reach` gets the part of it outside which the piece is nothing.
+    size_t Pieces() const;
+    ID3D11ShaderResourceView *Piece(size_t i, RECT *reach = nullptr) const;
     int width() const;
     int height() const;
     // Import results and the frame at the initial inputs, after Ready().
     bool Normalized(Files *files, std::wstring *why) const;
-    std::vector<uint8_t> Bitmap(std::wstring *why) const;
+    // `part` 0 is the frame, 1 its lowest piece, whose fourth byte is its cover.
+    std::vector<uint8_t> Bitmap(std::wstring *why, size_t part = 0) const;
     float Milliseconds() const;
     bool Profile(Tier *tier) const;
     uint64_t TextureBytes() const;
     // Runs trusted conversion/copy while holding the input texture's keyed mutex.
     bool UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw);
+    DWORD ProcessId() const;
+    // The most memory (commit) the renderer has held at once so far, and the most its sandbox lets it hold.
+    unsigned long long PeakMemory() const;
+    unsigned long long MemoryLimit() const;
+    // For Live: where a live scene's updates are written, what the renderer says of them (none of it
+    // to be trusted), and the update the frame Poll took was drawn after.
+    ipc::UpdateSection *Updates() const;
+    const ipc::Status *Said() const;
+    LONG ShownUpdate() const;
 private:
     struct State;
     std::unique_ptr<State> s_;

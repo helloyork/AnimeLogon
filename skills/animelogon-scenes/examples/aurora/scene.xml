@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- An aurora drawn by a layer shader over a night sky. The shader's parameter slots take the
      user's colours and speed, and the brightness follows the music playing on the PC. -->
-<scene format="2" name="Aurora" author="AnimeLogon" width="1920" height="1080" still="8">
+<scene format="3" name="Aurora" author="AnimeLogon" width="1920" height="1080" still="8">
   <settings>
     <group label="Aurora">
       <color id="low" label="Lower colour" default="#3CFFB0"/>

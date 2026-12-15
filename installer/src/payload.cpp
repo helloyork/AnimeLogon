@@ -204,10 +204,10 @@ DWORD Write(const wchar_t *name, USHORT machine, const std::wstring &path) {
     return e;
 }
 
-unsigned long long TotalBytes(USHORT machine) {
+unsigned long long TotalBytes(USHORT machine, Kind kind) {
     unsigned long long total = 0;
     for (const File &f : Files()) {
-        if (f.machine != 0 && f.machine != machine) continue;
+        if (f.kind != kind || (f.machine != 0 && f.machine != machine)) continue;
         const void *data = nullptr;
         DWORD size = 0;
         if (Resource(nullptr, f.id, &data, &size)) total += f.packed ? UnpackedSize(data, size) : size;

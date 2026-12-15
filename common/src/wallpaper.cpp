@@ -80,6 +80,11 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
         if (!plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, why)) return false;
         if (m.id != id || m.version != w.pluginVersion) return *why = L"plugin.xml and wallpaper.ini disagree", false;
         for (const plugin::File &f : m.files) w.bytes += f.bytes;
+        for (const plugin::Layer &l : m.layers) {
+            w.pluginLayers.push_back(l.id);
+            w.pluginLayersBehind += l.behind;
+        }
+        w.pluginLayersReplace = m.layersReplace;
         w.imagePath = WallpaperDir(id) + L"\\" + plugin::kStillName;
         if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
     }
@@ -184,14 +189,33 @@ std::wstring UserPageStoragePath(const std::wstring &wallpaperId) {
 }
 
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
-                            const std::map<std::wstring, std::wstring> &values) {
-    if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
-    // The first line is bumped when the same values would draw a different picture.
+                            const std::map<std::wstring, std::wstring> &values, const std::wstring &shape) {
+    if ((values.empty() && shape.empty()) || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same values would draw a different picture. Without a shape the key is what
+    // it always was, so that the stills drawn already keep their names.
     std::string key = "1\n" + ToUtf8(wallpaperId);
     for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    if (!shape.empty()) key += "\nshape " + ToUtf8(shape);
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
+std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std::wstring &wallpaperId,
+                                          const std::map<std::wstring, std::wstring> &values, const std::vector<std::wstring> &layers,
+                                          const std::wstring &shape) {
+    if (layers.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same would draw different pictures.
+    std::string key = "parts 1\n" + ToUtf8(wallpaperId);
+    for (const std::wstring &layer : layers) key += "\n" + ToUtf8(layer);
+    for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    if (!shape.empty()) key += "\nshape " + ToUtf8(shape);
+    const std::wstring hash = Sha256Of(key.data(), key.size());
+    if (hash.size() < 16) return {};
+    std::vector<std::wstring> parts;
+    for (size_t i = 0; i <= layers.size(); ++i)
+        parts.push_back(StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + Format(L"-%zu.bmp", i));
+    return parts;
 }
 
 std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
@@ -206,6 +230,15 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
+std::vector<std::wstring> PluginStillCovers(const std::wstring &still, size_t layers) {
+    std::vector<std::wstring> covers;
+    const size_t dot = still.find_last_of(L'.');
+    if (dot == std::wstring::npos) return covers;
+    for (uint32_t n = 0; n < pluginipc::CoversOf((uint32_t)std::min<size_t>(layers, pluginipc::kLayerSlots)); ++n)
+        covers.push_back(still.substr(0, dot) + (n ? L"-cover2" : L"-cover") + still.substr(dot));
+    return covers;
 }
 
 std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,

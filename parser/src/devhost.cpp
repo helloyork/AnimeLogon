@@ -713,8 +713,6 @@ void DevHost::Act(const std::wstring &action, const wchar_t *who) {
         }
         moved = true;
         said += L"shown on the sample data; the lock screen changes its wallpaper";
-    } else if (action == L"theme.next" || action == L"theme.previous") {
-        said += L"the lock screen would show another installed theme";
     } else {
         said += L"the lock screen would carry it out";
     }

@@ -148,6 +148,40 @@ TEST(StillsWaitForSettingsBeingTriedOut) {
     CHECK(!pace.Due(L"d", t + 3000));
 }
 
+// No still is begun while the display is dark, nor until it has been back on for a while; a display
+// that was never dark holds nothing up.
+TEST(StillsWaitForTheDisplay) {
+    using stillpace::Display;
+    Display display;
+    ULONGLONG t = 1000000;
+    CHECK(display.Ready(t));  // on since before anybody looked
+    display.Seen(true, t);
+    CHECK(display.Ready(t));
+    // Dark for hours: never.
+    display.Seen(false, t += 1000);
+    CHECK(!display.Ready(t));
+    display.Seen(false, t += 3 * 60 * 60 * 1000);
+    CHECK(!display.Ready(t));
+    // Back on: once it has stayed on, however often it is looked at, and from then on.
+    const ULONGLONG lit = t += 1000;
+    for (; t < lit + Display::kLitMs; t += 500) {
+        display.Seen(true, t);
+        CHECK(!display.Ready(t));
+    }
+    display.Seen(true, lit + Display::kLitMs);
+    CHECK(display.Ready(lit + Display::kLitMs));
+    CHECK(display.Ready(lit + 10 * Display::kLitMs));
+    // Dark again before that was over: counted from the next time it comes on.
+    t = lit + 20 * Display::kLitMs;
+    display.Seen(false, t);
+    display.Seen(true, t + 1000);
+    display.Seen(false, t + 2000);
+    CHECK(!display.Ready(t + 2000 + Display::kLitMs));
+    display.Seen(true, t + 5000);
+    CHECK(!display.Ready(t + 1000 + Display::kLitMs));
+    CHECK(display.Ready(t + 5000 + Display::kLitMs));
+}
+
 // The parked overlay plans again only when settings.ini or the displays change, or once a minute
 // while a scene wallpaper is planned.
 TEST(ParkedOverlayPlansOnlyOnAChange) {

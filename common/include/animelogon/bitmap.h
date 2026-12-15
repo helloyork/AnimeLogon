@@ -46,6 +46,10 @@ std::vector<uint8_t> Build(int width, int height, const uint8_t *bgra, size_t bg
 // its alpha. Readers know these files by where they are, and draw them with their alpha.
 std::vector<uint8_t> BuildPremultiplied(int width, int height, const uint8_t *bgra, size_t bgraBytes);
 
+// The same layout for a piece of a scene's still (wallpaper.h SceneStillParts): its light and, in A, what it
+// covers, just as they are. Light may be more than what is covered.
+std::vector<uint8_t> BuildPiece(int width, int height, const uint8_t *bgra, size_t bgraBytes);
+
 // Is `header` (the first `headerBytes` bytes of a file `fileBytes` long) exactly the
 // layout above, with the file's size matching what the header declares?
 bool IsCanonical(const uint8_t *header, size_t headerBytes, uint64_t fileBytes);

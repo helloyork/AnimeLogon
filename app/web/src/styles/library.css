@@ -7,6 +7,7 @@
 .shot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* The panels that move, drawn from frames over the picture that leaves them out (media.tsx MovingFrames). */
 .shot > .live-panels { position: absolute; inset: 0; pointer-events: none; }
+.shot > .live-panels > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* The theme in use: its picture, and beside it what it is made of. */
 .hero {
@@ -110,9 +111,33 @@
 .tcard:focus-within .fav,
 .tcard.menu .fav { opacity: 0; }
 
+/* The themes being arranged (arranging.tsx): the one held is over the others, which make room for it. */
+:root:has(.grid.arranging) body { cursor: grabbing; }
+/* A card that changes places does not take the page along with it. */
+.grid { overflow-anchor: none; }
+.grid.arranging > .tcard { pointer-events: none; }
+.grid.arranging > .tcard.lifted { z-index: 1; }
+/* The one held has the focus, which would show its buttons. */
+.grid.arranging > .tcard .hov { opacity: 0; }
+.grid.arranging > .tcard .fav { opacity: 1; }
+/* Under the one held, and gone by the time it has come to its place. */
+.tcard::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--s2));
+  z-index: -1;
+  border-radius: var(--r-lg);
+  background: var(--surface-3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 167ms;
+}
+.tcard.lifted::before { opacity: 1; }
+
 @media (max-width: 900px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tcard .hov, .tcard .fav, .tcard .thumb::after { transition: none; }
+  .tcard .hov, .tcard .fav, .tcard .thumb::after, .tcard::before { transition: none; }
 }

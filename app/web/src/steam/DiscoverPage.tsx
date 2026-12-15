@@ -1,46 +1,62 @@
-// 发现: the Steam Workshop inside the app, in the Steam edition only. It works the way Wallpaper
-// Engine's own Workshop browser does: a search and a sort at the top (popular over a time range,
-// newest, most subscribed, top rated), a bar of filters (type, resolution, sound, components, the
-// theme's own components, and the age ratings shown, Everyone only until the person shows more), a
-// grid of previews that loads more as it is
-// scrolled, and the item chosen open beside it, where it is subscribed to, downloaded and installed
-// into the library. A small button opens the Workshop in Steam itself.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Image24Regular, Open16Regular, Search16Regular, Warning16Regular } from '@fluentui/react-icons';
+// 发现: the Steam Workshop inside the app, in the Steam edition (without Steam: DiscoverElsewhere.tsx), with
+// Create a wallpaper beside its tools: a wall of previews that loads more
+// as it is scrolled, each in its own proportions, in columns of one width, or all of them square. What is
+// popular this week comes first until another order or time range is chosen. A search and the filters,
+// which open over the page, narrow it. The item
+// chosen opens beside the wall, where it is subscribed to, downloaded and installed into the library.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
+import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Heart16Filled, Heart16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { WallIcon } from '../icons';
 import { t, tn, type Key } from '../i18n';
-import { setTab } from '../store';
+import { setTab, useStore } from '../store';
+import { CreateWallpaper } from './DiscoverElsewhere';
 import { Button, cx, IconButton, Progress, Select } from '../ui/controls';
 import { BBText } from './bbcode';
 import { count, date, percent, size } from './format';
 import {
+  CATEGORY_TAGS,
   askShelf,
   askStatus,
+  authorOf,
   choose,
   clearFilters,
   download,
-  filtered,
+  favorite,
+  filtersOn,
+  GENRE_TAGS,
   install,
+  KIND_TAGS,
   loadMore,
   openInSteam,
   RATING_TAGS,
   RESOLUTION_TAGS,
   search,
   setFilters,
+  setKind,
+  setLayout,
   setLibraryTab,
+  setRating,
+  setScope,
+  showComponent,
   steamReady,
   subscribeTo,
-  TYPE_TAGS,
+  typeTags,
   useSteam,
-  AGES,
-  type Age,
+  vote,
   type Days,
   type Filters,
+  type Layout,
+  type Scope,
   type Sort,
   type SteamStatus,
   type WorkshopEntry,
 } from './state';
+import type { Kind } from './publish';
 import { descriptorLabel, ratingBadge, tagLabel } from './tags';
+import { arrange, CAPTION, type Place } from './wall';
 
+const KINDS: Kind[] = ['theme', 'component'];
 const SORTS: Sort[] = ['trend', 'recent', 'subscribed', 'rating'];
 const DAYS: Days[] = [1, 7, 30, 90, 365, 0];
 
@@ -66,10 +82,11 @@ export function DiscoverPage() {
   const chosen = s.chosen ? s.details[s.chosen] ?? s.results.items.find(i => i.id === s.chosen) ?? null : null;
   return (
     <main className="discover">
-      <Toolbar filters={s.filters} disabled={!ready} />
+      <Toolbar filters={s.filters} layout={s.layout} disabled={!ready} />
       <div className={cx('disc-body', chosen && 'with-detail')}>
         <div className="disc-results scroll" aria-busy={s.results.loading || undefined}>
-          {!s.status ? <Placeholders /> : !ready ? <SteamProblem status={s.status} /> : <Grid />}
+          {ready && s.filters.scope && <ScopeLine scope={s.filters.scope} />}
+          {!s.status ? <Placeholders /> : !ready ? <SteamProblem status={s.status} /> : <Results />}
         </div>
         {chosen && <Detail key={chosen.id} item={chosen} />}
       </div>
@@ -77,61 +94,127 @@ export function DiscoverPage() {
   );
 }
 
-function Toolbar({ filters: f, disabled }: { filters: Filters; disabled: boolean }) {
+function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: Layout; disabled: boolean }) {
   const [text, setText] = useState(f.text);
   useEffect(() => setText(f.text), [f.text]);
-  const opt = <T extends string | number>(values: T[], key: (v: T) => Key) => values.map(v => ({ value: String(v), label: t(key(v)) }));
+  const on = filtersOn(f);
+  const other: Layout = layout === 'wall' ? 'squares' : 'wall';
   return (
     <div className="disc-head">
-      <div className="disc-row">
-        <label className="field sm disc-search">
-          <Search16Regular />
-          <input type="search" aria-label={t('discover.search')} placeholder={t('discover.search')} value={text} spellCheck={false} disabled={disabled}
-            onChange={e => { setText(e.currentTarget.value); setFilters({ text: e.currentTarget.value }); }} />
-        </label>
-        <Select size="sm" label={t('discover.sort')} className="disc-sort" disabled={disabled} value={f.sort}
-          options={opt(SORTS, v => `discover.sort.${v}` as Key)} onChange={v => setFilters({ sort: v as Sort })} />
-        {f.sort === 'trend' && (
-          <Select size="sm" label={t('discover.days')} className="disc-days" disabled={disabled} value={String(f.days)}
-            options={opt(DAYS, v => `discover.days.${v}` as Key)} onChange={v => setFilters({ days: +v as Days })} />
-        )}
-        <Button size="sm" variant="ghost" className="disc-steam" icon={<Open16Regular />} onClick={() => openInSteam('workshop')}>{t('discover.open_workshop')}</Button>
+      <label className="field sm disc-search">
+        <Search16Regular />
+        <input type="search" aria-label={t('discover.search')} placeholder={t('discover.search')} value={text} spellCheck={false} disabled={disabled}
+          onChange={e => { setText(e.currentTarget.value); setFilters(f.scope ? { text: e.currentTarget.value, scope: null } : { text: e.currentTarget.value }); }} />
+      </label>
+      <Select size="sm" label={t('discover.kind')} className="disc-order" disabled={disabled} value={f.kind}
+        options={KINDS.map(v => ({ value: v, label: t(`discover.kind.${v}`) }))} onChange={v => setKind(v as Kind)} />
+      {!f.scope && (
+        <Select size="sm" label={t('discover.sort')} className="disc-order" disabled={disabled} value={f.sort}
+          options={SORTS.map(v => ({ value: v, label: t(`discover.sort.${v}`) }))} onChange={v => setFilters({ sort: v as Sort })} />
+      )}
+      {!f.scope && f.sort === 'trend' && (
+        <Select size="sm" label={t('discover.days')} className="disc-order" disabled={disabled} value={String(f.days)}
+          options={DAYS.map(v => ({ value: String(v), label: t(`discover.days.${v}`) }))} onChange={v => setFilters({ days: +v as Days })} />
+      )}
+      <Popover trapFocus positioning={{ position: 'below', align: 'start', offset: 6 }}>
+        <PopoverTrigger disableButtonEnhancement>
+          <Button size="sm" variant="ghost" disabled={disabled} icon={<Filter16Regular />} aria-label={on ? t('discover.filters_n', { n: on }) : undefined}>
+            {t('discover.filters')}
+            {on > 0 && <span className="disc-on num" aria-hidden="true">{on}</span>}
+          </Button>
+        </PopoverTrigger>
+        <PopoverSurface className="popover disc-filters" aria-label={t('discover.filters')}>
+          <FilterFields filters={f} />
+        </PopoverSurface>
+      </Popover>
+      {/* Shows the layout it changes to. */}
+      <IconButton size="sm" disabled={disabled} label={t(`discover.layout.${other}`)} icon={other === 'wall' ? <WallIcon /> : <Grid16Regular />} onClick={() => setLayout(other)} />
+      <CreateWallpaper />
+    </div>
+  );
+}
+
+// Whose items these are, when they are one account's, and the way back to everyone's.
+function ScopeLine({ scope }: { scope: Scope }) {
+  return (
+    <div className="disc-scope">
+      <h2 className="t-h ellipsis">{scope.list === 'favorites' ? t('discover.favorites') : t('discover.by_author', { name: scope.name || t('discover.author') })}</h2>
+      <Button size="sm" onClick={() => setScope(null)}>{t('discover.everyone')}</Button>
+    </div>
+  );
+}
+
+function FilterFields({ filters: f }: { filters: Filters }) {
+  const favorites = f.scope?.list === 'favorites';
+  return (
+    <>
+      <div className="disc-chips">
+        <Chip on={favorites} onChange={on => setScope(on ? { list: 'favorites' } : null)}>{t('discover.favorites')}</Chip>
       </div>
-      <div className="disc-row disc-filters" role="group" aria-label={t('discover.filters')}>
-        <Select size="sm" label={t('discover.type')} className="disc-type" disabled={disabled} value={f.type}
-          options={[{ value: '', label: t('discover.type.any') }, ...TYPE_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
-          onChange={v => setFilters({ type: v })} />
-        <Select size="sm" label={t('discover.resolution')} className="disc-res" disabled={disabled} value={f.resolution}
-          options={[{ value: '', label: t('discover.resolution.any') }, ...RESOLUTION_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
-          onChange={v => setFilters({ resolution: v })} />
-        <Toggle on={f.sound} disabled={disabled} onChange={sound => setFilters({ sound })}>{tagLabel('Sound')}</Toggle>
-        <Toggle on={f.components} disabled={disabled} onChange={components => setFilters({ components })}>{tagLabel('Components')}</Toggle>
-        <Toggle on={f.custom} disabled={disabled} onChange={custom => setFilters({ custom })}>{tagLabel('Custom components')}</Toggle>
-        <span className="disc-sep" aria-hidden="true" />
-        <Select size="sm" label={t('discover.age')} className="disc-age" disabled={disabled} value={f.age}
-          options={opt(AGES, v => `discover.age.${v}` as Key)} onChange={v => setFilters({ age: v as Age })} />
-        <span className="t-cap3 disc-age-note">{t('discover.age.detail')}</span>
+      {f.kind === 'component' ? <Choices label={t('discover.category')} values={CATEGORY_TAGS} value={f.category} onChange={category => setFilters({ category })} /> : <ThemeFields filters={f} />}
+      <div className="disc-group" role="group" aria-label={t('discover.age')}>
+        <span className="t-cap">{t('discover.age')}</span>
+        <div className="disc-chips">
+          {RATING_TAGS.map(v => <Chip key={v} on={f.ratings.includes(v)} onChange={on => setRating(v, on)}>{tagLabel(v)}</Chip>)}
+          {/* Beside the last, R-18: what Steam lets be published at all. */}
+          <IconButton size="xs" quiet className="disc-rules" label={t('discover.age.rules')} icon={<QuestionCircle16Regular />} onClick={() => openInSteam('rules')} />
+        </div>
+      </div>
+      <div className="disc-clear">
+        <Button size="sm" disabled={!filtersOn(f)} onClick={() => clearFilters()}>{t('discover.clear')}</Button>
+      </div>
+    </>
+  );
+}
+
+function ThemeFields({ filters: f }: { filters: Filters }) {
+  const { scenes } = useStore().env;
+  return (
+    <>
+      <Choices label={t('discover.type')} values={typeTags(scenes)} value={f.type} onChange={type => setFilters({ type })} />
+      <div className="disc-group">
+        <span className="t-cap">{t('discover.genre')}</span>
+        <Select size="sm" label={t('discover.genre')} value={f.genre}
+          options={[{ value: '', label: t('discover.genre.any') }, ...GENRE_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
+          onChange={genre => setFilters({ genre })} />
+      </div>
+      <Choices label={t('discover.resolution')} values={RESOLUTION_TAGS} value={f.resolution} onChange={resolution => setFilters({ resolution })} />
+      <div className="disc-group" role="group" aria-label={t('discover.content')}>
+        <span className="t-cap">{t('discover.content')}</span>
+        <div className="disc-chips">
+          <Chip on={f.sound} onChange={sound => setFilters({ sound })}>{tagLabel('Sound')}</Chip>
+          <Chip on={f.components} onChange={components => setFilters({ components })}>{tagLabel('Components')}</Chip>
+          <Chip on={f.custom} onChange={custom => setFilters({ custom })}>{tagLabel('Custom components')}</Chip>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// One tag of a group, or none: the one chosen, chosen again, is let go.
+function Choices({ label, values, value, onChange }: { label: string; values: string[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="disc-group" role="group" aria-label={label}>
+      <span className="t-cap">{label}</span>
+      <div className="disc-chips">
+        {values.map(v => <Chip key={v} on={v === value} onChange={on => onChange(on ? v : '')}>{tagLabel(v)}</Chip>)}
       </div>
     </div>
   );
 }
 
 // A filter that is on or off, as a button that stays pressed.
-function Toggle({ on, onChange, disabled, children }: { on: boolean; onChange: (on: boolean) => void; disabled?: boolean; children: string }) {
-  return (
-    <Button size="sm" className="toggle" aria-pressed={on} disabled={disabled} icon={on ? <Checkmark12Filled /> : undefined} onClick={() => onChange(!on)}>
-      {children}
-    </Button>
-  );
+function Chip({ on, onChange, children }: { on: boolean; onChange: (on: boolean) => void; children: string }) {
+  return <button type="button" className="fchip" aria-pressed={on} onClick={() => onChange(!on)}>{children}</button>;
 }
 
 // Why Steam cannot be used, and what to do.
-function SteamProblem({ status }: { status: SteamStatus }) {
+export function SteamProblem({ status }: { status: SteamStatus }) {
   const which = status.steam !== 'ok' ? status.steam : !status.loggedOn ? 'not_logged_on' : 'not_owned';
   const known = ['not_running', 'missing_dll', 'no_appid', 'init_failed', 'helper_failed', 'helper_exited', 'not_logged_on', 'not_owned'];
   const key = known.includes(which) ? which : 'init_failed';
   return (
-    <State title={t(`steam.state.${key}` as Key)} detail={t(`steam.state.${key}.detail` as Key)}>
+    <State title={t(`steam.state.${key}` as Key)} detail={key === 'init_failed' || key === 'missing_dll' ? t(`steam.state.${key}.detail`) : undefined}>
       {key === 'not_running' && <Button onClick={() => openInSteam('steam')}>{t('discover.start_steam')}</Button>}
       <Button icon={<ArrowClockwise16Regular />} onClick={askStatus}>{t('discover.retry')}</Button>
     </State>
@@ -148,12 +231,31 @@ function State({ title, detail, children }: { title: string; detail?: string; ch
   );
 }
 
+// How wide the element given to the returned ref is, as the window and the item beside the wall leave room.
+function useWidth() {
+  const [el, ref] = useState<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const read = () => setWidth(el.clientWidth);
+    const seen = new ResizeObserver(read);
+    seen.observe(el);
+    read();
+    return () => seen.disconnect();
+  }, [el]);
+  return { el, ref, width };
+}
+
+const at = (p: Place, caption = CAPTION) => ({ left: p.x, top: p.y, width: p.width, height: p.picture + caption });
+
 function Placeholders() {
+  const { ref, width } = useWidth();
+  const wall = useMemo(() => arrange(new Array(18).fill(1), width), [width]);
   return (
-    <div className="disc-grid" aria-hidden="true">
-      {Array.from({ length: 12 }, (_, i) => (
-        <div key={i} className="dcard ghost">
-          <span className="dpic" />
+    <div ref={ref} className="disc-wall" style={{ height: wall.height }} aria-hidden="true">
+      {width > 0 && wall.places.map((p, i) => (
+        <div key={i} className="dcard ghost" style={at(p)}>
+          <span className="dpic" style={{ height: p.picture }} />
           <span className="dline" />
         </div>
       ))}
@@ -161,18 +263,101 @@ function Placeholders() {
   );
 }
 
-function Grid() {
+// The proportions of the previews, read from the pictures themselves: Steam does not say them. A card
+// has its place once those before it have theirs, so it is shown only then and never moves after; a
+// picture that takes longer than this, or cannot be fetched, gets a square. The answer is for the first
+// items, as many as are known in a row.
+const WAIT_MS = 2500;
+const measured = new Map<string, number>();  // by address
+function useRatios(items: WorkshopEntry[], seq: number, wanted: boolean): number[] {
+  const of = useRef({ seq, given: new Map<string, number>(), late: new Set<string>(), pending: new Map<string, { image: HTMLImageElement; until: number }>() });
+  if (of.current.seq !== seq) of.current = { seq, given: new Map(), late: new Set(), pending: new Map() };
+  const [, again] = useState(0);
+  useEffect(() => {
+    const { late, pending } = of.current;
+    if (!wanted) return;
+    for (const { preview } of items) {
+      if (!preview || measured.has(preview) || late.has(preview) || pending.has(preview)) continue;
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.onerror = () => late.add(preview);
+      image.src = preview;
+      pending.set(preview, { image, until: performance.now() + WAIT_MS });
+    }
+    if (!pending.size) return;
+    // A picture's size is known from its first bytes, before all of it is there.
+    const timer = window.setInterval(() => {
+      let changed = false;
+      for (const [url, { image, until }] of pending) {
+        if (image.naturalWidth) measured.set(url, image.naturalWidth / image.naturalHeight);
+        else if (performance.now() > until) late.add(url);
+        else if (!late.has(url)) continue;
+        pending.delete(url);
+        changed = true;
+      }
+      if (changed) again(n => n + 1);
+      if (!pending.size) window.clearInterval(timer);
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [items, wanted]);
+  if (!wanted) return items.map(() => 1);
+  const out: number[] = [];
+  const { given, late } = of.current;
+  for (const { id, preview } of items) {
+    const ratio = given.get(id) ?? (!preview || late.has(preview) ? 1 : measured.get(preview));
+    if (ratio === undefined) break;
+    given.set(id, ratio);
+    out.push(ratio);
+  }
+  return out;
+}
+
+function Results() {
   const s = useSteam();
   const r = s.results;
   const end = useRef<HTMLDivElement>(null);
-  // Scrolled to the end, the next page comes.
+  const { el, ref, width } = useWidth();
+  const ratios = useRatios(r.items, r.seq, s.layout === 'wall');
+  const wall = useMemo(() => arrange(ratios, width), [ratios.join(), width]);
+  // Scrolled to the end, the next page comes, once what there is is shown.
+  const whole = ratios.length === r.items.length;
   useEffect(() => {
     const el = end.current;
-    if (!el) return;
-    const seen = new IntersectionObserver(entries => entries.some(e => e.isIntersecting) && loadMore(), { rootMargin: '400px' });
+    if (!el || !whole) return;
+    const seen = new IntersectionObserver(entries => entries.some(e => e.isIntersecting) && loadMore(), { rootMargin: '600px' });
     seen.observe(el);
     return () => seen.disconnect();
-  }, [r.seq, r.items.length, r.next]);
+  }, [r.seq, r.items.length, r.next, whole]);
+
+  // Laid out for another width, or the other way, the card one was at stays where it was on screen:
+  // the one chosen, or just let go of, if it is in view, else the first in view.
+  const before = useRef<{ places: Place[]; seq: number } | null>(null);
+  const held = useRef(s.chosen);
+  // How far the wall was scrolled while it was laid out as before: laid out shorter, the browser has cut it
+  // down to what is left by the time the new layout can be looked at, and says so only later.
+  const scrolled = useRef(0);
+  useEffect(() => {
+    const scroller = el?.closest<HTMLElement>('.scroll');
+    if (!scroller) return;
+    const read = () => { scrolled.current = scroller.scrollTop; };
+    read();
+    scroller.addEventListener('scroll', read, { passive: true });
+    return () => scroller.removeEventListener('scroll', read);
+  }, [el]);
+  if (s.chosen) held.current = s.chosen;
+  useLayoutEffect(() => {
+    const scroller = el?.closest<HTMLElement>('.scroll');
+    const was = before.current;
+    before.current = { places: wall.places, seq: r.seq };
+    if (!scroller || !was || was.seq !== r.seq || !was.places.length || !wall.places.length || scrolled.current < 1) return;
+    if (was.places[0].width === wall.places[0].width && was.places[0].picture === wall.places[0].picture) return;
+    const top = scrolled.current, foot = top + scroller.clientHeight;
+    const inView = (p?: Place) => !!p && p.y + p.picture > top && p.y < foot;
+    const chosen = r.items.findIndex(i => i.id === held.current);
+    const i = inView(was.places[chosen]) ? chosen : was.places.findIndex(inView);
+    if (i >= 0 && wall.places[i]) scroller.scrollTop = top + wall.places[i].y - was.places[i].y;
+    scrolled.current = scroller.scrollTop;
+  }, [wall]);
 
   if (r.error && !r.items.length) {
     return (
@@ -181,58 +366,60 @@ function Grid() {
       </State>
     );
   }
-  if (!r.items.length && r.loading) return <Placeholders />;
-  if (!r.items.length) {
+  if (!r.items.length && !r.loading) {
+    const narrowed = !!s.filters.text.trim() || filtersOn(s.filters) > 0;
     return (
-      <State title={t('discover.empty')} detail={r.hidden ? tn('discover.hidden', r.hidden) : filtered(s.filters) ? t('discover.empty.detail') : undefined}>
-        {filtered(s.filters) && <Button onClick={clearFilters}>{t('discover.clear')}</Button>}
+      <State title={t('discover.empty')} detail={r.hidden ? tn('discover.hidden', r.hidden) : undefined}>
+        {narrowed && <Button onClick={() => clearFilters(true)}>{t('discover.clear')}</Button>}
       </State>
     );
   }
+  if (!ratios.length) return <Placeholders />;
   return (
     <>
-      <div className="disc-count t-cap num">
-        {tn('discover.count', r.total)}
-        {r.hidden > 0 && <span>{' · ' + tn('discover.hidden', r.hidden)}</span>}
+      <div ref={ref} className="disc-wall" style={{ height: wall.height }} role="list" aria-label={t('discover.results')}>
+        {width > 0 && wall.places.map((p, i) => <Card key={r.items[i].id} item={r.items[i]} place={p} chosen={s.chosen === r.items[i].id} />)}
       </div>
-      <div className="disc-grid" role="list" aria-label={t('discover.results')}>
-        {r.items.map(i => <Card key={i.id} item={i} chosen={s.chosen === i.id} />)}
-      </div>
-      <div ref={end} className="disc-end">
-        {r.loading && <span className="t-cap">{t('discover.loading')}</span>}
-        {!r.loading && r.error && (
+      <div ref={end} className="disc-end t-cap">
+        {r.loading || !whole ? t('discover.loading') : r.error ? (
           <>
-            <span className="t-cap">{r.error.message || t('discover.error')}</span>
-            <Button size="sm" onClick={loadMore}>{t('discover.retry')}</Button>
+            <span>{r.error.message || t('discover.error')}</span>
+            <Button size="sm" onClick={search}>{t('discover.retry')}</Button>
+          </>
+        ) : r.next != null ? <Button size="sm" onClick={loadMore}>{t('discover.more')}</Button> : (
+          <>
+            <span className="num">{[tn('discover.count', r.total), r.hidden ? tn('discover.hidden', r.hidden) : ''].filter(Boolean).join(' · ')}</span>
+            <button type="button" className="link" onClick={() => openInSteam('workshop')}>{t('discover.open_workshop')}</button>
           </>
         )}
-        {!r.loading && !r.error && r.next != null && <Button size="sm" onClick={loadMore}>{t('discover.more')}</Button>}
       </div>
     </>
   );
 }
 
 // A preview from Steam's servers; without one, or when it cannot be fetched, a plain frame.
-function Preview({ url, alt = '' }: { url: string; alt?: string }) {
+export function Preview({ url, alt = '' }: { url: string; alt?: string }) {
   const [failed, setFailed] = useState(false);
   if (!url || failed) return <span className="dpic-none" aria-hidden="true"><Image24Regular /></span>;
   return <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
-function Card({ item, chosen }: { item: WorkshopEntry; chosen: boolean }) {
+function Card({ item, place, chosen }: { item: WorkshopEntry; place: Place; chosen: boolean }) {
   const s = useSteam();
   const shelf = s.shelf?.items.find(i => i.id === item.id);
   const subscribed = shelf ? shelf.subscribed : item.subscribed;
-  const meta = [subscribed ? t('discover.subscribed') : null, t('discover.subscribers_n', { n: count(item.subscriptions) })].filter(Boolean).join(' · ');
+  const badge = ratingBadge(item.rating);
   return (
-    <div role="listitem" className="dcard-cell">
-      <button type="button" className={cx('dcard', chosen && 'on')} data-item={item.id} aria-pressed={chosen} title={item.title} onClick={() => choose(chosen ? null : item.id)}>
-        <span className="dpic">
+    <div role="listitem" className="dcard-cell" style={at(place)}>
+      <button type="button" className={cx('dcard', chosen && 'on', subscribed && 'have')} data-item={item.id} aria-pressed={chosen} title={item.title}
+        onClick={() => choose(chosen ? null : item.id)}>
+        <span className="dpic" style={{ height: place.picture }}>
           <Preview url={item.preview} />
-          {ratingBadge(item.rating) && <span className="dbadge">{ratingBadge(item.rating)}</span>}
+          {badge && <span className="dbadge">{badge}</span>}
+          {subscribed && <span className="dhave" role="img" aria-label={t('discover.subscribed')}><Checkmark12Filled /></span>}
         </span>
         <span className="dname ellipsis">{item.title}</span>
-        <span className="t-cap3 ellipsis num">{meta}</span>
+        <span className="dby ellipsis">{authorOf(item)}</span>
       </button>
     </div>
   );
@@ -245,7 +432,9 @@ function Detail({ item }: { item: WorkshopEntry }) {
   const subscribed = shelf ? shelf.subscribed : item.subscribed;
   const busy = !!s.subscribing[item.id];
   const progress = s.progress[item.id] ?? shelf?.progress;
-  const votes = item.votesUp + item.votesDown;
+  const author = authorOf(item);
+  // Its rating has a line of its own, and everything here is of the kind chosen.
+  const shownTags = item.tags.filter(tag => !RATING_TAGS.includes(tag) && !KIND_TAGS.includes(tag));
   const pane = useRef<HTMLElement>(null);
   // Opened, the keyboard is in it; closed, it goes back to the item's card.
   useEffect(() => pane.current?.querySelector<HTMLButtonElement>('.dd-top button')?.focus({ preventScroll: true }), []);
@@ -262,16 +451,15 @@ function Detail({ item }: { item: WorkshopEntry }) {
         </div>
         <div className="dd-pic"><Preview url={item.preview} /></div>
         <h2 className="dd-title selectable">{item.title}</h2>
-        <p className="t-cap ellipsis selectable" title={item.owner}>{t('discover.by', { author: item.owner || t('discover.author') })}</p>
+        {/* Opens the author's other items. */}
+        {author && (
+          <button type="button" className="link dd-author ellipsis" title={t('discover.by_author', { name: author })}
+            onClick={() => setScope({ list: 'author', owner: item.owner, name: author })}>{author}</button>
+        )}
         <Actions item={item} subscribed={subscribed} busy={busy} progress={progress} />
+        <Opinion item={item} />
         <button type="button" className="link dd-steam" onClick={() => openInSteam('item', item.id)}>{t('discover.view_in_steam')}</button>
         <dl className="facts dd-facts">
-          {votes > 0 && (
-            <>
-              <dt>{t('discover.rating')}</dt>
-              <dd className="num">{t('discover.rating.value', { percent: Math.round(item.score * 100), votes: count(votes) })}</dd>
-            </>
-          )}
           <dt>{t('discover.subscribers')}</dt>
           <dd className="num">{count(item.subscriptions)}</dd>
           {item.fileSize > 0 && (
@@ -292,10 +480,10 @@ function Detail({ item }: { item: WorkshopEntry }) {
               <dd>{tagLabel(item.rating)}</dd>
             </>
           )}
-          {item.tags.some(tag => !RATING_TAGS.includes(tag)) && (
+          {shownTags.length > 0 && (
             <>
               <dt>{t('discover.tags')}</dt>
-              <dd>{item.tags.filter(tag => !RATING_TAGS.includes(tag)).map(tagLabel).join(t('list.join'))}</dd>
+              <dd>{shownTags.map(tagLabel).join(t('list.join'))}</dd>
             </>
           )}
           {item.descriptors.length > 0 && (
@@ -308,6 +496,26 @@ function Detail({ item }: { item: WorkshopEntry }) {
         {item.description.trim() ? <BBText className="dd-text selectable" text={item.description} /> : <p className="t-cap3">{t('discover.no_description')}</p>}
       </div>
     </aside>
+  );
+}
+
+// The person's vote, with how many like it, and whether it is among their favourites.
+function Opinion({ item }: { item: WorkshopEntry }) {
+  const s = useSteam();
+  const mine = s.votes[item.id] ?? '';
+  const liked = !!s.favorites?.includes(item.id);
+  const busy = !!s.asking[item.id];
+  return (
+    <div className="dd-opinion">
+      <Button size="sm" variant="ghost" disabled={busy} aria-pressed={mine === 'up'} className={cx(mine === 'up' && 'on')} icon={mine === 'up' ? <ThumbLike16Filled /> : <ThumbLike16Regular />}
+        aria-label={t('discover.vote_up') + ' · ' + tn('discover.liked.value', item.votesUp, { votes: count(item.votesUp) })} title={t('discover.vote_up')} onClick={() => vote(item.id, true)}>
+        <span className="num">{count(item.votesUp)}</span>
+      </Button>
+      <IconButton size="sm" disabled={busy} aria-pressed={mine === 'down'} className={cx(mine === 'down' && 'on')} label={t('discover.vote_down')}
+        icon={mine === 'down' ? <ThumbDislike16Filled /> : <ThumbDislike16Regular />} onClick={() => vote(item.id, false)} />
+      <IconButton size="sm" disabled={busy || !s.favorites} aria-pressed={liked} className={cx(liked && 'on')} label={t(liked ? 'theme.unfavorite' : 'theme.favorite')}
+        icon={liked ? <Heart16Filled /> : <Heart16Regular />} onClick={() => favorite(item.id, !liked)} />
+    </div>
   );
 }
 
@@ -324,6 +532,7 @@ function Actions({ item, subscribed, busy, progress }: { item: WorkshopEntry; su
     );
   }
   const state = shelf?.state;
+  const component = shelf?.kind === 'component';
   let main: ReactNode = null;
   if (progress || state === 'downloading') {
     const p = progress ? percent(progress.done, progress.total) : 0;
@@ -334,12 +543,17 @@ function Actions({ item, subscribed, busy, progress }: { item: WorkshopEntry; su
       </div>
     );
   } else if (state === 'notInstalled' || state === 'update') {
-    main = <Button variant="primary" shield onClick={() => install([item.id])}>{t(state === 'update' ? 'discover.install_update' : 'discover.install')}</Button>;
+    main = (
+      <Button variant="primary" shield onClick={() => install([item.id])}>
+        {t(state === 'update' ? 'discover.install_update' : component ? 'discover.install_component' : 'discover.install')}
+      </Button>
+    );
   } else if (state === 'installed') {
     main = (
       <>
-        <span className="t-cap">{t('discover.installed')}</span>
-        <Button size="sm" onClick={() => { setLibraryTab('workshop'); setTab('mine'); }}>{t('discover.show_in_library')}</Button>
+        <span className="t-cap">{t(component ? 'discover.installed_component' : 'discover.installed')}</span>
+        {component ? <Button size="sm" onClick={() => showComponent(shelf!.component)}>{t('discover.show_in_components')}</Button>
+          : <Button size="sm" onClick={() => { setLibraryTab('workshop'); setTab('mine'); }}>{t('discover.show_in_library')}</Button>}
       </>
     );
   } else if (state === 'notDownloaded') {

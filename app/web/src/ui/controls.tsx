@@ -18,18 +18,21 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   shield?: boolean;
   danger?: boolean;
   quiet?: boolean;
+  // What it does, beyond the words on it, and its key: shown as an icon's name is.
+  tip?: string;
   ref?: Ref<HTMLButtonElement>;
 };
 
-export function Button({ variant = 'secondary', size = 'md', icon, shield, danger, quiet, className, children, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'md', icon, shield, danger, quiet, tip, className, children, type = 'button', ...rest }: ButtonProps) {
   const iconOnly = !children;
-  return (
+  const button = (
     <button type={type} className={cx('btn', variant !== 'secondary' && variant, size !== 'md' && size, iconOnly && 'icon', danger && 'danger', quiet && 'quiet', className)} {...rest}>
       {shield && <UacShield className="shield" />}
       {icon}
       {children}
     </button>
   );
+  return tip ? <Tooltip content={tip} relationship="description" withArrow={false}>{button}</Tooltip> : button;
 }
 
 // A button that is only an icon: its name is said as a tooltip and to screen readers.
@@ -142,24 +145,24 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   step: number;
   digits: number;
   unit?: string;
-  onCommit: (v: number) => void;
+  onCommit: (v: number, alt: boolean) => void;  // `alt`: written with Alt held as Enter was pressed
   size?: 'md' | 'sm';
 }) {
   const [text, setText] = useState<string | null>(null);
   const shown = text ?? value.toFixed(digits);
   const chars = Math.max(min.toFixed(digits).length, max.toFixed(digits).length, 2);
-  const write = (v: number) => {
+  const write = (v: number, alt = false) => {
     const next = Math.min(max, Math.max(min, roundTo(v, step)));
-    if (next !== value) onCommit(next);
+    if (next !== value) onCommit(next, alt);
   };
-  const commit = () => {
+  const commit = (alt = false) => {
     if (text == null) return;
     const typed = parseFloat(text.replace('−', '-').replace(/[^\d.+-]/g, ''));
     setText(null);
-    if (Number.isFinite(typed)) write(typed);
+    if (Number.isFinite(typed)) write(typed, alt);
   };
   const key = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') commit();
+    if (e.key === 'Enter') commit(e.altKey);
     else if (e.key === 'Escape') { setText(null); e.currentTarget.blur(); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -170,7 +173,7 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   return (
     <label className={cx('field', 'num', size === 'sm' && 'sm')}>
       <input id={id} aria-label={label} inputMode="decimal" value={shown} style={{ width: chars + 0.5 + 'ch' }}
-        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={key} />
+        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={() => commit()} onKeyDown={key} />
       {unit && <span className="unit">{unit}</span>}
     </label>
   );
@@ -227,7 +230,7 @@ export function TimeInput({ id, label, value, onCommit, size = 'sm' }: {
 }
 
 // A line of text, written when Enter is pressed or the field is left.
-export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live }: {
+export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live, placeholder }: {
   id?: string;
   label?: string;
   value: string;
@@ -238,12 +241,13 @@ export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, 
   autoFocus?: boolean;
   onEnter?: () => void;
   live?: (v: string) => void;  // every keystroke, for dialogs that hold the value themselves
+  placeholder?: string;
 }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
     <label className={cx('field', size === 'sm' && 'sm', mono && 'mono')}>
-      <input id={id} aria-label={label} value={text} maxLength={maxLength} autoFocus={autoFocus} spellCheck={false}
+      <input id={id} aria-label={label} value={text} maxLength={maxLength} autoFocus={autoFocus} spellCheck={false} placeholder={placeholder}
         onFocus={e => e.currentTarget.select()}
         onChange={e => { setText(e.currentTarget.value); live?.(e.currentTarget.value); }}
         onBlur={() => onCommit?.(text)}
@@ -253,19 +257,24 @@ export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, 
 }
 
 /* --- a few short choices side by side --- */
-export function Segmented({ label, options, value, onChange, id }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (v: string) => void; id?: string }) {
+// One that is `disabled` stays in its place, greyed, and the arrow keys pass over it.
+export function Segmented({ label, options, value, onChange, id }: { label: string; options: { value: string; label: string; disabled?: boolean }[]; value: string; onChange: (v: string) => void; id?: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const at = Math.max(0, options.findIndex(o => o.value === value));
   const move = (e: KeyboardEvent, d: number) => {
     e.preventDefault();
-    const i = (at + d + options.length) % options.length;
+    let i = at;
+    for (let n = 0; n < options.length; n++) {
+      i = (i + d + options.length) % options.length;
+      if (!options[i].disabled) break;
+    }
     onChange(options[i].value);
     refs.current[i]?.focus();
   };
   return (
     <div className="seg" role="radiogroup" aria-label={label} id={id}>
       {options.map((o, i) => (
-        <button key={o.value} ref={el => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1}
+        <button key={o.value} ref={el => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1} disabled={o.disabled}
           onClick={() => onChange(o.value)}
           onKeyDown={e => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowDown') move(e, 1);
@@ -283,6 +292,7 @@ export interface Choice {
   value: string;
   label: string;
   hint?: string;  // a dimmed word after the label, in a SearchSelect's list (a font from a file)
+  apart?: boolean;  // a line over it, in a Select's list: it begins another group
 }
 
 export function Select({ id, label, options, value, onChange, size = 'md', disabled, className }: {
@@ -298,16 +308,20 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
   const selected = options.find(o => o.value === value);
   const shown = selected?.label ?? value;
   // The chosen entry in a span of its own, so that one too long for the field (a file's name) is
-  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at.
+  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at. Fluent's button that
+  // clears it, which these never show and which has an English name, is left out.
   return (
     <Dropdown id={id} aria-label={label} disabled={disabled} className={cx('select', size === 'sm' && 'sm', className)} size={size === 'sm' ? 'small' : 'medium'}
-      expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
+      expandIcon={<ChevronDown12Regular />} clearButton={null} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       button={{ children: <span className="value">{shown}</span>, title: shown }}
       value={shown} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
-      {options.map(o => <Option key={o.value} value={o.value} text={o.label}>{o.label}</Option>)}
+      {options.map(o => <Option key={o.value} value={o.value} text={o.label} className={o.apart ? 'apart' : undefined}>{o.label}</Option>)}
     </Dropdown>
   );
 }
+
+// The button that opens a list one can type into, as a screen reader names it: Fluent's own name for it is English.
+export const openList = (label: string, icon: ReactElement) => ({ children: icon, 'aria-label': t('common.open_list', { name: label }) });
 
 // A list one can also type into to find an entry (the fonts). What is typed only searches: emptying
 // the field, or typing what no entry starts with, leaves the choice as it was, and closing the list
@@ -316,7 +330,7 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
 const ACTION = ' action';  // no entry's value starts with a space: font names are trimmed
 export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder, action }: {
   id?: string;
-  label?: string;
+  label: string;
   options: Choice[];
   value: string;
   onChange: (v: string) => void;
@@ -342,7 +356,7 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   // (fluent.css) and shows whole when pointed at, as Select's does.
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
-      expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
+      expandIcon={openList(label, <ChevronDown12Regular />)} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       value={query ?? current} title={query === null ? current : undefined} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
       onOptionSelect={(_, d) => pick(d.optionValue)}>

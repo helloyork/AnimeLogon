@@ -48,8 +48,8 @@ template <class F> bool Within(plugin::Engine &e, DWORD ms, F done) {
     return done();
 }
 
-// The texel at (0, 0) of a view's texture, BGRA.
-uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
+// The texel at (x, 0) of a view's texture, BGRA.
+uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view, size_t x = 0) {
     if (!view) return 0;
     ComPtr<ID3D11Resource> resource;
     view->GetResource(&resource);
@@ -68,7 +68,7 @@ uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
     context->CopyResource(staging.Get(), texture.Get());
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return 0;
-    const uint32_t texel = *static_cast<const uint32_t *>(m.pData);
+    const uint32_t texel = static_cast<const uint32_t *>(m.pData)[x];
     context->Unmap(staging.Get(), 0);
     return texel;
 }
@@ -133,6 +133,29 @@ TEST(PluginEngineOpensNoConsoleWindow) {
     e.Stop(1000);
 }
 
+// The output device chosen in the sound settings goes across (pluginipc.h Command::soundDevice), for the
+// engine's sound to play where AnimeLogon's does; none chosen, or an id too long for the wire, is empty.
+TEST(PluginEngineIsToldTheChosenOutputDevice) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    const auto told = [&](const std::wstring &chosen) {
+        plugin::Engine e;
+        std::wstring why;
+        plugin::Launch l = FakeLaunch(L"device");
+        l.soundDevice = chosen;
+        std::string room;
+        if (e.Start(device.Get(), l, &why) && Within(e, 15000, [&] { return e.taken() >= 1; })) room = e.room();
+        e.Stop(1000);
+        return room;
+    };
+    CHECK(told(L"{0.0.0.00000000}.{3c178884-9dba-4cad-8a15-b3a64dfe28f5}") ==
+          "device={0.0.0.00000000}.{3c178884-9dba-4cad-8a15-b3a64dfe28f5}");
+    CHECK(told(L"") == "device=");
+    CHECK(told(std::wstring(pluginipc::kSoundDeviceMax - 1, L'a')).rfind("device=aaaa", 0) == 0);
+    CHECK(told(std::wstring(pluginipc::kSoundDeviceMax, L'a')) == "device=");
+}
+
 // Woken, the host hands the engine its components on the furniture texture (pluginipc.h
 // Command::furniture), drawn just before the wake; an engine that draws them takes them and says so
 // before it takes over, so the lock screen can go at once.
@@ -150,7 +173,7 @@ TEST(PluginEngineTakesTheComponentsAtTheWake) {
             UINT width = 0, height = 0;
         } drew{device.Get()};
         // The components, as the presenter would draw them: here a premultiplied grey, over the cleared texture.
-        auto draw = [](IDXGISurface *surface, UINT width, UINT height, void *context) {
+        auto draw = [](IDXGISurface *surface, UINT width, UINT height, int, void *context) {
             auto *d = static_cast<Drew *>(context);
             d->width = width;
             d->height = height;
@@ -174,6 +197,65 @@ TEST(PluginEngineTakesTheComponentsAtTheWake) {
     }
 }
 
+// A plugin whose picture has layers (plugin.h <layers>): its frames come with how far each covers them when
+// that is asked for, and the components under each layer are handed over apart at the wake.
+TEST(PluginEngineSaysWhatItsLayersCover) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    std::wstring why;
+    {
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"layers");
+        l.layers = 2;
+        l.under = 1 << 1;
+        CHECK(e.Start(device.Get(), l, &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+        CHECK(e.Back() && !e.Front() && e.Cover() && !e.Cover(1) && TexelOf(device.Get(), e.Cover()) == 0);
+        struct Drew {
+            ID3D11Device *device;
+            std::vector<int> under;
+        } drew{device.Get()};
+        e.Wake([](IDXGISurface *surface, UINT, UINT, int under, void *context) {
+            auto *d = static_cast<Drew *>(context);
+            d->under.push_back(under);
+            ComPtr<ID3D11Texture2D> t;
+            ComPtr<ID3D11RenderTargetView> rtv;
+            ComPtr<ID3D11DeviceContext> c;
+            if (FAILED(surface->QueryInterface(IID_PPV_ARGS(&t))) || FAILED(d->device->CreateRenderTargetView(t.Get(), nullptr, &rtv))) return;
+            d->device->GetImmediateContext(&c);
+            const float colour[4] = {under < 0 ? 1.0f : 0.0f, 0, under == 1 ? 1.0f : 0.0f, 1};
+            c->ClearRenderTargetView(rtv.Get(), colour);
+        }, &drew);
+        CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
+        CHECK(drew.under == (std::vector<int>{1, -1}));
+        CHECK(e.HasFurniture() && e.room() == "under=-,ff0000ff over=ffff0000");
+    }
+    {
+        // With more layers than a texture has channels, the rest come in a second one, frame after frame.
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"layers");
+        l.layers = 5;
+        l.under = 1 << 4;
+        CHECK(e.Start(device.Get(), l, &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 4; }));
+        CHECK(e.Back() && !e.Front() && e.Cover() && e.Cover(1));
+        CHECK(TexelOf(device.Get(), e.Cover()) == 0 && TexelOf(device.Get(), e.Cover(1)) == 0);
+        CHECK(TexelOf(device.Get(), e.Cover(), 63) == 0xffffffffu && TexelOf(device.Get(), e.Cover(1), 63) == 0x00ff0000u);
+        std::vector<int> under;
+        e.Wake([](IDXGISurface *, UINT, UINT, int at, void *context) { static_cast<std::vector<int> *>(context)->push_back(at); }, &under);
+        CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
+        CHECK(under == (std::vector<int>{4, -1}));
+    }
+    {
+        // Nothing lies under a layer: no cover is asked for, and none drawn.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"layers"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+        CHECK(e.Back() && !e.Front() && !e.Cover());
+    }
+}
+
 TEST(PluginEngineExitCodesAfterATakeover) {
     CHECK(plugin::LeftAsItMay(pluginipc::kExitDismissed));
     CHECK(plugin::LeftAsItMay(pluginipc::kExitNotWoken));
@@ -181,6 +263,15 @@ TEST(PluginEngineExitCodesAfterATakeover) {
     CHECK(!plugin::LeftAsItMay(pluginipc::kExitBadCall));
     CHECK(!plugin::LeftAsItMay(1));
     CHECK(!plugin::LeftAsItMay(0xC0000005u));
+}
+
+TEST(PluginEngineMayLeaveWithAScreenNobodyWoke) {
+    CHECK(plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, false, false));
+    // With the logon screen still in front, or woken, leaving is a failure.
+    CHECK(!plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, false, true));
+    CHECK(!plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, true, false));
+    for (const DWORD code : {pluginipc::kExitNoDevice, pluginipc::kExitDismissed, pluginipc::kExitBadCall, (DWORD)1, (DWORD)0xC0000005u})
+        CHECK(!plugin::MayHaveLeftWithTheScreen(code, false, false));
 }
 
 TEST(PluginEngineWithoutAFrontLayer) {

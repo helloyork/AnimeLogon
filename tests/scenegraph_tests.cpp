@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include "animelogon/scenegraph.h"
+#include "animelogon/text.h"
 using namespace animelogon;
 namespace sg = animelogon::scenegraph;
 namespace {
@@ -111,10 +112,28 @@ TEST(SceneGraphReadsTheProposalSample) {
     // The chosen picture comes to the renderer as a file of its own; the node keeps the default's box.
     CHECK(Find(f.nodes, L"body")->source == L"hero" && sg::ChosenName(L"hero") == L"chosen/hero.bmp");
     CHECK(Near(Find(f.nodes, L"lantern-glow")->effects[0].values.at(L"strength")[0], 0.6));
-    in.day = 0.9; in.audio[1] = 1;
+    in.day = 0.9; in.audio[1] = in.audioSmoothed[0][1] = 1;
     const sg::Frame g = sg::Evaluate(d, {}, in);
     CHECK(Find(g.nodes, L"night") != nullptr && Find(g.nodes, L"body")->source == L"hero");
     CHECK(Near(Find(g.nodes, L"lantern-glow")->effects[0].values.at(L"strength")[0], 1.2));
+}
+
+TEST(SceneDrivesFollowTheSoundAsSmoothlyAsTheySay) {
+    const auto opacity = [](const std::string &smoothing, const std::string &by = "audio.bass") {
+        sg::Document d;
+        std::wstring why;
+        if (!sg::Parse(Scene(kAssets + "<layer id=\"l\" source=\"sky\"><drive property=\"opacity\" by=\"" + by + "\" from=\"0\" to=\"1\"" + smoothing + "/></layer>"), sg::Mode::Package, &d, &why)) return -1.0f;
+        sg::Inputs in;
+        in.audio = {0, 0.7, 0, 0};
+        in.audioSmoothed = {{{0, 0.5, 0, 0}, {0, 0.1, 0, 0}}};
+        in.wake = 0.25;
+        return Find(sg::Evaluate(d, {}, in).nodes, L"l")->opacity;
+    };
+    CHECK(opacity(" smoothing=\"0\"") == 0.7f);  // as it is heard
+    CHECK(Near(opacity(" smoothing=\"0.25\""), 0.6) && Near(opacity(" smoothing=\"0.5\""), 0.5) && Near(opacity(" smoothing=\"0.75\""), 0.3) && Near(opacity(" smoothing=\"1\""), 0.1));
+    CHECK(opacity("") == opacity(" smoothing=\"0.5\""));
+    CHECK(opacity(" smoothing=\"1.1\"") == -1 && opacity(" smoothing=\"-0.1\"") == -1 && opacity(" smoothing=\"soft\"") == -1);
+    CHECK(Near(opacity("", "wake"), 0.25) && opacity(" smoothing=\"0.5\"", "wake") == -1);  // the sound alone is smoothed
 }
 
 TEST(SceneGraphRejectsWhatItDoesNotKnow) {
@@ -134,8 +153,8 @@ TEST(SceneGraphRejectsWhatItDoesNotKnow) {
         CHECK(!Parses(std::string("<assets><image id=\"x\" file=\"") + file + "\"/></assets><layer source=\"x\"/>"));
     CHECK(!Parses("<assets><video id=\"a\" file=\"a.mp4\"/><video id=\"b\" file=\"b.mp4\"/></assets><layer source=\"a\"/>"));
     sg::Document d;
-    CHECK(!sg::Parse("<scene format=\"1\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"format 2") != std::wstring::npos);
-    CHECK(!sg::Parse("<scene format=\"3\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"newer") != std::wstring::npos);
+    CHECK(!sg::Parse("<scene format=\"1\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"format 3") != std::wstring::npos);
+    CHECK(!sg::Parse("<scene format=\"4\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"newer") != std::wstring::npos);
 }
 
 TEST(SceneGraphKeepsItsLimits) {
@@ -153,6 +172,171 @@ TEST(SceneGraphKeepsItsLimits) {
     CHECK(!Parses(kAssets + "<layer source=\"sky\">" + effects + "<effect type=\"blur\"/></layer>"));
     CHECK(Parses(kAssets + "<particles max=\"20000\"/>"));
     CHECK(!Parses(kAssets + "<particles max=\"15000\"/><particles max=\"6000\"/>"));
+    // As many attributes as an element has at once, which are more than the 32 of other files.
+    CHECK(Parses(kAssets + R"(<particles id="p" x="1" y="2" width="90" height="80" anchor="center" fit="cover" pivot="0.5 0.5" rotation="1" scale="1.1"
+        scale-x="1" scale-y="1" opacity="0.9" blend="add" depth="0.8" preset="snow" rate="20" lifetime="4" emit="top" speed="80" angle="90"
+        spread="30" gravity="30" wind="0.2" drag="0.5" spin="40" size="10" size-end="4" opacity-end="0.5" color="#FFFFFF" color-end="#FFEEDD" fade="0.2"
+        seed="7" max="500" fps="24" sway="3" size-random="0.4 1.6" speed-random="1.5 0.5" opacity-random="0 1" rotation-random="-30 30"/>)"));
+}
+
+// Particles take ranges, two numbers within what each allows, and a distance with its focus.
+// Every blend mode by its name, as a node's and as a setting's, and `mix` on every effect.
+TEST(SceneGraphReadsBlendModesAndAnEffectsMix) {
+    const std::pair<const char *, sg::Blend> modes[]{
+        {"normal", sg::Blend::Normal}, {"add", sg::Blend::Add}, {"screen", sg::Blend::Screen}, {"multiply", sg::Blend::Multiply},
+        {"darken", sg::Blend::Darken}, {"color-burn", sg::Blend::ColorBurn}, {"linear-burn", sg::Blend::LinearBurn}, {"lighten", sg::Blend::Lighten},
+        {"color-dodge", sg::Blend::ColorDodge}, {"overlay", sg::Blend::Overlay}, {"soft-light", sg::Blend::SoftLight}, {"hard-light", sg::Blend::HardLight},
+        {"vivid-light", sg::Blend::VividLight}, {"linear-light", sg::Blend::LinearLight}, {"difference", sg::Blend::Difference},
+        {"exclusion", sg::Blend::Exclusion}, {"hue", sg::Blend::Hue}, {"saturation", sg::Blend::Saturation}, {"color", sg::Blend::Color},
+        {"luminosity", sg::Blend::Luminosity}};
+    sg::Document d;
+    std::wstring why;
+    for (const auto &[name, blend] : modes) {
+        CHECK(sg::Parse(Scene("<fill color=\"#102030\" blend=\"" + std::string(name) + "\"/>"), sg::Mode::Package, &d, &why));
+        CHECK(sg::Evaluate(d, {}, {}).nodes[0].blend == blend && sg::Mixes(blend) == (blend > sg::Blend::Multiply));
+    }
+    CHECK(!sg::Parse(Scene("<fill color=\"#102030\" blend=\"dissolve\"/>"), sg::Mode::Package, &d, &why));
+    for (const sg::AttributeInfo &a : sg::AttributeTable())
+        if (a.element == L"node" && a.name == L"blend") CHECK(a.words.size() == std::size(modes));
+    CHECK(sg::Parse(Scene("<settings><choice id=\"how\" label=\"H\" default=\"overlay\"><option value=\"overlay\" label=\"O\"/><option value=\"hue\" label=\"U\"/>"
+                          "</choice></settings><fill color=\"#102030\" blend=\"$how\"/>"), sg::Mode::Package, &d, &why));
+    CHECK(sg::Evaluate(d, {{L"how", L"hue"}}, {}).nodes[0].blend == sg::Blend::Hue && sg::Evaluate(d, {}, {}).nodes[0].blend == sg::Blend::Overlay);
+
+    const std::string shader = "<assets><shader id=\"s\" kind=\"effect\" file=\"s.hlsl\"/></assets>";
+    std::vector<std::string> kinds{"source=\"s\""};
+    for (const std::wstring &type : sg::EffectTypes()) kinds.push_back("type=\"" + ToUtf8(type) + "\"");
+    const auto effects = [&](const std::string &inside, double time = 0) {
+        d = {};
+        if (!sg::Parse(Scene(shader + "<fill color=\"#102030\">" + inside + "</fill>"), sg::Mode::Package, &d, &why)) {
+            std::wprintf(L"    %s\n", why.c_str());
+            CHECK(false);
+            return std::vector<float>{};
+        }
+        sg::Inputs data;
+        data.time = time;
+        std::vector<float> out;
+        const sg::Frame f = sg::Evaluate(d, {}, data);
+        for (const auto &e : f.nodes[0].effects) out.push_back(e.mix);
+        return out;
+    };
+    for (const std::string &kind : kinds) {
+        CHECK(effects("<effect " + kind + "/>") == std::vector<float>{1});
+        CHECK(effects("<effect " + kind + " mix=\"0.25\"/><effect type=\"grade\"/>") == (std::vector<float>{.25f, 1}));
+        // One that shows nothing is not there, unless a motion can bring it in.
+        CHECK(effects("<effect " + kind + " mix=\"0\"/><effect type=\"grade\"/>") == std::vector<float>{1});
+        const std::string moved = "<effect id=\"e\" " + kind + " mix=\"0\"/><keys property=\"e.mix\" duration=\"4\"><key at=\"0\" value=\"0\"/><key at=\"4\" value=\"1\"/></keys>";
+        CHECK(effects(moved) == std::vector<float>{0} && effects(moved, 1) == std::vector<float>{.25f});
+    }
+    // Keys shape it as they shape any value: up and back between two of the same, through handles or in a clip.
+    const std::string bulge = "<key at=\"0\" value=\"0.2\" ease=\"bezier\" handles=\"0.3333 0.4 0.6667 0.4\"/><key at=\"2\" value=\"0.2\"/></keys>";
+    const std::vector<float> up = effects("<effect id=\"e\" type=\"blur\"/><keys property=\"e.mix\" duration=\"2\">" + bulge, 1);
+    CHECK(up.size() == 1 && Near(up[0], .5));
+    const std::string clip = "<clips><clip id=\"c\" length=\"2\"/></clips>";
+    CHECK(sg::Parse("<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\" length=\"8\">" + clip + "<fill color=\"#102030\"><effect id=\"e\" type=\"blur\" mix=\"0\"/>"
+                    "<keys property=\"e.mix\" clip=\"c\">" + bulge + "</fill></scene>", sg::Mode::Package, &d, &why));
+    for (const double time : {1., 3., 5.}) {
+        sg::Inputs in;
+        in.time = time;
+        const sg::Frame f = sg::Evaluate(d, {}, in);
+        CHECK(f.nodes[0].effects.size() == 1 && Near(f.nodes[0].effects[0].mix, .5));
+    }
+    // It stays between none and all, however far a motion takes it.
+    CHECK(effects("<effect id=\"e\" type=\"blur\"/><wave property=\"e.mix\" amplitude=\"1\" period=\"4\"/>", 1) == std::vector<float>{1});
+    for (const char *wrong : {"mix=\"1.5\"", "mix=\"-0.1\"", "mix=\"half\""})
+        CHECK(!sg::Parse(Scene("<fill color=\"#102030\"><effect type=\"blur\" " + std::string(wrong) + "/></fill>"), sg::Mode::Package, &d, &why));
+}
+
+TEST(SceneGraphReadsParticleRangesAndDistances) {
+    CHECK(Parses(kAssets + "<particles size-random=\"0.4 1.6\" speed-random=\"1.5 0.5\" opacity-random=\"0 1\" rotation-random=\"-30 30\" "
+                           "spin-random=\"0 2\" distance=\"0 1\" focus=\"0.5\" defocus=\"0.8\"/>"));
+    for (const char *bad : {"size-random=\"1\"", "size-random=\"0.5 11\"", "opacity-random=\"0.5 1.5\"", "rotation-random=\"0 400\"",
+                            "distance=\"-0.1 0.5\"", "distance=\"0 1 2\"", "focus=\"2\"", "defocus=\"-1\"", "depth-range=\"0 1\""})
+        CHECK(!Parses(kAssets + "<particles " + bad + "/>"));
+    // Unwritten, they are what particles always had; a preset leaves them so.
+    sg::Document d;
+    std::wstring why;
+    CHECK(sg::Parse(Scene(kAssets + "<particles preset=\"petals\"/>"), sg::Mode::Package, &d, &why));
+    const sg::Frame f = sg::Evaluate(d, {}, {});
+    if (f.nodes.size() != 1) { CHECK(false); return; }
+    const auto &t = f.nodes[0].text;
+    CHECK(t.at(L"size-random") == L"0.7 1.3" && t.at(L"speed-random") == L"0.8 1.2" && t.at(L"opacity-random") == L"1 1" &&
+          t.at(L"rotation-random") == L"0 360" && t.at(L"spin-random") == L"0.5 1.5" && t.at(L"distance") == L"0 0");
+    // The focus can move, as a camera's does; the ranges are each particle's from its birth and cannot.
+    CHECK(Parses(kAssets + "<particles><wave property=\"focus\" amplitude=\"0.2\" period=\"8\"/></particles>"));
+    CHECK(!Parses(kAssets + "<particles><wave property=\"distance\" amplitude=\"0.2\" period=\"8\"/></particles>"));
+}
+
+// Curves over a particle's life, birth on a mask, eddies and whirls, and several pictures.
+TEST(SceneGraphReadsParticleCurvesMasksWhirlsAndPictures) {
+    const std::string life = "<over-life property=\"size\"><key at=\"0\" value=\"0\"/><key at=\"0.2\" value=\"1.5\" ease=\"auto\"/><key at=\"1\" value=\"0.5\"/></over-life>"
+                             "<over-life property=\"opacity\"><key at=\"0.5\" value=\"1\" ease=\"bezier\" bezier=\"0.3 0 0.7 1\"/><key at=\"1\" value=\"0\"/></over-life>"
+                             "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\"/><key at=\"1\" value=\"#FF8040\"/></over-life>";
+    std::wstring why;
+    CHECK(Parses(kAssets + "<particles emit=\"mask\" emit-mask=\"hair\" source=\"sky hero blink\" turbulence=\"30\" turbulence-scale=\"120\" "
+                           "turbulence-speed=\"0.3\" vortex=\"-45\" vortex-center=\"0.5 1.2\" vortex-radius=\"500\">" + life + "</particles>", &why));
+    // Nine pictures are too many.
+    std::string assets = "<assets>", nine;
+    for (int i = 0; i < 9; ++i) {
+        assets += "<image id=\"p" + std::to_string(i) + "\" file=\"p" + std::to_string(i) + ".png\"/>";
+        nine += (i ? " p" : "p") + std::to_string(i);
+    }
+    CHECK(Parses(assets + "</assets><particles source=\"" + nine.substr(3) + "\"/>") && !Parses(assets + "</assets><particles source=\"" + nine + "\"/>"));
+    // The eddies' strength can move; the whirl, like a spin, is how long each particle has turned, and cannot.
+    CHECK(Parses(kAssets + "<particles turbulence=\"10\"><wave property=\"turbulence\" amplitude=\"5\" period=\"8\"/></particles>"));
+    CHECK(!Parses(kAssets + "<particles vortex=\"10\"><wave property=\"vortex\" amplitude=\"5\" period=\"8\"/></particles>"));
+    for (const char *bad : {
+             // A mask to be born on, and only with emit="mask"; a mask, not a picture.
+             "<particles emit=\"mask\"/>", "<particles emit-mask=\"hair\"/>", "<particles emit=\"mask\" emit-mask=\"sky\"/>",
+             // Pictures particles wear: one to eight, each once, none a mask.
+             "<particles source=\"sky sky\"/>", "<particles source=\"sky hair\"/>", "<particles source=\"sky hero nothing\"/>",
+             // A curve for each of size, opacity and colour at most, not beside its older -end; keys in order from 0 to 1.
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life><over-life property=\"size\"><key at=\"0\" value=\"2\"/></over-life></particles>",
+             "<particles size-end=\"3\"><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles color-end=\"#000000\"><over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\"/></over-life></particles>",
+             "<particles><over-life property=\"spin\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"1.5\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0.5\" value=\"1\"/><key at=\"0.4\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"200\"/></over-life></particles>",
+             "<particles><over-life property=\"opacity\"><key at=\"0\" value=\"2\"/></over-life></particles>",
+             "<particles><over-life property=\"color\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\" clip=\"x\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"1\" ease=\"wobbly\"/></over-life></particles>",
+             "<layer source=\"sky\"><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life></layer>",
+             "<particles turbulence=\"-1\"/>", "<particles turbulence-scale=\"0\"/>", "<particles vortex-center=\"3 0\"/>", "<particles vortex-radius=\"0\"/>"})
+        CHECK(!Parses(kAssets + bad));
+    std::string many = "<particles><over-life property=\"size\">";
+    for (int i = 0; i <= (int)sg::kMaxLifeKeys; ++i) many += "<key at=\"" + std::to_string(i / 40.0) + "\" value=\"1\"/>";
+    CHECK(!Parses(kAssets + many + "</over-life></particles>"));
+    // A setting can choose between masks to be born on, and between sets of pictures.
+    const std::string choices = "<settings><choice id=\"kind\" label=\"k\" default=\"sky hero\"><option value=\"sky hero\" label=\"a\"/>"
+                                "<option value=\"blink\" label=\"b\"/></choice><choice id=\"from\" label=\"f\" default=\"mask\"><option value=\"mask\" label=\"a\"/>"
+                                "<option value=\"top\" label=\"b\"/></choice><number id=\"n\" label=\"n\" min=\"0\" max=\"2\" default=\"1\"/></settings>";
+    CHECK(Parses(choices + kAssets + "<particles source=\"$kind\" emit=\"$from\" emit-mask=\"hair\"/>"));
+    CHECK(!Parses(choices + kAssets + "<particles source=\"$kind\" emit=\"$from\"/>"));
+
+    // Worked out at evenly spaced places from birth to end: held before the first key and after the last, eased between.
+    sg::Document d;
+    // A key's value can be a setting's.
+    CHECK(sg::Parse(Scene(choices + kAssets + "<particles><over-life property=\"size\"><key at=\"0\" value=\"$n\"/></over-life></particles>"),
+                    sg::Mode::Package, &d, &why));
+    CHECK(Near(sg::Evaluate(d, {{L"n", L"2"}}, {}).nodes[0].life.at(L"size")[40][0], 2));
+    CHECK(sg::Parse(Scene(choices + kAssets + "<particles id=\"p\" source=\"$kind\" size=\"10\">" + life + "</particles>"), sg::Mode::Package, &d, &why));
+    const sg::Frame f = sg::Evaluate(d, {{L"kind", L"blink"}}, {});
+    const sg::Placed *p = Find(f.nodes, L"p");
+    if (!p || p->life.size() != 3) { CHECK(false); return; }
+    CHECK(p->sources == std::vector<std::wstring>{L"blink"} && p->source == L"blink");
+    CHECK(sg::Evaluate(d, {}, {}).nodes[0].sources == (std::vector<std::wstring>{L"sky", L"hero"}));
+    const auto &size = p->life.at(L"size"), &opacity = p->life.at(L"opacity"), &color = p->life.at(L"color");
+    CHECK(size.size() == sg::kLifeSamples && Near(size[0][0], 0) && Near(size[sg::kLifeSamples - 1][0], 0.5));
+    // Automatic between 0.2 and 1: from 1.5 down to 0.5, never past either.
+    bool between = true;
+    for (size_t i = 13; i < sg::kLifeSamples; ++i) between = between && size[i][0] <= 1.5f + 1e-4f && size[i][0] >= 0.5f - 1e-4f;
+    CHECK(between && size[20][0] < size[13][0] && size[40][0] > 0.5f);
+    // Held at the first key until it.
+    CHECK(Near(opacity[0][0], 1) && Near(opacity[31][0], 1) && Near(opacity[63][0], 0) && opacity[48][0] > 0.2f && opacity[48][0] < 0.8f);
+    // Colours each way: blue goes from 1 to a quarter.
+    CHECK(Near(color[0][2], 1) && Near(color[63][2], 64 / 255.0) && Near(color[63][0], 1) && Near(color[63][3], 1));
 }
 
 TEST(SceneGraphChecksBindingsAndMotions) {
@@ -287,7 +471,7 @@ TEST(SceneGraphKnowsWhenNothingMoves) {
     CHECK(sg::Moves(d));
     CHECK(sg::Parse(Scene(kAssets + "<layer source=\"birds\"/>"), sg::Mode::Package, &d, &why));
     CHECK(sg::Moves(d));
-    CHECK(sg::EffectTypes().size() == 17);
+    CHECK(sg::EffectTypes().size() == 18);
     // The sound is listened to only for a scene that follows it, or has a shader that could.
     CHECK(sg::ReadsSound(d));  // kAssets has a shader
     const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";
@@ -299,6 +483,59 @@ TEST(SceneGraphKnowsWhenNothingMoves) {
     CHECK(sg::Parse(Scene(sky + "<camera><drive property=\"scale\" by=\"wake\" from=\"1\" to=\"1.1\"/></camera><layer source=\"sky\"/>"),
                     sg::Mode::Package, &d, &why));
     CHECK(!sg::ReadsSound(d));
+}
+
+TEST(SceneGraphKnowsWhatFollowsTheMoment) {
+    sg::Document d; std::wstring why;
+    const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";
+    const auto follows = [&](const std::string &body) {
+        const bool read = sg::Parse(Scene(sky + body), sg::Mode::Package, &d, &why);
+        if (!read) std::wprintf(L"  %s\n", why.c_str());
+        CHECK(read);
+        return (bool)sg::FollowsMoment(d);
+    };
+    CHECK(follows("<layer source=\"sky\"><drive property=\"opacity\" by=\"clock.day\" from=\"0.5\" to=\"1\"/></layer>"));
+    CHECK(follows("<layer source=\"sky\" when=\"clock.period=night\"/>") && follows("<layer source=\"sky\" when=\"!battery.level\"/>"));
+    CHECK(follows("<camera><drive property=\"scale\" by=\"battery.level\" from=\"1\" to=\"1.1\"/></camera><layer source=\"sky\"/>"));
+    CHECK(follows("<layer source=\"sky\"><effect type=\"tint\" when=\"power.source=battery\"/></layer>"));
+    CHECK(follows("<layer source=\"sky\" when=\"date.season=winter\"/>"));
+    CHECK(follows("<group><layer source=\"sky\"><drive property=\"x\" by=\"clock.day\" from=\"0\" to=\"1\"/></layer></group>"));
+    // What moves with the scene's own time, the sound, the wake or what plays is as its author left it in a still.
+    CHECK(!follows("<layer source=\"sky\"><effect type=\"pan\" speed-x=\"0.1\"/><drive property=\"opacity\" by=\"audio.bass\" from=\"0.5\" to=\"1\"/></layer>"));
+    CHECK(!follows("<camera><drive property=\"scale\" by=\"wake\" from=\"1\" to=\"1.1\"/></camera><layer source=\"sky\" when=\"media.state=playing\"/>"));
+    // A shader that names one of them, outside a comment.
+    CHECK(sg::Parse(Scene("<assets><shader id=\"air\" kind=\"layer\" file=\"shaders/air.hlsl\"/></assets><layer source=\"air\"/>"), sg::Mode::Package, &d, &why));
+    std::wstring asked;
+    const auto with = [&](const std::string &source) {
+        return sg::FollowsMoment(d, [&](const std::wstring &file) { asked = file; return source; });
+    };
+    CHECK(!sg::FollowsMoment(d) && with("return tint * day;").shaders && !with("return tint * day;").scene && asked == d.assets.front().files.front());
+    CHECK(with("float x = lerp(0, 1, battery);").shaders && with("month").shaders && !with("").shaders);
+    CHECK(!with("// by day and by night\nfloat daylight = 1; /* the month */ float today, day2, _day;").shaders && with("/* day */ day").shaders);
+    CHECK(!with("// day").shaders && !with("/* day").shaders);
+}
+
+TEST(SceneGraphSaysHowFarApartTwoMomentsAre) {
+    sg::Document d; std::wstring why;
+    const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";
+    const auto apart = [&](const std::string &body, double from, double to, const sg::Values &values = {}) {
+        CHECK(sg::Parse(Scene(sky + body), sg::Mode::Package, &d, &why));
+        sg::Inputs a = sg::StillInputs(d), b = a;
+        a.day = from, b.day = to;
+        return sg::Apart(d, values, a, b);
+    };
+    const std::string fades = "<layer source=\"sky\"><drive property=\"opacity\" by=\"clock.day\" from=\"0\" to=\"1\"/></layer>";
+    CHECK(apart(fades, .3, .3) == 0 && Near((float)apart(fades, .25, .5), .25));
+    // There and then not: as far apart as can be, and in a layer that is never shown not at all.
+    const std::string night = "<layer source=\"sky\" when=\"clock.period=night\"/>";
+    CHECK(apart(night, 0, .5) == 1 && apart(night, .5, .51) == 0);
+    CHECK(apart("<group when=\"media.state=playing\">" + fades + "</group>", 0, 1) == 0);
+    CHECK(apart("<layer source=\"sky\"/>", 0, 1) == 0);
+    // The still of a library or a project: the author's moment at noon.
+    CHECK(sg::Parse(Scene(sky + "<layer source=\"sky\"/>"), sg::Mode::Package, &d, &why));
+    d.still = 2.5;
+    const sg::Inputs still = sg::StillInputs(d);
+    CHECK(still.time == 2.5 && still.day == .5 && still.wake == 0 && still.battery == sg::Inputs{}.battery && still.month == sg::Inputs{}.month);
 }
 
 TEST(SceneGraphEnvelopesAreBoundedAndExact) {

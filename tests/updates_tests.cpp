@@ -8,6 +8,7 @@
 #include <string>
 
 #include "animelogon/log.h"
+#include "animelogon/text.h"
 #include "check.h"
 #include "updates.h"
 
@@ -52,6 +53,169 @@ TEST(UpdatesReadGitHubsAndGitCodesLatestRelease) {
     CHECK(updates::PageLink(updates::kGitCode, L"1.1.0") == L"https://gitcode.com/nominaawa/AnimeLogon/releases/v1.1.0");
 }
 
+TEST(DiscoverOpensOnlyPagesOfSteamsStore) {
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480/Spacewar/"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480/?l=schinese&utm_source=x#top"));
+    CHECK(updates::IsStoreLink(L"HTTPS://Store.SteamPowered.com/app/480/"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com?l=english"));
+    CHECK(!updates::IsStoreLink(L""));
+    CHECK(!updates::IsStoreLink(L"http://store.steampowered.com/app/480/"));       // not https
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com.evil.com/app/"));  // another host
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com@evil.com/"));      // an account at another host
+    CHECK(!updates::IsStoreLink(L"https://user@store.steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com:8443/app/480/"));  // a port
+    CHECK(!updates::IsStoreLink(L"https://steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://evilstore.steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://steamcommunity.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"steam://store/480"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/480/ x"));     // a space
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/\"480"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com\\@evil.com/"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/\x00e9"));     // not ASCII
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/" + std::wstring(2100, L'a')));
+}
+
+TEST(DiscoverOpensOnlyHttpsPagesOfAPlainHost) {
+    CHECK(updates::IsDiscoverLink(L"https://store.steampowered.com/app/480/Spacewar/"));
+    CHECK(updates::IsDiscoverLink(L"https://www.bilibili.com/video/BV1xx411c7mD?p=2#t=10"));
+    CHECK(updates::IsDiscoverLink(L"https://animelogon.com"));
+    CHECK(updates::IsDiscoverLink(L"HTTPS://Example.COM:8443/x"));
+    CHECK(!updates::IsDiscoverLink(L""));
+    CHECK(!updates::IsDiscoverLink(L"https://"));
+    CHECK(!updates::IsDiscoverLink(L"http://example.com/"));                 // not https
+    CHECK(!updates::IsDiscoverLink(L"file:///C:/Windows/System32/calc.exe"));
+    CHECK(!updates::IsDiscoverLink(L"ms-settings:display"));
+    CHECK(!updates::IsDiscoverLink(L"steam://store/480"));
+    CHECK(!updates::IsDiscoverLink(L"https://store.steampowered.com@evil.com/"));  // an account at another host
+    CHECK(!updates::IsDiscoverLink(L"https://user:pass@example.com/"));
+    CHECK(!updates::IsDiscoverLink(L"https://localhost/"));                  // no dot: not a public name
+    CHECK(!updates::IsDiscoverLink(L"https://.example.com/"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com-/"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com:/"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com:443443/"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com:8a/"));
+    CHECK(!updates::IsDiscoverLink(L"https://[::1]/"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com/a b"));             // a space
+    CHECK(!updates::IsDiscoverLink(L"https://example.com/\"x"));
+    CHECK(!updates::IsDiscoverLink(L"https://example.com\\@evil.com/"));
+    CHECK(!updates::IsDiscoverLink(L"https://ex\x00e4mple.com/"));          // not ASCII
+    CHECK(!updates::IsDiscoverLink(L"https://example.com/" + std::wstring(2100, L'a')));
+}
+
+TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
+    updates::DiscoverContent c;
+    const auto line = [&c](const wchar_t *tag) {
+        for (const auto &[t, l] : c.text)
+            if (t == tag) return l;
+        return std::wstring(L"(none)");
+    };
+    CHECK(updates::ReadDiscover(LR"({"format": 1,
+        "text": {"zh-Hans": "壁纸分享由 Steam 提供", "en": "Wallpaper sharing is provided by Steam"},
+        "link": "https://store.steampowered.com/app/480/Spacewar/",
+        "button": {"zh-Hans": "打开 Steam 商店页面", "en": "Open the Steam store page"}})", &c));
+    CHECK(c.text.size() == 2 && line(L"zh-Hans") == L"壁纸分享由 Steam 提供" && line(L"en") == L"Wallpaper sharing is provided by Steam");
+    CHECK(c.link == L"https://store.steampowered.com/app/480/Spacewar/" && c.button.size() == 2);
+    // One string for every language, under the tag "".
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": "AnimeLogon 2.0", "link": "https://example.com/", "button": "Read"})", &c));
+    CHECK(c.text.size() == 1 && line(L"") == L"AnimeLogon 2.0" && c.button.size() == 1 && c.button[0].second == L"Read");
+    // A line, no button.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": {"en": "Soon"}})", &c) && line(L"en") == L"Soon" && c.link.empty());
+    // A button's label without a link it may open is dropped with it.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": "x", "link": "http://example.com/", "button": "Open"})", &c));
+    CHECK(c.link.empty() && c.button.empty() && line(L"") == L"x");
+    // One line: breaks and runs of spaces become one space, the ends are trimmed; empty lines are none.
+    CHECK(updates::ReadDiscover(L"{\"format\": 1, \"text\": {\"en\": \"  a\\n\\tb  \\u2028 c \", \"ja\": \" \\n \"}}", &c));
+    CHECK(c.text.size() == 1 && line(L"en") == L"a b c");
+    // Cut at the longest a line may be, never inside a pair.
+    std::wstring longText = L"{\"format\": 1, \"text\": {\"en\": \"" + std::wstring(updates::kMostDiscoverLine - 1, L'a') + L"\U0001F600\"}}";
+    CHECK(updates::ReadDiscover(longText, &c) && line(L"en") == std::wstring(updates::kMostDiscoverLine - 1, L'a'));
+    // Members not as described are left out; the rest is read.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": {"en": 5, "zh Hans": "x", "ja": "ok"}, "link": 7})", &c));
+    CHECK(c.text.size() == 1 && line(L"ja") == L"ok" && c.link.empty());
+    CHECK(updates::ReadDiscover(L"\xFEFF{\"format\": 1, \"text\": \"x\"}", &c) && line(L"") == L"x");
+    // As the repository has it with nothing to say, and a later format: read, and nothing shown.
+    CHECK(updates::ReadDiscover(LR"({"format": 1})", &c) && c.text.empty() && c.link.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 2, "text": "x", "link": "https://example.com/"})", &c) && c.text.empty() && c.link.empty());
+    // Not a discover.json: the next place is asked.
+    CHECK(!updates::ReadDiscover(LR"({"text": "x"})", &c));
+    CHECK(!updates::ReadDiscover(LR"({"format": "1", "text": "x"})", &c));
+    CHECK(!updates::ReadDiscover(LR"({"format": 0})", &c));
+    CHECK(!updates::ReadDiscover(L"[]", &c));
+    CHECK(!updates::ReadDiscover(L"<html><body>Sign in</body></html>", &c));
+    CHECK(!updates::ReadDiscover(L"", &c));
+    CHECK(std::wstring(updates::kDiscoverUrls[0]) == L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json");
+    CHECK(std::wstring(updates::kDiscoverUrls[1]) ==
+          L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
+}
+
+TEST(DiscoverReadsGitCodesCopyOutOfItsContentsApi) {
+    // As GitCode answers, trimmed: {"format": 1, "text": "壁"} in base64, here with a line break in it.
+    std::string file;
+    CHECK(updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "size": 31, "name": "discover.json",
+        "content": "eyJmb3JtYXQiOiAxLCAidGV4\ndCI6ICLlo4EifQ==", "sha": "95de6cb4"})",
+                                       &file));
+    CHECK(file == "{\"format\": 1, \"text\": \"\xE5\xA3\x81\"}");
+    updates::DiscoverContent c;
+    CHECK(updates::ReadDiscover(animelogon::FromUtf8(file), &c) && c.text.size() == 1 && c.text[0].second == L"\u58C1");
+    // Not the file: a folder, another encoding, nothing in it, or what GitCode says when there is none.
+    CHECK(!updates::FromGitCodeContents(LR"([{"type": "file", "encoding": "base64", "content": "e30="}])", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "dir", "encoding": "base64", "content": "e30="})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "utf-8", "content": "{}"})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "content": ""})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"message": "404 File Not Found"})", &file));
+    CHECK(!updates::FromGitCodeContents(L"<html></html>", &file));
+}
+
+namespace {
+
+// Runs one reading of discover.json to its answer (from `file` when one is named, otherwise from the
+// network), through a message-only window as the settings window gets the answer.
+updates::DiscoverAnswer Discover(bool mirrorFirst, const std::wstring &file) {
+    constexpr UINT kDone = WM_APP + 2;
+    HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    updates::DiscoverAnswer answer;
+    {
+        updates::DiscoverCheck check(L"0.0.1", mirrorFirst, file, window, kDone);
+        const ULONGLONG until = GetTickCount64() + 30000;
+        MSG msg;
+        while (GetTickCount64() < until) {
+            if (PeekMessageW(&msg, window, kDone, kDone, PM_REMOVE)) break;
+            Sleep(10);
+        }
+        answer = check.answer();
+    }
+    DestroyWindow(window);
+    return answer;
+}
+
+// Reads discover.json from `text`, written to a file of its own.
+updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test-" + std::to_wstring(GetCurrentProcessId()) + L".json";
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD wrote = 0;
+    WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
+    CloseHandle(h);
+    const updates::DiscoverAnswer answer = Discover(false, file);
+    DeleteFileW(file.c_str());
+    return answer;
+}
+
+}  // namespace
+
+TEST(DiscoverReadsAFileInsteadWhenOneIsNamed) {
+    updates::DiscoverAnswer a = DiscoverFrom(R"({"format": 1, "text": "x", "link": "https://store.steampowered.com/app/480/"})");
+    CHECK(a.done && a.host == L"file" && a.content.link == L"https://store.steampowered.com/app/480/" && a.content.text.size() == 1);
+    a = DiscoverFrom(R"({"format": 1})");
+    CHECK(a.done && a.host == L"file" && a.content.text.empty() && a.content.link.empty());
+    // Larger than discover.json can be: not read.
+    a = DiscoverFrom(R"({"format": 1, "link": "https://store.steampowered.com/app/480/", "pad": ")" + std::string(17000, 'x') + "\"}");
+    CHECK(a.done && a.host.empty() && a.content.link.empty());
+}
+
 namespace {
 
 // Runs one check to its answer, through a message-only window as the settings window gets it.
@@ -81,7 +245,7 @@ TEST(UpdatesAskGitHubAndGitCodeForReal) {
     // What the checks log goes to a file of this run's, which a failure points to.
     wchar_t temp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, temp);
-    const std::wstring log = std::wstring(temp) + L"animelogon-updates-test.log";
+    const std::wstring log = std::wstring(temp) + L"animelogon-updates-test-" + std::to_wstring(GetCurrentProcessId()) + L".log";
     animelogon::log::Open(log);
     std::printf("      log: %ls\n", log.c_str());
     // An old version: offered the latest, from the mirror first in Chinese, from GitHub first otherwise.
@@ -98,4 +262,18 @@ TEST(UpdatesAskGitHubAndGitCodeForReal) {
     const ULONGLONG start = GetTickCount64();
     { updates::Check stopped(L"0.0.1", true, nullptr, 0); }
     CHECK(GetTickCount64() - start < 3000);
+}
+
+// discover.json as a version without Steam reads it, from GitCode's copy first (as in Chinese) and
+// from GitHub first. GitCode's copy is checked to be there; GitHub's master has it only once develop
+// has been merged there, and until then the reading goes on to GitCode.
+TEST(DiscoverReadsGitHubAndGitCodeForReal) {
+    const char *network = std::getenv("ANIMELOGON_NETWORK_TESTS");
+    if (!network || std::string(network) != "1") return;
+    for (const bool mirrorFirst : {true, false}) {
+        const updates::DiscoverAnswer a = Discover(mirrorFirst, L"");
+        CHECK(a.done && (mirrorFirst ? a.host == L"gitcode.com" : !a.host.empty()));
+        std::printf("      %s first: from %ls, %zu line(s), %ls\n", mirrorFirst ? "mirror" : "GitHub", a.host.c_str(),
+                    a.content.text.size(), a.content.link.empty() ? L"no link" : a.content.link.c_str());
+    }
 }

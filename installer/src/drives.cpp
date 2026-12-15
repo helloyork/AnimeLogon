@@ -86,8 +86,8 @@ bool HasKeptLibrary(const Drive &d) {
     if (d.system) {
         dir = animelogon::paths::DataDir() + L"\\themes";
     } else {
-        dir = library::LibraryIn(d.installDir);
-        if (!animelogon::secure::IsTrustedDirectory(d.installDir, &why) || !animelogon::secure::IsTrustedDirectory(dir, &why))
+        dir = library::LibraryIn(d.folder);
+        if (!animelogon::secure::IsTrustedDirectory(d.folder, &why) || !animelogon::secure::IsTrustedDirectory(dir, &why))
             return false;
         dir += L"\\themes";
     }
@@ -109,11 +109,6 @@ wchar_t SystemLetter() {
     wchar_t windows[MAX_PATH] = {};
     const UINT n = GetSystemWindowsDirectoryW(windows, MAX_PATH);
     return n >= 2 && windows[1] == L':' ? (wchar_t)towupper(windows[0]) : L'C';
-}
-
-std::wstring InstallDirOn(wchar_t letter, const std::wstring &programFiles) {
-    letter = (wchar_t)towupper(letter);
-    return letter == SystemLetter() ? programFiles + L"\\AnimeLogon" : library::InstallDirOn(letter);
 }
 
 library::DriveFacts Probe(wchar_t letter) {
@@ -140,15 +135,12 @@ std::vector<Drive> List() {
     std::vector<Drive> out;
     const wchar_t system = SystemLetter();
     const DWORD mask = GetLogicalDrives();
-    wchar_t programFiles[MAX_PATH] = {};
-    if (!GetEnvironmentVariableW(L"ProgramW6432", programFiles, MAX_PATH) && !GetEnvironmentVariableW(L"ProgramFiles", programFiles, MAX_PATH))
-        wcscpy_s(programFiles, L"C:\\Program Files");
     for (int i = 0; i < 26; ++i) {
         if (!(mask & (1u << i))) continue;
         Drive d;
         d.letter = (wchar_t)(L'A' + i);
         d.system = d.letter == system;
-        d.installDir = InstallDirOn(d.letter, programFiles);
+        if (!d.system) d.folder = library::FolderOn(d.letter);
         const library::DriveFacts facts = Probe(d.letter);
         d.refusal = library::Judge(facts);
         // CD drives and empty card readers are not worth a line.

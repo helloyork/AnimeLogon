@@ -10,6 +10,15 @@ export function count(n: number) {
   }
 }
 
+// 25300 as 25,300, for an author to whom each one counts.
+export function exact(n: number) {
+  try {
+    return new Intl.NumberFormat(locale()).format(n);
+  } catch {
+    return String(n);
+  }
+}
+
 export function size(bytes: number) {
   if (!bytes) return '';
   const mb = bytes / 1048576;

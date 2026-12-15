@@ -43,5 +43,19 @@ TurnedArea Turned(const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &m);
 Microsoft::WRL::ComPtr<ID2D1Image> Filters(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<css::Filter> &filters,
                                            const std::function<float(const css::Length &)> &px, const css::Color &color,
                                            std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> *chain, bool hard = false);
+// Draws onto `dc`, at `at`, the light `input` gives as each of `glows` says, its em `em` pixels: grown by
+// its spread, in its own colours or all in the glow's, blurred in layers each twice as wide as the one
+// before, the widest reaching the glow's radius, and added up -- dense close by and fainter a long way
+// out, as light falls off. `faded` is the opacity `input` is drawn at already: its light is as dense as
+// if it were opaque, and then as faded. What glows itself is drawn over it, by the caller.
+void DrawGlows(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<skin::Glow> &glows, float em, float faded,
+               D2D1_POINT_2F at = {});
+// What glows itself, over its glows: as it is, or whiter by the most any of them whitens; with `pictures`
+// in it, as it is, or a cover would fade to white.
+void DrawGlowing(ID2D1DeviceContext *dc, ID2D1Image *input, const std::vector<skin::Glow> &glows, bool pictures, D2D1_POINT_2F at = {});
+// Whether `box` or anything it holds shows a picture. What a ready-made backdrop shows does not count: it does not glow.
+bool ShowsPicture(const skin::Box &box);
+// What `draw` draws onto `dc`, `faded` already, with `pictures` in it or not, over its glows.
+void Glowing(ID2D1DeviceContext *dc, const std::vector<skin::Glow> &glows, float em, float faded, bool pictures, const std::function<void()> &draw);
 
 }  // namespace animelogon::parts
