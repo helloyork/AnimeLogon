@@ -173,6 +173,7 @@ The Editor is a window of its own for making themes. **Create a wallpaper**, in 
 - H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
 - Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
 - On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display, a component made very large, such as a **Ring spectrum** filling the screen, can lower the frame rate, the more so with **Properties › Glow** on and on a modest GPU; make it smaller or lower its glow.
 - The ARM64 version has run only in a virtual machine.
 
 ## 1.2.1
