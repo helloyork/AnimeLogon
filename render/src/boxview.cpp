@@ -1752,6 +1752,38 @@ struct GlowChain {
         e->GetOutput(&o);
         return o;
     }
+    // `image` drawn into a bitmap of its own, in half floats, and that bitmap put back where `image` lies; null
+    // when it cannot be (the image is empty or larger than kLargest, or Direct2D refuses), for using it as it
+    // is. Direct2D keeps no effect's output: an image that several effects read is worked out again for each.
+    ComPtr<ID2D1Image> Drawn(ID2D1Image *image) {
+        constexpr float kLargest = 4096.0f;
+        D2D1_RECT_F r{};
+        float dpiX = 0.0f, dpiY = 0.0f;
+        dc->GetDpi(&dpiX, &dpiY);
+        if (!image || dpiX != 96.0f || dpiY != 96.0f || FAILED(dc->GetImageLocalBounds(image, &r))) return nullptr;
+        const float left = std::floor(r.left), top = std::floor(r.top), width = std::ceil(r.right) - left, height = std::ceil(r.bottom) - top;
+        if (!(width >= 1.0f && height >= 1.0f && width <= kLargest && height <= kLargest)) return nullptr;
+        ComPtr<ID2D1Bitmap1> bitmap;
+        ComPtr<ID2D1Image> target;
+        const D2D1_BITMAP_PROPERTIES1 props =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        dc->GetTarget(&target);
+        if (!target || FAILED(dc->CreateBitmap(D2D1::SizeU((UINT32)width, (UINT32)height), nullptr, 0, &props, &bitmap))) return nullptr;
+        D2D1_MATRIX_3X2_F before;
+        dc->GetTransform(&before);
+        dc->SetTarget(bitmap.Get());
+        dc->SetTransform(D2D1::IdentityMatrix());
+        dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        dc->DrawImage(image, D2D1::Point2F(-left, -top));
+        dc->SetTarget(target.Get());
+        dc->SetTransform(before);
+        const ComPtr<ID2D1Effect> e = Make(CLSID_D2D12DAffineTransform);
+        if (!e) return nullptr;
+        e->SetInput(0, bitmap.Get());
+        e->SetValue(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE, D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        e->SetValue(D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX, D2D1::Matrix3x2F::Translation(left, top));
+        return Out(e.Get());
+    }
     // On the colours as they are, times their alpha (D2D1_COLORMATRIX_ALPHA_MODE_STRAIGHT takes them so),
     // or on the colours themselves, what comes out of it kept between 0 and 1.
     ComPtr<ID2D1Image> Through(ID2D1Image *from, const D2D1_MATRIX_5X4_F &matrix, bool colours = false) {
@@ -1828,7 +1860,12 @@ static ComPtr<ID2D1Image> Light(ID2D1Image *input, const skin::Glow &glow, float
         return out(e.Get());
     };
     if (grow >= 0.5f && !grown(std::min(grow, kPass))) return nullptr;
-    if (shrunk < 1.0f) image = scaled(image, shrunk);
+    if (shrunk < 1.0f) {
+        image = scaled(image, shrunk);
+        // Drawn once, small: each of the blurs below reads it, and would shrink the whole of the input again.
+        // A ring spectrum filling a 4K display took 14 ms a frame on a fast graphics card, 5 ms drawn once.
+        if (const ComPtr<ID2D1Image> drawn = chain->Drawn(image.Get())) image = drawn;
+    }
     if (!image || (rest * shrunk >= 0.5f && !grown(rest * shrunk))) return nullptr;
     if (!glow.own) {
         const ComPtr<ID2D1Effect> e = make(CLSID_D2D1ColorMatrix);
