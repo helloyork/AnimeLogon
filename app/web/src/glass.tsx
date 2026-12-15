@@ -11,6 +11,7 @@
 // component cover it so (covers.tsx).
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { useCover, type Covers } from './covers';
+import { discard } from './native';
 import { cssTilt, seen } from './tilt';
 import type { Glass } from './types';
 
@@ -126,7 +127,7 @@ export function LayerPicture({ url }: { url: string }) {
     (async () => {
       try {
         const r = await fetch(url, { cache: 'no-store' });
-        if (!r.ok || !alive) return;
+        if (!r.ok || !alive) return discard(r);
         const glass = glassOf(r);
         made = URL.createObjectURL(await r.blob());
         const img = new Image();

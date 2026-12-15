@@ -13,6 +13,14 @@ interface WebView {
 }
 const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 
+// Gives up a response's body where only its headers, or nothing of it, are wanted. Until its body is read or
+// given up, an answer from the program stays held, in the page and in WebView2's own process alike, even once
+// nothing in the page refers to it: a panel's frames, sixty a second, whose bodies were never read, held some
+// 50 KB each, gigabytes in an hour. Wherever a response may be left unread, it is handed here.
+export function discard(response: Response | null | undefined) {
+  if (response && !response.bodyUsed && response.body) void response.body.cancel().catch(() => {});
+}
+
 // This page in the Editor, the app's second window, where an author works on projects (host.h); the
 // first window has the themes installed. Each has its own state; what one saves the other is told.
 export const EDITOR = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'editor';
@@ -104,9 +112,14 @@ function sharedBody(token: number): Promise<ArrayBuffer | null> {
 // Asks for a picture whose body may come either way, and takes that body from the answer; null if it is not there.
 export const askBody = (url: string) => fetch(url, { cache: 'no-store', headers: webview ? { 'X-Share-Body': '1' } : undefined });
 export async function bodyOf(response: Response): Promise<Blob | null> {
-  if (!response.ok) return null;
+  if (!response.ok) {
+    discard(response);
+    return null;
+  }
   const said = response.headers.get('X-Shared-Body')?.split(' ').map(Number);
   if (!said) return await response.blob();
+  // Its body only names the memory.
+  discard(response);
   const buffer = await sharedBody(said[0]);
   if (!buffer) return null;
   // A copy of its own, so that the memory goes at once.

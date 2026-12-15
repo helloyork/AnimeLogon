@@ -18,7 +18,7 @@ import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { askBody, bodyOf, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
+import { askBody, bodyOf, discard, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
 import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
@@ -324,8 +324,10 @@ function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswe
       }
       const started = performance.now();
       let moving = false, step = 16;
+      // Read where a picture came; given up otherwise (discard).
+      let r: Response | undefined;
       try {
-        const r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
+        r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
         if (!alive) return;
         moving = r.headers.get('X-Live-Moving') === '1';
         const said = Number(r.headers.get('X-Live-Next'));
@@ -366,6 +368,8 @@ function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswe
         } else if (r.status !== 204) ++fails;
       } catch {
         ++fails;
+      } finally {
+        discard(r);
       }
       const touched = performance.now() - lastInput < 1500;
       const every = touched ? 16 : moving ? step : 250;

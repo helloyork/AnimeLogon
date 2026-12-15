@@ -7,7 +7,7 @@ import { Covered } from './covers';
 import { inputSaid } from './editor/heldinput';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
-import { fetchBody, listen, ORIGIN, send, videoUrl } from './native';
+import { discard, fetchBody, listen, ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
 import type { Bound, Fit, Focus, LayerPlaces } from './types';
 
@@ -279,8 +279,10 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
       let wait = 1000;
       asking = true;
       again = false;
+      // Its body is read only where the frame comes as a bitmap: from memory, or empty, it is given up (discard).
+      let response: Response | undefined;
       try {
-        const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${webview ? `&shared=1&memory=${read}` : ''}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
+        response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${webview ? `&shared=1&memory=${read}` : ''}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         if (!active) return;
         const said = Number(response.headers.get('X-Live-Next'));
         if (response.status === 200) {
@@ -332,6 +334,8 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         } else wait = ++fails < 20 ? 250 : 2000;
       } catch {
         wait = ++fails < 20 ? 250 : 2000;
+      } finally {
+        discard(response);
       }
       asking = false;
       later(again ? 0 : wait);
@@ -627,11 +631,13 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       const clock = callbacks.current.clock, live = moving && !clock?.held();
       const ticket = ++serial, asked = performance.now(), time = clock ? clock.time() * 1000 : moving ? asked - started : 0;
       let step = 33;
+      // Read where a frame came; given up where none did, or it is no longer wanted (discard).
+      let response: Response | undefined;
       try {
         const more = callbacks.current.query?.() ?? '', from = was.current ? `&was=${was.current}` : '';
         was.current = '';
         askedHere = true;
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${Math.max(0, time).toFixed(3)}&motion=${live ? 1 : 0}${fresh ? '&fresh=1' : ''}${from}${more}`, { cache: 'no-store' });
+        response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${Math.max(0, time).toFixed(3)}&motion=${live ? 1 : 0}${fresh ? '&fresh=1' : ''}${from}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
           // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
@@ -743,6 +749,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         }
       } catch {
         if (++attempts > 100) return;
+      } finally {
+        discard(response);
       }
       // One frame every 33 ms, or as often as it said, counting the time this one took.
       if (active) timer = window.setTimeout(run, attempts ? 100 : Math.max(0, step - (performance.now() - asked)));

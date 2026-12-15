@@ -6,7 +6,7 @@ import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Combobox as FluentCombobox, Option } from '@fluentui/react-components';
 import { Search16Regular } from '@fluentui/react-icons';
 import { t, type Lang } from '../i18n';
-import { ORIGIN, send } from '../native';
+import { discard, ORIGIN, send } from '../native';
 import { cx, openList } from './controls';
 
 export type PlaceNames = Record<Lang, string>;
@@ -32,7 +32,9 @@ export function coordinatesOf(text: string): { lat: number; lon: number } | null
 async function ask<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(ORIGIN + path, { cache: 'no-store' });
-    return response.ok ? ((await response.json()) as T) : null;
+    if (response.ok) return (await response.json()) as T;
+    discard(response);
+    return null;
   } catch {
     return null;
   }
