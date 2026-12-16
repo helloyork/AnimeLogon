@@ -6,8 +6,9 @@
 //   password box with it (bake.h); before anybody has signed in nothing can, and the two would differ.
 // - A screen that was woken stays as it is, and so does the password screen after it. One that is covered
 //   again (passwordreturn.h) changes then.
-// - On a lit display nobody may be using the mouse, the keyboard or the screen, or holding anything on it.
-//   A dark one changes in the dark.
+// - On a lit display nobody may be using the mouse, the keyboard or the screen, or holding anything on it,
+//   and the screen is to have been up for a moment: the theme it came up with comes in first. A dark one
+//   changes in the dark.
 // - What somebody did on a component may live nowhere but in its script: a timer they started, a card they
 //   turned. The scripts of the theme that goes end with it, so after a press on a component with a script
 //   the screen is left as it is for an hour. A session unlocked meanwhile moves on at its desktop.
@@ -30,6 +31,7 @@ struct Input {
     bool busy = false;     // the displays are changing, the machine is going down, a still is being written
     bool lit = true;       // the display is on
     uint32_t idleMs = 0;   // since the last input of any kind (GetLastInputInfo)
+    uint64_t upMs = 0;     // since the screen came up
     bool holding = false;  // a button, a slider or a web wallpaper is held down
     bool waiting = false;  // a button waits for its component's backend
     // Since a press last went to a component that has a script; none, when none has on this screen.
@@ -38,7 +40,7 @@ struct Input {
 
 inline bool May(const Input &in) {
     if (!in.locked || in.woke || in.busy || in.holding || in.waiting) return false;
-    if (in.lit && in.idleMs < kQuietMs) return false;
+    if (in.lit && (in.idleMs < kQuietMs || in.upMs < kQuietMs)) return false;
     return !in.touchedMs || *in.touchedMs >= kTouchedMs;
 }
 

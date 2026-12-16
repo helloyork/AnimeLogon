@@ -36,6 +36,11 @@ public:
     bool Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
               double crossfadeSeconds = 0.0);
     void Close();
+    // Waits until the decoder of the end of each time round, which Open starts on a thread of its own, is
+    // there too. By the one thread that has the player, before another draws from it.
+    void Settle() {
+        if (opener_.joinable()) opener_.join();
+    }
 
     struct Frame {
         ID3D11ShaderResourceView *luma = nullptr;

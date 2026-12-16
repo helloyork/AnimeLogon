@@ -1030,7 +1030,9 @@ TEST(FrontendPlacementsLeaveWhileTheScreenStaysUp) {
     };
     {
         front::Screen screen(o);
+        CHECK(!screen.Starting({1, 2}));
         screen.Cover(true, L"alt", {placed(1, L"day"), placed(2, L"other")});
+        const bool starting = screen.Starting({1, 2});
         const bool started = pump(screen, [&] { return number(screen, 1, L"ran") >= 1 && number(screen, 2, L"ran") >= 1; }, 20);
         for (const std::wstring &line : lines)
             if (SandboxMissing(line)) {
@@ -1038,7 +1040,7 @@ TEST(FrontendPlacementsLeaveWhileTheScreenStaysUp) {
                 RemoveTree(dir);
                 return;
             }
-        CHECK(started);
+        CHECK(starting && started && !screen.Starting({1, 2}));
         screen.Event(1, L"turn", {});
         CHECK(pump(screen, [&] { return number(screen, 1, L"page") == 2; }, 10));
 

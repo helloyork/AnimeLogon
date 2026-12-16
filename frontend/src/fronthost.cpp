@@ -25,6 +25,9 @@ constexpr size_t kMaxQueued = 32ull * 1024 * 1024;
 constexpr size_t kMaxInbox = 2048;
 // How long a process, or a placement that leaves one, is given to say its last words.
 constexpr DWORD kStopMs = 500;
+// The same for placements that leave while the screen stays up: nobody waits for them, and a busy
+// machine may keep a script from its last words for longer.
+constexpr DWORD kPartMs = 3000;
 // A placement's kept values are written once nothing has changed them for this long, and as the
 // screen goes.
 constexpr double kKeepQuiet = 3.0;
@@ -221,6 +224,7 @@ struct Screen::View {
     int acts = 0, calls = 0, writes = 0;
     size_t outstanding = 0;
     bool running = false;  // its script runs in its component's process
+    bool heard = false;    // it has run once, and what it set has come
     ULONGLONG leaveBy = 0;  // it has left the screen: only its last words are taken, until then at the latest
     std::wstring key() const { return placement.theme + L"/" + placement.instance; }
 };
@@ -597,6 +601,9 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
     switch (m.kind) {
         case Kind::Up:
             Say(e.component, Format(L"frontend started (pid %lu)", e.host->id()), true);
+            // Sent once every script it was started with has run.
+            for (size_t v : e.views)
+                if (const auto it = views_.find(v); it != views_.end()) it->second->heard = true;
             break;
         case Kind::Failed:
             Say(e.component, L"the script of placement " + view->key() + L" could not start: " + m.text, true);
@@ -605,6 +612,7 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
             e.said = true;
             break;
         case Kind::Vars: {
+            view->heard = true;
             bool changed = false;
             for (const Change &ch : m.changes) {
                 if (std::find(view->watch.begin(), view->watch.end(), ch.name) == view->watch.end()) continue;  // not one the markup reads
@@ -729,7 +737,7 @@ void Screen::Drop(Entry &e, size_t view) {
 }
 
 void Screen::Leave(const std::vector<size_t> &views) {
-    const ULONGLONG by = GetTickCount64() + kStopMs;
+    const ULONGLONG by = GetTickCount64() + kPartMs;
     const auto leaves = [&](size_t v) { return std::find(views.begin(), views.end(), v) != views.end(); };
     for (auto it = calls_.begin(); it != calls_.end();) it = leaves(it->second.view) ? calls_.erase(it) : std::next(it);
     for (auto slot = entries_.begin(); slot != entries_.end();) {
@@ -921,6 +929,13 @@ static void EndOnceStarted(std::unique_ptr<Host> host) {
 }
 
 // Whether its process has nothing more to say: it ended, or never was.
+bool Screen::Starting(const std::vector<size_t> &views) const {
+    return std::any_of(views.begin(), views.end(), [&](size_t v) {
+        const auto it = views_.find(v);
+        return it != views_.end() && it->second->running && !it->second->heard && !it->second->watch.empty();
+    });
+}
+
 bool Screen::Over(const Entry &e) const {
     if (!e.host || e.dead) return true;
     const Host::State state = e.host->state();

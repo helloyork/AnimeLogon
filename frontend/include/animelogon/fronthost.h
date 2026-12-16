@@ -230,6 +230,9 @@ public:
     // The variables `view`'s markup reads, as its script last gave them (or as it last kept them), a
     // table; nil for a placement without a script.
     expr::Value Variables(size_t view) const;
+    // Whether one of `views` has a script whose variables its markup reads, and which has not run yet: until
+    // then the markup shows them empty, or as they were last kept.
+    bool Starting(const std::vector<size_t> &views) const;
     // Whether any frontend process runs or is starting.
     bool Any() const;
     // Stops every process (a moment for its last words), and writes what they kept.

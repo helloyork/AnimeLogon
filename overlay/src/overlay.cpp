@@ -139,6 +139,9 @@ constexpr ULONGLONG kListenOnMs = 3000;
 constexpr ULONGLONG kTurnAgainMs = 60000;
 // How long the picture that gives way stays whole, at most, for the new one to be there in full.
 constexpr double kTurnWholeSeconds = 1.5;
+// What one frame may move that fade on at most: after a frame that came late it goes on from where it was,
+// rather than jumping to its end.
+constexpr double kFadeStepMost = 0.05;
 
 // Whether anybody gave any input (a key, a click, a touch, the mouse moving) within `ms`.
 static bool InputWithin(DWORD ms) {
@@ -1267,8 +1270,13 @@ void MakeReady(Coming &c) {
         const plan::Wallpaper &w = c.plan.displays[i].wallpaper;
         if (!HasVideo(w) || c.playing.count(w.id) || c.videos.count(w.id) || c.unplayable.count(w.id)) continue;
         auto player = std::make_shared<VideoPlayer>();
-        if (OpenVideo(*player, w, c.device.Get(), c.manager.Get())) c.videos[w.id] = std::move(player);
-        else c.unplayable.insert(w.id);
+        if (!OpenVideo(*player, w, c.device.Get(), c.manager.Get())) {
+            c.unplayable.insert(w.id);
+            continue;
+        }
+        // Starting a decoder can keep the graphics card busy for a moment, which is not to fall into the fade.
+        player->Settle();
+        c.videos[w.id] = std::move(player);
     }
 }
 
@@ -2349,7 +2357,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     ULONGLONG turnLookAt = 0, comingReadyAt = 0, comingCheckAt = 0;
     std::set<std::wstring> givingWay;                    // the themes the last one made ready was to replace
     std::optional<animelogon::rotation::State> rotated;  // rotation.ini as it is
-    double turnedAt = 0.0, fadesFrom = -1.0;             // when the theme came in, and when the old picture began to go
+    double turnedAt = 0.0, fadeAt = -1.0, faded = 0.0;   // when the theme came in; when the old picture's fade last moved, and how far it is
+    double coverDrawnAt = 0.0, coverGap = 0.0;           // when a frame of it was last drawn, and the longest wait for one, for the log
     std::vector<std::shared_ptr<VideoPlayer>> parting;   // videos of the theme that went, still to be closed
     bool musicDue = false;                               // the new theme's music, once the old one's has faded out
     ULONGLONG listenLookAt = 0;                          // when to look whether anything still follows the sound
@@ -2379,6 +2388,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         in.lit = g_overlay.displayOn;
         LASTINPUTINFO li{sizeof(li), 0};
         in.idleMs = GetLastInputInfo(&li) ? GetTickCount() - li.dwTime : 0;
+        in.upMs = GetTickCount64() - start;
         in.holding = g_press.Holding() || webs.Holding();
         in.waiting = calls.Waiting();
         for (const std::wstring &theme : themes)
@@ -2440,9 +2450,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 if (changes[i] || moves) which.push_back(i);
             bool ready = true, changed = false;
             const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, nullptr, true);
-            presenter.Hold(which, pictures);
+            if (!presenter.Hold(which, pictures)) ALOG(L"rotation: the picture before could not be kept -- it gives way with a cut");
             turnedAt = PreciseSeconds();
-            fadesFrom = -1.0;
+            fadeAt = -1.0;
+            faded = 0.0;
+            coverDrawnAt = turnedAt;
+            coverGap = 0.0;
         }
         for (const std::wstring &p : after.problems) ALOG(L"theme: %s", p.c_str());
         for (size_t i : next->changes) ALOG(L"theme: %s", plan::Describe(after.displays[i]).c_str());
@@ -3041,13 +3054,24 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // Components moving on their own are drawn once a step of the fastest cap among them.
             const int componentRate = withComponents ? layer.MotionRate() : animelogon::kFpsStill;
             // The picture of the theme that gave way, over the new one: whole until that is all there, its
-            // components laid out too, then fading out.
+            // components laid out too and their scripts run, then fading out.
             if (presenter.Covered()) {
-                if (fadesFrom < 0.0 && ((ready && !(withComponents && layer.Unseen(drawnInstances))) || shownAt - turnedAt >= kTurnWholeSeconds))
-                    fadesFrom = shownAt;
-                const float k = fadesFrom < 0.0 ? 0.0f : std::clamp((float)((shownAt - fadesFrom) / kFadeSeconds), 0.0f, 1.0f);
+                if (fadeAt >= 0.0) {
+                    faded += std::clamp(shownAt - fadeAt, 0.0, kFadeStepMost);
+                    fadeAt = shownAt;
+                } else if ((ready && !(withComponents && (layer.Unseen(drawnInstances) || fronts.Starting(drawnInstances)))) ||
+                           shownAt - turnedAt >= kTurnWholeSeconds) {
+                    fadeAt = shownAt;
+                }
+                const float k = std::clamp((float)(faded / kFadeSeconds), 0.0f, 1.0f);
                 presenter.Cover(1.0f - k * k * (3.0f - 2.0f * k));
                 fresh = true;
+                const double at = PreciseSeconds();
+                if (coverDrawnAt > 0.0) coverGap = std::max(coverGap, at - coverDrawnAt);
+                coverDrawnAt = at;
+                if (k >= 1.0f)
+                    ALOG(L"rotation: the picture before had faded out %.0f ms after the theme came up, the longest gap between two frames %.1f ms",
+                         (at - turnedAt) * 1000.0, coverGap * 1000.0);
             } else if (!parting.empty()) {
                 Beat();
                 parting.pop_back();
@@ -3091,7 +3115,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         if (!draw) {
             // Nobody sees it fade.
-            if (presenter.Covered()) presenter.Cover(0.0f);
+            if (presenter.Covered()) {
+                presenter.Cover(0.0f);
+                ALOG(L"rotation: the display went dark %.0f ms after the theme came up -- the picture before is gone with it",
+                     (PreciseSeconds() - turnedAt) * 1000.0);
+            }
             if (!parting.empty()) parting.pop_back();
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
             plugins.Tick(false, onGlass);

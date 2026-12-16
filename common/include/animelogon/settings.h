@@ -190,7 +190,8 @@ constexpr size_t kRotationMax = 64;
 
 // A time period of the rotation, `rotation_period.<n>.*` with n from 1: while it holds the local
 // time, the logon screen moves through the period's own themes, in its own way, instead of
-// `rotation_themes`. Where periods overlap, the one listed first holds.
+// `rotation_themes`. Where periods overlap, the one listed first holds. One that begins or ends while
+// the lock screen is up takes over there (rotation.h TurnPeriod); nothing else moves until unlocked.
 //   time    = HH:MM-HH:MM  local wall-clock time. An end before the start runs past midnight into
 //                          the next day; an end equal to the start is a whole day.
 //   days    = mon,tue,...  the days it begins on (a period running past midnight goes on into the

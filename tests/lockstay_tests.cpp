@@ -102,6 +102,7 @@ TEST(LockedScreenTurnsToAnotherPeriodsThemeOnlyInNobodysWay) {
     lockedturn::Input quiet;
     quiet.locked = true;
     quiet.idleMs = lockedturn::kQuietMs;
+    quiet.upMs = lockedturn::kQuietMs;
     CHECK(May(quiet));
 
     lockedturn::Input in = quiet;
@@ -120,6 +121,11 @@ TEST(LockedScreenTurnsToAnotherPeriodsThemeOnlyInNobodysWay) {
     CHECK(May(in));  // in the dark nobody is: that input was what came before
     in.holding = true;
     CHECK(!May(in));
+    in = quiet;
+    in.upMs = lockedturn::kQuietMs - 1;
+    CHECK(!May(in));  // it has only just come up
+    in.lit = false;
+    CHECK(May(in));
     in = quiet;
     in.holding = true;
     CHECK(!May(in));  // a slider held still
