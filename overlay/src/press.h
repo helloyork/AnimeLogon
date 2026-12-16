@@ -208,6 +208,13 @@ public:
         events_.clear();
     }
 
+    // `instance` is gone from the screen: whatever of it was held or hovered, or still to be carried out, is too.
+    void Forget(size_t instance) {
+        if (held_ && held_->hit.instance == instance) held_.reset();
+        hovered_.erase(std::remove_if(hovered_.begin(), hovered_.end(), [&](const Hit &h) { return h.instance == instance; }), hovered_.end());
+        events_.erase(std::remove_if(events_.begin(), events_.end(), [&](const Outcome &e) { return e.instance == instance; }), events_.end());
+    }
+
     // What `instance`'s buttons and elements show: the keys of those hovered and of the one held
     // down, none for none.
     std::vector<std::wstring> Hovered(size_t instance) const {

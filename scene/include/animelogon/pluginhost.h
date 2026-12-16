@@ -75,6 +75,8 @@ public:
     // Asks it to leave and waits up to `waitMs`; ends it if it is still there. One still being made is
     // not waited for: it is ended, without having run, once it is made.
     void Stop(DWORD waitMs = 1000);
+    // Only asks it to leave: Exited says when it has, and Stop is still to be called then.
+    void AskToStop();
     // Ends it at once.
     void Kill();
     bool Started() const;

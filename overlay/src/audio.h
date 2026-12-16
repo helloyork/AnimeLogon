@@ -35,6 +35,8 @@ public:
     // sound on the screen, which gives way to other programs' as the music does (EngineLevel), so
     // they are watched for even with the music off.
     void Open(const animelogon::AudioSettings &settings, bool engineSounds = false);
+    // A plugin's engine is coming onto a screen that was opened without one (Open's `engineSounds`).
+    void ExpectEngineSounds();
     void Close();
     bool ready() const { return engine_ != nullptr; }
     // Whether a track is playing or fading out, or waiting for the output to open.

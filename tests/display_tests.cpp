@@ -117,6 +117,36 @@ TEST(SpanBlurIsMeasuredByThePrimaryDisplay) {
     CHECK(std::fabs(plan::BlurSigma(dup.displays[1].wallpaper, 2160) - blur::Sigma(2.8f, 2160)) < 1e-4f);
 }
 
+// Another theme takes the place of one while the screen is up: the instances that go are those of a theme
+// no display shows any more, on a display that shows another now. One that only unplugged keeps its own.
+TEST(ReplacedInstancesAreThoseOfAThemeThatGaveWay) {
+    const auto display = [](const wchar_t *monitor, const std::wstring &theme) {
+        plan::Display d;
+        d.monitorKey = monitor;
+        d.themeId = theme;
+        for (const wchar_t *name : {L"clock", L"list"}) {
+            plan::Component c;
+            c.key = L"theme " + theme + L"/" + name;
+            d.components.push_back(c);
+        }
+        return d;
+    };
+    plan::Plan now, next;
+    now.displays = {display(L"one", L"a"), display(L"two", L"b")};
+    next.displays = {display(L"one", L"c"), display(L"two", L"b")};
+    CHECK((plan::Replaced(now, next) == std::set<std::wstring>{L"theme a/clock", L"theme a/list"}));
+    // Both showed it, one still does: they are the same instances.
+    now.displays = {display(L"one", L"a"), display(L"two", L"a")};
+    next.displays = {display(L"one", L"c"), display(L"two", L"a")};
+    CHECK(plan::Replaced(now, next).empty());
+    next.displays = {display(L"one", L"c"), display(L"two", L"c")};
+    CHECK(plan::Replaced(now, next).size() == 2);
+    // The second display went away, and the first is as it was.
+    now.displays = {display(L"one", L"a"), display(L"two", L"b")};
+    next.displays = {display(L"one", L"a")};
+    CHECK(plan::Replaced(now, next).empty() && plan::Replaced(now, now).empty());
+}
+
 // Woken, a spanning wall grows about its own middle and every display moves up the same distance;
 // a display of its own grows about its centre and moves up by its own height.
 TEST(WakeTransitionMovesTheWallAsOne) {

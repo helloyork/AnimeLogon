@@ -302,6 +302,10 @@ void Engine::Stop(DWORD waitMs) {
     Drop();
 }
 
+void Engine::AskToStop() {
+    if (s_ && s_->process) InterlockedExchange(&s_->command->stop, 1);
+}
+
 void Engine::Kill() {
     if (s_ && s_->process) TerminateProcess(s_->process, pluginipc::kExitDismissed);
     Drop();

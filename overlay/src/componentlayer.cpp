@@ -76,6 +76,8 @@ void ComponentLayer::Release() {
     changes_.clear();
     drawnChange_.clear();
     chosen_.clear();
+    wants_.clear();
+    retired_.clear();
     sharedPictures_.reset();
     unshown_.clear();
     toldTooMany_ = false;
@@ -120,6 +122,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
             (*chosen)[animelogon::alc::PictureValue(id)] = *p;
         }
     view->SetPictures(std::move(chosen));
+    std::vector<std::wstring> wants = instance->pictures();
     const int pages = instance->component().pages;
     const animelogon::alc::Paused paused = instance->component().paused;
     // Under the budget its first evaluation is a Tick's, with its data, store and secrets given.
@@ -135,6 +138,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     components_.push_back(component);
     pending_.emplace_back();
     Added(*index, paused);
+    wants_[*index] = std::move(wants);
     return true;
 }
 
@@ -189,7 +193,38 @@ void ComponentLayer::Added(size_t view, animelogon::alc::Paused paused) {
     budget_.Add();
     changes_.push_back(0);
     drawnChange_.emplace_back();
+    wants_.emplace_back();
     views_[view]->SetClock([this, view] { return Clock(view); });
+}
+
+void ComponentLayer::Retire(const std::vector<size_t> &instances) {
+    if (instances.empty()) return;
+    {
+        // As Hide lets go of a view.
+        DeviceLock lock(device_.Get());
+        for (size_t i : instances) {
+            if (i >= views_.size()) continue;
+            views_[i].reset();
+            retired_.insert(i);
+            pending_[i].clear();
+            wants_[i].clear();
+        }
+    }
+    // The photos none of those left names make room for others'.
+    const auto wanted = [&](const std::wstring &id) {
+        return std::any_of(wants_.begin(), wants_.end(), [&](const auto &ids) { return std::find(ids.begin(), ids.end(), id) != ids.end(); });
+    };
+    for (auto it = chosen_.begin(); it != chosen_.end();) it = wanted(it->first) ? std::next(it) : chosen_.erase(it);
+    unshown_.clear();
+    toldTooMany_ = false;
+    budget_.Afresh();
+}
+
+bool ComponentLayer::Unseen(const std::vector<size_t> &instances) const {
+    // Only a format 2 component, which has a name here, waits for a Tick; one held still has none to come.
+    return std::any_of(instances.begin(), instances.end(), [&](size_t i) {
+        return i < views_.size() && views_[i] && !components_[i].empty() && rate_[i] != animelogon::kFpsStill && !views_[i]->Evaluations();
+    });
 }
 
 double ComponentLayer::Clock(size_t view) const {
@@ -213,7 +248,7 @@ std::wstring ComponentLayer::DescribeRates() const {
     int hidden = 0;
     for (size_t i = 0; i < views_.size(); ++i) {
         if (views_[i]) ++count[rate_[i]];
-        else ++hidden;
+        else if (!retired_.count(i)) ++hidden;
     }
     std::wstring out;
     for (auto it = count.rbegin(); it != count.rend(); ++it) {

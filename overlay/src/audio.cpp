@@ -611,6 +611,13 @@ struct AudioSystem::Effect {
     }
 };
 
+void AudioSystem::ExpectEngineSounds() {
+    if (engineSounds_) return;
+    // With the music on, or other programs' sound not to give way to, nothing is different.
+    if (settings_.music.enabled || !settings_.musicYields) engineSounds_ = true;
+    else Open(settings_, true);
+}
+
 bool AudioSystem::EffectsOn() const {
     return settings_.enabled && settings_.volume > 0 && settings_.components.enabled && settings_.components.volume > 0;
 }

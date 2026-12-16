@@ -55,6 +55,9 @@ public:
         costs_[instance].spent += seconds;
     }
 
+    // Other instances take the place of some: how far behind those were says nothing of these.
+    void Afresh() { behindSince_ = -1.0; }
+
     // What a turn decided: the instances to hide, the costliest first (none until the components have
     // been behind for kBehindSeconds), and for the log how long they were behind, what all of them
     // needed of every second, and what those left need.

@@ -487,6 +487,7 @@ void Presenter::DrawVideo(const VideoPlayer::Frame &frame, int width, int height
 }
 
 void Presenter::ReleaseDevice() {
+    before_.clear();
     blur_.reset();
     for (std::unique_ptr<GpuBlur> &blur : coverBlur_) blur.reset();
     throughShape_.Reset();
@@ -682,6 +683,7 @@ void Presenter::DestroyWindows(bool all) {
     if (all) Release(retired_);
     Release(windows_);
     targets_.clear();
+    before_.clear();
     visible_ = false;
     components_ = nullptr;
     componentsPerTarget_.clear();
@@ -897,6 +899,10 @@ void Presenter::SetTargets(const std::vector<Target> &targets) {
 }
 
 bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *back) {
+    return DrawPicture(i, pic, dim, back) && LayBefore(i, back);
+}
+
+bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Texture2D *back) {
     if (!device_ || i >= targets_.size()) return false;
     const Target &t = targets_[i];
     D3D11_TEXTURE2D_DESC size{};
@@ -1271,6 +1277,74 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
         draw(f, ps_.Get(), front, kViews, rtv.Get(), {});
         context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
     }
+    return true;
+}
+
+bool Presenter::Hold(const std::vector<size_t> &which, const std::vector<Picture> &pictures) {
+    beforeShows_ = 1.0f;
+    before_.clear();
+    if (!device_ || lost_ || !over_) return false;
+    for (size_t i : which) {
+        if (i >= targets_.size()) continue;
+        const RECT &r = targets_[i].rect;
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = (UINT)std::max(1L, r.right - r.left);
+        d.Height = (UINT)std::max(1L, r.bottom - r.top);
+        d.MipLevels = 1;
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11ShaderResourceView> view;
+        HRESULT hr = device_->CreateTexture2D(&d, nullptr, &texture);
+        if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(texture.Get(), nullptr, &view);
+        if (FAILED(hr)) ALOG(L"present: no room to keep the picture of %ux%u that is giving way (0x%08X)", d.Width, d.Height, hr);
+        else if (DrawPicture(i, i < pictures.size() ? pictures[i] : Picture{}, 0.0f, texture.Get())) before_[i] = std::move(view);
+    }
+    return Covered();
+}
+
+void Presenter::Cover(float shows) {
+    beforeShows_ = std::clamp(shows, 0.0f, 1.0f);
+    if (beforeShows_ <= 0.0f) before_.clear();
+}
+
+bool Presenter::LayBefore(size_t i, ID3D11Texture2D *back) {
+    const auto before = before_.find(i);
+    if (before == before_.end()) return true;
+    D3D11_TEXTURE2D_DESC size{};
+    back->GetDesc(&size);
+    ComPtr<ID3D11RenderTargetView> rtv;
+    if (const HRESULT hr = device_->CreateRenderTargetView(back, nullptr, &rtv); FAILED(hr)) {
+        if (IsLost(hr)) Lose(L"CreateRenderTargetView", hr);
+        else DeviceLost();
+        return false;
+    }
+    // Pixel for pixel: it is as large as the display.
+    Params p{};
+    p.source = 5.0f;
+    p.mix = beforeShows_;
+    p.scale[0] = 1.0f / (float)size.Width;
+    p.scale[1] = 1.0f / (float)size.Height;
+    context_->UpdateSubresource(constants_.Get(), 0, nullptr, &p, 0, 0);
+    const D3D11_VIEWPORT vp{0.0f, 0.0f, (float)size.Width, (float)size.Height, 0.0f, 1.0f};
+    context_->RSSetViewports(1, &vp);
+    context_->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetInputLayout(nullptr);
+    context_->VSSetShader(vs_.Get(), nullptr, 0);
+    context_->PSSetShader(ps_.Get(), nullptr, 0);
+    context_->PSSetConstantBuffers(0, 1, constants_.GetAddressOf());
+    context_->PSSetSamplers(0, 1, sampler_.GetAddressOf());
+    ID3D11ShaderResourceView *views[kViews] = {nullptr, nullptr, before->second.Get()};
+    context_->PSSetShaderResources(0, kViews, views);
+    context_->Draw(3, 0);
+    ID3D11ShaderResourceView *none[kViews] = {};
+    context_->PSSetShaderResources(0, kViews, none);
+    context_->OMSetRenderTargets(0, nullptr, nullptr);
+    context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
     return true;
 }
 

@@ -44,6 +44,11 @@ public:
     bool Add(std::shared_ptr<const animelogon::alc::Instance> instance, const animelogon::ClockStyle &style,
              const animelogon::RegionalFormat &format, size_t *index, const std::wstring &component = L"");
     size_t size() const { return views_.size(); }
+    // These instances are gone from the screen for good, the theme they were in having given way to
+    // another: nothing of them is kept, their pictures included. Their indices are not used again.
+    void Retire(const std::vector<size_t> &instances);
+    // Whether one of `instances` is still to be evaluated for the first time, and draws nothing until then.
+    bool Unseen(const std::vector<size_t> &instances) const;
 
     // The battery, what is playing and the rest of the data, for every instance; an instance added
     // later starts from the last snapshot given, not from nothing.
@@ -196,6 +201,8 @@ private:
     // frames of one photo hold one bitmap, as large as the largest of them draws it. A new one with
     // each device.
     std::shared_ptr<animelogon::SharedPictures> sharedPictures_;
+    std::set<size_t> retired_;                      // the views Retire let go of
+    std::vector<std::vector<std::wstring>> wants_;  // for each view: the ids of those its settings name
     std::set<std::wstring> unshown_;
     bool toldTooMany_ = false;
     const animelogon::data::Picture *Chosen(const std::wstring &id);

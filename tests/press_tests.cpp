@@ -48,6 +48,23 @@ TEST(PressCarriesTheButtonsSound) {
     CHECK(r.Wheel(Button(1, L"e2", L"wake"), -120).sound.empty());
 }
 
+// An instance leaves the screen with its theme: what was held or hovered of it is let go of without doing
+// anything, and that of the others stays.
+TEST(PressForgetsAnInstanceThatLeftTheScreen) {
+    Router r;
+    const Hit gone = Button(1, L"e1", L"wake", L"component.page.next"), stays = Button(2, L"e1", L"component.page.next");
+    r.Down(Device::Mouse, {10, 10}, gone, kDisplay, 0.0);
+    r.Forget(2);
+    CHECK(r.Holding());
+    r.Forget(1);
+    CHECK(!r.Holding());
+    CHECK(r.Tick(press::kLongPressSeconds + 0.1) == kNothing);
+    CHECK(r.Up(Device::Mouse, {10, 10}, gone) == kNothing);
+    r.Down(Device::Mouse, {10, 10}, stays, kDisplay, 1.0);
+    r.Forget(1);
+    CHECK(r.Up(Device::Mouse, {10, 10}, stays) == Does(L"component.page.next", 2));
+}
+
 TEST(PressOutsideButtonsWakes) {
     Router r;
     CHECK(r.Down(Device::Mouse, {10, 10}, std::nullopt, kDisplay, 0.0) == kWake);

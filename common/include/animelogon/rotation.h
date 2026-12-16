@@ -9,11 +9,13 @@
 // evening can show a different theme each evening. An empty list in force shows the theme last
 // chosen by hand (settings.ini's `theme`).
 //
-// rotation.ini is written only by the overlay of the session at the console (SYSTEM), and only
-// while that session is in use -- signed in and unlocked -- so each move happens at a desktop, and
-// the new theme's sign-in picture is ready well before the next credential screen (signin.h). A
-// period that begins while the session is locked or nobody is signed in takes over at the next
-// look from a desktop. Users may read it: the settings app and the icon show which theme is up.
+// rotation.ini is written only by the overlay of the session at the console (SYSTEM). It moves on
+// while that session is in use -- signed in and unlocked -- so that the new theme's sign-in picture
+// is ready well before the next credential screen (signin.h). A period that begins or ends while
+// the session is locked takes over there and then (TurnPeriod): somebody is signed in, whose agent
+// changes the sign-in picture behind the lock screen. Nothing else moves while it is locked, and
+// nothing at all while nobody is signed in: that waits for the next look from a desktop. Users may
+// read the file: the settings app and the icon show which theme is up.
 //
 // The theme shown is the one the rotation has got to, unless a theme was chosen by hand since it
 // last looked (settings.ini's `theme` differs from `chosen`): that one is shown at once. When it is
@@ -133,6 +135,12 @@ Lists Playable(const Settings &settings, const std::function<bool(const std::wst
 // changed. `pick(n)` gives a number below n, for the shuffle.
 bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, State *state, bool *moved,
              const std::function<size_t(size_t)> &pick);
+// The look taken while the logon screen is up and locked: another list comes into force, as its period
+// begins or ends, and nothing else does -- no interval, no logon screen counted, no change of the lists.
+// What comes up counts as shown on this logon screen. Nothing before the first look from a desktop, nor
+// while a theme chosen by hand has not been taken in by one. Returns and `moved` as Advance.
+bool TurnPeriod(const Settings &settings, const Lists &lists, const Clock &clock, State *state, bool *moved,
+                const std::function<size_t(size_t)> &pick);
 // The rotation is off: the next look after it is turned on again starts from the theme in use.
 // Returns true when `state` changed and is to be saved.
 bool Pause(State *state);

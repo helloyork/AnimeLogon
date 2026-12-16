@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <thread>
 
 #include "animelogon/library.h"
@@ -59,6 +60,10 @@ WebWalls::~WebWalls() {
 
 void WebWalls::Prepare(const plan::Plan &plan) {
     End();
+    Lay(plan);
+}
+
+void WebWalls::Lay(const plan::Plan &plan) {
     runs_.clear();
     byKey_.clear();
     shown_.clear();
@@ -101,7 +106,42 @@ void WebWalls::Power(bool onBattery, bool saver) {
 
 void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std::string &language) {
     live_ = true;
-    if (runs_.empty()) return;
+    device_ = device;
+    locale_ = locale;
+    language_ = language;
+    for (Run &r : runs_) Start(r);
+}
+
+void WebWalls::Turn(const plan::Plan &plan) {
+    std::set<std::wstring> stay;
+    for (const plan::Display &d : plan.displays)
+        if (d.wallpaper.source == plan::Source::Web) stay.insert(Key(d.wallpaper));
+    std::map<std::wstring, Run> before;
+    for (const auto &[key, i] : byKey_) {
+        if (stay.count(key)) before.emplace(key, std::move(runs_[i]));
+        else Leave(runs_[i]);
+    }
+    held_ = -1;
+    Lay(plan);
+    for (const auto &[key, i] : byKey_) {
+        Run &r = runs_[i];
+        const auto was = before.find(key);
+        if (was != before.end() && was->second.width == r.width && was->second.height == r.height && was->second.scale == r.scale) {
+            // The same page at the same size: it goes on, for the theme it is in now.
+            const plan::Wallpaper wallpaper = r.wallpaper;
+            const int canvasW = r.canvasW, canvasH = r.canvasH;
+            r = std::move(was->second);
+            r.wallpaper = wallpaper;
+            r.canvasW = canvasW;
+            r.canvasH = canvasH;
+            continue;
+        }
+        if (was != before.end()) Leave(was->second);
+        Start(r);
+    }
+}
+
+void WebWalls::Start(Run &r) {
     const std::wstring scratch = Scratch();
     // Directories a run could not remove -- an overlay that ended without ending its runs -- go now:
     // no other run is under way.
@@ -110,54 +150,52 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
         secure::RemoveTree(scratch);
     }
     CreateDirectoryW(scratch.c_str(), nullptr);
-    for (Run &r : runs_) {
-        r.active = device && r.failures < WallpaperHealth::kMaxFailures && !r.blocked && !stillThisLock_;
-        if (!r.active) continue;
-        r.fade = 0;
-        r.frames = 0;
-        r.fps = -1;
-        r.paused = false;
-        r.frozen = false;
-        r.inside = false;
-        r.sight = web::Sight();
-        const ULONGLONG began = GetTickCount64();
-        std::wstring why;
-        std::vector<uint8_t> bytes;
-        websettings::Document doc;
-        if (!secure::ReadFileBytes(r.wallpaper.webSettings, &bytes, websettings::kMaxBytes) ||
-            !websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &doc, &why)) {
-            if (why.empty()) why = L"settings.xml cannot be read";
-            Fail(r.id, why);
-            continue;
-        }
-        web::Options o;
-        o.pak = r.wallpaper.webPak;
-        o.page = ToUtf8(r.wallpaper.webEntry);
-        // A file property's value names a file of the library, which the run is handed, open for reading.
-        o.properties = websettings::Properties(doc, r.wallpaper.values, web::PageFileUrl);
-        o.files = web::PageFiles(doc, r.wallpaper.values);
-        o.scratch = scratch;
-        o.width = r.width;
-        o.height = r.height;
-        o.scale = r.scale;
-        o.locale = locale;
-        o.language = language;
-        // What the page stored on the lock and logon screens before, kept in the library.
-        r.storage = std::make_unique<web::PageStorage>(PageStoragePath(r.id), true);
-        o.storage = r.storage->Load();
-        o.aside = true;
-        auto host = std::make_unique<web::Host>();
-        if (!host->Start(device, o, &why)) {
-            Fail(r.id, L"web.exe could not start: " + why);
-            continue;
-        }
-        r.host = std::move(host);
-        r.host->SetMedia(media_);
-        r.starting = true;
-        r.started = GetTickCount64();
-        ALOG(L"web: %s starts at %dx%d, %.2f pixels a CSS pixel, asked for in %llu ms", r.id.c_str(), r.width, r.height, r.scale,
-             r.started - began);
+    r.active = device_ && r.failures < WallpaperHealth::kMaxFailures && !r.blocked && !stillThisLock_;
+    if (!r.active) return;
+    r.fade = 0;
+    r.frames = 0;
+    r.fps = -1;
+    r.paused = false;
+    r.frozen = false;
+    r.inside = false;
+    r.sight = web::Sight();
+    const ULONGLONG began = GetTickCount64();
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    websettings::Document doc;
+    if (!secure::ReadFileBytes(r.wallpaper.webSettings, &bytes, websettings::kMaxBytes) ||
+        !websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &doc, &why)) {
+        if (why.empty()) why = L"settings.xml cannot be read";
+        Fail(r.id, why);
+        return;
     }
+    web::Options o;
+    o.pak = r.wallpaper.webPak;
+    o.page = ToUtf8(r.wallpaper.webEntry);
+    // A file property's value names a file of the library, which the run is handed, open for reading.
+    o.properties = websettings::Properties(doc, r.wallpaper.values, web::PageFileUrl);
+    o.files = web::PageFiles(doc, r.wallpaper.values);
+    o.scratch = scratch;
+    o.width = r.width;
+    o.height = r.height;
+    o.scale = r.scale;
+    o.locale = locale_;
+    o.language = language_;
+    // What the page stored on the lock and logon screens before, kept in the library.
+    r.storage = std::make_unique<web::PageStorage>(PageStoragePath(r.id), true);
+    o.storage = r.storage->Load();
+    o.aside = true;
+    auto host = std::make_unique<web::Host>();
+    if (!host->Start(device_.Get(), o, &why)) {
+        Fail(r.id, L"web.exe could not start: " + why);
+        return;
+    }
+    r.host = std::move(host);
+    r.host->SetMedia(media_);
+    r.starting = true;
+    r.started = GetTickCount64();
+    ALOG(L"web: %s starts at %dx%d, %.2f pixels a CSS pixel, asked for in %llu ms", r.id.c_str(), r.width, r.height, r.scale,
+         r.started - began);
 }
 
 bool WebWalls::Tick(bool draw, int fps) {
@@ -279,20 +317,23 @@ bool WebWalls::Static(const std::wstring &id) const {
     return false;
 }
 
-void WebWalls::End() {
-    for (Run &r : runs_) {
-        if (r.active && !r.failed && r.fade) {
-            ALOG(L"web: %s drew %u frame(s) this lock", r.id.c_str(), r.frames);
-            health_.Played(r.id);
-            r.failures = 0;
-        } else if (r.active && !r.failed && r.host) {
-            ALOG(r.starting ? L"web: %s ended before web.exe ran" : L"web: %s ended before its page showed anything", r.id.c_str());
-        }
-        r.starting = false;
-        r.active = false;
-        EndAside(std::move(r.host), std::move(r.storage));
+void WebWalls::Leave(Run &r) {
+    if (r.active && !r.failed && r.fade) {
+        ALOG(L"web: %s drew %u frame(s) this lock", r.id.c_str(), r.frames);
+        health_.Played(r.id);
+        r.failures = 0;
+    } else if (r.active && !r.failed && r.host) {
+        ALOG(r.starting ? L"web: %s ended before web.exe ran" : L"web: %s ended before its page showed anything", r.id.c_str());
     }
+    r.starting = false;
+    r.active = false;
+    EndAside(std::move(r.host), std::move(r.storage));
+}
+
+void WebWalls::End() {
+    for (Run &r : runs_) Leave(r);
     live_ = false;
+    device_.Reset();
     held_ = -1;
 }
 

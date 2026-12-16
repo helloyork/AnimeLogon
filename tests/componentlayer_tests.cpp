@@ -75,6 +75,39 @@ TEST(ComponentLayerHasAFormat2SpectrumFromItsFirstTick) {
     CHECK(l.layer.Listens());
 }
 
+// A theme gives way to another while the screen is up: its instances are let go of, spectrum and all, the
+// others keep their places and their state, and those that come are evaluated at the next Tick, from the
+// data the layer has.
+TEST(ComponentLayerLetsGoOfInstancesAndTakesOthersIn) {
+    Layer l;
+    CHECK(l.Open(L"<div anchor=\"bottom\" size=\"10\"><spectrum bands=\"16\"/></div>"));
+    const auto words = Compile(L"<meta format=\"2\" name=\"W\"/><div anchor=\"center\" size=\"10\"><p>{Battery.percent}</p></div>");
+    CHECK(words);
+    if (!words) return;
+    const auto add = [&](size_t *index) {
+        return l.layer.Add(std::make_shared<const alc::Instance>(words, std::map<std::wstring, std::wstring>{}), ClockStyle{}, kUs, index,
+                           L"0000000000000def");
+    };
+    size_t stays = 0, comes = 0;
+    CHECK(add(&stays) && stays == 1);
+    l.layer.SetData(Battery(20));
+    CHECK(l.layer.Unseen({0, 1}));
+    l.layer.Tick();
+    CHECK(l.layer.Listens() && !l.layer.Unseen({0, 1}));
+    l.layer.Retire({0});
+    CHECK(!l.layer.Listens() && l.layer.size() == 2);
+    CHECK(l.layer.DescribeRates().find(L"hidden") == std::wstring::npos);
+    CHECK(add(&comes) && comes == 2);
+    CHECK(l.layer.Unseen({1, 2}) && !l.layer.Unseen({0, 1}));
+    l.layer.Tick();
+    CHECK(!l.layer.Unseen({0, 1, 2}));
+    // What is meant for one that left reaches nothing.
+    l.layer.SetPending(0, {L"e1"});
+    l.layer.SetScript(0, expr::Value());
+    l.layer.Tick();
+    CHECK(l.layer.size() == 3);
+}
+
 // A spectrum the markup shows by what it reads comes only once that does, at a later Tick: the screen
 // asks after every Tick until one has come.
 TEST(ComponentLayerHasASpectrumOnceWhatShowsItComes) {

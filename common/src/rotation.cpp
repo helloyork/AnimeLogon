@@ -178,6 +178,20 @@ void Enter(State *s, size_t n, const std::vector<std::wstring> &list, const Rule
     s->current = list.empty() ? std::wstring() : NextOf(rule.order, list, m.last, shown, &s->bag, pick);
 }
 
+// Another list is in force at `clock` than the one `s` was last brought up to, or a new round of its
+// period has begun since the theme came up: list `n`, which is in force now, comes in. True when it did.
+bool Turn(const Settings &settings, const Lists &lists, const Clock &clock, size_t n, State *s,
+          const std::function<size_t(size_t)> &pick) {
+    const uint64_t opened = OpenedAt(settings, clock.local);
+    const int64_t offset = (int64_t)clock.local - (int64_t)clock.utc;
+    const uint64_t openedUtc = opened ? (uint64_t)std::max<int64_t>(0, (int64_t)opened - offset) : 0;
+    if ((size_t)s->period == n && openedUtc <= s->since) return false;
+    static const std::vector<std::wstring> kNone;
+    Leave(s, lists);
+    Enter(s, n, n < lists.size() ? lists[n] : kNone, RuleOf(settings, n), clock.utc, pick);
+    return true;
+}
+
 }  // namespace
 
 std::wstring Path() { return paths::DataDir() + L"\\rotation.ini"; }
@@ -455,13 +469,7 @@ bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, S
         state->themes = list;
     } else {
         // Another list came into force, or a new round of its period began after the theme came up.
-        const uint64_t opened = OpenedAt(settings, clock.local);
-        const int64_t offset = (int64_t)clock.local - (int64_t)clock.utc;
-        const uint64_t openedUtc = opened ? (uint64_t)std::max<int64_t>(0, (int64_t)opened - offset) : 0;
-        if ((size_t)state->period != n || openedUtc > state->since) {
-            Leave(state, lists);
-            Enter(state, n, list, rule, now, pick);
-        }
+        Turn(settings, lists, clock, n, state, pick);
         // A theme chosen by hand since: shown until the next move, from which the list goes on.
         if (ChosenSince(settings, *state)) {
             NoteChoice(settings, state);
@@ -498,6 +506,22 @@ bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, S
     return state->themes != old.themes || state->current != old.current || state->chosen != old.chosen || state->choice != old.choice ||
            state->since != old.since || state->screen != old.screen || state->bag != old.bag ||
            state->period != old.period || state->marks != old.marks;
+}
+
+bool TurnPeriod(const Settings &settings, const Lists &lists, const Clock &clock, State *state, bool *moved,
+                const std::function<size_t(size_t)> &pick) {
+    *moved = false;
+    if (!settings.rotation || !settings.rotationPeriodsOn || state->period < 0 || ChosenSince(settings, *state) ||
+        std::all_of(lists.begin(), lists.end(), [](const std::vector<std::wstring> &l) { return l.empty(); }))
+        return false;
+    // A clock set back would have the round seem to begin long after the theme came up, or never.
+    if (!state->since || state->since > clock.utc) state->since = clock.utc;
+    const std::wstring before = Shown(settings, *state);
+    if (!Turn(settings, lists, clock, InForce(settings, clock.local), state, pick)) return false;
+    // It is on the logon screen already, so a list that moves after each logon screen moves on from it.
+    state->screen = state->since + 1;
+    *moved = Shown(settings, *state) != before;
+    return true;
 }
 
 bool Pause(State *state) {

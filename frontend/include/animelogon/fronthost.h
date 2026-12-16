@@ -200,6 +200,12 @@ public:
     // The screen shows these placements, who is at it: those new start, in a process of their
     // component's (started now, or already running). Called again whenever the layout changes.
     void Cover(bool locked, const std::wstring &user, const std::vector<Placement> &placements);
+    // These placements leave the screen while it stays up, as the theme they are in gives way to
+    // another: nothing more reaches their scripts, nor is anything they ask for done. Each gets its
+    // last words -- what it keeps, and what it wrote to its component's store -- as Tick goes on; a
+    // process whose placements all leave ends then, and one with others on the screen runs on with
+    // those. A placement shown again later is a new one, which starts from what this one kept.
+    void Leave(const std::vector<size_t> &views);
 
     // What happens on the screen:
     // a <button> of `view` calls a script function (skin::Call::script)
@@ -239,11 +245,14 @@ private:
     };
 
     void Start(Entry &e);
+    void Drop(Entry &e, size_t view);
+    bool Over(const Entry &e) const;
+    void Finish(Entry &e, Out &out);
     void Take(Entry &e, Message &m, Out &out);
     void Fail(Entry &e, const std::wstring &why);
     void Strike(Entry &e, const std::wstring &why);
     void Say(const std::wstring &component, const std::wstring &line, bool notable);
-    void LoadKept(Entry &e);
+    void LoadKept(const std::wstring &component);
     void WriteKept(Entry &e);
     std::wstring KeepFile(const std::wstring &component) const;
     void Answer(Entry &e, size_t view, uint64_t token, const std::wstring &why);
@@ -254,6 +263,10 @@ private:
     Options options_;
     std::map<size_t, std::unique_ptr<View>> views_;
     std::map<std::wstring, std::unique_ptr<Entry>> entries_;
+    // Those whose placements all left, until their processes have ended.
+    std::vector<std::unique_ptr<Entry>> leaving_;
+    // Each component's keep.data: as read when its first placement came up, and as written since.
+    std::map<std::wstring, expr::Value> keepFiles_;
     std::map<uint64_t, CallRef> calls_;
     uint64_t nextCall_ = 0;
     std::map<std::wstring, expr::Value> stores_;

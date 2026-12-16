@@ -23,7 +23,7 @@ namespace {
 // may have sent that has not been taken yet.
 constexpr size_t kMaxQueued = 32ull * 1024 * 1024;
 constexpr size_t kMaxInbox = 2048;
-// How long End gives the processes to say their last words.
+// How long a process, or a placement that leaves one, is given to say its last words.
 constexpr DWORD kStopMs = 500;
 // A placement's kept values are written once nothing has changed them for this long, and as the
 // screen goes.
@@ -221,6 +221,7 @@ struct Screen::View {
     int acts = 0, calls = 0, writes = 0;
     size_t outstanding = 0;
     bool running = false;  // its script runs in its component's process
+    ULONGLONG leaveBy = 0;  // it has left the screen: only its last words are taken, until then at the latest
     std::wstring key() const { return placement.theme + L"/" + placement.instance; }
 };
 
@@ -240,11 +241,10 @@ struct Screen::Entry {
     std::wstring file;  // the file the script is in
     int line = 1;
     luaenv::Modules modules;
-    // keep.data: as read when the screen came up, and whether a placement's has changed since it was
-    // last written.
-    expr::Value keepFile;
+    // Whether what a placement keeps has changed since keep.data was last written.
     bool keepDirty = false;
     double keepChanged = 0;
+    ULONGLONG endBy = 0;  // among leaving_: when its process is ended at the latest
 };
 
 Screen::Screen(Options options) : options_(std::move(options)) {
@@ -271,10 +271,10 @@ std::wstring Screen::KeepFile(const std::wstring &component) const {
     return options_.keepDir.empty() ? ComponentDir(component) + L"\\keep.data" : options_.keepDir + L"\\" + component + L".keep";
 }
 
-void Screen::LoadKept(Entry &e) {
-    e.keepFile = componentdata::EmptyBlock();
-    if (!options_.keep) return;
-    const std::wstring file = KeepFile(e.component);
+void Screen::LoadKept(const std::wstring &component) {
+    const auto [it, first] = keepFiles_.try_emplace(component, componentdata::EmptyBlock());
+    if (!first || !options_.keep) return;
+    const std::wstring file = KeepFile(component);
     expr::Value block;
     std::wstring why;
     bool ok = false;
@@ -289,17 +289,17 @@ void Screen::LoadKept(Entry &e) {
              componentdata::Deserialize(std::string_view((const char *)bytes.data(), bytes.size()), &block, &why);
     }
     if (!ok) {
-        Say(e.component, L"what its scripts kept cannot be read, so they start afresh: " + why, true);
+        Say(component, L"what its scripts kept cannot be read, so they start afresh: " + why, true);
         return;
     }
-    e.keepFile = block;
+    it->second = block;
 }
 
 void Screen::WriteKept(Entry &e) {
     if (!options_.keep || !e.keepDirty) return;
     e.keepDirty = false;
     auto t = std::make_shared<expr::Table>();
-    if (const expr::Table *was = e.keepFile.table()) t->fields = was->fields;
+    if (const expr::Table *was = keepFiles_[e.component].table()) t->fields = was->fields;
     std::set<std::wstring> here;
     for (size_t v : e.views) {
         const auto it = views_.find(v);
@@ -321,7 +321,7 @@ void Screen::WriteKept(Entry &e) {
         Say(e.component, Format(L"what its scripts keep could not be written (%lu)", error), true);
         return;
     }
-    e.keepFile = block;
+    keepFiles_[e.component] = block;
 }
 
 // The store block as a script reads it, {Feed = ..., Store = ..., Fetch = ...} (alc::SplitStore;
@@ -376,12 +376,12 @@ void Screen::Cover(bool locked, const std::wstring &user, const std::vector<Plac
             slot->directory = p.directory;
             slot->format2 = p.format2;
             slot->dataParts = alc::ScriptData(p.format2->component());
-            LoadKept(*slot);
+            LoadKept(p.component);
         }
         Entry &e = *slot;
         // What it kept last time: its script starts from it, and so does what the markup shows
         // before the script has said anything.
-        if (const expr::Table *file = e.keepFile.table()) {
+        if (const expr::Table *file = keepFiles_[p.component].table()) {
             const auto it = file->fields.find(view->key());
             if (it != file->fields.end() && it->second.table())
                 for (const auto &[name, value] : it->second.table()->fields)
@@ -587,6 +587,10 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
         const auto it = views_.find(m.instance);
         if (it == views_.end() || it->second->placement.component != e.component || !it->second->running) return;
         view = it->second.get();
+        // Of one that has left, what outlives it: what it keeps and writes, and its words.
+        if (view->leaveBy && m.kind != Kind::Keep && m.kind != Kind::Write && m.kind != Kind::Log && m.kind != Kind::Timeout &&
+            m.kind != Kind::Removed)
+            return;
     }
     const alc::Component &c = e.format2->component();
     const double now = Now();
@@ -668,6 +672,9 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
             out.writes.push_back({m.instance, e.component, std::move(m.changes)});
             break;
         case Kind::Log: Say(e.component, view->key() + L": " + m.text, false); break;
+        case Kind::Removed:
+            if (view->leaveBy) Drop(e, m.instance);
+            break;
         case Kind::Timeout: Strike(e, L"ran past its budget in placement " + view->key() + L": " + m.text); break;
         default: break;
     }
@@ -694,14 +701,73 @@ Out Screen::Tick() {
                     : code == 10 ? L"had no placement whose script could start"
                                  : Format(L"ended (0x%08lX)", code));
         }
+        // A placement that left a process busy for longer than it is given goes without its last words.
+        const std::vector<size_t> there = e.views;
+        for (const size_t v : there)
+            if (const ULONGLONG by = views_[v]->leaveBy; by && GetTickCount64() >= by) Drop(e, v);
         if (e.keepDirty && now - e.keepChanged >= kKeepQuiet) WriteKept(e);
+    }
+    for (auto it = leaving_.begin(); it != leaving_.end();) {
+        Entry &e = **it;
+        if (e.host && !e.dead)
+            for (Message &m : e.host->Take()) Take(e, m, out);
+        if (!Over(e) && GetTickCount64() < e.endBy) {
+            ++it;
+            continue;
+        }
+        Finish(e, out);
+        it = leaving_.erase(it);
     }
     return out;
 }
 
+// A placement that left its process: what it kept is written, and nothing of it is left here.
+void Screen::Drop(Entry &e, size_t view) {
+    if (e.keepDirty) WriteKept(e);
+    e.views.erase(std::remove(e.views.begin(), e.views.end(), view), e.views.end());
+    views_.erase(view);
+}
+
+void Screen::Leave(const std::vector<size_t> &views) {
+    const ULONGLONG by = GetTickCount64() + kStopMs;
+    const auto leaves = [&](size_t v) { return std::find(views.begin(), views.end(), v) != views.end(); };
+    for (auto it = calls_.begin(); it != calls_.end();) it = leaves(it->second.view) ? calls_.erase(it) : std::next(it);
+    for (auto slot = entries_.begin(); slot != entries_.end();) {
+        Entry &e = *slot->second;
+        std::vector<size_t> going;
+        for (const size_t v : e.views)
+            if (leaves(v) && !views_[v]->leaveBy) going.push_back(v);
+        if (going.empty()) {
+            ++slot;
+            continue;
+        }
+        const bool alive = e.host && !e.dead;
+        const bool all = std::all_of(e.views.begin(), e.views.end(), [&](size_t v) { return views_[v]->leaveBy || leaves(v); });
+        Message m;
+        m.kind = all ? Kind::Stop : Kind::Remove;
+        for (const size_t v : going) {
+            views_[v]->leaveBy = by;
+            m.instance = (uint32_t)v;
+            if (!all && alive && views_[v]->running) e.host->Send(m);
+            else if (!all) Drop(e, v);
+        }
+        if (!all) {
+            ++slot;
+            continue;
+        }
+        if (alive) e.host->Send(m);
+        e.endBy = by;
+        leaving_.push_back(std::move(slot->second));
+        slot = entries_.erase(slot);
+    }
+    // Those one process had no room for.
+    for (const size_t v : views)
+        if (const auto it = views_.find(v); it != views_.end() && !it->second->leaveBy) views_.erase(it);
+}
+
 void Screen::Event(size_t view, const std::wstring &function, const std::vector<expr::Value> &args) {
     const auto it = views_.find(view);
-    if (it == views_.end() || !it->second->running) return;
+    if (it == views_.end() || !it->second->running || it->second->leaveBy) return;
     Entry &e = *entries_[it->second->placement.component];
     if (!e.host || e.dead) return;
     Message m;
@@ -714,7 +780,7 @@ void Screen::Event(size_t view, const std::wstring &function, const std::vector<
 
 bool Screen::Bind(size_t view, const std::wstring &action) {
     const auto it = views_.find(view);
-    if (it == views_.end()) return false;
+    if (it == views_.end() || it->second->leaveBy) return false;
     View &v = *it->second;
     std::wstring name;
     double value = 0;
@@ -827,7 +893,7 @@ void Screen::Signal(const std::wstring &component, const std::wstring &instance,
     }
     for (size_t v : e.views) {
         const View &view = *views_[v];
-        if (!view.running || view.placement.instance != instance || (!theme.empty() && view.placement.theme != theme)) continue;
+        if (!view.running || view.leaveBy || view.placement.instance != instance || (!theme.empty() && view.placement.theme != theme)) continue;
         m.instance = (uint32_t)v;
         e.host->Send(m);
     }
@@ -854,44 +920,58 @@ static void EndOnceStarted(std::unique_ptr<Host> host) {
     }
 }
 
+// Whether its process has nothing more to say: it ended, or never was.
+bool Screen::Over(const Entry &e) const {
+    if (!e.host || e.dead) return true;
+    const Host::State state = e.host->state();
+    return state != Host::State::Running && state != Host::State::Starting;
+}
+
+// A process that was told to stop has ended, or has had its time: it goes, with the last it said taken,
+// and what its placements kept is written.
+void Screen::Finish(Entry &e, Out &out) {
+    if (e.host && e.host->state() == Host::State::Starting) EndOnceStarted(std::move(e.host));
+    if (e.host) {
+        const bool clean = !e.dead && e.host->state() == Host::State::Ended && e.host->ExitCode() == 0 && !e.host->Broken();
+        e.host->End(0);
+        if (!e.dead)
+            for (Message &m : e.host->Take())
+                if (m.kind == Kind::Keep || m.kind == Kind::Write) Take(e, m, out);
+        if (clean && !e.struck && !options_.health.empty()) {
+            backend::Health health(options_.health, options_.trusted);
+            health.Load();
+            health.Clean(e.component);
+        }
+        if (clean) Say(e.component, L"frontend ended", true);
+    }
+    WriteKept(e);
+    for (const size_t v : e.views) views_.erase(v);
+}
+
 void Screen::End() {
     // Each process gets a moment for its last words (what it keeps), then goes.
-    for (auto &[component, e] : entries_)
-        if (e->host && !e->dead) {
-            Message stop;
-            stop.kind = Kind::Stop;
-            e->host->Send(stop);
-        }
+    std::vector<size_t> all;
+    for (const auto &[v, view] : views_) all.push_back(v);
+    Leave(all);
     const ULONGLONG until = GetTickCount64() + kStopMs;
+    Out ignored;
     for (;;) {
         bool running = false;
-        Out ignored;
-        for (auto &[component, e] : entries_) {
-            if (!e->host || e->dead) continue;
+        for (auto &e : leaving_) {
+            if (Over(*e)) continue;
             for (Message &m : e->host->Take())
                 if (m.kind == Kind::Keep) Take(*e, m, ignored);
-            if (e->host->state() == Host::State::Running || e->host->state() == Host::State::Starting) running = true;
+            running = true;
         }
         if (!running || GetTickCount64() >= until) break;
         Sleep(10);
     }
-    for (auto &[component, e] : entries_) {
-        if (e->host && e->host->state() == Host::State::Starting) EndOnceStarted(std::move(e->host));
-        if (e->host) {
-            const bool clean = !e->dead && e->host->state() == Host::State::Ended && e->host->ExitCode() == 0 && !e->host->Broken();
-            e->host->End(0);
-            if (clean && !e->struck && !options_.health.empty()) {
-                backend::Health health(options_.health, options_.trusted);
-                health.Load();
-                health.Clean(e->component);
-            }
-            if (clean) Say(e->component, L"frontend ended", true);
-        }
-        WriteKept(*e);
-    }
+    for (auto &e : leaving_) Finish(*e, ignored);
+    leaving_.clear();
     entries_.clear();
     views_.clear();
     calls_.clear();
+    keepFiles_.clear();
     covered_ = false;
 }
 

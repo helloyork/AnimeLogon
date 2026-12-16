@@ -60,6 +60,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -84,6 +85,7 @@ public:
     static constexpr ULONGLONG kAfterUseMs = 15000;
     static constexpr ULONGLONG kFadeMs = 400;
     static constexpr ULONGLONG kEntranceWaitMs = 2000;
+    static constexpr ULONGLONG kPartMs = 1000;
     // At most one still from the lock screen this often, whatever the engine writes.
     static constexpr ULONGLONG kStillGapMs = 30000;
     static constexpr const wchar_t *kHostStillName = L"host-still.bmp";
@@ -101,6 +103,12 @@ public:
     // goes there while it is connected (pluginipc.h Command::soundDevice).
     void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
                const std::wstring &soundDevice);
+    // Another theme takes the place of the one before on some displays while the screen is up: the engine
+    // goes on if it still draws for the display it did, as it did. Otherwise its lock ends here, and the
+    // one `plan` asks for, if any, starts with what Begin takes once it has left -- at most kPartMs later;
+    // its still shows meanwhile. True when the engine is not the one there was.
+    bool Turn(const plan::Plan &plan, ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
+              const std::wstring &soundDevice);
     // Once a tick while the screen is up; `onGlass` while the logon screen's desktop is the one in
     // front. True when the picture changed.
     bool Tick(bool displayOn, bool onGlass);
@@ -130,6 +138,8 @@ public:
     // the session is in use again.
     void Tend(bool used);
     bool Watching() const { return watching_; }
+    // A still from the lock screen is being taken in, and the background baked from it.
+    bool TakingStill() const { return stillBusy_; }
     // The engine's process while it runs, else 0.
     DWORD EnginePid() const;
     // How loud the engine may play its own sound, 0..1 (pluginipc.h Command::soundLevel): what
@@ -151,6 +161,8 @@ private:
         // that shows it, and the layers that do on the display it draws for.
         uint32_t layers = 0, under = 0;
     };
+    // What `plan` shows, if a plugin: its engine, and what that is to draw.
+    static std::optional<Chosen> Choose(const plan::Plan &plan);
     // The engine's process once it has been made: lets it run, or fails the lock when it could not be
     // made. False while there is none to look at.
     bool Arrived(ULONGLONG now);
@@ -177,6 +189,9 @@ private:
     animelogon::plugin::Engine engine_;
     bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
     bool starting_ = false;  // the engine's process is being made
+    // An engine whose lock ended in a Turn is leaving, until then at the latest; and what starts after it.
+    ULONGLONG partBy_ = 0;
+    std::function<void()> after_;
     bool away_ = false;  // another desktop was in front at the latest tick
     bool leftAway_ = false;  // the engine left by itself with another desktop in front: End judges it
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
