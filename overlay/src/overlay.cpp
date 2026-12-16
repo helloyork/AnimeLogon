@@ -3069,7 +3069,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 const double at = PreciseSeconds();
                 if (coverDrawnAt > 0.0) coverGap = std::max(coverGap, at - coverDrawnAt);
                 coverDrawnAt = at;
-                if (k >= 1.0f)
+                if (!presenter.Covered())
                     ALOG(L"rotation: the picture before had faded out %.0f ms after the theme came up, the longest gap between two frames %.1f ms",
                          (at - turnedAt) * 1000.0, coverGap * 1000.0);
             } else if (!parting.empty()) {
