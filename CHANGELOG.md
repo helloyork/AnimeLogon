@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 ### Fixes
 
 - On networks where GitHub is out of reach, the check for a new version and the **Discover** page no longer come up empty at times when GitCode's API refuses requests because too many were made.
+- alc: after an update, `alc update` names the version it updated to. It named the old version twice.
 
 ## 1.3.0
 

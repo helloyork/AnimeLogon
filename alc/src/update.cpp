@@ -173,13 +173,14 @@ int Update(const std::wstring &given) {
             return 1;
         }
     }
+    // Read before the move: for the path of a running program Windows answers with that program's version.
+    const std::wstring now = FileVersion(fresh);
     if (!MoveFileExW(current.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING) || !MoveFileExW(fresh.c_str(), current.c_str(), 0)) {
         std::fwprintf(stderr, L"alc could not be updated: %s could not be replaced (%lu)\n", current.c_str(), GetLastError());
         MoveFileExW(aside.c_str(), current.c_str(), 0);
         fs::remove(fresh, ec);
         return 1;
     }
-    const std::wstring now = FileVersion(current);
     std::fwprintf(stdout, L"alc is updated: %s to %s.\n", ALC_VERSION, now.empty() ? L"the newest" : now.c_str());
     return 0;
 }
