@@ -2771,6 +2771,25 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
     }
 }
 
+TEST(alcmotion_a_panel_larger_than_the_display_keeps_what_can_be_seen_of_it) {
+    // Three displays high, held by its middle, with a bar down each side that lies wholly past the display's edge: light
+    // from the bars comes in over it. One that zooms in keeps much more round the display, and both show the same.
+    const std::wstring glow = L"<settings><glow strength=\"3\" radius=\"0.4\" softness=\"1\"/></settings><div extend=\"glow\" anchor=\"center\" margin=\"0\" size=\"10\" enter=\"",
+                       bars = L"\" style=\"width: 3em; height: 3em; display: flex; justify-content: space-between\">"
+                              L"<div style=\"width: 0.5em; background: #FF0000\"></div><div style=\"width: 0.5em; background: #FF0000\"></div></div>";
+    Canvas fades, zooms;
+    CHECK(fades.Show(glow + L"fade" + bars, 50, nullptr, {{L"p1.size", L"100"}}) && zooms.Show(glow + L"zoom" + bars, 50, nullptr, {{L"p1.size", L"100"}}));
+    const std::vector<uint8_t> a = fades.Draw(), b = zooms.Draw();
+    CHECK(a.size() == b.size() && !a.empty());
+    int most = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) most = std::max(most, std::abs((int)a[i] - (int)b[i]));
+    CHECK(most <= 6);  // a wide blur of Direct2D comes out some levels apart by where in its picture it lies
+    const auto red = [&](int x) { return (int)a[((size_t)(Canvas::kHeight / 2) * Canvas::kWidth + x) * 4 + 2]; };
+    CHECK(red(2) > 20 && red(Canvas::kWidth - 3) > 20 && red(Canvas::kWidth / 2) < 4);
+    CHECK(fades.view.PanelBytes() > 0 && fades.view.PanelBytes() * 2 < zooms.view.PanelBytes());
+    std::printf("      %zu KB of %zu, %d at most apart\n", fades.view.PanelBytes() / 1024, zooms.view.PanelBytes() / 1024, most);
+}
+
 TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     // What a button does it calls: a built-in method, a function of a script.
     CHECK(Fails(L"<div><button>a</button></div>", L"a <button> calls something: on:click={...}"));

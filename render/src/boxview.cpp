@@ -3535,21 +3535,27 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         placed.x += PanelShift(placed.x + covers.left, placed.x + covers.right, w, true);
         placed.y += PanelShift(placed.y + covers.top, placed.y + covers.bottom, h, true);
     }
-    // A panel larger than its display, or far past its edges, has its bitmap cut to what can come onto
-    // the display: the display and around it as far as half its longer side and the panel's shadows,
-    // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
-    // apart move on their own. What it holds past that is never seen, and a ring many times the display does
-    // not take as many times its memory. On a display so large that this is more than a bitmap can be (a
-    // little over half of it on an 8K one), it is cut as much nearer the display as it has to be: a bitmap
-    // that cannot be made is a panel not drawn. A panel within all that is drawn as it always was.
+    // A panel larger than its display, or past its edges, has its bitmap cut to what can come onto the
+    // display: the display, and around it as far as the panel's shadows and light reach in (`pad`), above it as
+    // far as a rise brings it in from (0.35 em), and half the display's longer side more where the panel is
+    // brought in otherwise -- a zoom, which draws it smaller, or a reflection, which mirrors what lies
+    // past the edge -- or a whole side, where elements drawn apart move on their own. What it holds past
+    // that is never seen, and all of it is cleared and drawn every frame if it moves: a ring of a spectrum three
+    // times as high as a 4K display took as many times the memory and the time. On a display so large that this is
+    // more than a bitmap can be (a little over half of it on an 8K one), it is cut as much nearer the display
+    // as it has to be: a bitmap that cannot be made is a panel not drawn. A panel within all that is drawn
+    // whole.
     // What of a tilted one comes onto the display is not told by where it lies flat -- one tilted far is seen
     // a fraction as long, and perspective brings in what is far off -- so it is whole, unless it is more than
     // BuildTilted could make fit.
     float border = pad;
     built.whole = D2D1::SizeF(ink.right - ink.left + 2 * pad, ink.bottom - ink.top + 2 * pad);
     if (!panel.Tilted() || Thinned(built.whole) < 1.0f) {
-        const float around = (apart.empty() && !panel.Tilted() ? 0.5f : 1.0f) * std::max(w, h) + pad;
-        const float rise = 0.35f * u.em;
+        // How many of its ways in are `kind`, which may play at once: the lock screen's, and its block's (or that way out).
+        const auto comes = [&](skin::Enter kind) { return (int)(panel.enter == kind) + (int)(panel.live.in.kind == kind || panel.live.out.kind == kind); };
+        const float sides = !apart.empty() || panel.Tilted() ? 1.0f : comes(skin::Enter::Zoom) || panel.reflection.edge != skin::Edge::None ? 0.5f : 0.0f;
+        const float around = sides * std::max(w, h) + (sides > 0.0f ? pad : 0.0f);  // and `border` round that
+        const float rise = 0.35f * u.em * (float)std::max(comes(skin::Enter::Rise), sides > 0.0f ? 1 : 0);
         const float most = (float)dc_->GetMaximumBitmapSize();
         auto room = [&](float side) { return std::max(0.0f, std::floor((most - side) / 2.0f) - 2.0f); };  // on each side of it
         const float across = room(w), down = room(h + rise);
