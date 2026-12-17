@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <d3d10.h>
 #include <d3d11.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -164,6 +165,21 @@ public:
         if (took.empty()) return -1.0;
         std::sort(took.begin(), took.end());
         return took[took.size() / 2];
+    }
+
+    // How much of the graphics card's memory this process has in use, in bytes: of a card that shares the
+    // computer's, of that. 0 when it cannot be told.
+    uint64_t Memory() const {
+        Microsoft::WRL::ComPtr<IDXGIDevice> device;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+        Microsoft::WRL::ComPtr<IDXGIAdapter3> card;
+        if (!device_ || FAILED(device_.As(&device)) || FAILED(device->GetAdapter(&adapter)) || FAILED(adapter.As(&card))) return 0;
+        uint64_t used = 0;
+        for (const DXGI_MEMORY_SEGMENT_GROUP group : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL}) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+            if (SUCCEEDED(card->QueryVideoMemoryInfo(0, group, &info))) used += info.CurrentUsage;
+        }
+        return used;
     }
 
 private:
