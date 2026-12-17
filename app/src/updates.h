@@ -1,9 +1,12 @@
 // Whether a newer AnimeLogon has been released, and a link to it that this PC can open.
 //
 // Each time the settings window opens, unless the person turned it off, it asks two places at
-// once for the latest release: GitHub's API for the project's, and GitCode's for the mirror's,
-// which carries the same setup program for people GitHub is slow or closed to and catches up a few
-// hours after each release. Neither needs an account. A newer version is offered only with a link
+// once for the latest release: GitHub's API for the project's, and GitCode for the mirror's, which
+// carries the same setup program for people GitHub is slow or closed to and catches up a few hours
+// after each release. Neither needs an account. GitCode's API counts everybody without an account
+// as one and refuses them all (429) for the rest of the hour once they have asked too often, so the
+// mirror's latest SHA256SUMS.txt, which names the setup program, is read first and its API only when
+// that gives nothing. A newer version is offered only with a link
 // that answered just now: the setup program is asked for its first byte at each place that lists
 // it, in the order the interface language suggests (the mirror first in Chinese), and the first
 // that sends it is the link. Nothing but the program's name and version is sent.
@@ -36,11 +39,16 @@ struct Release {
     bool setup = false;
 };
 bool ReadRelease(std::wstring_view json, Release *out);
+// The same from a release's SHA256SUMS.txt ("<hash>  <file name>" a line), which names the setup
+// program and is the last file to reach the mirror. False when it names no setup program of a plain
+// version.
+bool ReadSums(std::wstring_view sums, Release *out);
 
 // The places a release is found at.
 struct Place {
     const wchar_t *host;          // the API's host
     const wchar_t *path;          // its latest release
+    const wchar_t *sums;          // the latest release's SHA256SUMS.txt, read before the API is asked; or null
     const wchar_t *downloadBase;  // + "v<version>/AnimeLogon-<version>-setup.exe"
     const wchar_t *pageBase;      // + "v<version>": the release's page
     const wchar_t *releases;      // every release
@@ -101,7 +109,8 @@ DWORD SetEnabled(bool on);
 // workflow (.github/workflows/gitcode.yml) copies master's discover.json to the default branch there
 // whenever it changes, and checks it every night. The two are asked one after the other, in the
 // order the update check uses (the mirror first in Chinese), and the second only when the first
-// gives no readable answer. Nothing but the program's name and version is sent.
+// gives no readable answer. GitCode's API, which may refuse everybody (above), is asked for the copy
+// when neither did. Nothing but the program's name and version is sent.
 
 // Whether `url` may be opened from discover.json: https, a host name of letters, digits, dots and
 // hyphens with at most a port after it (no account, which could make it read as another host),
@@ -127,9 +136,9 @@ constexpr size_t kMostDiscoverLine = 200;
 // than this version reads says nothing to it; so does any member that is not as described above.
 bool ReadDiscover(std::wstring_view json, DiscoverContent *content);
 
-// Where discover.json is read from: GitHub's master branch, and GitCode's copy of it through
-// GitCode's contents API, which answers with the file inside JSON (FromGitCodeContents).
-extern const wchar_t *const kDiscoverUrls[2];
+// Where discover.json is read from: GitHub's master branch, GitCode's copy of it, and that copy
+// through GitCode's contents API, which answers with the file inside JSON (FromGitCodeContents).
+extern const wchar_t *const kDiscoverUrls[3];
 
 // The file in an answer of GitCode's contents API, {"type": "file", "encoding": "base64",
 // "content": "..."}, or false when `answer` is not one.

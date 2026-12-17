@@ -44,6 +44,14 @@ TEST(UpdatesReadGitHubsAndGitCodesLatestRelease) {
     CHECK(!updates::ReadRelease(LR"({"tag_name": "alc-v0.2.0", "assets": []})", &r));
     CHECK(!updates::ReadRelease(LR"({"message": "Not Found"})", &r));
     CHECK(!updates::ReadRelease(L"<html>", &r));
+    // Its SHA256SUMS.txt, which is read before GitCode's API is asked, as the release workflow writes it.
+    CHECK(updates::ReadSums(L"9042179875c5a9e9  AnimeLogon-1.3.0-setup.exe\r\n3264196cd0d61b7d  AnimeLogon-1.3.0-symbols.zip\r\n", &r));
+    CHECK(r.version == L"1.3.0" && r.setup);
+    CHECK(updates::ReadSums(L"aa  AnimeLogon-1.4.0-symbols.zip\nbb *AnimeLogon-1.4.0-setup.exe", &r) && r.version == L"1.4.0");
+    CHECK(!updates::ReadSums(L"aa  AnimeLogon-1.4.0-symbols.zip\n", &r));
+    CHECK(!updates::ReadSums(L"aa  AnimeLogon-1.4.0-beta1-setup.exe\n", &r));
+    CHECK(!updates::ReadSums(L"aa  alc-x64.exe\nAnimeLogon--setup.exe\n-setup.exe\n", &r));
+    CHECK(!updates::ReadSums(L"<!DOCTYPE html>\n<html lang=\"zh\">", &r) && !updates::ReadSums(L"", &r));
 
     CHECK(updates::DownloadLink(updates::kGitHub, L"1.1.0") ==
           L"https://github.com/helloyork/AnimeLogon/releases/download/v1.1.0/AnimeLogon-1.1.0-setup.exe");
@@ -146,7 +154,8 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     CHECK(!updates::ReadDiscover(L"<html><body>Sign in</body></html>", &c));
     CHECK(!updates::ReadDiscover(L"", &c));
     CHECK(std::wstring(updates::kDiscoverUrls[0]) == L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json");
-    CHECK(std::wstring(updates::kDiscoverUrls[1]) ==
+    CHECK(std::wstring(updates::kDiscoverUrls[1]) == L"https://raw.gitcode.com/nominaawa/AnimeLogon/raw/main/discover.json");
+    CHECK(std::wstring(updates::kDiscoverUrls[2]) ==
           L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
 }
 

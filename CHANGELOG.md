@@ -13,6 +13,10 @@ Changes merged into the develop branch for the next release.
 
 - When a time period of the rotation begins or ends while the lock screen is showing, the lock screen fades to that period's theme without being unlocked first. Displays whose theme stays the same are not affected. The change waits until nobody is using the mouse, the keyboard or the touch screen, and for an hour after somebody last used a web wallpaper or a component with a frontend script.
 
+### Fixes
+
+- On networks where GitHub is out of reach, the check for a new version and the **Discover** page no longer come up empty at times when GitCode's API refuses requests because too many were made.
+
 ## 1.3.0
 
 Released 2026-12-15 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)

@@ -7,9 +7,9 @@
  * A version of AnimeLogon without Steam shows on its Discover page what discover.json at the root
  * of this repository's master branch says (app/src/updates.h). It reads the file from GitHub, and
  * for people GitHub is slow or closed to, from the default branch of
- * https://gitcode.com/nominaawa/AnimeLogon through GitCode's contents API, which answers anyone (its
- * raw.gitcode.com/.../raw/main/ address refuses .json files). The settings window in Chinese asks
- * GitCode first. This puts the same bytes there.
+ * https://gitcode.com/nominaawa/AnimeLogon: at raw.gitcode.com, and through GitCode's contents API
+ * when that gives nothing. The settings window in Chinese asks GitCode first. This puts the same bytes
+ * there.
  *
  * `--from` is the file as git stores it (git cat-file, not the checkout, whose line endings follow
  * .gitattributes), so that GitCode serves what raw.githubusercontent.com serves. `--commit` is the
@@ -21,7 +21,8 @@
  *
  * GitCode's contents API (Gitee's v5): GET answers anonymously with the file's base64 content and
  * blob sha, POST creates the file and PUT replaces it given that sha. After a change the file is read
- * back as the settings app reads it, from the API without the token.
+ * back as the settings app reads it, without the token. The API counts everybody without a token as one
+ * and refuses them all (429) once they have asked too often in an hour.
  *
  * The token comes from GITCODE_TOKEN (read/write on Repository). It is sent only to api.gitcode.com
  * and never printed.
@@ -31,12 +32,13 @@ import fs from "node:fs";
 const OWNER = "nominaawa";
 const REPO = "AnimeLogon";
 const API = process.env.GITCODE_API_URL || "https://api.gitcode.com/api/v5";
+const RAW = process.env.GITCODE_RAW_URL || "https://raw.gitcode.com";
 const SOURCE = "https://github.com/helloyork/AnimeLogon";
 /** The branch the mirror was created with, which the settings app asks for. */
 const BRANCH = "main";
 const FILE = "discover.json";
 /** How long GitCode may go on giving people who are not signed in the copy before this one. */
-const ANYONE_WAIT_MS = 5 * 60_000;
+const ANYONE_WAIT_MS = 8 * 60_000;
 const ANYONE_EVERY_MS = 20_000;
 
 function parseArgs(argv) {
@@ -104,12 +106,24 @@ async function onGitCode(call) {
     return { bytes: Buffer.from(content, "base64"), sha: answer.json.sha };
 }
 
-/** The file as the settings app reads it, from the API without a token; null when it gets nothing. */
-async function forAnyone() {
+/** The file as the settings app reads it, without a token: from each address in turn, { address, bytes }. */
+async function* forAnyone() {
+    const raw = `${RAW}/${OWNER}/${REPO}/raw/${BRANCH}/${FILE}`;
     try {
-        return (await onGitCode(api(null)))?.bytes ?? null;
+        const response = await fetch(raw, { signal: AbortSignal.timeout(60_000) });
+        if (response.status === 200) {
+            yield { address: raw, bytes: Buffer.from(await response.arrayBuffer()) };
+        }
     } catch {
-        return null;
+        // The API is asked next.
+    }
+    try {
+        const there = await onGitCode(api(null));
+        if (there) {
+            yield { address: `${API}/repos/${OWNER}/${REPO}/contents/${FILE}?ref=${BRANCH}`, bytes: there.bytes };
+        }
+    } catch {
+        // Nothing from it this time.
     }
 }
 
@@ -148,13 +162,16 @@ async function main() {
     }
     const until = Date.now() + ANYONE_WAIT_MS;
     for (;;) {
-        const served = await forAnyone();
-        if (served && served.equals(bytes)) {
-            console.log(`GitCode gives it to anyone at ${API}/repos/${OWNER}/${REPO}/contents/${FILE}?ref=${BRANCH}.`);
-            return;
+        let other = null;
+        for await (const served of forAnyone()) {
+            if (served.bytes.equals(bytes)) {
+                console.log(`GitCode gives it to anyone at ${served.address}.`);
+                return;
+            }
+            other = served;
         }
         if (Date.now() >= until) {
-            throw new Error(`GitCode still gives anyone ${served ? `another ${FILE} (${served.length} bytes)` : "nothing"} after ${ANYONE_WAIT_MS / 60_000} minutes.`);
+            throw new Error(`GitCode still gives anyone ${other ? `another ${FILE} (${other.bytes.length} bytes, ${other.address})` : "nothing"} after ${ANYONE_WAIT_MS / 60_000} minutes.`);
         }
         await new Promise(resolve => setTimeout(resolve, ANYONE_EVERY_MS));
     }
