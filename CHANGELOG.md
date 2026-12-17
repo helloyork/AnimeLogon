@@ -13,6 +13,14 @@ Changes merged into the develop branch for the next release.
 
 - When a time period of the rotation begins or ends while the lock screen is showing, the lock screen fades to that period's theme without being unlocked first. Displays whose theme stays the same are not affected. The change waits until nobody is using the mouse, the keyboard or the touch screen, and for an hour after somebody last used a web wallpaper or a component with a frontend script.
 
+### Components
+
+- **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
+
+### For creators
+
+- An engine can be told to stop while the lock screen stays up, as another theme may now take its place there. A program a plugin runs outside AnimeLogon's job should leave then too; [the engine's reference](skills/animelogon-plugins/reference/engine.md) says how to tell.
+
 ## 1.3.0
 
 Released 2026-12-15 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)

@@ -1393,30 +1393,6 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
         k.view.Restart();
         k.view.Tick(t, utc);
     };
-    // strays(a, b): the bytes of `a` further than 24 from any `b` has within two pixels of them. A half
-    // card drawn apart is painted once at rest, folded over, with its words on whole pixels there,
-    // then turned as the panel is put together; drawn again for each frame, its words are put on whole
-    // pixels where they are: the two may stand a pixel or so apart while it turns. Seen almost edge on,
-    // a half card squashed to a row or two of pixels is sampled from its picture rather than drawn
-    // that thin, and that row may be lighter or darker: a few hundred bytes over a whole flip.
-    auto strays = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-        int n = 0;
-        if (a.size() != b.size()) return (int)a.size() + 1;
-        for (size_t i = 0; i < a.size(); ++i) {
-            if (std::abs((int)a[i] - (int)b[i]) <= 24) continue;
-            const int x = (int)((i / 4) % Canvas::kWidth), y = (int)((i / 4) / Canvas::kWidth);
-            int lo = 255, hi = 0;
-            for (int dy = -2; dy <= 2; ++dy)
-                for (int dx = -2; dx <= 2; ++dx) {
-                    const int xx = x + dx, yy = y + dy;
-                    if (xx < 0 || yy < 0 || xx >= (int)Canvas::kWidth || yy >= (int)Canvas::kHeight) continue;
-                    const int v = b[((size_t)yy * Canvas::kWidth + xx) * 4 + i % 4];
-                    lo = std::min(lo, v), hi = std::max(hi, v);
-                }
-            n += a[i] + 24 < lo || a[i] > hi + 24;
-        }
-        return n;
-    };
     const char *dump = std::getenv("ANIMELOGON_DUMP");
     for (const std::wstring effect : {L"flip", L"fade", L"none"})
         for (const auto *look : {&bare, &dressed}) {
@@ -1431,14 +1407,25 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
             // Shown for the first time, it shows the time as it is, not flipping to it.
             CHECK(!both.apart.view.Animating());
             both.Tick(at(10, 0, 0), 1.0);
-            const bool moves = effect != L"none";
+            const bool moves = effect != L"none", flips = effect == L"flip";
             CHECK(both.apart.view.Animating() == moves);
+            auto most = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+                int d = a.size() == b.size() ? 0 : 256;
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) d = std::max(d, std::abs((int)a[i] - (int)b[i]));
+                return d;
+            };
+            // A flip begins as the old time stood: nothing of the new one shows through the translucent
+            // card that covers it, nor is the card's colour laid over itself.
+            if (flips) {
+                both.At(1.0);
+                const int d = most(both.apart.Draw(), before);
+                if (d > 2) std::printf("  %s: the flip's first moment differs from the old time by %d\n", both.name.c_str(), d);
+                CHECK(d <= 2);
+            }
             std::vector<uint8_t> quarter;
-            int away = 0;
             for (int f = 0; f < 60; ++f) {
                 both.At(1.0 + f / 60.0);
                 const std::vector<uint8_t> a = both.apart.Draw();
-                away += strays(a, both.whole.Draw());
                 if (f == 9) quarter = a;
                 // With ANIMELOGON_DUMP set, a frame every tenth of a second of the bare flip and fade.
                 if (dump && look == &bare && moves && f % 6 == 0) {
@@ -1454,44 +1441,39 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
             char what[96];
             snprintf(what, sizeof what, "clock_flip, %ls, %s", effect.c_str(), look == &bare ? "bare" : "dressed");
             both.Say(what);
-            if (away) std::printf("  %s: %d byte(s) further than two pixels from a redraw\n", both.name.c_str(), away);
             // On its way the picture is neither the old time nor the new one; then it is the new one,
             // as drawn when first shown at 10:00 but for rounding.
             Canvas fresh;
             CHECK(fresh.Ready());
             start(fresh, values, at(10, 0, 0));
             const std::vector<uint8_t> after = fresh.Draw(), settled = both.apart.Draw();
-            int most = 0;
-            for (size_t i = 0; i < after.size() && i < settled.size(); ++i) most = std::max(most, std::abs((int)after[i] - (int)settled[i]));
-            if (most) std::printf("  %s: settled differs from a fresh 10:00 by %d\n", both.name.c_str(), most);
-            CHECK(before != after && settled.size() == after.size() && most <= 2);
+            const int off = most(after, settled);
+            if (off) std::printf("  %s: settled differs from a fresh 10:00 by %d\n", both.name.c_str(), off);
+            CHECK(before != after && off <= 2);
             if (moves) CHECK(quarter != before && quarter != after);
-            // Laid out and painted as the change starts and as it ends, not for each frame of it; and
-            // drawn as a redraw would draw it, but for where its turning words fall on the pixels.
-            if (moves) CHECK(both.apartBuilds <= 4 && both.wholeBuilds >= 30 && both.layers > 0);
+            // A fade is laid out and painted as it starts and as it ends, not for each frame of it. A
+            // flip is for each frame while it runs, as what moves in it moves inside a window, and not
+            // once it has ended. Either way it is drawn as a redraw would draw it.
+            if (flips) CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds >= 30 && both.apartBuilds <= 42);
+            else if (moves) CHECK(both.apartBuilds <= 4 && both.wholeBuilds >= 30 && both.layers > 0);
             else CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds <= 2 && both.layers == 0);
-            CHECK(away <= 400 && both.last == 0);
+            CHECK(both.off == 0 && both.last == 0);
         }
 
     // The seconds, flipping each second for three seconds, over nothing as the lock screen draws:
-    // built as each flip starts and as it ends.
+    // built for each frame of a flip and not between them.
     Both both;
     CHECK(both.Ready(true));
     std::map<std::wstring, std::wstring> values = bare;
     values[L"content.seconds"] = L"true";
     for (Canvas *k : {&both.apart, &both.whole}) start(*k, values, at(9, 59, 57));
     both.At(0.0);
-    int away = 0;
     for (int s = 1; s <= 3; ++s) {
         both.Tick(at(s < 3 ? 9 : 10, s < 3 ? 59 : 0, (WORD)((57 + s) % 60)), s);
-        for (int f = 0; f < 60; ++f) {
-            both.At(s + f / 60.0);
-            away += strays(both.apart.Draw(), both.whole.Draw());
-        }
+        for (int f = 0; f < 60; ++f) both.At(s + f / 60.0);
     }
     both.Say("clock_flip, seconds, over nothing");
-    if (away) std::printf("  clock_flip, seconds: %d byte(s) further than two pixels from a redraw\n", away);
-    CHECK(both.apartBuilds <= 7 && both.wholeBuilds >= 90 && away <= 3 * 400 && both.last == 0);
+    CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds >= 90 && both.apartBuilds <= 3 * 42 && both.off == 0 && both.last == 0);
 }
 
 TEST(alcmotion_the_record_turns_as_the_panel_is_put_together) {
