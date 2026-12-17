@@ -8,18 +8,24 @@
      new one comes down after it; or the old figure fades into the new one; or it changes at once.
      The time is all it needs, so it always shows, and the start-up screen shows the same.
 
-     How a card flips, with only what moves cheaply: each half of a card is a block of its own, cut to
-     its half by its own overflow, and a flip is a CSS transition of the halves' scale (about the
-     slit) and opacity, nothing else. A half that has flipped is left folded over (scale 1 -1) and
-     transparent rather than squashed to nothing, as an element at rest at no size could not be drawn
-     apart from the panel. Each card keeps three sets of halves, which take turns from one minute (or
-     second) to the next: the set whose turn it is flips, from the figure before to the figure now;
-     the set whose turn is next shows the new upper half behind it; the set that flipped last shows
-     the old lower half until the new one covers it. A transition plays only for a change after the
-     component first shows, so the clock does not flip as the lock screen comes up, and the theme
-     page's still pictures show the time as it is. A card whose figure has not changed swaps its sets
-     at once, with nothing to see. The figure before is the one a minute (or a second) ago, worked
-     out from the time.
+     How a card flips: each half of a card is a block of its own, cut to its half by its own overflow,
+     and turns about the slit by a CSS transition of its scale, changing places with the half on its
+     other side when it stands edge on. The cards are translucent, so a half that turns must not lie
+     over another: what it covers is not drawn. The halves that stay are seen through a window that
+     moves with the edge of the one that turns, while what the window shows is moved back by as much
+     and so stands still. All of it runs on one curve, so that the edges meet throughout. The card's
+     colour lies under the halves once, for the same reason. A window that moves with something in it
+     that moves has the whole panel drawn for each frame of the flip; the figures nobody can see are
+     left out, to keep that short.
+
+     Each card keeps three sets of halves, which take turns from one minute (or second) to the next:
+     the set whose turn it is flips, from the figure before to the figure now; the set whose turn is
+     next shows the new upper half as the old one folds away from it; the set that flipped last shows
+     the old lower half until the new one has come down over it. A transition plays only for a change
+     after the component first shows, so the clock does not flip as the lock screen comes up, and the
+     theme page's still pictures show the time as it is. A card whose figure has not changed swaps its
+     sets at once, with nothing to see. The figure before is the one a minute (or a second) ago,
+     worked out from the time.
 
      AnimeLogon's own flip clock, written only with what any component may write, so that it can be
      the start of one of your own. Its size and where it is are the panel's, which the theme page
@@ -121,12 +127,16 @@
 {@const groups = Settings.content.seconds and {hours, minutes, seconds} or {hours, minutes}}
 {@const ampm = Settings.content.ampm and (Time.ampm or '') ~= '' and Time.ampm or nil}
 <!-- How a figure changes: a flip turns the halves about the slit over the duration, easing as a card
-     turning evenly looks from the front, and swaps which half shows when it stands edge on, half way;
-     the set that flipped last hides its old lower half once the new one has come down over it. -->
+     turning evenly looks from the front, and swaps which half shows when it stands edge on, half way.
+     The windows slide by half a card either way (`fold`, in the component's size) on the same curve,
+     and the half that turns loses light until it stands edge on and gets it back after. -->
 {@const effect = Settings.change.effect}
 {@const D = Settings.change.duration}
-{@const turning = 'scale ' .. D .. 's cubic-bezier(0.37, 0, 0.63, 1), opacity 0.001s linear ' .. D / 2 .. 's'}
-{@const hiding = 'opacity 0.001s linear ' .. D .. 's'}
+{@const ease = D .. 's cubic-bezier(0.37, 0, 0.63, 1)'}
+{@const turning = 'scale ' .. ease .. ', opacity 0.001s linear ' .. D / 2 .. 's'}
+{@const sliding = 'translate ' .. ease}
+{@const shading = 'opacity ' .. ease}
+{@const fold = Settings.card.height / 2}
 
 <div anchor="top"
      size="8"
@@ -142,23 +152,37 @@
           {#if effect == "flip"}
             <!-- Three sets of halves, each taking a role by whose turn it is: 0 flips now (its upper
                  half the old figure folding away, its lower half the new figure coming down), 1 is
-                 next (its upper half the new figure, shown), 2 flipped last (its lower half the old
-                 figure, shown until covered, then hidden). Folded over, a half is transparent. -->
-            {#each {0, 1, 2} as k}
-              {@const role = (k - card.turn) % 3}
-              <div class="half top" style="scale: 1 {role == 1 and 1 or -1}; opacity: {role == 1 and 1 or 0}; z-index: {3 - role}"
-                   style:transition={moving and role == 0 and turning or nil}>
-                <div class="face">
-                  <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 1 and card.text or card.was}</span>
+                 next (its upper half the new figure, seen above the one folding away), 2 flipped last
+                 (its lower half the old figure, seen below the one coming down). -->
+            <div class="leaves">
+              {#each {0, 1, 2} as k}
+                {@const role = (k - card.turn) % 3}
+                {@const up = role == 2 and -fold or fold}
+                {@const down = role == 2 and fold or -fold}
+                <div class="window upper" style="translate: 0 {up}rem; z-index: {3 - role}" style:transition={moving and role == 1 and sliding or nil}>
+                  <div class="half" style="translate: 0 {-up}rem; scale: 1 {role == 1 and 1 or -1}; opacity: {role == 1 and 1 or 0}"
+                       style:transition={moving and (role == 0 and turning or role == 1 and sliding) or nil}>
+                    {#if role == 1 or role == 0 and moving}
+                      <div class="face">
+                        <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 1 and card.text or card.was}</span>
+                      </div>
+                    {/if}
+                    <div class="shade" style="opacity: {role == 0 and 0.6 or 0}" style:transition={moving and role == 0 and shading or nil}></div>
+                  </div>
                 </div>
-              </div>
-              <div class="half bottom" style="scale: 1 {role == 1 and -1 or 1}; opacity: {role == 0 and 1 or 0}; z-index: {3 - role}"
-                   style:transition={moving and (role == 0 and turning or role == 2 and hiding) or nil}>
-                <div class="face">
-                  <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 2 and card.was or card.text}</span>
+                <div class="window lower" style="translate: 0 {down}rem; z-index: {3 - role}" style:transition={moving and role == 2 and sliding or nil}>
+                  <div class="half" style="translate: 0 {-down}rem; scale: 1 {role == 1 and -1 or 1}; opacity: {role == 1 and 0 or 1}"
+                       style:transition={moving and (role == 0 and turning or role == 2 and sliding) or nil}>
+                    {#if role == 0 or role == 2 and moving}
+                      <div class="face">
+                        <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 2 and card.was or card.text}</span>
+                      </div>
+                    {/if}
+                    <div class="shade" style="opacity: {role == 1 and 0.6 or 0}" style:transition={moving and role == 0 and shading or nil}></div>
+                  </div>
                 </div>
-              </div>
-            {/each}
+              {/each}
+            </div>
           {:else}
             <!-- The whole figure on the card; fading, a new figure comes in as the old one goes out. -->
             {#key effect == "fade" and card.text or ""}
@@ -187,15 +211,24 @@
      the card's colour its own background. */
   .card { position: relative; flex: none; width: var(--w); height: var(--h); border-radius: var(--r); }
   .card.whole { background: var(--card); }
-  /* A half: the card's colour, cut to the upper or the lower half of the card by its own overflow,
-     turning about the slit. */
-  .half { position: absolute; left: 0; width: 100%; height: calc(var(--h) / 2); overflow: hidden; background: var(--card); }
-  .half.top { top: 0; border-radius: var(--r) var(--r) 0 0; transform-origin: 50% 100%; }
-  .half.bottom { top: calc(var(--h) / 2); border-radius: 0 0 var(--r) var(--r); transform-origin: 50% 0; }
+  /* The halves of a card, cut to its inside, on the card's colour: one colour under them all, however
+     they lie over each other, so that a translucent card stays as it is while it flips. */
+  .leaves { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; border-radius: var(--r); background: var(--card); }
+  .glassy > .leaves { border-radius: max(0rem, calc(var(--r) - max(1px, 0.03rem))); }
+  /* A window a card high, from half a card above the half it shows or from that half down. */
+  .window { position: absolute; left: 0; width: 100%; height: var(--h); overflow: hidden; }
+  .window.upper { top: calc(var(--h) / -2); }
+  .window.lower { top: calc(var(--h) / 2); }
+  /* A half, cut to the upper or the lower half of the card by its own overflow, turning about the slit. */
+  .half { position: absolute; left: 0; width: 100%; height: calc(var(--h) / 2); overflow: hidden; }
+  .upper > .half { top: calc(var(--h) / 2); transform-origin: 50% 100%; }
+  .lower > .half { top: 0; transform-origin: 50% 0; }
   /* The figure, centred on the whole card: a lower half holds it half a card higher, so that its
      lower half shows. */
   .face { position: absolute; left: 0; top: 0; width: 100%; height: var(--h); display: flex; align-items: center; justify-content: center; }
-  .half.bottom > .face { top: calc(var(--h) / -2); }
+  .lower .face { top: calc(var(--h) / -2); }
+  /* The light a half loses as it turns away from it. */
+  .shade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000000; }
   /* Each text is a box of its own style, from the top of its capitals to its baseline, as its ink is. */
   .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
   /* The slit across the middle, over the halves. */

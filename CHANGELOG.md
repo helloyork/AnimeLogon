@@ -13,14 +13,19 @@ Changes merged into the develop branch for the next release.
 
 - When a time period of the rotation begins or ends while the lock screen is showing, the lock screen fades to that period's theme without being unlocked first. Displays whose theme stays the same are not affected. The change waits until nobody is using the mouse, the keyboard or the touch screen, and for an hour after somebody last used a web wallpaper or a component with a frontend script.
 
-### Fixes
+### Components
 
-- On networks where GitHub is out of reach, the check for a new version and the **Discover** page no longer come up empty at times when GitCode's API refuses requests because too many were made.
-- alc: after an update, `alc update` names the version it updated to. It named the old version twice.
+- **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
 
 ### Fixed
 
+- On networks where GitHub is out of reach, the check for a new version and the **Discover** page no longer come up empty at times when GitCode's API refuses requests because too many were made.
+- alc: after an update, `alc update` names the version it updated to. It named the old version twice.
 - On a 4K display, a component far larger than the screen, such as a **Ring spectrum** filling it with **Properties › Glow** on, takes much less graphics memory and no longer lowers the frame rate as much.
+
+### For creators
+
+- An engine can be told to stop while the lock screen stays up, as another theme may now take its place there. A program a plugin runs outside AnimeLogon's job should leave then too; [the engine's reference](skills/animelogon-plugins/reference/engine.md) says how to tell.
 
 ## 1.3.0
 
