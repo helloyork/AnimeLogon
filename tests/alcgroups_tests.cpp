@@ -7,12 +7,14 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/alctext.h"
+#include "animelogon/material.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
 #include "boxes.h"
@@ -320,6 +322,54 @@ TEST(AlcGroupsABackdropsFillsEdgeAndShadow) {
     CHECK(neon && neon->boxShadow.size() == 2 && Near(neon->boxShadow[0].blur.rem, 0.5f) && neon->boxShadow[0].color.g < 0.01f);
     CHECK(!plate({{L"plate", L"off"}}) && !plate({{L"strength", L"0"}}));
     CHECK(Near(plate({{L"strength", L"0.5"}})->opacity, 0.5f));
+}
+
+TEST(AlcGroupsTheMaterialsOfAPlate) {
+    // The choice offered is the table of materials, each with the fields that only it has under it.
+    const std::vector<skin::PresetField> fields = skin::PresetFields(L"backdrop");
+    auto field = [&](const std::wstring &id) -> const skin::PresetField * {
+        const auto at = std::find_if(fields.begin(), fields.end(), [&](const skin::PresetField &f) { return f.id == id; });
+        return at == fields.end() ? nullptr : &*at;
+    };
+    const skin::PresetField *fill = field(L"fill");
+    CHECK(fill && fill->options.size() == material::All().size() && fill->fallback == material::Plain().id);
+    if (!fill) return;
+    // How a field is written as the plate's attribute.
+    auto written = [](std::wstring id) {
+        std::replace(id.begin(), id.end(), L'_', L'-');
+        return id;
+    };
+    std::set<std::wstring> ids;
+    for (size_t i = 0; i < material::All().size(); ++i) {
+        const material::Material &m = material::All()[i];
+        CHECK(ids.insert(m.id).second && material::Find(m.id) == &m && &material::Of(m.id) == &m);
+        CHECK(fill->options[i].value == m.id && fill->options[i].label == m.label);
+        CHECK(fill->detail.find(m.label) != std::wstring::npos);  // the page says what each is
+        auto own = [&](const std::wstring &name) {
+            return std::any_of(m.fields.begin(), m.fields.end(), [&](const skin::PresetField &f) { return written(f.id) == name; });
+        };
+        // What its recipe reads is there to be read.
+        CHECK(!m.ink || own(m.ink));
+        CHECK(!m.paint.strength.field || own(m.paint.strength.field));
+        if (m.paint.kind == material::Paint::Kind::Gradient) CHECK(own(L"colors") && own(L"angle"));
+        if (m.paint.kind == material::Paint::Kind::Picture) CHECK(own(L"picture") && own(L"picture-blur") && own(L"picture-dim"));
+        for (const skin::PresetField &f : m.fields) {
+            const skin::PresetField *offered = field(f.id);
+            CHECK(offered && offered->parent == L"fill" && offered->option == m.id);
+            CHECK(std::count_if(fields.begin(), fields.end(), [&](const skin::PresetField &x) { return x.id == f.id; }) == 1);
+        }
+        // What the page shows beside those are fields every plate has.
+        for (const std::wstring &shared : material::Uses(m)) {
+            const skin::PresetField *f = field(shared);
+            CHECK(f && f->parent.empty());
+        }
+    }
+    const std::map<std::wstring, std::vector<std::wstring>> uses = {
+        {L"acrylic", {L"color", L"blur", L"saturation"}}, {L"clear", {L"blur", L"saturation"}}, {L"light", {L"blur", L"saturation"}},
+        {L"color", {L"color", L"blur"}},                  {L"gradient", {L"blur"}},             {L"picture", {L"color"}}};
+    for (const auto &[id, shared] : uses) CHECK(material::Find(id) && material::Uses(*material::Find(id)) == shared);
+    // A choice of a component's own is a plate of one colour.
+    CHECK(!material::Find(L"cover") && &material::Of(L"cover") == &material::Plain());
 }
 
 TEST(AlcGroupsALightPlateRecolorsTheWords) {

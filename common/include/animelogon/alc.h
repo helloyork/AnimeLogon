@@ -666,7 +666,7 @@ struct Component {
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
 // The table expressions read as Settings for such a placement: each setting at the top level by its
 // id, each group as a table of its settings by their own ids, every value as EffectiveText says -- but
-// for the colours a light plate's ink takes the place of (Recolored).
+// for the colours that the ink of a plate's material takes the place of (Recolored).
 expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values);
 // The values of a ready-made group in effect, by the attribute each is written as (PresetAttribute): its
 // settings', and those the person is not offered (Group::fixed).
@@ -674,9 +674,10 @@ std::vector<std::pair<std::wstring, std::wstring>> ReadyMadeValues(const Compone
                                                                    const Group &group);
 // Whether the switch a ready-made group's row has is on; true for one without.
 bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::wstring> &values, const Group &group);
-// While a <backdrop recolors={Settings.color}> shows its light plate: the colours read as the plate's ink
-// instead, by key, each with the ink. They are the setting it names and every other <color> with the same
-// value, but for those of a ready-made shadow, reflection, text effects and backdrop.
+// While a <backdrop recolors={Settings.color}> shows a plate whose material asks for an ink of its own
+// (material::Material::ink), as the light one does: the colours read as that ink instead, by key, each with
+// the ink. They are the setting it names and every other <color> with the same value, but for those of a
+// ready-made shadow, reflection, text effects and backdrop.
 std::map<std::wstring, std::wstring> Recolored(const Component &component, const std::map<std::wstring, std::wstring> &values);
 // The library ids the <picture> settings of a placement hold, as its Settings table (SettingsTable)
 // has them, in the order the settings are written; each once.

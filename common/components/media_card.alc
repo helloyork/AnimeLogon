@@ -22,7 +22,7 @@
   <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
   <color id="color" label="颜色" default="#FFFFFF"/>
   <color id="accent" label="强调色" detail="进度条已播放部分和无封面时占位图的颜色。" default={Settings.color}/>
-  <toggle id="plate" label="背景底板" detail="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。" default="true">
+  <toggle id="plate" label="背景底板" detail="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。" default="true">
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
@@ -97,8 +97,8 @@
     <glow strength="0"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} without="opacity shape" shape="plate" color="#14161C" tint="0.38"
               radius="1.2" padding-x="0.75" padding-y="0.75" outline="0.14" drop="0.3" sheen="0.07">
-      <!-- Its own fills: what is on the cover is the component's to draw, in .wash below. -->
-      <choice id="fill" label="填充" detail="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。" default="acrylic">
+      <!-- Its own materials: what is on the cover is the component's to draw, in .wash below. -->
+      <choice id="fill" label="材质" detail="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。" default="acrylic">
         <option value="acrylic" label="亚克力">
           <number id="wash" label="封面色调" detail="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
         </option>
@@ -107,7 +107,7 @@
         </option>
         <option value="color" label="颜色"/>
       </choice>
-      <number id="blur" label="模糊" detail="模糊卡片下方的画面（亚克力或颜色填充时），相对于组件大小；为 0 时不模糊。" default="1.4" min="0" max="3" step="0.01" unit="em" zero="none"/>
+      <number id="blur" label="模糊" detail="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。" default="1.4" min="0" max="3" step="0.01" unit="em" zero="none"/>
     </backdrop>
     <reflection/>
   </properties>
@@ -231,7 +231,7 @@
   <string key="强调色">Accent color</string>
   <string key="进度条已播放部分和无封面时占位图的颜色。">The color of the progress bar's played part and of the placeholder shown without a cover.</string>
   <string key="背景底板">Background plate</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">Shows a card plate behind the component; how it is filled is set in Properties › Background plate.</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">Shows a card plate behind the component; its material is set in Properties › Background plate.</string>
   <string key="浓度">Strength</string>
   <string key="组件不透明度">Component opacity</string>
   <string key="整个组件的不透明度。">The opacity of the whole component.</string>
@@ -284,14 +284,14 @@
   <string key="总时长">Length</string>
   <string key="与进度条的距离，相对于组件大小。">Space from the progress bar, relative to the component's size.</string>
   <string key="阴影">Shadow</string>
-  <string key="填充">Fill</string>
+  <string key="材质">Material</string>
   <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">Acrylic: what is under the card, blurred, with the cover's colors and the base color over it. Blurred cover: an enlarged, blurred and darkened cover as the fill. Color: a plain plate, which can blur what is under it. Without a cover, the first two use the color in its place.</string>
   <string key="亚克力">Acrylic</string>
   <string key="封面模糊">Blurred cover</string>
   <string key="封面色调">Cover tint</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">How strongly the cover's colors lie over the blurred picture with acrylic; none at 0.</string>
   <string key="模糊">Blur</string>
-  <string key="模糊卡片下方的画面（亚克力或颜色填充时），相对于组件大小；为 0 时不模糊。">Blurs what is under the card (with acrylic or a color fill), relative to the component's size; none at 0.</string>
+  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">Blurs what is under the card (when the material is acrylic or a color), relative to the component's size; none at 0.</string>
   <string key="封面亮度">Cover brightness</string>
   <string key="封面模糊时卡片底色的亮度。">The brightness of the card's fill when the cover is blurred.</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">Shows the cover, title, artist and progress of what is playing</string>
@@ -306,7 +306,7 @@
   <string key="强调色">アクセント カラー</string>
   <string key="进度条已播放部分和无封面时占位图的颜色。">プログレス バーの再生済みの部分と、カバー画像がないときのプレースホルダーの色です。</string>
   <string key="背景底板">背景プレート</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">コンポーネントの背後にカード状のプレートを表示します。塗りつぶしの方法は「プロパティ › 背景プレート」で設定します。</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">コンポーネントの背後にカード状のプレートを表示します。マテリアルは「プロパティ › 背景プレート」で設定します。</string>
   <string key="浓度">濃さ</string>
   <string key="组件不透明度">コンポーネントの不透明度</string>
   <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
@@ -359,14 +359,14 @@
   <string key="总时长">全体の長さ</string>
   <string key="与进度条的距离，相对于组件大小。">プログレス バーとの間隔です。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
-  <string key="填充">塗りつぶし</string>
+  <string key="材质">マテリアル</string>
   <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">アクリル: カードの下の画面をぼかし、カバー画像の色合いとベースの色を重ねます。カバー画像をぼかす: 拡大してぼかし、暗くしたカバー画像を背景にします。色: 単色のプレートで、下の画面をぼかすこともできます。カバー画像がない場合、最初の 2 つは代わりに色を使います。</string>
   <string key="亚克力">アクリル</string>
   <string key="封面模糊">カバー画像をぼかす</string>
   <string key="封面色调">カバー画像の色合い</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">アクリルのとき、ぼかした画面に重ねるカバー画像の色の濃さです。0 では重ねません。</string>
   <string key="模糊">ぼかし</string>
-  <string key="模糊卡片下方的画面（亚克力或颜色填充时），相对于组件大小；为 0 时不模糊。">カードの下の画面をぼかします (アクリルまたは色で塗りつぶす場合)。コンポーネントのサイズを基準とします。0 ではぼかしません。</string>
+  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">カードの下の画面をぼかします (マテリアルがアクリルまたは色の場合)。コンポーネントのサイズを基準とします。0 ではぼかしません。</string>
   <string key="封面亮度">カバー画像の明るさ</string>
   <string key="封面模糊时卡片底色的亮度。">カバー画像をぼかしたときのカードの背景の明るさです。</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">再生中のカバー画像、タイトル、アーティスト、進行状況を表示します</string>
@@ -381,7 +381,7 @@
   <string key="强调色">強調色</string>
   <string key="进度条已播放部分和无封面时占位图的颜色。">進度列已播放部分和無封面時預留圖的顏色。</string>
   <string key="背景底板">背景底板</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">在元件下方顯示卡片底板；填充方式在「屬性 › 背景底板」中設定。</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">在元件下方顯示卡片底板；材質在「屬性 › 背景底板」中設定。</string>
   <string key="浓度">濃度</string>
   <string key="组件不透明度">元件不透明度</string>
   <string key="整个组件的不透明度。">整個元件的不透明度。</string>
@@ -434,14 +434,14 @@
   <string key="总时长">總長度</string>
   <string key="与进度条的距离，相对于组件大小。">與進度列的距離，相對於元件大小。</string>
   <string key="阴影">陰影</string>
-  <string key="填充">填充</string>
+  <string key="材质">材質</string>
   <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">壓克力：模糊卡片下方的畫面，疊上封面的色調和底色；封面模糊：以放大、模糊並壓暗的封面作為底色；顏色：純色底板，可以模糊下方畫面。沒有封面時，前兩種以顏色代替封面。</string>
   <string key="亚克力">壓克力</string>
   <string key="封面模糊">封面模糊</string>
   <string key="封面色调">封面色調</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">壓克力時疊在模糊畫面上的封面色彩有多濃；為 0 時不疊加。</string>
   <string key="模糊">模糊</string>
-  <string key="模糊卡片下方的画面（亚克力或颜色填充时），相对于组件大小；为 0 时不模糊。">模糊卡片下方的畫面（壓克力或顏色填充時），相對於元件大小；為 0 時不模糊。</string>
+  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">模糊卡片下方的畫面（材質為壓克力或顏色時），相對於元件大小；為 0 時不模糊。</string>
   <string key="封面亮度">封面亮度</string>
   <string key="封面模糊时卡片底色的亮度。">封面模糊時卡片底色的亮度。</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">顯示正在播放的封面、標題、演出者和進度</string>

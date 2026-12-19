@@ -594,6 +594,9 @@ export interface Group {
   properties: boolean;
   toggle: string;
   modified: boolean;
+  // A backdrop's: which of the settings that materials share each one uses, by the material's name, the value of
+  // the setting `fill` (common/include/animelogon/material.h).
+  materials?: Record<string, string[]>;
 }
 
 export interface Instance {

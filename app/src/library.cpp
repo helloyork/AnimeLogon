@@ -14,6 +14,7 @@
 #include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
+#include "animelogon/material.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
@@ -2792,7 +2793,18 @@ void Library::WriteOpen(json::Writer &w) const {
                     for (const skin::Setting &s : skin.settings) modified = modified || (s.group == g.id && mine.count(s.id));
                     w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? Said(skin, g.label) : PresetLabel(g.preset));
                     w.Member(L"preset", alc::PresetName(g.preset)).Member(L"properties", g.properties);
-                    w.Member(L"toggle", g.toggle).Member(L"modified", modified).EndObject();
+                    w.Member(L"toggle", g.toggle).Member(L"modified", modified);
+                    // Which of the fields that materials share each one uses: the page shows no others.
+                    if (g.preset == alc::Preset::Backdrop) {
+                        w.Key(L"materials").BeginObject();
+                        for (const material::Material &m : material::All()) {
+                            w.Key(m.id).BeginArray();
+                            for (const std::wstring &field : material::Uses(m)) w.String(field);
+                            w.EndArray();
+                        }
+                        w.EndObject();
+                    }
+                    w.EndObject();
                 }
                 w.EndArray();
             }

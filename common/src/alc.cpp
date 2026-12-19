@@ -18,6 +18,7 @@
 #include "animelogon/files.h"
 #include "animelogon/netallow.h"
 #include "animelogon/luascan.h"
+#include "animelogon/material.h"
 #include "animelogon/pattern.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
@@ -133,13 +134,12 @@ std::map<std::wstring, std::wstring> Recolored(const Component &component, const
         const auto named = std::find_if(g.fixed.begin(), g.fixed.end(), [](const Group::Fixed &f) { return f.field == L"recolors"; });
         const Setting *of = named != g.fixed.end() ? component.FindSetting(named->follows) : nullptr;
         if (!of || !ReadyMadeOn(component, values, g)) continue;
-        std::wstring shape, fill, ink;
-        for (const auto &[name, value] : ValuesOf(component, values, g, {})) {
-            if (name == L"shape") shape = value;
-            else if (name == L"fill") fill = value;
-            else if (name == L"ink") ink = value;
-        }
-        if (shape != L"plate" || fill != L"light" || ink.empty()) continue;
+        std::map<std::wstring, std::wstring> has;
+        for (auto &[name, value] : ValuesOf(component, values, g, {})) has[name] = std::move(value);
+        // The colour the plate's material asks of the words over it, if it does.
+        const material::Material &made = material::Of(has[L"fill"]);
+        const std::wstring ink = made.ink && has[L"shape"] == L"plate" ? has[made.ink] : std::wstring();
+        if (ink.empty()) continue;
         const std::wstring color = EffectiveText(component, values, *of);
         for (const Setting &s : component.settings) {
             if (s.kind != SettingKind::Color || EffectiveText(component, values, s) != color) continue;

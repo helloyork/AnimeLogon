@@ -24,7 +24,7 @@
   <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
   <color id="color" label="颜色" default="#FFFFFF"/>
   <color id="accent" label="强调色" detail="图标的颜色。" default={Settings.color}/>
-  <toggle id="plate" label="背景底板" detail="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。" default="true">
+  <toggle id="plate" label="背景底板" detail="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。" default="true">
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
@@ -131,7 +131,7 @@
   <string key="强调色">Accent color</string>
   <string key="图标的颜色。">The color of the icons.</string>
   <string key="背景底板">Background plate</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">Shows a card plate behind the component; how it is filled is set in Properties › Background plate.</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">Shows a card plate behind the component; its material is set in Properties › Background plate.</string>
   <string key="浓度">Strength</string>
   <string key="组件不透明度">Component opacity</string>
   <string key="整个组件的不透明度。">The opacity of the whole component.</string>
@@ -172,7 +172,7 @@
   <string key="强调色">アクセント カラー</string>
   <string key="图标的颜色。">アイコンの色です。</string>
   <string key="背景底板">背景プレート</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">コンポーネントの背後にカード状のプレートを表示します。塗りつぶしの方法は「プロパティ › 背景プレート」で設定します。</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">コンポーネントの背後にカード状のプレートを表示します。マテリアルは「プロパティ › 背景プレート」で設定します。</string>
   <string key="浓度">濃さ</string>
   <string key="组件不透明度">コンポーネントの不透明度</string>
   <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
@@ -213,7 +213,7 @@
   <string key="强调色">強調色</string>
   <string key="图标的颜色。">圖示的顏色。</string>
   <string key="背景底板">背景底板</string>
-  <string key="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。">在元件下方顯示卡片底板；填充方式在「屬性 › 背景底板」中設定。</string>
+  <string key="在组件下方显示卡片底板；材质在「属性 › 背景底板」中设置。">在元件下方顯示卡片底板；材質在「屬性 › 背景底板」中設定。</string>
   <string key="浓度">濃度</string>
   <string key="组件不透明度">元件不透明度</string>
   <string key="整个组件的不透明度。">整個元件的不透明度。</string>

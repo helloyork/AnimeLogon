@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 ### Components
 
 - **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
+- A background plate's **Fill** is now called **Material**. The six choices and what they look like are unchanged.
 
 ### Component data
 
