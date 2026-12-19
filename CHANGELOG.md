@@ -17,9 +17,14 @@ Changes merged into the develop branch for the next release.
 
 - **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
 
+### Component data
+
+- The page shows far less explanatory text. What a component's author explains is behind the information icon beside its name, and an item without a date shows a calendar icon while it is pointed at. The handle that puts a list's items in order now appears when an item is pointed at.
+
 ### For creators
 
 - An engine can be told to stop while the lock screen stays up, as another theme may now take its place there. A program a plugin runs outside AnimeLogon's job should leave then too; [the engine's reference](skills/animelogon-plugins/reference/engine.md) says how to tell.
+- On the Component data page, a module's `detail` and a `<note>` without a web address are shown from an information icon instead of being written out, so a label should say by itself what to fill in.
 
 ## 1.3.0
 

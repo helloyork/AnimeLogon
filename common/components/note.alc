@@ -99,7 +99,6 @@
 <!-- The note, written on the Component data page: one copy for the whole computer. The samples are
      only for the component library's card and the theme editor's preview. -->
 <feed>
-  <note text="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。"/>
   <text id="text" label="便签内容" multiline="true" max="500" sample="下午三点开会，&#10;晚饭不用等我。&#10;钥匙在门口的抽屉里。"/>
   <text id="from" label="署名" max="32" sample="小林"/>
 </feed>
@@ -270,7 +269,6 @@
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">The distance from the text to the left and right edges of the card, relative to the component's size.</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">The distance from the text to the top and bottom edges of the card, relative to the component's size.</string>
   <string key="便签内容">Note text</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">A note for everyone who uses this computer, shown on the sign-in screen at startup and on each user's lock screen.</string>
   <string key="上午 {time}">{time} AM</string>
   <string key="下午 {time}">{time} PM</string>
   <string key="更新于 {time}">Updated {time}</string>
@@ -342,7 +340,6 @@
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字からカードの左右の端までの距離です。コンポーネントのサイズを基準とします。</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字からカードの上下の端までの距離です。コンポーネントのサイズを基準とします。</string>
   <string key="便签内容">メモの内容</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">このコンピューターを使うすべての人に向けたメモです。起動時のサインイン画面と、各ユーザーのロック画面に表示されます。</string>
   <string key="上午 {time}">午前 {time}</string>
   <string key="下午 {time}">午後 {time}</string>
   <string key="更新于 {time}">{time} に更新</string>
@@ -414,7 +411,6 @@
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字到卡片左右邊緣的距離，相對於元件大小。</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字到卡片上下邊緣的距離，相對於元件大小。</string>
   <string key="便签内容">便條內容</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">寫給使用此電腦的每個人的便條，顯示在開機登入畫面和每位使用者的鎖定畫面上。</string>
   <string key="上午 {time}">上午 {time}</string>
   <string key="下午 {time}">下午 {time}</string>
   <string key="更新于 {time}">更新於 {time}</string>

@@ -9,12 +9,16 @@
 // the whole computer: every person signed in to it sees and changes the same, in every theme that
 // shows the component.
 //
+// The page itself says little: what a component's author explains (a note, a module's detail) is
+// behind an information icon beside the name it belongs to, and only a note with a web address in it,
+// where the person is to go for a token say, is written out.
+//
 // A field writes what is typed into it when it is left or Enter is pressed, a moment after typing
 // stops, and when the page goes away, the window is hidden or it closes (drafts.ts). Words typed into
 // a list's foot become an item the same way, and typing goes on in that item.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { Add16Regular, Delete16Regular, LockClosed16Regular, PuzzlePiece20Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { Add16Regular, CalendarLtr16Regular, Clock16Regular, Delete16Regular, LockClosed16Regular, PuzzlePiece20Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { currentLang, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
 import { send, thumbUrl } from '../native';
@@ -161,19 +165,16 @@ export function FeedPage() {
   const locked = s.env.feedLocked;
   const theme = at === FEED_OTHER ? null : themeOf(at);
   return (
-    <main className="feedpage">
+    <main className="feedpage" aria-label={t('feed.title')}>
       <ThemeList themes={themes} at={at} held={feed ? held : null} others={others.length} pick={id => setState({ feedTheme: id })} />
       <div className="scroll">
         <div className="page feed">
           <div className="pagehead">
-            <div className="titles">
-              <h1 className="t-title">{t('feed.title')}</h1>
-              <p className="t-cap">{t('feed.shared')}</p>
-            </div>
+            <h1 className="t-title ellipsis">{theme ? theme.name : t('feed.other')}</h1>
             <div className="actions">
               {locked && <span className="t-cap lockstate"><LockClosed16Regular />{t('feed.locked')}</span>}
               <Button shield onClick={() => send('feedLock', { on: !locked })}>{t(locked ? 'feed.unlock' : 'feed.lock')}</Button>
-              <InfoTip label={t('feed.lock.about')} text={t('feed.lock.info')} />
+              <InfoTip label={t('feed.page.about')} text={t('feed.page.info')} />
             </div>
           </div>
           {feed && !feed.available && (
@@ -184,10 +185,6 @@ export function FeedPage() {
             </div>
           )}
           <section id="feed-panel" role="tabpanel" aria-labelledby={'feednav-' + at}>
-            <div className="sechead first">
-              <h2 className="t-h ellipsis">{theme ? theme.name : t('feed.other')}</h2>
-              <span className="t-cap">{theme ? usedOn(theme.id).join(' · ') : t('feed.other.detail')}</span>
-            </div>
             {feed && (shown.length ? (
               <div className="feed-grid">{shown.map(c => <Card key={c.component} card={c} alsoIn={alsoIn(c.component)} />)}</div>
             ) : (
@@ -222,7 +219,7 @@ function ThemeList({ themes, at, held, others, pick }: {
     pick(next);
     rows.current.get(next)?.focus();
   };
-  const tab = (id: string, picture: ReactNode, name: string, facts: string, quiet: boolean) => (
+  const tab = (id: string, picture: ReactNode, name: string, facts: string, count: number, quiet: boolean) => (
     <button key={id} ref={el => { if (el) rows.current.set(id, el); else rows.current.delete(id); }} type="button" role="tab"
       id={'feednav-' + id} aria-selected={at === id} aria-controls="feed-panel" tabIndex={at === id ? 0 : -1}
       className={cx('fnav', quiet && 'quiet')} onClick={() => pick(id)} onKeyDown={e => step(e, id)}>
@@ -231,6 +228,7 @@ function ThemeList({ themes, at, held, others, pick }: {
         <span className="nm ellipsis">{name}</span>
         {facts && <span className="sum ellipsis">{facts}</span>}
       </span>
+      {count > 0 && <span className="n num" aria-label={tn('feed.nav.count', count)}>{count}</span>}
     </button>
   );
   return (
@@ -239,11 +237,9 @@ function ThemeList({ themes, at, held, others, pick }: {
       <div role="tablist" aria-orientation="vertical" aria-labelledby="feednav-head">
         {themes.map(x => {
           const n = held?.[x.id]?.length ?? 0;
-          const count = held ? (n ? tn('feed.nav.count', n) : t('feed.nav.none')) : '';
-          const facts = [...usedOn(x.id), count].filter(Boolean).join(' · ');
-          return tab(x.id, <span className="pic"><img src={thumbUrl(x.id, x.revision, 224, s.tick)} alt="" draggable={false} /></span>, x.name, facts, !!held && !n);
+          return tab(x.id, <span className="pic"><img src={thumbUrl(x.id, x.revision, 224, s.tick)} alt="" draggable={false} /></span>, x.name, usedOn(x.id).join(' · '), n, !!held && !n);
         })}
-        {others > 0 && tab(FEED_OTHER, <span className="pic other"><PuzzlePiece20Regular /></span>, t('feed.other'), tn('feed.nav.count', others), false)}
+        {others > 0 && tab(FEED_OTHER, <span className="pic other"><PuzzlePiece20Regular /></span>, t('feed.other'), '', others, false)}
       </div>
     </div>
   );
@@ -252,32 +248,44 @@ function ThemeList({ themes, at, held, others, pick }: {
 function Card({ card, alsoIn }: { card: FeedCard; alsoIn: string[] }) {
   const write = (key: string, value: FeedValue | null) => writeFeed(card.component, key, value);
   const values = card.values ?? {};
-  const also = alsoIn.length ? t('feed.also_in', { themes: list(alsoIn) }) : '';
+  // What the card's information icon says: the component's notes, and the other themes that show the same data.
+  const about = [
+    ...card.modules.filter(m => m.kind === 'note' && !m.label && !LINK.test(m.text ?? '')).map(m => m.text ?? ''),
+    alsoIn.length ? t('feed.also_in', { themes: list(alsoIn) }) : '',
+  ];
   return (
     <article className="feed-card" data-component={card.component} aria-label={card.name}>
       <header className="fhead">
         <h3 className="t-h ellipsis">{card.name}</h3>
-        {also && <p className="t-cap also" title={also}>{also}</p>}
+        <About name={card.name} text={about} />
       </header>
       {card.values === null && <p className="fmod t-cap">{t('feed.unreadable')}</p>}
       {card.modules.map((m, i) => m.kind === 'secret' ? (
         <SecretModule key={m.id} module={m} filled={(card.secrets ?? []).includes(m.id)}
           write={v => send('feedSecret', { component: card.component, key: m.id, value: v })} disabled={card.values === null} />
       ) : (
-        <Module key={m.id || `note-${i}`} module={m} value={m.id ? values[m.id] : undefined} write={v => write(m.id, v)} disabled={card.values === null} />
+        <Module key={m.id || `note-${i}`} module={m} card={card.name} value={m.id ? values[m.id] : undefined} write={v => write(m.id, v)} disabled={card.values === null} />
       ))}
     </article>
   );
 }
 
-function Labelled({ module: m, children, wide }: { module: FeedModule; children: ReactNode; wide?: boolean }) {
+// The information icon beside a name, with what there is to say of it; nothing where there is nothing.
+function About({ name, text }: { name: string; text: (string | undefined)[] }) {
+  const words = text.filter(Boolean).join('\n');
+  return words ? <InfoTip label={t('feed.about', { name })} text={words} /> : null;
+}
+
+// `card`: the card's name, which a module of the same name (the to-do list's list) does not say again.
+function Labelled({ module: m, card, children }: { module: FeedModule; card: string; children: ReactNode }) {
   return (
-    <div className={cx('fmod', wide && 'wide')}>
-      <div className="flabel">
-        <span>{m.label}</span>
-        {m.readonly && m.kind !== 'status' && <span className="t-cap3">{t('feed.readonly')}</span>}
-      </div>
-      {m.detail && <p className="t-cap fdetail">{m.detail}</p>}
+    <div className="fmod">
+      {(m.label !== card || m.detail) && (
+        <div className="flabel">
+          <span>{m.label}</span>
+          <About name={m.label} text={[m.detail]} />
+        </div>
+      )}
       {children}
     </div>
   );
@@ -287,23 +295,23 @@ function Problem({ text }: { text: string | null }) {
   return text ? <p className="fproblem t-cap" role="alert">{text}</p> : null;
 }
 
-function Module({ module: m, value, write, disabled }: { module: FeedModule; value: FeedValue | undefined; write: (v: FeedValue | null) => void; disabled: boolean }) {
+function Module({ module: m, card, value, write, disabled }: { module: FeedModule; card: string; value: FeedValue | undefined; write: (v: FeedValue | null) => void; disabled: boolean }) {
   if (m.kind === 'note') return <Note module={m} />;
   if (m.kind === 'status' || (m.readonly && m.kind !== 'list'))
-    return <Labelled module={m}><p className="fvalue selectable">{shown(m, value) || t('feed.none')}</p></Labelled>;
-  if (m.kind === 'list') return <Labelled module={m} wide><ListModule module={m} value={value} write={write} disabled={disabled} /></Labelled>;
+    return <Labelled module={m} card={card}><p className="fvalue selectable">{shown(m, value) || t('feed.none')}</p></Labelled>;
+  if (m.kind === 'list') return <Labelled module={m} card={card}><ListModule module={m} value={value} write={write} disabled={disabled} /></Labelled>;
   // A switch sits at the end of its label's row, as the settings' switches do.
   if (m.kind === 'toggle')
     return (
       <div className="fmod frow">
-        <div className="lbl">
-          <div className="flabel"><span>{m.label}</span></div>
-          {m.detail && <p className="t-cap fdetail">{m.detail}</p>}
+        <div className="flabel">
+          <span>{m.label}</span>
+          <About name={m.label} text={[m.detail]} />
         </div>
         <Switch label={m.label} checked={value === true} disabled={disabled} onChange={on => write(on)} />
       </div>
     );
-  return <Labelled module={m}><Field module={m} value={value} write={write} disabled={disabled} /></Labelled>;
+  return <Labelled module={m} card={card}><Field module={m} value={value} write={write} disabled={disabled} /></Labelled>;
 }
 
 // A value as words, for what the page only shows.
@@ -328,9 +336,13 @@ function placeName(v: Fields | undefined): string {
   return ownName(v) || (typeof named === 'string' && named) || (typeof v?.name === 'string' ? v.name : '');
 }
 
-// A note's words, with each web address in them a link that opens in the person's browser.
+// A note with a web address in it: its words, each address a link that opens in the person's browser.
+// One without is behind the information icon of its own label, or with none, of the card's name.
+const LINK = /(https?:\/\/[^\s<>"'`{}|\\^]+[^\s<>"'`{}|\\^.,;:!?)\]，。；：！？）])/u;
 function Note({ module: m }: { module: FeedModule }) {
-  const parts = (m.text ?? '').split(/(https?:\/\/[^\s<>"'`{}|\\^]+[^\s<>"'`{}|\\^.,;:!?)\]，。；：！？）])/u);
+  const parts = (m.text ?? '').split(LINK);
+  if (parts.length < 2)
+    return m.label ? <div className="fmod"><div className="flabel"><span>{m.label}</span><About name={m.label} text={[m.text]} /></div></div> : null;
   return (
     <div className="fmod fnote">
       {m.label && <div className="flabel"><span>{m.label}</span></div>}
@@ -408,9 +420,9 @@ function SecretModule({ module: m, filled, write, disabled }: {
     <div className="fmod">
       <div className="flabel">
         <span>{m.label}</span>
-        <span className="t-cap3">{t(filled ? 'feed.secret.set' : 'feed.secret.unset')}</span>
+        <About name={m.label} text={[m.detail, t('feed.secret.kept')]} />
+        {filled && <span className="t-cap3">{t('feed.secret.set')}</span>}
       </div>
-      {m.detail && <p className="t-cap fdetail">{m.detail}</p>}
       <div className="fsecret">
         <label className={cx('field', problem && 'bad')}>
           <input type="password" aria-label={m.label} value={text} disabled={disabled} spellCheck={false} autoComplete="off"
@@ -422,7 +434,6 @@ function SecretModule({ module: m, filled, write, disabled }: {
         {filled && <Button size="sm" disabled={disabled} onClick={() => write(null)}>{t('feed.secret.clear')}</Button>}
       </div>
       <Problem text={problem} />
-      <p className="t-cap fdetail">{t('feed.secret.kept')}</p>
     </div>
   );
 }
@@ -736,11 +747,10 @@ function ListModule({ module: m, value, write, disabled }: { module: FeedModule;
             );
           })}
         </ul>
-      ) : (
+      ) : !editable && (
         <p className="t-cap fempty">{t('feed.list.empty')}</p>
       )}
       {editable && (room ? <AddRow main={main} add={add} label={m.label} input={foot} /> : <p className="t-cap3 ffull">{t('feed.full')}</p>)}
-      {editable && items.length > 0 && <p className="t-cap3 fcount num">{t('feed.count', { n: items.length, max: m.items ?? 100 })}</p>}
       <Problem text={problem} />
     </>
   );
@@ -812,7 +822,7 @@ function ItemText({ field, value, editable, write, grow, follow, onEnter, onLeav
     write(words ? words : null);
   };
   return (
-    <input ref={self} className={cx('itext', grow && 'grow')} aria-label={field.label} value={text} maxLength={field.length} spellCheck={false}
+    <input ref={self} className={cx('itext', grow && 'grow')} aria-label={field.label} placeholder={grow ? undefined : field.label} value={text} maxLength={field.length} spellCheck={false}
       {...compose} onChange={e => setText(e.currentTarget.value)} onBlur={() => { commit(); onLeave?.(); }}
       onKeyDown={e => {
         if (e.key === 'Enter') { if (!onEnter?.()) e.currentTarget.blur(); }
@@ -830,15 +840,29 @@ function ItemField({ field: f, value, editable, write }: { field: FeedModule; va
     return <Select size="sm" className="ichoice" label={f.label} options={options} value={typeof value === 'string' ? value : ''} onChange={v => write(v ? v : null)} />;
   }
   if (f.kind === 'date' || f.kind === 'time')
-    return (
-      <input type={f.kind} className="ival" aria-label={f.label} title={f.label} value={typeof value === 'string' ? value : ''}
-        min={f.from || undefined} max={f.to || undefined}
-        onChange={e => { const v = e.currentTarget.value; if (!v) { if (!f.required) write(null); } else if (!whenProblem(f, v)) write(v); }} />
-    );
+    return <ItemWhen field={f} value={typeof value === 'string' ? value : ''} write={write} />;
   if (f.kind === 'number')
     return <ItemNumber field={f} value={typeof value === 'number' ? value : undefined} write={write} />;
   if (f.kind === 'place') return <span className="ival t-cap">{shown(f, value)}</span>;
   return null;
+}
+
+// An item's date or time; a click on it opens the picker. While it has none only an icon that opens the
+// picker is there, and that only while the item is pointed at or typed in (feed.css); the field itself
+// shows once it has the focus.
+function ItemWhen({ field: f, value, write }: { field: FeedModule; value: string; write: (v: FeedValue | null) => void }) {
+  const input = useRef<HTMLInputElement | null>(null);
+  return (
+    <span className={cx('iwhen', !value && 'empty')}>
+      <input ref={input} type={f.kind} className="ival" aria-label={f.label} title={f.label} value={value}
+        min={f.from || undefined} max={f.to || undefined} onClick={e => e.currentTarget.showPicker()}
+        onChange={e => { const v = e.currentTarget.value; if (!v) { if (!f.required) write(null); } else if (!whenProblem(f, v)) write(v); }} />
+      {!value && (
+        <IconButton size="sm" variant="ghost" label={f.label} icon={f.kind === 'date' ? <CalendarLtr16Regular /> : <Clock16Regular />}
+          onClick={() => input.current?.showPicker()} />
+      )}
+    </span>
+  );
 }
 
 function ItemNumber({ field: f, value, write }: { field: FeedModule; value: number | undefined; write: (v: FeedValue | null) => void }) {

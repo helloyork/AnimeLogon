@@ -85,10 +85,9 @@
 
 <!-- The person's own sentences, written on the Component data page: one list for the whole computer. -->
 <feed>
-  <note text="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。"/>
   <list id="quotes" label="我的句子" max="200">
     <text id="text" label="句子" multiline="true" max="300" required="true"/>
-    <text id="source" label="出处" detail="例如作者和作品名；留空时不显示。" max="100"/>
+    <text id="source" label="出处" max="100"/>
   </list>
 </feed>
 
@@ -743,9 +742,7 @@
   <string key="内置句子">Built-in quotes</string>
   <string key="我的句子">My quotes</string>
   <string key="两者轮换">Alternate both</string>
-  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">Add your own quotes. By default they alternate with the built-in quotes every other day; in the Daily quote settings you can show only your own.</string>
   <string key="句子">Quote</string>
-  <string key="例如作者和作品名；留空时不显示。">For example the author and the title of the work; not shown when left empty.</string>
 </strings>
 
 <strings lang="ja">
@@ -788,9 +785,7 @@
   <string key="内置句子">内蔵のフレーズ</string>
   <string key="我的句子">自分のフレーズ</string>
   <string key="两者轮换">交互に表示</string>
-  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">自分のフレーズを追加します。既定では、内蔵のフレーズと 1 日おきに入れ替わって表示されます。「今日のひとこと」の設定で、自分のフレーズだけを表示するように変更することもできます。</string>
   <string key="句子">フレーズ</string>
-  <string key="例如作者和作品名；留空时不显示。">作者や作品名など。空欄の場合は表示されません。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -833,7 +828,5 @@
   <string key="内置句子">內建句子</string>
   <string key="我的句子">我的句子</string>
   <string key="两者轮换">兩者輪替</string>
-  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">新增自己的句子。預設與內建句子隔日交替顯示；也可在「每日一句」的設定中改為只顯示自己的句子。</string>
   <string key="句子">句子</string>
-  <string key="例如作者和作品名；留空时不显示。">例如作者和作品名；留空時不顯示。</string>
 </strings>

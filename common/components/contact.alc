@@ -70,11 +70,10 @@
 <!-- What the owner fills in on the Component data page, one copy for the whole computer. The samples
      are only for the component library's card and the theme editor's preview. -->
 <feed>
-  <note text="拾获本设备的人可通过这些方式联系您。留空的项不显示。"/>
   <text id="caption" label="说明文字" detail="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。" max="64"/>
-  <text id="phone" label="电话" detail="留空时不显示该行。" max="64" sample="138 0013 8000"/>
-  <text id="email" label="电子邮件" detail="留空时不显示该行。" max="64" sample="lin.xia@example.com"/>
-  <text id="other" label="其他" detail="其他联系方式，例如即时通讯帐号；留空时不显示该行。" max="64"/>
+  <text id="phone" label="电话" max="64" sample="138 0013 8000"/>
+  <text id="email" label="电子邮件" max="64" sample="lin.xia@example.com"/>
+  <text id="other" label="其他" detail="例如即时通讯帐号。" max="64"/>
 </feed>
 
 {@const fallback = t("如拾获本设备，请联系")}
@@ -140,10 +139,9 @@
   <string key="显示在联系方式上方的一行文字。">A line of text shown above the contact details.</string>
   <string key="说明文字">Caption</string>
   <string key="电话">Phone</string>
-  <string key="留空时不显示该行。">Left empty, the line is not shown.</string>
   <string key="电子邮件">Email</string>
   <string key="其他">Other</string>
-  <string key="其他联系方式，例如即时通讯帐号；留空时不显示该行。">Other contact details, such as an instant-messaging account; left empty, the line is not shown.</string>
+  <string key="例如即时通讯帐号。">For example an instant-messaging account.</string>
   <string key="显示内容">Content</string>
   <string key="图标">Icon</string>
   <string key="在每种联系方式前显示图标。">Shows an icon before each kind of contact detail.</string>
@@ -162,7 +160,6 @@
   <string key="如拾获本设备，请联系">If found, please contact</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">Whoever finds this device can reach you in these ways. Empty fields are not shown.</string>
   <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">Shown above the contact details; when left empty, “If found, please contact” is shown, in the lock screen language.</string>
 </strings>
 
@@ -183,10 +180,9 @@
   <string key="显示在联系方式上方的一行文字。">連絡先の上に表示する 1 行のテキストです。</string>
   <string key="说明文字">説明文</string>
   <string key="电话">電話</string>
-  <string key="留空时不显示该行。">空欄の場合、この行は表示されません。</string>
   <string key="电子邮件">メール</string>
   <string key="其他">その他</string>
-  <string key="其他联系方式，例如即时通讯帐号；留空时不显示该行。">その他の連絡方法です（例: メッセージング アカウント）。空欄の場合、この行は表示されません。</string>
+  <string key="例如即时通讯帐号。">メッセージング アカウントなど。</string>
   <string key="显示内容">表示内容</string>
   <string key="图标">アイコン</string>
   <string key="在每种联系方式前显示图标。">各連絡先の前にアイコンを表示します。</string>
@@ -205,7 +201,6 @@
   <string key="如拾获本设备，请联系">拾われた方はご連絡ください</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
-  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">このデバイスを拾った人が、これらの方法で連絡できます。空欄の項目は表示されません。</string>
   <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">連絡先の上に表示します。空欄の場合は「拾われた方はご連絡ください」と表示します。言語はロック画面の言語と同じです。</string>
 </strings>
 
@@ -226,10 +221,9 @@
   <string key="显示在联系方式上方的一行文字。">顯示在聯絡方式上方的一行文字。</string>
   <string key="说明文字">說明文字</string>
   <string key="电话">電話</string>
-  <string key="留空时不显示该行。">留空時不顯示該行。</string>
   <string key="电子邮件">電子郵件</string>
   <string key="其他">其他</string>
-  <string key="其他联系方式，例如即时通讯帐号；留空时不显示该行。">其他聯絡方式，例如即時通訊帳戶；留空時不顯示該行。</string>
+  <string key="例如即时通讯帐号。">例如即時通訊帳戶。</string>
   <string key="显示内容">顯示內容</string>
   <string key="图标">圖示</string>
   <string key="在每种联系方式前显示图标。">在每種聯絡方式前顯示圖示。</string>
@@ -248,7 +242,6 @@
   <string key="如拾获本设备，请联系">如拾獲本裝置，請與我聯絡</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
-  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">拾獲本裝置的人可透過這些方式聯絡您。留空的項目不顯示。</string>
   <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">顯示在聯絡方式上方；留空時顯示「如拾獲本裝置，請與我聯絡」，語言與鎖定畫面語言相同。</string>
 </strings>
 

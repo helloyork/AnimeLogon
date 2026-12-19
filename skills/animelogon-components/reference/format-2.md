@@ -1905,7 +1905,7 @@ AnimeLogon keeps the Feed and the store in the component's folder, and they go w
 | `<host>` | `"scheme://host[:port]"`: the address of the person's own server | `schemes`: `http`, `https` or both (the default), apart by spaces |
 | `<secret>` | not in `Feed`: read as `Secret.<id>`; see [Tokens](#network-secret) | `max` characters (1 to 4096), `pattern` |
 
-- Every module but a `<note>` has an `id` (as a setting's) and a `label`, and may have a `detail`.
+- Every module but a `<note>` has an `id` (as a setting's) and a `label`, and may have a `detail`. The page shows a `detail` from an information icon beside the label, and a `<note>` from one beside its own label or, without one, the component's name; only a `<note>` with a web address in it is written out on the card. Let the labels say what to fill in.
 - `required="true"`: it cannot be emptied. A list keeps an item, a text a character, and a list's field has a value in every item.
 - `readonly="true"` (not on a list's fields): the component fills it in; the page shows it and does not change it.
 - `pattern` is a regular expression the whole text must match, read as JavaScript reads it: characters, `.`, `[a-z]` and `[^…]`, `\d \w \s` and their opposites, `( )`, `(?: )`, `|`, `* + ?` and `{n,m}` (up to 100); no back references or look-arounds.
