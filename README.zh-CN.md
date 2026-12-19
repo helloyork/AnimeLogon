@@ -102,6 +102,8 @@ ARM64 版本、构建选项和测试见[从源码构建](documentation/building.
 
 ## 许可证
 
+> 2026 年 12 月 18 日（[`0b8a1b8`](https://github.com/helloyork/AnimeLogon/commit/0b8a1b858b00f94c0f6a0ea8edc541865e76f40e)），我们对许可证进行了如下更改：在 MPL 2.0 的基础上附加 Commons Clause，不再允许出售 AnimeLogon。1.3.x 及更早的版本不受影响。
+
 Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)。
 
 允许免费使用、修改和再分发 AnimeLogon，包括在公司内部使用。不得出售 AnimeLogon，也不得出售价值完全或实质上来自 AnimeLogon 的产品或服务。
