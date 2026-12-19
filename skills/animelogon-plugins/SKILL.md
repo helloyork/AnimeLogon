@@ -1,6 +1,7 @@
 ---
 name: animelogon-plugins
 description: Make AnimeLogon plugins -- .alplugin archives holding a plugin.xml and a Windows program (the engine) that draws a lock-screen scene into shared textures, picks the next screen's picture, and takes the screen over when it is woken, running as SYSTEM. Use when asked to write or fix a plugin.xml, build or pack an .alplugin, implement the engine side of AnimeLogon's plugin contract (command line, shared memory, keyed-mutex frames, wake handover, prepare and preview modes), or find out why AnimeLogon refuses a plugin.
+license: MIT. See LICENSE in this folder.
 ---
 
 # AnimeLogon plugins

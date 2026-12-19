@@ -36,7 +36,7 @@ Changes merged into the develop branch for the next release.
 
 ### License
 
-- AnimeLogon is now under the Mozilla Public License 2.0 with the Commons Clause. Using, modifying and sharing it free of charge remains permitted, including within companies; selling it, or a product or service whose value comes entirely or substantially from it, is not. Components made from the built-in ones or from the component guide may still be sold. Earlier releases keep the license they were published under ([Licenses](documentation/licenses.md)).
+- AnimeLogon is now under the Mozilla Public License 2.0 with the Commons Clause. Using, modifying and sharing it free of charge remains permitted, including within companies; selling it, or a product or service whose value comes entirely or substantially from it, is not. Components made from the built-in ones or from the component guide may still be sold. The plug-in guide is now under the MIT License, like the component and scene guides. Earlier releases keep the license they were published under ([Licenses](documentation/licenses.md)).
 
 ## 1.3.0
 

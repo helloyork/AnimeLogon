@@ -124,8 +124,8 @@ AnimeLogon may be used, modified and redistributed free of charge, including wit
 it, or a product or service whose value derives entirely or substantially from it, is not permitted.
 
 The following notice applies to every file in this repository outside `vendor/`,
-`skills/animelogon-components/`, `skills/animelogon-scenes/` and `res/examples/`, except the place
-list `res/places/places.bin`:
+`skills/animelogon-components/`, `skills/animelogon-scenes/`, `skills/animelogon-plugins/` and
+`res/examples/`, except the place list `res/places/places.bin`:
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
