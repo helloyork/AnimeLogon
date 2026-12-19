@@ -113,6 +113,11 @@ struct Skin {
 // Values by setting id. Missing or unusable values fall back to the setting's default.
 using Values = std::map<std::wstring, std::wstring>;
 
+// Among an instance's values, what its theme's plates are made of (theme.h Theme::material): never the
+// instance's own, so under a key that no setting and no adjustment can have. A format 2 component's plates whose
+// material nobody has set take it (alc::FollowsTheme); anything else passes over it.
+constexpr const wchar_t *kThemeMaterial = L"@material";
+
 // `unknown` gets whether what is wrong is an element, attribute, setting or format this version does not
 // know, which a later one may.
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error, bool *unknown = nullptr);
@@ -606,6 +611,8 @@ struct Box {
     bool behind = false;
     // Of a plate: it is as much wider than its insets say, on each side, as what its holder holds stands out there.
     bool encloses = false;
+    // Of a plate: it is its holder itself, as large as its border box, whatever its insets say.
+    bool fits = false;
     // Of those, a plate the panel's reflection is mirrored beyond, as it is beyond the panel's own.
     bool mirrors = false;
     // Of a plate made of glass that bends what is under it.

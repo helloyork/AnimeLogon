@@ -3606,6 +3606,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetBlur((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"crossfade") {
         Edited(library_.SetCrossfade((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"material") {
+        Edited(library_.SetMaterial(m[L"value"].Str()), false, seq);
     } else if (op == L"interactive") {
         Edited(library_.SetInteractive(m[L"on"].Bool()), false, seq);
     } else if (op == L"stillTake") {

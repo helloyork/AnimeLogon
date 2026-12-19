@@ -70,6 +70,7 @@ std::vector<Material> Table() {
     Material gradient;
     gradient.id = L"gradient", gradient.label = L"渐变";
     gradient.paint.kind = Paint::Kind::Gradient;
+    gradient.chosen = true;
     gradient.fields = {
         Other(L"colors", L"渐变颜色", L"渐变的各个颜色及其位置。", L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%", Control::Colors),
         Number(L"angle", L"渐变角度", L"0 度自下而上，90 度自左向右。", L"135", 0, 360, 1, L"degrees"),
@@ -78,6 +79,7 @@ std::vector<Material> Table() {
     Material picture;
     picture.id = L"picture", picture.label = L"图片";
     picture.through = false;
+    picture.chosen = true;
     picture.paint.kind = Paint::Kind::Picture;
     picture.fields = {
         Other(L"picture", L"图片", L"铺满底板。所选图片也会显示在开机登录界面上。", L"", Control::Picture),
@@ -99,6 +101,11 @@ const Material *Find(std::wstring_view id) {
     const std::vector<Material> &all = All();
     const auto at = std::find_if(all.begin(), all.end(), [&](const Material &m) { return id == m.id; });
     return at == all.end() ? nullptr : &*at;
+}
+
+bool ForThemes(std::wstring_view id) {
+    const Material *m = Find(id);
+    return m && !m->chosen;
 }
 
 const Material &Plain() {

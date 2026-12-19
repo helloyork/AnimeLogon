@@ -2145,7 +2145,7 @@ std::wstring ValueOf(const Setting &setting, const Values &values) {
 }
 
 std::wstring ValueOf(const Skin &skin, const Setting &setting, const Values &values) {
-    if (!skin.format2 || setting.follows.empty()) return ValueOf(setting, values);
+    if (!skin.format2 || (setting.follows.empty() && !values.count(kThemeMaterial))) return ValueOf(setting, values);
     const alc::Setting *own = skin.format2->FindSetting(setting.id);
     if (!own) return ValueOf(setting, values);
     std::wstring v = alc::EffectiveText(*skin.format2, values, *own);
@@ -2454,8 +2454,10 @@ bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstr
 }
 
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
-    // A format 2 component takes values for its settings, and where its panels are and how large.
+    // A format 2 component takes values for its settings, and where its panels are and how large, and the theme's
+    // material among them.
     if (skin.format2) {
+        if (key == kThemeMaterial) return material::ForThemes(value);
         if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
         std::wstring attribute;
         return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);

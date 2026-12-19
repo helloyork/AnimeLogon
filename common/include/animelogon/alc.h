@@ -111,6 +111,9 @@ struct Group {
     Preset preset = Preset::None;
     bool properties = false;  // written in <properties>: a row of the Properties card
     std::wstring toggle;      // toggle={Settings...}: the key of the switch its row or card carries; empty for none
+    // toggle={Settings.look == "card"}: `toggle` is then the key of a choice, and the group means something, and
+    // the page shows it, only while this option of it is chosen; empty for a switch.
+    std::wstring option;
     // A ready-made group's fields the person is not offered: those its `without` names that the tag gives a
     // value, and what only the author sets (a backdrop's recolors, glow-reach, sheen and around). Each has the value
     // written, or follows the setting whose key is `follows`.
@@ -662,8 +665,12 @@ struct Component {
 
 // What a placement whose kept values are `values` has in effect for `setting`: its own value when it
 // keeps one the setting takes, else -- for a setting that follows another (default={Settings...}) --
-// that setting's value in effect when this one takes it, else the setting's default.
+// that setting's value in effect when this one takes it, else the setting's default. The material of a plate
+// for which the placement keeps none is the theme's, where it has one (skin::kThemeMaterial).
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
+// Whether what `setting` has in effect is the material of the theme's plates: it is the `fill` of a <backdrop/> that
+// is a plate, no glow, with nothing kept for it, and the theme has a material.
+bool FollowsTheme(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
 // The table expressions read as Settings for such a placement: each setting at the top level by its
 // id, each group as a table of its settings by their own ids, every value as EffectiveText says -- but
 // for the colours that the ink of a plate's material takes the place of (Recolored).

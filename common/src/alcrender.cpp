@@ -1474,6 +1474,13 @@ private:
         skin::Box box = part;
         box.live.key = key + box.tag;
         box.style.visibility = out->style.visibility;
+        if (made.itself) {
+            std::copy(&out->style.radius[0][0], &out->style.radius[0][0] + 8, &box.style.radius[0][0]);
+            box.style.backgroundClip = out->style.backgroundClip;
+            for (int side = 0; side < 4; ++side)
+                if (made.bordered && box.style.borderStyle[side] != css::BorderStyle::None && out->style.borderStyle[side] != css::BorderStyle::None)
+                    box.style.borderWidth[side] = out->style.borderWidth[side];
+        }
         if (made.pictured && !box.children.empty()) {
             // The picture chosen, while the screen has it; the sample in the library where none is.
             skin::Box &image = box.children.front();
@@ -1915,7 +1922,11 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
             date_ = format == L"custom" ? pattern : format == L"auto" ? L"" : format;
             if (language_ == L"auto") language_.clear();
         } else if (g.preset == Preset::Backdrop && on) {
-            made.backdrop = std::make_shared<const BackdropBoxes>(MakeBackdrop(made.attributes, g.filled));
+            double edge = 0.0625;
+            if (const Setting *width = component_->FindSetting(g.id + L".outline_width")) edge = std::wcstod(width->fallback.c_str(), nullptr);
+            for (const Group::Fixed &f : g.fixed)
+                if (f.field == L"outline_width" && f.follows.empty()) edge = std::wcstod(f.value.c_str(), nullptr);
+            made.backdrop = std::make_shared<const BackdropBoxes>(MakeBackdrop(made.attributes, g.filled, edge > 0 ? edge : 0.0625));
         }
     }
     // A backdrop's picture is missed only where the backdrop is filled with one.

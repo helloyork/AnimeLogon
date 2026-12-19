@@ -289,6 +289,9 @@ struct Item {
     // Where it is, in pixels from the root's border box, before any transform.
     D2D1_RECT_F rect{};
     float border[4]{}, padding[4]{};  // top, right, bottom, left
+    // Of a plate that is its holder (skin::Box::fits): how far in from each edge what the holder holds begins, as
+    // laid out, in whole pixels: where a background cut to its padding box ends.
+    float inside[4]{};
     bool reaches[4]{};  // a picture whose edge is the inside of its holder's border, on each side (Reach)
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
@@ -583,8 +586,20 @@ private:
     }
 
     // Widens the plates of `item` that enclose what it holds (skin::Box::encloses) to take in what stands out
-    // beside it, such as a hung AM/PM. Nothing else moves.
+    // beside it, such as a hung AM/PM, and makes those that are `item` itself (::fits) as large as it is, its border
+    // with it. Nothing else moves.
     void Enclose(Item &item) {
+        for (auto &c : item.children) {
+            if (!c->box || !c->box->fits) continue;
+            const D2D1_RECT_F was = c->rect, &to = item.rect;
+            c->rect = to;
+            const float inside[4] = {was.top - to.top, to.right - was.right, to.bottom - was.bottom, was.left - to.left};
+            std::copy(inside, inside + 4, c->inside);
+            for (auto &picture : c->children) {
+                picture->rect.left += to.left - was.left, picture->rect.top += to.top - was.top;
+                picture->rect.right += to.right - was.right, picture->rect.bottom += to.bottom - was.bottom;
+            }
+        }
         auto encloses = [](const std::unique_ptr<Item> &c) { return c->box && c->box->encloses; };
         if (std::none_of(item.children.begin(), item.children.end(), encloses)) return;
         float left = item.rect.left, right = item.rect.right;
@@ -2652,7 +2667,8 @@ private:
                 return r;
             }
             float edges[4];
-            for (int i = 0; i < 4; ++i) edges[i] = item.border[i] + (edge == css::BoxEdge::Content ? item.padding[i] : 0.0f);
+            for (int i = 0; i < 4; ++i)
+                edges[i] = item.box->fits ? item.inside[i] : item.border[i] + (edge == css::BoxEdge::Content ? item.padding[i] : 0.0f);
             Inset(radii, edges, out);
             return D2D1::RectF(r.left + edges[3], r.top + edges[0], r.right - edges[1], r.bottom - edges[2]);
         };

@@ -86,6 +86,21 @@ std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
     return field;
 }
 
+bool FollowsTheme(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting) {
+    const auto material = values.find(skin::kThemeMaterial);
+    if (material == values.end() || !setting.readyMade || setting.name != L"fill" || !material::ForThemes(material->second)) return false;
+    if (const auto kept = values.find(setting.id); kept != values.end() && IsValue(setting, kept->second)) return false;
+    const Group *g = component.FindGroup(setting.group);
+    if (!g || g->preset != Preset::Backdrop) return false;
+    if (const Setting *shape = component.FindSetting(g->id + L".shape")) return EffectiveText(component, values, *shape) == L"plate";
+    for (const Group::Fixed &f : g->fixed) {
+        if (f.field != L"shape") continue;
+        const Setting *follows = f.follows.empty() ? nullptr : component.FindSetting(f.follows);
+        return (follows ? EffectiveText(component, values, *follows) : f.value) == L"plate";
+    }
+    return false;
+}
+
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting) {
     // A chain of settings that follow one another is checked for loops when the file is read, and
     // is at most as long as there are settings.
@@ -93,6 +108,7 @@ std::wstring EffectiveText(const Component &component, const std::map<std::wstri
     for (size_t hops = 0; at && hops <= component.settings.size(); ++hops) {
         if (const auto kept = values.find(at->id); kept != values.end() && IsValue(*at, kept->second))
             return IsValue(setting, kept->second) ? kept->second : setting.fallback;
+        if (FollowsTheme(component, values, *at)) return values.find(skin::kThemeMaterial)->second;
         if (at->follows.empty()) return IsValue(setting, at->fallback) ? at->fallback : setting.fallback;
         at = component.FindSetting(at->follows);
     }
@@ -103,7 +119,7 @@ bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::w
     const Setting *s = group.toggle.empty() ? nullptr : component.FindSetting(group.toggle);
     if (!s) return true;
     const std::wstring text = EffectiveText(component, values, *s);
-    return text == L"true" || text == L"on";
+    return group.option.empty() ? text == L"true" || text == L"on" : text == group.option;
 }
 
 namespace {
@@ -2671,6 +2687,29 @@ private:
         return true;
     }
 
+    // toggle={Settings.plate}, the switch the row or card of `g` carries; or toggle={Settings.look == "card"}, the
+    // option of a choice while which the group means something.
+    bool ToggleOf(const xml::Element &e, size_t at, Group *g) {
+        auto refused = [&] {
+            return Fail(at, L"toggle names the switch the group's row shows: toggle={Settings.<id>} or {Settings.<group>.<id>}; or the option "
+                            L"of a choice the group is for: toggle={Settings.<id> == \"<option>\"}");
+        };
+        std::wstring path;
+        if (!Reference(e, L"toggle", &path)) return refused();
+        if (const size_t is = path.find(L"=="); is != std::wstring::npos) {
+            std::wstring option = path.substr(is + 2);
+            while (!option.empty() && IsSpace(option.front())) option.erase(option.begin());
+            while (!option.empty() && IsSpace(option.back())) option.pop_back();
+            const bool quoted = option.size() > 2 && (option.front() == L'"' || option.front() == L'\'') && option.back() == option.front();
+            if (!quoted) return refused();
+            g->option = option.substr(1, option.size() - 2);
+            path.resize(is);
+        }
+        if (!SettingPath(path, &g->toggle)) return refused();
+        toggles_.push_back({at, g->id, g->toggle});
+        return true;
+    }
+
     // <group id label toggle?>: a card of its own, or in <properties> a row of the Properties card.
     bool GroupOf(const xml::Element &e, const Place &place) {
         const size_t eat = starts_[e.line - 1];
@@ -2684,13 +2723,7 @@ private:
         if (!IsSettingId(g.id)) return Fail(eat, L"a group needs an id of lowercase letters, digits and _" + LowercaseId(g.id));
         if (!TakeName(g.id, eat)) return false;
         if (g.label.empty() || g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the group " + g.id + L" needs a label");
-        if (e.Find(L"toggle")) {
-            std::wstring path, key;
-            if (!Reference(e, L"toggle", &path) || !SettingPath(path, &key))
-                return Fail(eat, L"toggle names the switch the group's row shows: toggle={Settings.<id>} or {Settings.<group>.<id>}");
-            g.toggle = key;
-            toggles_.push_back({eat, g.id, key});
-        }
+        if (e.Find(L"toggle") && !ToggleOf(e, eat, &g)) return false;
         if (e.children.empty()) return Fail(eat, L"the group " + g.id + L" holds no settings");
         const std::wstring id = g.id;
         if (!AddGroup(std::move(g), eat)) return false;
@@ -2744,8 +2777,9 @@ private:
 
     // What only the author of a <backdrop/> sets: recolors={Settings...}, the colour a light plate's ink
     // takes the place of; glow-reach="0.4 0.3 1.5", how far a glow goes past what it is behind, in shares of
-    // its height and its width and in em; sheen="0.07", how strong the light from the plate's top is;
-    // around="content", a plate round what the element holds also where that stands out beside the element.
+    // its height and its width and in em; sheen="0.07", how strong the light from the plate's top is, or
+    // sheen="0.07 acrylic", of the materials named alone; around="content", a plate round what the element holds
+    // also where that stands out beside the element, or around="element", the element itself made of the material.
     bool AuthorsOwn(const xml::Element &e, size_t at, Group *g) {
         if (const std::wstring *v = e.Find(L"recolors")) {
             std::wstring key;
@@ -2763,12 +2797,18 @@ private:
             g->fixed.push_back({L"glow-reach", *v, L""});
         }
         if (const std::wstring *v = e.Find(L"sheen")) {
+            const std::vector<std::wstring> words = WordsOf(*v);
+            std::wstring of;
+            for (size_t i = 1; i < words.size(); ++i) of += (of.empty() ? L"" : L" ") + words[i];
             double n = 0;
-            if (!ParseNumber(*v, &n) || n < 0 || n > 1) return Fail(at, L"<backdrop sheen> is how strong the light from the plate's top is, 0 to 1");
-            g->fixed.push_back({L"sheen", *v, L""});
+            if (words.empty() || !ParseNumber(words.front(), &n) || n < 0 || n > 1 || std::any_of(words.begin() + 1, words.end(), [](const std::wstring &w) { return !IsSettingId(w); }))
+                return Fail(at, L"<backdrop sheen> is how strong the light from the plate's top is, 0 to 1, and the materials that is for, where not all: \"0.07 acrylic\"");
+            g->fixed.push_back({L"sheen", words.front(), L""});
+            if (!of.empty()) g->fixed.push_back({L"sheen-of", of, L""});
         }
         if (const std::wstring *v = e.Find(L"around")) {
-            if (*v != L"box" && *v != L"content") return Fail(at, L"<backdrop around> is box, the element's own, or content, also what stands out beside it");
+            if (*v != L"box" && *v != L"content" && *v != L"element")
+                return Fail(at, L"<backdrop around> is box, a plate round the element, content, one round also what stands out beside it, or element, the element itself");
             g->fixed.push_back({L"around", *v, L""});
         }
         return true;
@@ -2777,7 +2817,9 @@ private:
     // A ready-made group (Preset): a group whose settings are AnimeLogon's (skin::PresetFields), its
     // attributes their defaults, written out or following a setting. A <textstyle>, a <backdrop> and a <datetime>
     // also take `without`, the fields the person is not offered; the first two `toggle`, as a <group> does; and settings inside:
-    // one with a field's id stands in its place, any other is the component's own, after the fields.
+    // one with a field's id stands in its place, any other is the component's own, after the fields. A <backdrop> also
+    // takes <option>s: materials of the component's own, which it draws itself over a plate of one colour, offered after
+    // AnimeLogon's; or one of those, named by its value alone, with settings the component adds under it.
     bool ReadyMade(const xml::Element &e, const Place &place, Preset preset) {
         const size_t eat = starts_[e.line - 1];
         const std::wstring tag = PresetName(preset);
@@ -2815,12 +2857,21 @@ private:
         const std::vector<std::wstring> without = WordsOf(Get(e, L"without"));
         for (const std::wstring &name : without)
             if (!isField(name)) return FailUnknown(eat, L"<" + tag + L" without> names fields of it to leave out, and it has no field " + name + L": " + fieldNames());
+        // A backdrop that is the element itself: how large it is and its corners are its CSS's.
+        const bool itself = backdrop && Get(e, L"around") == L"element";
+        auto shaped = [](const skin::PresetField &f) { return f.id == L"shape" || f.id == L"radius" || f.id == L"padding_x" || f.id == L"padding_y"; };
+        for (const skin::PresetField &f : fields)
+            if (itself && shaped(f) && e.Find(written(f.id).c_str()))
+                return Fail(eat, L"<backdrop around=\"element\"> is the element itself, which has no " + written(f.id) + L" here: its CSS says how large it is and how round");
+        std::vector<const xml::Element *> added;  // its <option>s
+        for (const xml::Element &c : e.children)
+            if (backdrop && c.name == L"option") added.push_back(&c);
         Group g;
         g.id = e.Find(L"id") ? Get(e, L"id") : tag;
         g.label = Get(e, L"label");
         g.preset = preset;
         g.properties = place.properties;
-        g.filled = e.Find(L"fill") || std::any_of(e.children.begin(), e.children.end(), [](const xml::Element &c) { return Get(c, L"id") == L"fill"; });
+        g.filled = itself || e.Find(L"fill") || std::any_of(e.children.begin(), e.children.end(), [](const xml::Element &c) { return Get(c, L"id") == L"fill"; });
         if (!IsSettingId(g.id)) return Fail(eat, L"<" + tag + L" id> is lowercase letters, digits and _" + LowercaseId(g.id));
         // Each text of a component has a name of its own on the page; the other groups have one for all.
         if (style && (!e.Find(L"id") || g.label.empty()))
@@ -2829,10 +2880,7 @@ private:
         if (g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the label of " + g.id + L" is too long");
         if (e.Find(L"toggle")) {
             if (e.Find(L"show")) return Fail(eat, L"<" + tag + L"> has a switch of its own (show) or names another (toggle), not both");
-            std::wstring path;
-            if (!Reference(e, L"toggle", &path) || !SettingPath(path, &g.toggle))
-                return Fail(eat, L"toggle names the switch the group's row shows: toggle={Settings.<id>} or {Settings.<group>.<id>}");
-            toggles_.push_back({eat, g.id, g.toggle});
+            if (!ToggleOf(e, eat, &g)) return false;
         }
         if (const std::wstring *show = e.Find(L"show")) {
             if (*show != L"true" && *show != L"false") return Fail(eat, L"show is true or false: whether the text is shown until the person says otherwise");
@@ -2842,13 +2890,13 @@ private:
         if (backdrop && !AuthorsOwn(e, eat, &g)) return false;
         // The fields left out: a value the tag gives, or a backdrop's own default; a text style without one says
         // nothing of it, and the element keeps what its CSS gives.
-        auto left = [&](const skin::PresetField &f) { return std::find(without.begin(), without.end(), written(f.id)) != without.end(); };
+        auto left = [&](const skin::PresetField &f) { return (itself && shaped(f)) || std::find(without.begin(), without.end(), written(f.id)) != without.end(); };
         for (const skin::PresetField &f : fields) {
             if (!left(f)) continue;
             const std::wstring *v = e.Find(written(f.id).c_str());
             const std::wstring what = L"<" + tag + L" " + written(f.id) + L">";
             if (!v) {
-                if (!style) g.fixed.push_back({f.id, f.fallback, L""});
+                if (!style) g.fixed.push_back({f.id, itself && f.id == L"shape" ? L"plate" : f.fallback, L""});
                 continue;
             }
             std::wstring key;
@@ -2897,6 +2945,7 @@ private:
             Setting s = FieldSetting(f);
             s.id = id + L"." + f.id;
             s.group = id;
+            if (f.id == L"fill" && !OwnMaterials(added, &s)) return false;
             // Shown under another: while that is on, or its option chosen. Where the component's own list of
             // options has not that one, the field is not there.
             if (!f.parent.empty()) {
@@ -2927,9 +2976,44 @@ private:
         // The component's own settings among them.
         for (const xml::Element &c : e.children) {
             if (taken.count(&c)) continue;
+            if (backdrop && c.name == L"option") {
+                const Setting *fill = out_->FindSetting(id + L".fill");
+                if (!fill || !fill->readyMade)
+                    return Fail(starts_[c.line - 1], L"an <option> in <backdrop> is one more of its materials: this one's are " +
+                                                         std::wstring(fill ? L"its own <choice id=\"fill\">'s" : L"not the person's to choose"));
+                Place under = inside;
+                under.parent = id + L".fill", under.option = Get(c, L"value");
+                for (const xml::Element &u : c.children) {
+                    if (u.name == L"group" || u.name == L"properties" || PresetOf(u.name) != Preset::None)
+                        return Fail(starts_[u.line - 1], L"an <option> holds settings, not <" + u.name + L">");
+                    if (!SettingOf(u, under)) return false;
+                }
+                continue;
+            }
             if (c.name == L"group" || c.name == L"properties" || PresetOf(c.name) != Preset::None)
                 return Fail(starts_[c.line - 1], L"<" + tag + L"> holds settings, not <" + c.name + L">");
             if (!SettingOf(c, inside)) return false;
+        }
+        return true;
+    }
+
+    // Puts the <option>s `added` in a <backdrop> among the materials `fill` offers (ReadyMade).
+    bool OwnMaterials(const std::vector<const xml::Element *> &added, Setting *fill) {
+        std::set<std::wstring> seen;
+        for (const xml::Element *o : added) {
+            const size_t at = starts_[o->line - 1];
+            if (!OnlyAttributes(*o, {L"value", L"label"})) return false;
+            const Option option{Get(*o, L"value"), Get(*o, L"label")};
+            if (option.value.empty() || option.value.size() > 64 || HasControl(option.value)) return Fail(at, L"an option needs a value");
+            if (!seen.insert(option.value).second) return Fail(at, L"the option " + option.value + L" is written twice");
+            if (material::Find(option.value)) {
+                if (o->Find(L"label")) return Fail(at, L"the material " + option.value + L" is AnimeLogon's, which names it: its <option> has no label");
+                if (o->children.empty()) return Fail(at, L"the material " + option.value + L" is offered already: an <option> for it holds the settings shown under it");
+                continue;
+            }
+            if (option.label.empty() || option.label.size() > kMaxLabel || HasControl(option.label))
+                return Fail(at, L"the option " + option.value + L" needs a label: it is not one of AnimeLogon's materials");
+            fill->options.push_back(option);
         }
         return true;
     }
@@ -3101,6 +3185,13 @@ private:
         }
         for (const Named &n : toggles_) {
             const Setting *to = out_->FindSetting(n.to);
+            if (const Group *g = out_->FindGroup(n.from); g && !g->option.empty()) {
+                if (!to || to->kind != SettingKind::Choice ||
+                    std::none_of(to->options.begin(), to->options.end(), [&](const Option &o) { return o.value == g->option; }))
+                    return Fail(n.at, L"the group " + n.from + L"'s toggle asks whether Settings." + n.to + L" is " + g->option +
+                                          L", which is not an option of a <choice>");
+                continue;
+            }
             if (!to || to->kind != SettingKind::Toggle)
                 return Fail(n.at, L"the group " + n.from + L"'s toggle names Settings." + n.to + L", which is not a <toggle>");
         }

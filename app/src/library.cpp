@@ -85,7 +85,7 @@ double Thousandths(float v) { return std::round(v * 1000.0) / 1000.0; }
 
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
-    return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
+    return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade && !o.material &&
            !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
            !o.order && !o.wallpaperInteractive && !o.still && o.wallpaperValues.empty() && o.instances.empty();
 }
@@ -395,7 +395,7 @@ theme::Theme Library::Edited(const std::wstring &id) const { return theme::Edite
 int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
-            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
+            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.material ? 1 : 0) + (o.greeting ? 1 : 0) +
             (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
             (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (o.wallpaperInteractive ? 1 : 0) + (o.still ? 1 : 0) +
             (int)o.wallpaperValues.size();
@@ -1281,8 +1281,17 @@ std::vector<Library::StackItem> Library::StackOf(const theme::Theme &edited) con
 // They are drawn in the source's order, over the target's own that are left over and hidden. The target's
 // layers belong to its wallpaper and stay, each over the topmost of the target's own instances it lies over
 // now.
-ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vector<theme::Instance> &want) const {
+ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vector<theme::Instance> &from) const {
     ThemeOverrides o = set_.OverridesFor(target);
+    // What the source's plates are made of is its theme's, not theirs: the target's are made of it too.
+    std::vector<theme::Instance> want = from;
+    std::wstring material;
+    for (theme::Instance &i : want)
+        if (const auto its = i.sets.find(skin::kThemeMaterial); its != i.sets.end()) material = its->second, i.sets.erase(its);
+    if (!want.empty()) {
+        if (material == Own(target).material) o.material.reset();
+        else o.material = material;
+    }
     o.instances.clear();
     o.order.reset();
     std::vector<std::wstring> order;
@@ -1508,6 +1517,17 @@ bool Library::SetCrossfade(float seconds, int gesture) {
     seconds = std::round(seconds * 10.0f) / 10.0f;
     if (std::fabs(seconds - Own(open_).crossfade) < 0.001f) Overrides().crossfade.reset();
     else Overrides().crossfade = seconds;
+    Tidy();
+    return true;
+}
+
+bool Library::SetMaterial(const std::wstring &material) {
+    if (open_.empty() || (!material.empty() && !material::ForThemes(material))) return false;
+    Step(0);
+    // A theme whose material this version does not have is as one without.
+    const std::wstring own = Own(open_).material;
+    if (material == (material::ForThemes(own) ? own : std::wstring())) Overrides().material.reset();
+    else Overrides().material = material;
     Tidy();
     return true;
 }
@@ -2606,6 +2626,15 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));
     w.Member(L"crossfade", Tenths(edited.crossfade)).Member(L"crossfadeModified", o.crossfade.has_value());
     w.Member(L"ownCrossfade", Tenths(own.crossfade));
+    // One this version does not have is as none.
+    const auto known = [](const std::wstring &name) { return material::ForThemes(name) ? name : std::wstring(); };
+    w.Member(L"material", known(edited.material)).Member(L"materialModified", o.material.has_value()).Member(L"ownMaterial", known(own.material));
+    std::vector<skin::Option> materials;
+    for (const material::Material &m : material::All())
+        if (!m.chosen) materials.push_back({m.id, m.label});
+    w.Key(L"materials").BeginObject();
+    WriteOptions(w, materials);
+    w.EndObject();
     w.Member(L"wake", ToString(edited.wake)).Member(L"wakeModified", o.wake.has_value());
     w.Member(L"wakeSeconds", (double)edited.wakeSeconds).Member(L"wakeSecondsModified", o.wakeSeconds.has_value());
     w.Member(L"ownWake", ToString(own.wake)).Member(L"ownWakeSeconds", (double)own.wakeSeconds);
@@ -2738,6 +2767,8 @@ void Library::WriteOpen(json::Writer &w) const {
                 if (!s.follows.empty()) {
                     const skin::Setting *f = skin.Find(s.follows);
                     w.Member(L"follows", s.follows).Member(L"followsLabel", f ? Said(skin, f->label) : s.follows);
+                } else if (declared && alc::FollowsTheme(*skin.format2, i.sets, *declared)) {
+                    w.Member(L"follows", skin::kThemeMaterial).Member(L"followsLabel", i18n::Tr("inspector.material"));
                 }
                 if (!only) {
                     const std::wstring value = skin::ValueOf(skin, s, i.sets);
@@ -2793,7 +2824,9 @@ void Library::WriteOpen(json::Writer &w) const {
                     for (const skin::Setting &s : skin.settings) modified = modified || (s.group == g.id && mine.count(s.id));
                     w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? Said(skin, g.label) : PresetLabel(g.preset));
                     w.Member(L"preset", alc::PresetName(g.preset)).Member(L"properties", g.properties);
-                    w.Member(L"toggle", g.toggle).Member(L"modified", modified);
+                    // The switch its row carries, or the option of a choice that the page shows it for.
+                    w.Member(L"toggle", g.option.empty() ? g.toggle : L"").Member(L"modified", modified);
+                    if (!g.option.empty()) w.Key(L"whileChosen").BeginObject().Member(L"id", g.toggle).Member(L"option", g.option).EndObject();
                     // Which of the fields that materials share each one uses: the page shows no others.
                     if (g.preset == alc::Preset::Backdrop) {
                         w.Key(L"materials").BeginObject();

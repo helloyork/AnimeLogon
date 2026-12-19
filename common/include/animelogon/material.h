@@ -64,6 +64,9 @@ struct Material {
     // The field with the colour that the words over it take in place of the one they would have; null for
     // none. A pale surface needs dark words.
     const wchar_t *ink = nullptr;
+    // Whether what it shows is chosen for each surface, as a gradient's colours and a picture are: then it is none
+    // that a whole theme's plates can be made of (theme.h Theme::material).
+    bool chosen = false;
     // The fields that only it has, in the order offered, shown while it is chosen.
     std::vector<skin::PresetField> fields;
 };
@@ -72,6 +75,8 @@ struct Material {
 const std::vector<Material> &All();
 // The material called `id`; null for none.
 const Material *Find(std::wstring_view id);
+// Whether a theme's plates can be made of the material called `id`.
+bool ForThemes(std::wstring_view id);
 // One colour, and nothing else.
 const Material &Plain();
 // The material called `id`, or Plain: a component may add choices of its own to its backdrop's, which it draws

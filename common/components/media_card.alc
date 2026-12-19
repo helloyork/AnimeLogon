@@ -8,8 +8,8 @@
      drawn before it -- blurred and made more vivid (backdrop-filter), with the cover's own colours
      washed over it (the cover again, enlarged and blurred, faintly), a veil of the base colour so that
      white words read over any wallpaper, a thin light edge as glass has, and a soft shadow under it.
-     It can also be the cover itself, enlarged, blurred and darkened, or a plate of one colour, which
-     may blur what is under it too. The card is an element placed behind everything else in the panel
+     It can also be made of any other material a backdrop's plate can, or be the cover itself, enlarged,
+     blurred and darkened. The card is an element placed behind everything else in the panel
      (a negative z-index), so that, like any backdrop, its switch is the one a wallpaper's automatic
      colours turn off.
 
@@ -95,19 +95,18 @@
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
     <glow strength="0"/>
-    <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} without="opacity shape" shape="plate" color="#14161C" tint="0.38"
-              radius="1.2" padding-x="0.75" padding-y="0.75" outline="0.14" drop="0.3" sheen="0.07">
-      <!-- Its own materials: what is on the cover is the component's to draw, in .wash below. -->
-      <choice id="fill" label="材质" detail="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。" default="acrylic">
-        <option value="acrylic" label="亚克力">
-          <number id="wash" label="封面色调" detail="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
-        </option>
-        <option value="cover" label="封面模糊">
-          <number id="dim" label="封面亮度" detail="封面模糊时卡片底色的亮度。" default="0.55" min="0.1" max="1" step="0.01" unit="percent"/>
-        </option>
-        <option value="color" label="颜色"/>
-      </choice>
-      <number id="blur" label="模糊" detail="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。" default="1.4" min="0" max="3" step="0.01" unit="em" zero="none"/>
+    <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} without="opacity shape" shape="plate" fill="acrylic" color="#14161C"
+              tint="0.38" radius="1.2" padding-x="0.75" padding-y="0.75" outline="0.14" drop="0.3" sheen="0.07 acrylic cover color"
+              recolors={Settings.color}>
+      <!-- What is on the cover is the component's to draw, in .wash below: its colours over acrylic, and a
+           material of its own after AnimeLogon's, the cover itself. -->
+      <option value="acrylic">
+        <number id="wash" label="封面色调" detail="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      </option>
+      <option value="cover" label="封面模糊">
+        <number id="dim" label="封面亮度" detail="封面模糊时卡片底色的亮度。" default="0.55" min="0.1" max="1" step="0.01" unit="percent"/>
+      </option>
+      <number id="blur" label="模糊" detail="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。" default="1.4" min="0" max="3" step="0.01" unit="em" zero="none"/>
     </backdrop>
     <reflection/>
   </properties>
@@ -130,7 +129,7 @@
        style="opacity: {Settings.opacity}; text-align: {align}; --space: {Settings.cover.space}rem">
     <!-- The cover's colours over the card, inside its edge: washed over acrylic, or the cover itself as the fill.
          Larger than the card, so that its blurred edges fall outside the round corners that cut it. -->
-    {#if Settings.plate and Media.cover and Settings.backdrop.fill ~= "color"}
+    {#if Settings.plate and Media.cover and (Settings.backdrop.fill == "acrylic" or Settings.backdrop.fill == "cover")}
       <div class="inside" style="inset: {0.0625 - Settings.backdrop.padding_y}rem {0.0625 - Settings.backdrop.padding_x}rem; border-radius: {math.max(0, Settings.backdrop.radius - 0.0625)}rem; opacity: {Settings.plate_strength}">
         {#if Settings.backdrop.fill == "acrylic"}
           <img src={Media.cover} class="wash" style="opacity: {Settings.backdrop.wash}; filter: blur(1.2rem) saturate(1.4)"/>
@@ -285,16 +284,15 @@
   <string key="与进度条的距离，相对于组件大小。">Space from the progress bar, relative to the component's size.</string>
   <string key="阴影">Shadow</string>
   <string key="材质">Material</string>
-  <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">Acrylic: what is under the card, blurred, with the cover's colors and the base color over it. Blurred cover: an enlarged, blurred and darkened cover as the fill. Color: a plain plate, which can blur what is under it. Without a cover, the first two use the color in its place.</string>
   <string key="亚克力">Acrylic</string>
   <string key="封面模糊">Blurred cover</string>
   <string key="封面色调">Cover tint</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">How strongly the cover's colors lie over the blurred picture with acrylic; none at 0.</string>
   <string key="模糊">Blur</string>
-  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">Blurs what is under the card (when the material is acrylic or a color), relative to the component's size; none at 0.</string>
   <string key="封面亮度">Cover brightness</string>
   <string key="封面模糊时卡片底色的亮度。">The brightness of the card's fill when the cover is blurred.</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">Shows the cover, title, artist and progress of what is playing</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">Blurs the picture beneath the card; at 0 it is not blurred. Relative to the component's size.</string>
 </strings>
 
 <strings lang="ja">
@@ -360,16 +358,15 @@
   <string key="与进度条的距离，相对于组件大小。">プログレス バーとの間隔です。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
   <string key="材质">マテリアル</string>
-  <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">アクリル: カードの下の画面をぼかし、カバー画像の色合いとベースの色を重ねます。カバー画像をぼかす: 拡大してぼかし、暗くしたカバー画像を背景にします。色: 単色のプレートで、下の画面をぼかすこともできます。カバー画像がない場合、最初の 2 つは代わりに色を使います。</string>
   <string key="亚克力">アクリル</string>
   <string key="封面模糊">カバー画像をぼかす</string>
   <string key="封面色调">カバー画像の色合い</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">アクリルのとき、ぼかした画面に重ねるカバー画像の色の濃さです。0 では重ねません。</string>
   <string key="模糊">ぼかし</string>
-  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">カードの下の画面をぼかします (マテリアルがアクリルまたは色の場合)。コンポーネントのサイズを基準とします。0 ではぼかしません。</string>
   <string key="封面亮度">カバー画像の明るさ</string>
   <string key="封面模糊时卡片底色的亮度。">カバー画像をぼかしたときのカードの背景の明るさです。</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">再生中のカバー画像、タイトル、アーティスト、進行状況を表示します</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">カードの下の画面をぼかします。0 にするとぼかしません。コンポーネントのサイズを基準とします。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -435,14 +432,13 @@
   <string key="与进度条的距离，相对于组件大小。">與進度列的距離，相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="材质">材質</string>
-  <string key="亚克力：模糊卡片下方的画面，叠上封面的色调和底色；封面模糊：以放大、模糊并压暗的封面作为底色；颜色：纯色底板，可以模糊下方画面。没有封面时，前两种以颜色代替封面。">壓克力：模糊卡片下方的畫面，疊上封面的色調和底色；封面模糊：以放大、模糊並壓暗的封面作為底色；顏色：純色底板，可以模糊下方畫面。沒有封面時，前兩種以顏色代替封面。</string>
   <string key="亚克力">壓克力</string>
   <string key="封面模糊">封面模糊</string>
   <string key="封面色调">封面色調</string>
   <string key="亚克力时叠在模糊画面上的封面色彩有多浓；为 0 时不叠加。">壓克力時疊在模糊畫面上的封面色彩有多濃；為 0 時不疊加。</string>
   <string key="模糊">模糊</string>
-  <string key="模糊卡片下方的画面（材质为亚克力或颜色时），相对于组件大小；为 0 时不模糊。">模糊卡片下方的畫面（材質為壓克力或顏色時），相對於元件大小；為 0 時不模糊。</string>
   <string key="封面亮度">封面亮度</string>
   <string key="封面模糊时卡片底色的亮度。">封面模糊時卡片底色的亮度。</string>
   <string key="显示正在播放的封面、标题、艺术家和进度">顯示正在播放的封面、標題、演出者和進度</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面；為 0 時不模糊。相對於元件大小。</string>
 </strings>

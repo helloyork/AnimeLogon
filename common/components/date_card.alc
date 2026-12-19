@@ -48,14 +48,13 @@
   <animation/>
 
   <properties>
-    <group id="card" label="卡片">
-      <color id="color" label="颜色" default="#14161C"/>
-      <number id="opacity" label="不透明度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+    <!-- The page is the card itself, made of a material as a backdrop's plate is. -->
+    <backdrop id="card" label="卡片" toggle={Settings.look == "card"} around="element" fill="acrylic" color="#14161C" tint="0.4" blur="0.6"
+              saturation="1.7" outline="0.14" outline-width="0.03" sheen="0 acrylic" without="opacity drop" opacity="1" recolors={Settings.color}>
       <number id="radius" label="圆角" detail="相对于组件大小。" default="0.3" min="0" max="1" step="0.01" unit="em"/>
       <number id="width" label="最小宽度" detail="卡片至少这么宽；文字更宽时卡片随之变宽。相对于组件大小。" default="2.1" min="0.5" max="10" step="0.05" unit="em"/>
-      <number id="blur" label="模糊" detail="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0.6" min="0" max="1" step="0.01" unit="em" zero="none"/>
       <number id="band_height" label="色带高度" detail="相对于组件大小。" default="0.5" min="0.1" max="2" step="0.01" unit="em"/>
-    </group>
+    </backdrop>
     <textstyle id="month" label="月份" toggle={Settings.content.band} font={Settings.font} weight="600" size="0.26" tracking="0.08" case="upper">
       <color id="color" label="颜色" detail="卡片样式中色带上的文字颜色。" default="#FFFFFF"/>
     </textstyle>
@@ -89,11 +88,9 @@
      extend="animation texteffects shadow halo glow reflection blend" extend:backdrop={not card}
      class="panel"
      style="opacity: {Settings.opacity}; text-align: {align}">
-  <!-- The page: as a card, its own colour with the month on a band; as words alone, no page at all. -->
-  <div class="page" class:card={card}
-       style="min-width: {card and Settings.card.width or 0}rem; border-radius: {card and Settings.card.radius or 0}rem"
-       style:background={card and ('color-mix(in srgb, ' .. Settings.card.color .. ' ' .. round(Settings.card.opacity * 100) .. '%, transparent)') or nil}
-       style:backdrop-filter={card and Settings.card.blur > 0 and ('blur(' .. Settings.card.blur / 2 .. 'rem) saturate(1.7)') or nil}>
+  <!-- The page: as a card, of its own material with the month on a band; as words alone, no page at all. -->
+  <div class="page" class:card={card} extend:card={card}
+       style="min-width: {card and Settings.card.width or 0}rem; border-radius: {card and Settings.card.radius or 0}rem">
     {#if Settings.content.band}
       <div class="band" class:filled={card} style="min-height: {card and Settings.card.band_height or 0}rem; background: {card and Settings.accent or 'transparent'}; justify-content: {align == 'left' and 'flex-start' or align == 'right' and 'flex-end' or 'center'}">
         <span class="text" extend="month" style:color={not card and Settings.accent or nil}>{Time.monthname}</span>
@@ -132,8 +129,8 @@
   .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
   .band > .text:first-child { margin-left: 0; }
 
-  /* The card's light edge and the soft shadow under it. */
-  .page.card { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.06rem 0.25rem color-mix(in srgb, #000000 30%, transparent); }
+  /* The room of the card's edge, which its material draws, and the soft shadow under it. */
+  .page.card { border: max(1px, 0.03rem) solid transparent; box-shadow: 0 0.06rem 0.25rem color-mix(in srgb, #000000 30%, transparent); }
   /* The day of the week above the day: the rows the other way up, the day's spacing now under it. */
   .body.above { display: flex; flex-direction: column-reverse; }
   .body.above > .row { margin-top: 0; }
@@ -154,7 +151,7 @@
   <string key="月份色带的颜色；纯文字样式中为月份的颜色。">The color of the month band; in the plain text style, the color of the month.</string>
   <string key="样式">Style</string>
   <string key="卡片样式带有自己的卡片底色，不使用背景底板。">The card style has a card color of its own and does not use the background plate.</string>
-  <string key="卡片">Cards</string>
+  <string key="卡片">Card</string>
   <string key="纯文字">Plain text</string>
   <string key="背景底板">Background plate</string>
   <string key="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">Only with the plain text style: shows a translucent plate behind the component for legibility on light wallpapers.</string>
@@ -179,8 +176,6 @@
   <string key="相对于组件大小。">Relative to the component's size.</string>
   <string key="最小宽度">Minimum width</string>
   <string key="卡片至少这么宽；文字更宽时卡片随之变宽。相对于组件大小。">The card is at least this wide; if the text is wider, the card widens with it. Relative to the component's size.</string>
-  <string key="模糊">Blur</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the card, like frosted glass; at 0 nothing is blurred. Relative to the component's size.</string>
   <string key="色带高度">Band height</string>
   <string key="卡片样式中色带上的文字颜色。">The color of the text on the band in the card style.</string>
   <string key="前间距">Space before</string>
@@ -231,8 +226,6 @@
   <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
   <string key="最小宽度">最小幅</string>
   <string key="卡片至少这么宽；文字更宽时卡片随之变宽。相对于组件大小。">カードの最小の幅です。テキストの方が広い場合は、それに合わせて広がります。コンポーネントのサイズを基準とします。</string>
-  <string key="模糊">ぼかし</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">カードの下の画面をすりガラスのようにぼかします。0 にするとぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="色带高度">帯の高さ</string>
   <string key="卡片样式中色带上的文字颜色。">カード スタイルで、帯の上の文字の色です。</string>
   <string key="前间距">前の間隔</string>
@@ -283,8 +276,6 @@
   <string key="相对于组件大小。">相對於元件大小。</string>
   <string key="最小宽度">最小寬度</string>
   <string key="卡片至少这么宽；文字更宽时卡片随之变宽。相对于组件大小。">卡片至少這麼寬；文字更寬時卡片隨之變寬。相對於元件大小。</string>
-  <string key="模糊">模糊</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
   <string key="色带高度">色帶高度</string>
   <string key="卡片样式中色带上的文字颜色。">卡片樣式中色帶上的文字顏色。</string>
   <string key="前间距">前間距</string>

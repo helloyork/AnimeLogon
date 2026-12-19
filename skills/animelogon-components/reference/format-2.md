@@ -1600,6 +1600,8 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 
 **The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `<glow/>`; `<blend/>`; `<datetime/>`; `Time.format()`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
 
+AnimeLogon 1.3 and earlier do not import one with: `fill="liquid"` and its attributes; `around="element"`; `<option>` in a `<backdrop>`; materials named in `sheen`; a `toggle` that compares a choice (`{Settings.look == "card"}`).
+
 **Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
 
 <a id="settings-textstyle"></a>
@@ -1677,7 +1679,7 @@ A few more say what the page offers:
 |---|---|---|---|
 | `opacity` | 0 to 1 | `0` | The opacity of all of it. |
 | `shape` | `glow` `plate` | `glow` | A glow that fades out all round, or a plate with round corners. All that follows but `color` is for a plate. |
-| `fill` | see below | `color` | How the plate is filled. |
+| `fill` | see below | `color` | What the plate is made of, its material. |
 | `color` | a color | `#000000` | The base color, and the glow's. |
 | `radius` | 0 to 2 | `0.35` | Its corners (em). |
 | `padding-x`, `padding-y` | 0 to 3 | `0.6`, `0.4` | From the content to the plate's edge (em). The plate takes no room and moves nothing. |
@@ -1700,7 +1702,24 @@ A few more say what the page offers:
 
 `acrylic`, `clear` and `light` need a `blur`; `liquid` bends what is under it without one, and takes a tenth of it, so that it stays clear. Its bevel and the light on it are as wide on every plate of a display, whatever the component's size, and smaller on a plate too small for them; `outline-width` makes that light wider or narrower. `<backdrop opacity="1" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.14" drop="0.3"/>` is the card of the built-in components.
 
-`toggle`, `without`, declaring a setting again and settings of your own work as in a [text style](#settings-textstyle), except that there is no background while the switch `toggle` names is off. A `fill` declared again can leave out fills and add options of its own; an option AnimeLogon does not know is drawn as `color`, and the component puts its own content on the plate (`position: absolute; z-index: -1`).
+**The theme's material.** A theme may have a material for the plates of all its components (**Theme material** in the settings app, [`<material>`](theme-package.md) in a theme package). A plate takes it in place of the component's default `fill` while nobody has chosen a material for that plate; its color, blur and other settings stay its own. Only a ready-made `fill` takes it, and only a `shape` of `plate`: a glow, a `fill` the component declares again and one left out with `without` stay as they are. `Settings.backdrop.fill` reads as the material drawn.
+
+`toggle`, `without`, declaring a setting again and settings of your own work as in a [text style](#settings-textstyle), except that there is no background while the switch `toggle` names is off. `toggle={Settings.look == "card"}` is for a background that belongs to one option of a `<choice>`: it is drawn, and its row is on the page, while that option is chosen. A `<group>` takes it too.
+
+**A material of the component's own.** An `<option>` written in `<backdrop>` is offered after AnimeLogon's materials. AnimeLogon draws it as `color`, and the component puts its own content on the plate (`position: absolute; z-index: -1`). The settings written in it are shown while it is chosen. An `<option>` with the `value` of one of AnimeLogon's materials and no `label` only adds settings to that material:
+
+```svelte
+<backdrop opacity="1" shape="plate" fill="cover">
+  <option value="cover" label="Blurred cover">
+    <number id="softness" label="Softness" default="2" min="0" max="5" step="0.1" unit="em"/>
+  </option>
+  <option value="acrylic">
+    <toggle id="grain" label="Grain" default="true"/>
+  </option>
+</backdrop>
+```
+
+A `<choice id="fill">` written there instead takes the place of AnimeLogon's whole list, with the options it has.
 
 These are the author's alone and are not on the page:
 
@@ -1708,8 +1727,9 @@ These are the author's alone and are not on the page:
 |---|---|
 | `recolors={Settings.color}` | Gives the text the `ink` color while the plate is light; see below. |
 | `glow-reach="0.4 0.3 1.5"` | How far a glow goes past the content: a share of its height, a share of its width, and em on top. |
-| `sheen="0.07"` | How strong the light on the top of the plate is, 0 to 1. By default it depends on the fill; `color`, `gradient` and `picture` have none. |
+| `sheen="0.07"` | How strong the light on the top of the plate is, 0 to 1. By default it depends on the material; `color`, `gradient` and `picture` have none. Names of materials after the number, as in `sheen="0.07 acrylic"`, limit it to those. |
 | `around="content"` | Makes the plate wider where something the element holds stands out beside it, on that side alone, such as an AM/PM placed past the time with `position: absolute`. Nothing else moves. `box`, the default, goes round the element's own box. |
+| `around="element"` | Makes the plate the element itself, for a card, a dial or a disc the component lays out: as large as its border box, with its `border-radius` and its `background-clip`, and with an outline as wide as its CSS border until the person sets another width. `shape`, `radius`, `padding-x` and `padding-y` are then neither attributes nor on the page; a setting of the component's own may have one of these names, such as a `radius` that it puts into the element's style. |
 
 **Text on a light plate.** White text cannot be read on a light plate. With `recolors={Settings.color}`, `Settings.color` reads as the `ink` color whenever the plate is on and its fill is `light`; the markup, the styles and the text styles that follow it need nothing more.
 

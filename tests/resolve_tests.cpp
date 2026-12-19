@@ -185,6 +185,48 @@ TEST(SettingsThemeKeysRoundTrip) {
     CHECK(SerializeSettings(t) == SerializeSettings(s));
 }
 
+TEST(SettingsHoldTheMaterialOfAThemesPlates) {
+    const std::wstring key = L"theme." + kThemeT + L".material = ";
+    std::vector<std::wstring> problems;
+    const auto of = [&](const std::wstring &value) {
+        problems.clear();
+        return ParseSettings(L"theme = default\r\n" + key + value + L"\r\n", &problems).OverridesFor(kThemeT).material;
+    };
+    CHECK(of(L"liquid") == L"liquid" && problems.empty());
+    CHECK(of(L"none") == L"" && problems.empty());  // each component's own, whatever the theme says
+    CHECK(of(L"from-a-later-version") == L"from-a-later-version" && problems.empty());
+    for (const wchar_t *bad : {L"", L"Liquid", L"a b", L"#FFFFFF"}) CHECK(!of(bad) && problems.size() == 1);
+    Settings s;
+    CHECK(SerializeSettings(s).find(L"material") == std::wstring::npos);
+    s.themeOverrides[kThemeT].material = L"liquid";
+    CHECK(SerializeSettings(s).find(L"\r\n" + key + L"liquid\r\n") != std::wstring::npos);
+    s.themeOverrides[kThemeT].material = L"";
+    CHECK(SerializeSettings(s).find(L"\r\n" + key + L"none\r\n") != std::wstring::npos);
+
+    // The lock screen's components have it among their values: the person's, else the theme's.
+    FakeStore store = Store();
+    s = {};
+    s.theme = kThemeT;
+    const auto given = [&] {
+        const ResolvedTheme r = ResolveTheme(s, kMonitorA, store);
+        CHECK(r.components.size() == 1);
+        const auto it = r.components.empty() ? skin::Values::const_iterator{} : r.components[0].values.find(skin::kThemeMaterial);
+        return r.components.empty() || it == r.components[0].values.end() ? std::wstring() : it->second;
+    };
+    CHECK(given().empty());
+    s.themeOverrides[kThemeT].material = L"liquid";
+    CHECK(given() == L"liquid");
+    std::string &text = store.themes[kThemeT];
+    CHECK(text.find("format=\"1\"") != std::string::npos);
+    text.replace(text.find("format=\"1\""), 10, "format=\"4\"");
+    text.insert(text.find("</theme>"), "<material ref=\"light\"/>");
+    CHECK(given() == L"liquid");
+    s.themeOverrides[kThemeT].material.reset();
+    CHECK(given() == L"light");
+    s.themeOverrides[kThemeT].material = L"";
+    CHECK(given().empty());
+}
+
 TEST(SettingsThemeKeysHaveDefaults) {
     // Missing, each global key has its default, and every one is written.
     const Settings d;

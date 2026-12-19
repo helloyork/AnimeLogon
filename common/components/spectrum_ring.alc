@@ -9,7 +9,8 @@
      slowly. In the middle, unless the switch on its Center row under Properties is
      off, as set there: the cover of what plays (a plain circle when there is none, as on
      the sign-in screen at startup, where nothing of the person's plays), a picture the person chooses
-     (a plain circle until they do), a plain circle, or nothing.
+     (a plain circle until they do), a plain circle, or nothing. The circle is made of a material, as any
+     backdrop's plate is.
 
      The bands are a <spectrum shape="ring">: its box is square, as wide as the ring, and the inner
      circle's radius is its `inner` share of the outer one's. The middle is placed over it, as large
@@ -91,22 +92,22 @@
     </group>
     <group id="center" label="中心" toggle={Settings.center.middle}>
       <toggle id="middle" label="显示" default="true"/>
-      <choice id="content" label="内容" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。" default="cover">
+      <choice id="content" label="内容" detail="封面：显示正在播放的封面，没有封面时显示中心底板。图片：显示所选图片，未选择时显示中心底板。" default="cover">
         <option value="cover" label="封面"/>
         <option value="picture" label="图片">
           <picture id="picture" label="图片" detail="裁切为圆形显示。所选图片也会显示在开机登录界面上。"/>
         </option>
-        <option value="circle" label="纯色圆"/>
+        <option value="circle" label="底板"/>
         <option value="none" label="无"/>
       </choice>
       <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
-      <color id="color" label="颜色" detail="纯色圆的颜色，以及没有封面或未选择图片时的颜色。" default="#101218"/>
-      <number id="opacity" label="不透明度" detail="纯色圆的不透明度；封面和图片始终不透明。" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="blur" label="模糊" detail="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0" min="0" max="1" step="0.01" unit="em" zero="none"/>
       <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
       <color id="border_color" label="边框颜色" default="#FFFFFF"/>
       <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
     </group>
+    <!-- The plate in the middle, under the cover and the picture too. -->
+    <backdrop id="circle" label="中心底板" around="element" fill="acrylic" color="#101218" tint="0.85" blur="0" outline-width="0.03"
+              sheen="0 acrylic" without="opacity drop" opacity="1"/>
     <shadow opacity="0.25" blur="0.06" y="0.02"/>
     <glow strength="0"/>
     <backdrop/>
@@ -160,12 +161,10 @@
           low={Settings.spectrum.low}
           high={Settings.spectrum.high}
           style="width: {D}rem; opacity: {Settings.spectrum.opacity}"/>
-    <!-- The middle: the cover or the picture, or a plain circle (the colour at its opacity, under them
-         too), with its border if it has one. -->
+    <!-- The middle: the cover or the picture, or the plate alone (which is under them too), with its border
+         if it has one. -->
     {#if center ~= "none"}
-      <span class="middle"
-            style="width: {middle}rem; height: {middle}rem; background: color-mix(in srgb, {Settings.center.color} {round(Settings.center.opacity * 100)}%, transparent)"
-            style:backdrop-filter={Settings.center.blur > 0 and ('blur(' .. Settings.center.blur / 2 .. 'rem) saturate(1.6)') or nil}
+      <span class="middle" extend="circle" style="width: {middle}rem; height: {middle}rem"
             style:border={Settings.center.border > 0 and (Settings.center.border .. 'rem solid color-mix(in srgb, ' .. Settings.center.border_color .. ' ' .. round(Settings.center.border_opacity * 100) .. '%, transparent)') or nil}>
         {#if shown}
           <img class="cover" src={shown}/>
@@ -236,8 +235,6 @@
   <string key="向外">Outward</string>
   <string key="向内">Inward</string>
   <string key="中心">Center</string>
-  <string key="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。">Cover shows the cover of what is playing, or a solid circle when there is none. Picture shows the picture you choose, or a solid circle until you choose one.</string>
-  <string key="纯色圆">Solid circle</string>
   <string key="频谱外圆的直径，相对于组件大小。">The diameter of the spectrum's outer circle, relative to the component's size.</string>
   <string key="内圆半径">Inner radius</string>
   <string key="以外圆半径的比例计。">As a fraction of the outer circle's radius.</string>
@@ -249,11 +246,7 @@
   <string key="无声音时各频段的高度，以内外圆之间距离的比例计。">The height of each band when there is no sound, as a fraction of the distance between the circles.</string>
   <string key="柱形外侧短暂停留后回落的标记的不透明度；为 0 时不显示。">The opacity of the marker that stays briefly at the outer end of each bar before falling back; at 0 it is not shown.</string>
   <string key="中心的直径，以内圆直径的比例计。">The diameter of the center, as a fraction of the inner circle's diameter.</string>
-  <string key="纯色圆的颜色，以及没有封面或未选择图片时的颜色。">The color of the solid circle, also shown while there is no cover or no picture is chosen.</string>
-  <string key="纯色圆的不透明度；封面和图片始终不透明。">The opacity of the solid circle; the cover and the picture are always fully opaque.</string>
   <string key="在频谱中心显示正在播放的封面">Shows the cover of what is playing at the center of the spectrum</string>
-  <string key="模糊">Blur</string>
-  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the plain circle, like frosted glass; none at 0. Relative to the component's size.</string>
   <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">Shows the spectrum of the sound that is playing as bars, blocks, dots or a line arranged in a ring, with the cover or a picture you choose optionally at the center.</string>
   <string key="样式">Style</string>
   <string key="柱形">Bars</string>
@@ -280,6 +273,9 @@
   <string key="旋转方向">Direction of rotation</string>
   <string key="顺时针">Clockwise</string>
   <string key="逆时针">Counterclockwise</string>
+  <string key="底板">Plate</string>
+  <string key="中心底板">Center plate</string>
+  <string key="封面：显示正在播放的封面，没有封面时显示中心底板。图片：显示所选图片，未选择时显示中心底板。">Cover shows the cover of what is playing, or the center plate when there is none. Picture shows the picture you choose, or the center plate until you choose one.</string>
 </strings>
 
 <strings lang="ja">
@@ -332,8 +328,6 @@
   <string key="向外">外向き</string>
   <string key="向内">内向き</string>
   <string key="中心">中央</string>
-  <string key="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。">「カバー画像」は再生中のカバー画像を表示し、ない場合は単色の円を表示します。「画像」は選択した画像を表示し、選択していない場合は単色の円を表示します。</string>
-  <string key="纯色圆">単色の円</string>
   <string key="频谱外圆的直径，相对于组件大小。">スペクトラムの外円の直径です。コンポーネントのサイズを基準とします。</string>
   <string key="内圆半径">内円の半径</string>
   <string key="以外圆半径的比例计。">外円の半径に対する比率です。</string>
@@ -345,11 +339,7 @@
   <string key="无声音时各频段的高度，以内外圆之间距离的比例计。">無音時の各帯域の高さで、内円と外円の間の距離に対する比率です。</string>
   <string key="柱形外侧短暂停留后回落的标记的不透明度；为 0 时不显示。">バーの外側にしばらく留まってから下がるマークの不透明度です。0 にすると表示されません。</string>
   <string key="中心的直径，以内圆直径的比例计。">中心の直径で、内円の直径に対する比率です。</string>
-  <string key="纯色圆的颜色，以及没有封面或未选择图片时的颜色。">単色の円の色です。カバー画像がないとき、または画像を選択していないときにもこの色で表示します。</string>
-  <string key="纯色圆的不透明度；封面和图片始终不透明。">単色の円の不透明度です。カバー画像と画像は常に不透明です。</string>
   <string key="在频谱中心显示正在播放的封面">スペクトラムの中心に再生中のカバー画像を表示</string>
-  <string key="模糊">ぼかし</string>
-  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">単色の円の下の画面をすりガラスのようにぼかします。0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">再生中の音のスペクトラムを、リング状に並べたバー、ブロック、ドット、または曲線で表示します。中心にはカバー画像または選択した画像を表示できます。</string>
   <string key="样式">スタイル</string>
   <string key="柱形">バー</string>
@@ -376,6 +366,9 @@
   <string key="旋转方向">回転方向</string>
   <string key="顺时针">時計回り</string>
   <string key="逆时针">反時計回り</string>
+  <string key="底板">プレート</string>
+  <string key="中心底板">中央のプレート</string>
+  <string key="封面：显示正在播放的封面，没有封面时显示中心底板。图片：显示所选图片，未选择时显示中心底板。">「カバー画像」は再生中のカバー画像を表示し、ない場合は中央のプレートを表示します。「画像」は選択した画像を表示し、未選択の場合は中央のプレートを表示します。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -428,8 +421,6 @@
   <string key="向外">向外</string>
   <string key="向内">向內</string>
   <string key="中心">中心</string>
-  <string key="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。">封面：顯示正在播放的封面，沒有封面時顯示純色圓。圖片：顯示所選圖片，未選擇時顯示純色圓。</string>
-  <string key="纯色圆">純色圓</string>
   <string key="频谱外圆的直径，相对于组件大小。">頻譜外圓的直徑，相對於元件大小。</string>
   <string key="内圆半径">內圓半徑</string>
   <string key="以外圆半径的比例计。">以外圓半徑的比例計。</string>
@@ -441,11 +432,7 @@
   <string key="无声音时各频段的高度，以内外圆之间距离的比例计。">無聲音時各頻段的高度，以內外圓之間距離的比例計。</string>
   <string key="柱形外侧短暂停留后回落的标记的不透明度；为 0 时不显示。">柱形外側短暫停留後回落的標記的不透明度；為 0 時不顯示。</string>
   <string key="中心的直径，以内圆直径的比例计。">中心的直徑，以內圓直徑的比例計。</string>
-  <string key="纯色圆的颜色，以及没有封面或未选择图片时的颜色。">純色圓的顏色，以及沒有封面或未選擇圖片時的顏色。</string>
-  <string key="纯色圆的不透明度；封面和图片始终不透明。">純色圓的不透明度；封面和圖片始終不透明。</string>
   <string key="在频谱中心显示正在播放的封面">在頻譜中心顯示正在播放的封面</string>
-  <string key="模糊">模糊</string>
-  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊純色圓下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
   <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">以環形排列的柱形、分段、圓點或曲線顯示正在播放的聲音的頻譜，中心可顯示封面或所選圖片。</string>
   <string key="样式">樣式</string>
   <string key="柱形">柱形</string>
@@ -472,4 +459,7 @@
   <string key="旋转方向">旋轉方向</string>
   <string key="顺时针">順時針</string>
   <string key="逆时针">逆時針</string>
+  <string key="底板">底板</string>
+  <string key="中心底板">中心底板</string>
+  <string key="封面：显示正在播放的封面，没有封面时显示中心底板。图片：显示所选图片，未选择时显示中心底板。">封面：顯示正在播放的封面，沒有封面時顯示中心底板。圖片：顯示所選圖片，未選擇時顯示中心底板。</string>
 </strings>

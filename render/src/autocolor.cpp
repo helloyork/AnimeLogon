@@ -135,7 +135,8 @@ bool Card(const skin::Skin &skin, const skin::Panel &panel) {
         const css::Style &s = b.style;
         if (b.kind != skin::Box::Kind::Element || s.display == css::Display::None || s.visibility != css::Visibility::Visible) continue;
         if (s.position == css::Position::Static || s.zAuto || s.zIndex >= 0) continue;
-        if ((!s.backdropFilter.empty() || b.lens) && s.opacity > 0.0f) return true;
+        const auto glass = [](const skin::Box &c) { return (!c.style.backdropFilter.empty() || c.lens) && c.style.opacity > 0.0f; };
+        if (glass(b) || (s.opacity > 0.0f && std::any_of(b.children.begin(), b.children.end(), [&](const skin::Box &c) { return c.behind && glass(c); }))) return true;
     }
     return false;
 }

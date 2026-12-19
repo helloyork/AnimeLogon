@@ -284,7 +284,7 @@ struct InstanceOverrides {
 };
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .focus / .wake /
-// .wake-duration / .brightness / .blur / .crossfade / .greeting / .greeting-volume / .greeting-sounds /
+// .wake-duration / .brightness / .blur / .crossfade / .material / .greeting / .greeting-volume / .greeting-sounds /
 // .music / .music-volume / .music-crossfade / .order / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
@@ -295,6 +295,9 @@ struct ThemeOverrides {
     std::optional<float> brightness;   // theme.<theme id>.brightness
     std::optional<float> blur;         // theme.<theme id>.blur
     std::optional<float> crossfade;    // theme.<theme id>.crossfade: the video wallpaper's loop, seconds
+    // theme.<theme id>.material: what the plates of its components are made of, where a component's own is not
+    // set: a material's name (theme.h <material>), or "none", empty here, for each component's own.
+    std::optional<std::wstring> material;
     // The theme's greeting (greeting.h), each in place of what its scene suggests:
     std::optional<bool> greeting;                       // theme.<theme id>.greeting: on or off
     std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1

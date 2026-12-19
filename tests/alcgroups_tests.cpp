@@ -763,6 +763,122 @@ TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
     CHECK(SettingsFail(L"<backdrop around=\"words\"/>", L"around"));
 }
 
+TEST(AlcGroupsAPlateCanBeTheElementItself) {
+    const auto plate = [](const std::wstring &attributes, const std::wstring &css, const Values &values = {}) -> skin::Box {
+        const auto c = Compile(L"<settings><backdrop id=\"card\" opacity=\"1\" around=\"element\" " + attributes +
+                               L"/></settings><div anchor=\"center\" size=\"5\" style=\"" + css + L"\" extend=\"card\">A</div>");
+        CHECK(c != nullptr);
+        if (!c) return {};
+        // What the element itself says is not asked for again.
+        for (const wchar_t *gone : {L"card.shape", L"card.radius", L"card.padding_x", L"card.padding_y"}) CHECK(!c->FindSetting(gone));
+        CHECK(c->FindSetting(L"card.fill") && c->FindSetting(L"card.outline"));
+        const skin::Resolved r = Render(c, values);
+        CHECK(r.panels.size() == 1 && r.panels[0].root && !r.panels[0].root->children.empty());
+        return r.panels.empty() || !r.panels[0].root || r.panels[0].root->children.empty() ? skin::Box{} : r.panels[0].root->children.front();
+    };
+    const auto corner = [](const skin::Box &b) { return b.style.radius[0][0].rem; };
+    const skin::Box round = plate(L"fill=\"acrylic\"", L"border-radius: 0.5em"), square = plate(L"fill=\"acrylic\"", L"");
+    CHECK(round.tag == L"::backdrop" && round.fits && square.fits);
+    CHECK(corner(round) > 0 && corner(square) == 0);
+    // Its edge is as wide as the element's border until another is set, and set to none there is none.
+    const std::wstring edged = L"fill=\"acrylic\" outline=\"0.2\"", border = L"border: 0.2em solid transparent";
+    const skin::Box thin = plate(edged, L""), bordered = plate(edged, border), wider = plate(edged, border, {{L"card.outline_width", L"0.3"}});
+    CHECK(bordered != thin && wider != bordered);
+    CHECK(plate(edged, border, {{L"card.outline", L"0"}}) != bordered);
+    // A component of its own has a setting by the name of one that is not offered.
+    const auto own = Compile(L"<settings><backdrop id=\"card\" around=\"element\"><number id=\"radius\" label=\"R\" default=\"0.2\"/></backdrop></settings>"
+                             L"<div style=\"border-radius: {Settings.card.radius}em\" extend=\"card\">A</div>");
+    CHECK(own && own->FindSetting(L"card.radius") && !own->FindSetting(L"card.radius")->readyMade);
+    for (const wchar_t *field : {L"shape=\"plate\"", L"radius=\"0.2\"", L"padding-x=\"0.2\""})
+        CHECK(SettingsFail(std::wstring(L"<backdrop around=\"element\" ") + field + L"/>", L"element"));
+}
+
+TEST(AlcGroupsAPlateHasMaterialsOfTheComponentsOwn) {
+    const auto c = Compile(LR"(<settings><backdrop opacity="1" shape="plate" fill="cover">
+  <option value="cover" label="Cover"><number id="softness" label="Softness" default="2"/></option>
+  <option value="acrylic"><toggle id="grain" label="Grain" default="true"/></option>
+</backdrop></settings><div anchor="center" size="5" extend="backdrop">A</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Setting *fill = c->FindSetting(L"backdrop.fill");
+    CHECK(fill && fill->fallback == L"cover" && fill->options.size() == material::All().size() + 1);
+    if (!fill || fill->options.empty()) return;
+    // After AnimeLogon's, and under its own label; the one that is AnimeLogon's keeps the label it has.
+    CHECK(fill->options.back().value == L"cover" && fill->options.back().label == L"Cover");
+    for (size_t i = 0; i < material::All().size(); ++i) CHECK(fill->options[i].value == material::All()[i].id && fill->options[i].label == material::All()[i].label);
+    const alc::Setting *softness = c->FindSetting(L"backdrop.softness"), *grain = c->FindSetting(L"backdrop.grain");
+    CHECK(softness && softness->whileOption == L"cover" && grain && grain->whileOption == L"acrylic");
+    CHECK(Render(c).panels.size() == 1 && Render(c, {{L"backdrop.fill", L"liquid"}}).panels.size() == 1);
+    CHECK(SettingsFail(L"<backdrop><option value=\"cover\"/></backdrop>", L"label"));
+    CHECK(SettingsFail(L"<backdrop><option value=\"clear\" label=\"Mine\"/></backdrop>", L"label"));
+    CHECK(SettingsFail(L"<backdrop><option value=\"a\" label=\"A\"/><option value=\"a\" label=\"B\"/></backdrop>", L"a"));
+}
+
+TEST(AlcGroupsAGroupBelongsToOneOptionOfAChoice) {
+    const std::wstring look = L"<choice id=\"look\" label=\"Look\" default=\"card\"><option value=\"card\" label=\"Card\"/><option value=\"bare\" label=\"Bare\"/></choice>";
+    const auto c = Compile(L"<settings>" + look +
+                           L"<backdrop id=\"card\" opacity=\"1\" shape=\"plate\" fill=\"acrylic\" toggle={Settings.look == \"card\"}/>"
+                           L"<group id=\"edge\" label=\"Edge\" toggle={Settings.look == \"bare\"}><number id=\"width\" label=\"W\" default=\"1\"/></group>"
+                           L"</settings><div anchor=\"center\" size=\"5\" extend=\"card\">A</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Group *card = c->FindGroup(L"card"), *edge = c->FindGroup(L"edge");
+    CHECK(card && card->toggle == L"look" && card->option == L"card" && edge && edge->toggle == L"look" && edge->option == L"bare");
+    // The plate is there while the option is, and only then.
+    const auto plates = [&](const Values &values) {
+        const skin::Resolved r = Render(c, values);
+        if (r.panels.empty() || !r.panels[0].root) return (ptrdiff_t)-1;
+        const auto &children = r.panels[0].root->children;
+        return std::count_if(children.begin(), children.end(), [](const skin::Box &b) { return b.tag == L"::backdrop"; });
+    };
+    CHECK(plates({}) == 1 && plates({{L"look", L"bare"}}) == 0);
+    CHECK(SettingsFail(look + L"<backdrop id=\"b\" toggle={Settings.look == \"paper\"}/>", L"paper"));
+    CHECK(SettingsFail(look + L"<backdrop id=\"b\" toggle={Settings.look}/>", L"not a <toggle>"));
+    CHECK(SettingsFail(L"<toggle id=\"on\" label=\"On\" default=\"true\"/><backdrop id=\"b\" toggle={Settings.on == \"card\"}/>", L"on"));
+}
+
+TEST(AlcGroupsAPlateFollowsTheMaterialOfItsTheme) {
+    const std::wstring words = L"<div anchor=\"center\" size=\"5\" extend=\"backdrop\">A</div>";
+    const auto of = [&](const std::wstring &backdrop) { return Compile(L"<settings>" + backdrop + L"</settings>" + words); };
+    const auto has = [](const std::shared_ptr<const alc::Component> &c, const Values &values) {
+        const alc::Setting *fill = c ? c->FindSetting(L"backdrop.fill") : nullptr;
+        CHECK(fill != nullptr);
+        return fill ? alc::EffectiveText(*c, values, *fill) : std::wstring();
+    };
+    const auto follows = [](const std::shared_ptr<const alc::Component> &c, const Values &values) {
+        const alc::Setting *fill = c ? c->FindSetting(L"backdrop.fill") : nullptr;
+        return fill && alc::FollowsTheme(*c, values, *fill);
+    };
+    const std::wstring key = skin::kThemeMaterial;
+    const auto plate = of(L"<backdrop opacity=\"1\" shape=\"plate\" fill=\"acrylic\"/>");
+    CHECK(has(plate, {}) == L"acrylic" && !follows(plate, {}));
+    for (const material::Material &m : material::All()) {
+        CHECK(material::ForThemes(m.id) == !m.chosen);
+        CHECK(has(plate, {{key, m.id}}) == (m.chosen ? L"acrylic" : m.id) && follows(plate, {{key, m.id}}) == !m.chosen);
+    }
+    // It is drawn as if the material were its own.
+    CHECK(Render(plate, {{key, L"liquid"}}).panels[0].root->children.front() == Render(plate, {{L"backdrop.fill", L"liquid"}}).panels[0].root->children.front());
+    // One set for the plate stays; a value that is none does not count as set.
+    CHECK(has(plate, {{key, L"liquid"}, {L"backdrop.fill", L"light"}}) == L"light" && !follows(plate, {{key, L"liquid"}, {L"backdrop.fill", L"light"}}));
+    CHECK(has(plate, {{key, L"liquid"}, {L"backdrop.fill", L"marble"}}) == L"liquid");
+    // A name there is no material of changes nothing.
+    CHECK(has(plate, {{key, L"marble"}}) == L"acrylic" && !material::ForThemes(L"marble") && !material::ForThemes(L""));
+    // A glow is no surface, whether its author or the person made it one.
+    const Values liquid = {{key, L"liquid"}};
+    CHECK(has(of(L"<backdrop opacity=\"1\" shape=\"glow\" fill=\"color\"/>"), liquid) == L"color");
+    CHECK(has(plate, {{key, L"liquid"}, {L"backdrop.shape", L"glow"}}) == L"acrylic");
+    CHECK(has(of(L"<backdrop opacity=\"1\" shape=\"plate\" without=\"shape\"/>"), liquid) == L"liquid");
+    CHECK(has(of(L"<backdrop opacity=\"1\" around=\"element\"/>"), liquid) == L"liquid");
+    // A setting of the component's own, by the same name, is not one.
+    const auto own = Compile(L"<settings><group id=\"backdrop\" label=\"B\"><choice id=\"fill\" label=\"F\" default=\"plain\"><option value=\"plain\" label=\"P\"/>"
+                             L"<option value=\"liquid\" label=\"L\"/></choice></group></settings><div>A</div>");
+    CHECK(has(own, liquid) == L"plain" && !follows(own, liquid));
+    // The component takes the theme's material among its values, and a material only.
+    skin::Skin skin;
+    skin.format2 = plate;
+    CHECK(skin::Accepts(skin, key, L"liquid") && !skin::Accepts(skin, key, L"picture") && !skin::Accepts(skin, key, L"marble"));
+}
+
 // --- <datetime/> --------------------------------------------------------------------------------
 
 TEST(AlcDateTimeGivesTheComponentAFormatAndALanguageOfItsOwn) {

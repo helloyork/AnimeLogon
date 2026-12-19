@@ -154,7 +154,7 @@ std::shared_ptr<const css::Gradient> TextEffectsGradient(const skin::Evaluated &
     return std::make_shared<const css::Gradient>(style.backgroundImage[0].gradient);
 }
 
-BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
+BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled, double usual) {
     BackdropBoxes out;
     const Values v(attributes);
     const std::wstring fill = v.Text(L"fill", L"color"), color = v.Text(L"color", L"#000000"), reach = v.Text(L"glow-reach");
@@ -164,6 +164,7 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     // Written without a fill, and of one colour: a blur makes a plate of a glow and shows however faint the
     // plate is, as before there were other materials.
     const bool before = !filled && &made == &material::Plain();
+    out.itself = v.Text(L"around") == L"element";
     out.panels = before && outline <= 0 && drop <= 0 && reach.empty() && !v.Find(L"sheen");
     if (opacity <= 0 && !(before && blur > 0)) return out;
 
@@ -184,8 +185,12 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
 
     // The plate: as far out from the element as the padding says.
     std::vector<css::Declaration> around = placed;
-    Give(&around, L"inset", Rem(-v.Number(L"padding-y", 0.4)) + L" " + Rem(-v.Number(L"padding-x", 0.6)));
-    Give(&around, L"border-radius", Rem(v.Number(L"radius", 0.35)));
+    if (out.itself) {
+        Give(&around, L"inset", L"0");
+    } else {
+        Give(&around, L"inset", Rem(-v.Number(L"padding-y", 0.4)) + L" " + Rem(-v.Number(L"padding-x", 0.6)));
+        Give(&around, L"border-radius", Rem(v.Number(L"radius", 0.35)));
+    }
     if (!before) Give(&around, L"opacity", Css(opacity));
 
     // Its edge.
@@ -193,7 +198,9 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     const double edge = std::min(1.0, outline * made.edge);
     const bool lit = made.lit && edge > 0;
     std::vector<css::Declaration> edged;
-    if (edge > 0 && !lit) Give(&edged, L"border", Rem(v.Number(L"outline-width", 0.0625)) + L" solid " + Faded(edgeColor, edge));
+    const double width = v.Number(L"outline-width", usual);
+    if (edge > 0 && !lit) Give(&edged, L"border", Rem(width) + L" solid " + Faded(edgeColor, edge));
+    out.bordered = out.itself && width == usual;
 
     std::vector<css::Declaration> plate = around;
     Give(&plate, L"background", before ? Faded(color, opacity) : Painted(made.paint, v, color));
@@ -202,8 +209,8 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     if (drop > 0) shadows += (shadows.empty() ? L"" : L", ") + (L"0 0.55vh 2.4vh " + Faded(L"#000000", drop));
     if (lit) {
         // As wide on all the glass of a display, as the bevel is: this many hundredths of its height, at the width
-        // an outline has unless it says.
-        const double wide = 0.1 * v.Number(L"outline-width", 0.0625) / 0.0625;
+        // its outline has until the person says otherwise.
+        const double wide = 0.1 * width / usual;
         const auto light = [&](double from, double soft, double strength) {
             const std::wstring at = Css(from) + L"vh ";
             shadows += (shadows.empty() ? L"" : L", ") + (L"inset " + at + at + Css(soft) + L"vh " + Faded(edgeColor, edge * strength));
@@ -257,7 +264,9 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     }
     out.behind.front().mirrors = true;
 
-    const double sheen = v.Number(L"sheen", made.sheen);
+    const std::wstring of = v.Text(L"sheen-of");
+    const bool said = of.empty() || (L" " + of + L" ").find(L" " + fill + L" ") != std::wstring::npos;
+    const double sheen = said ? v.Number(L"sheen", made.sheen) : made.sheen;
     if (sheen > 0) {
         std::vector<css::Declaration> top = around;
         Give(&top, L"background", L"linear-gradient(to bottom, " + Faded(L"#FFFFFF", sheen) + L", transparent 55%)");
@@ -266,6 +275,9 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     if (v.Text(L"around") == L"content")
         for (auto *boxes : {&out.behind, &out.sheen})
             for (skin::Box &b : *boxes) b.encloses = true;
+    if (out.itself)
+        for (auto *boxes : {&out.behind, &out.sheen})
+            for (skin::Box &b : *boxes) b.fits = true;
     return out;
 }
 
