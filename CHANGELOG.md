@@ -34,6 +34,10 @@ Changes merged into the develop branch for the next release.
 - `theme.xml` has `<material ref="liquid"/>`, in the new theme format 4 ([reference](skills/animelogon-components/reference/theme-package.md)). A component's ready-made `fill` takes the theme's material without any change to the component.
 - On the Component data page, a module's `detail` and a `<note>` without a web address are shown from an information icon instead of being written out, so a label should say by itself what to fill in.
 
+### License
+
+- AnimeLogon is now under the Mozilla Public License 2.0 with the Commons Clause. Using, modifying and sharing it free of charge remains permitted, including within companies; selling it, or a product or service whose value comes entirely or substantially from it, is not. Components made from the built-in ones or from the component guide may still be sold. Earlier releases keep the license they were published under ([Licenses](documentation/licenses.md)).
+
 ## 1.3.0
 
 Released 2026-12-15 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)

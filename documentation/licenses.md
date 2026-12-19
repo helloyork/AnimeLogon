@@ -4,18 +4,35 @@
 
 ## AnimeLogon
 
-AnimeLogon is licensed under the [Mozilla Public License 2.0](../LICENSE), except for the parts listed
-below. Releases up to 0.1.0-alpha were published under the MIT License.
+AnimeLogon is licensed under the [Mozilla Public License 2.0 with the Commons Clause](../LICENSE),
+except for the parts listed below.
+
+- Use, modification and free redistribution are permitted, including within companies.
+- Selling AnimeLogon, or a product or service whose value derives entirely or substantially from it, is
+  not permitted.
+- Modified files of AnimeLogon that are distributed must be available as source code under the same
+  license.
+
+This is a summary; the [license](../LICENSE) prevails.
+
+| Releases | License |
+|---|---|
+| 1.4.0 and later | MPL 2.0 with the Commons Clause |
+| 1.0.0 to 1.3.x | MPL 2.0 |
+| Up to 0.1.0-alpha | MIT |
+
+The following parts have licenses of their own, which do not include the Commons Clause:
 
 | Part | License |
 |---|---|
 | `skills/animelogon-components/`, including its examples | [MIT](../skills/animelogon-components/LICENSE) |
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
-| Sources of the built-in components, `common/components/*.alc` | MPL 2.0, or the MIT License of the component skill |
+| Sources of the built-in components, `common/components/*.alc` | The license of AnimeLogon, or the MIT License of the component skill |
 | `res/places/places.bin`, the place list searched by place settings | [CC BY 4.0](../res/places/NOTICE.txt); based on data from [GeoNames](https://www.geonames.org/) |
 | `res/examples/`, the examples of the Editor | [CC0 1.0](../res/examples/NOTICE.txt); photographs by Brigitta Schneiter, CangemiY and Gabriel Santiago |
 
-Components derived from the skill or from the built-in components are not required to use the MPL.
+Components derived from the skill or from the built-in components are not
+required to use the license of AnimeLogon, and may be sold.
 
 ## Third-party software
 

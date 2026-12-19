@@ -33,6 +33,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 - `theme.xml` 新增 `<material ref="liquid"/>`，属于新的主题格式 4（见[参考](skills/animelogon-components/reference/theme-package.md)）。组件使用现成的 `fill` 时无需改动即可采用主题材质。
 - 「数据」页上，模块的 `detail` 和不含网址的 `<note>` 改为通过信息图标显示，不再直接写出，因此标签本身应说明要填写的内容。
 
+### 许可证
+
+- 许可证改为 Mozilla Public License 2.0 附加 Commons Clause。仍可免费使用、修改和分享 AnimeLogon，包括在公司内部使用；不得出售 AnimeLogon，也不得出售价值完全或实质上来自它的产品或服务。基于内置组件或组件编写指南制作的组件仍可出售。此前的版本沿用发布时的许可证（见[许可证](documentation/licenses.zh-CN.md)）。
+
 ## 1.3.0
 
 2026-12-15 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)

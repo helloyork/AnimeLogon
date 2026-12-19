@@ -25,7 +25,7 @@ constexpr size_t kMaxComponentBytes = 64 * 1024;
 // The built-in components: common/components/<id>.alc, built in by common/CMakeLists.txt as the
 // files' bytes, and read and drawn as any imported component.alc is. They are templates for
 // components of one's own: their sources may also be used under the MIT License, as in
-// skills/animelogon-components/LICENSE, so what is made from them need not use the MPL.
+// skills/animelogon-components/LICENSE, so what is made from them need not use AnimeLogon's.
 struct BuiltInFile {
     const wchar_t *id;
     const unsigned char *bytes;

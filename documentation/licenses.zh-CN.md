@@ -4,17 +4,31 @@
 
 ## AnimeLogon
 
-除下表所列内容外，AnimeLogon 以 [Mozilla Public License 2.0](../LICENSE) 授权。0.1.0-alpha 及更早的版本以 MIT 许可证发布。
+除下文所列内容外，AnimeLogon 以 [Mozilla Public License 2.0 附加 Commons Clause](../LICENSE) 授权。
+
+- 允许使用、修改和免费再分发，包括在公司内部使用。
+- 不得出售 AnimeLogon，也不得出售价值完全或实质上来自 AnimeLogon 的产品或服务。
+- 分发修改过的 AnimeLogon 文件时，必须以相同的许可证提供其源代码。
+
+以上为摘要，以[许可证](../LICENSE)原文为准。
+
+| 版本 | 许可证 |
+|---|---|
+| 1.4.0 及更高版本 | MPL 2.0，附加 Commons Clause |
+| 1.0.0 至 1.3.x | MPL 2.0 |
+| 0.1.0-alpha 及更早版本 | MIT |
+
+以下内容另有许可证，不附加 Commons Clause：
 
 | 内容 | 许可证 |
 |---|---|
 | `skills/animelogon-components/`，包括其中的示例 | [MIT](../skills/animelogon-components/LICENSE) |
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
-| 内置组件的源码 `common/components/*.alc` | MPL 2.0，或组件 Agent Skill 的 MIT 许可证 |
+| 内置组件的源码 `common/components/*.alc` | AnimeLogon 的许可证，或组件 Agent Skill 的 MIT 许可证 |
 | `res/places/places.bin`，地点设置使用的地点列表 | [CC BY 4.0](../res/places/NOTICE.txt)，基于 [GeoNames](https://www.geonames.org/) 的数据 |
 | `res/examples/`，Editor 的示例 | [CC0 1.0](../res/examples/NOTICE.txt)，照片作者为 Brigitta Schneiter、CangemiY 和 Gabriel Santiago |
 
-基于该 Agent Skill 或内置组件制作的组件不要求采用 MPL。
+基于该 Agent Skill 或内置组件制作的组件不要求采用 AnimeLogon 的许可证，可以出售。
 
 ## 第三方软件
 
