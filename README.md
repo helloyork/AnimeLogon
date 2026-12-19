@@ -118,7 +118,7 @@ See [Building from source](documentation/building.md) for ARM64, build options a
 
 ## License
 
-> On December 18, 2026 ([`0b8a1b8`](https://github.com/helloyork/AnimeLogon/commit/0b8a1b858b00f94c0f6a0ea8edc541865e76f40e)), we changed the license as follows: the Commons Clause was added to the MPL 2.0, so selling AnimeLogon is no longer permitted. Versions up to 1.3.x are not affected.
+> On December 18, 2026 ([0b8a1b8](https://github.com/helloyork/AnimeLogon/commit/0b8a1b858b00f94c0f6a0ea8edc541865e76f40e)), we changed the license as follows: MPL 2.0 -> MPL 2.0 + Commons Clause. Versions up to 1.3.x are not affected.
 
 Mozilla Public License 2.0 with the Commons Clause © 2026 Nomen (helloyork). See [LICENSE](LICENSE).
 
