@@ -39,7 +39,6 @@
 #include "exporter.h"
 #include "library.h"
 #include "offscreen.h"
-#include "oneminute.h"
 #include "pictures.h"
 #include "plan.h"
 #include "scenestills.h"
@@ -1014,7 +1013,9 @@ TEST(APictureThatGivesWayFadesOutOverTheNewOne) {
 
 // hills under girl and three components, one under both, one between them with glass, one on top: the same
 // picture from the logon screen and from the settings app, whole or as the components alone laid over the
-// wallpaper, and as the theme's cover; and the same again when the person's order swaps the layers.
+// wallpaper, and as the theme's cover; and the same again when the person's order swaps the layers. None of the
+// components shows the time or the date: along the edge of a shape that changes every day the two may be a level
+// further apart on some days.
 TEST(AStackIsDrawnAlikeEverywhere) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     {
@@ -1023,15 +1024,13 @@ TEST(AStackIsDrawnAlikeEverywhere) {
                                         Layer("girl", box.Shape(Disc(256, 144, 0.6, 0.45, 0.12, 0.08))),
                                     "3", box.Wallpaper(Smooth(960, 540)).c_str()));
         t.components = {Ring(L"low", L"center"),
-                        {L"middle", L"moon", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
+                        {L"middle", L"volume", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
                         {L"high", L"spectrum_ring", true, {{L"p1.anchor", L"right"}, {L"p1.size", L"14"}, {L"center.content", L"circle"}, {L"p1.offset-x", L"12"}}}};
         t.layers[0].over = 1;
         t.layers[1].over = 2;
         const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
         for (const float blur : {0.0f, 1.5f}) {
             t.blur = blur;
-            // Every picture of this round, the moon in each, at one minute (a round takes seconds).
-            InOneMinute();
             Settings s;
             s.theme = box.Theme(t);
             const Picture locked = Locked(s, one, 2);
