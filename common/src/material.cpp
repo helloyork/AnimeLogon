@@ -39,6 +39,22 @@ std::vector<Material> Table() {
     clear.paint.color = L"rgb(255 255 255 / 0.1)";
     clear.edge = 2.4, clear.sheen = 0.16;
 
+    // A thick piece of clear glass, whose bevel bends what is under it and catches the light.
+    Material liquid;
+    liquid.id = L"liquid", liquid.label = L"液态玻璃";
+    liquid.vivid = true;
+    liquid.paint.strength = {L"glass-tint", 0.3};
+    liquid.soft = 0.1;
+    liquid.bevel = Bevel{{L"refraction", 1.0}, {L"bevel", 1.0}, {L"dispersion", 0.3}};
+    liquid.edge = 6.5, liquid.sheen = 0.1;
+    liquid.lit = true;
+    liquid.fields = {
+        Number(L"refraction", L"折射强度", L"材质为液态玻璃时，边缘把下方画面弯折多少；为 0 时不弯折。", L"1", 0, 2, 0.01, L"percent", true),
+        Number(L"bevel", L"折射宽度", L"材质为液态玻璃时，从边缘向内弯折画面的范围。", L"1", 0.2, 3, 0.01, L"percent"),
+        Number(L"dispersion", L"色散", L"材质为液态玻璃时，边缘处红、蓝两色错开的程度。", L"0.3", 0, 1, 0.01, L"percent", true),
+        Number(L"glass_tint", L"底色浓度", L"材质为液态玻璃时，盖在下方画面上的底色有多浓。", L"0.3", 0, 1, 0.01, L"percent"),
+    };
+
     // A milky card.
     Material light;
     light.id = L"light", light.label = L"浅色亚克力";
@@ -69,7 +85,7 @@ std::vector<Material> Table() {
         Number(L"picture_dim", L"图片亮度", L"", L"1", 0.1, 1, 0.01, L"percent"),
     };
 
-    return {std::move(acrylic), std::move(clear), std::move(light), std::move(color), std::move(gradient), std::move(picture)};
+    return {std::move(acrylic), std::move(clear), std::move(liquid), std::move(light), std::move(color), std::move(gradient), std::move(picture)};
 }
 
 }  // namespace

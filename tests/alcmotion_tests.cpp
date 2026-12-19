@@ -1672,6 +1672,67 @@ TEST(alcmotion_glass_is_told_and_gathers_from_beside_it) {
     }
 }
 
+TEST(alcmotion_a_bevel_bends_what_is_under_glass) {
+    // A plate of liquid glass, clear of all it has but its bevel, over black with one white line down it, as
+    // far in from the plate's left edge as the very edge is told to show.
+    const auto c = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" fill=\"liquid\" glass-tint=\"0\" sheen=\"0\" dispersion=\"0\" radius=\"0.2\"/></settings>"
+                           L"<div anchor=\"center\" size=\"10\" extend=\"backdrop\" style=\"width: 8em; height: 5em\"></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const auto drawn = [&](const std::map<std::wstring, std::wstring> &values, const std::function<bool(double, double)> &white, Picture *out) {
+        Picture background;
+        background.width = 1280, background.height = 720;
+        background.bgra.assign((size_t)1280 * 720 * 4, 0);
+        for (UINT y = 0; y < 720; ++y)
+            for (UINT x = 0; x < 1280; ++x) {
+                uint8_t *p = &background.bgra[((size_t)y * 1280 + x) * 4];
+                p[0] = p[1] = p[2] = white && white(x + 0.5, y + 0.5) ? 255 : 0, p[3] = 255;
+            }
+        SkinPreview preview;
+        std::vector<SkinView::Glass> told;
+        if (preview.Render(background, std::make_shared<alc::Instance>(c, values), true, ClockStyle{}, kUs, Friday(), out)) told = preview.Glasses();
+        CHECK(told.size() <= 1);
+        return told.empty() ? SkinView::Glass{} : told[0];
+    };
+    for (const wchar_t *turn : {L"0", L"90", L"25"}) {
+        Picture out;
+        const SkinView::Glass g = drawn({{L"p1.rotate", turn}}, nullptr, &out);
+        const D2D1_RECT_F &r = g.area.rect;
+        const double cx = (r.left + r.right) / 2.0, cy = (r.top + r.bottom) / 2.0, left = (r.left - r.right) / 2.0;
+        const double angle = g.rotate * 3.14159265358979 / 180.0, cosine = std::cos(angle), sine = std::sin(angle);
+        CHECK(g.lens && g.lens.width > 8.0f && g.lens.bend > g.lens.width && g.filter.empty());
+        // Across the plate from its left edge, whichever way that is now.
+        const auto line = [&](double x, double y) { return std::abs((x - cx) * cosine + (y - cy) * sine - (left + g.lens.bend - 1.0)) < 3.0; };
+        // How white it is `in` pixels in from that edge, half way along it.
+        const auto at = [&](const Picture &p, double in) {
+            const double u = left + in;
+            const size_t i = ((size_t)std::floor(cy + u * sine) * 1280 + (size_t)std::floor(cx + u * cosine)) * 4;
+            return i + 1 < p.bgra.size() ? (int)p.bgra[i + 1] : -1;
+        };
+        drawn({{L"p1.rotate", turn}}, line, &out);
+        if (at(out, 2.5) <= 150) std::printf("  bevel turned %ls: %d at its edge, the line %.1f in\n", turn, at(out, 2.5), g.lens.bend);
+        CHECK(at(out, 2.5) > 150);                       // the edge shows the line
+        CHECK(at(out, g.lens.bend - 1.0) > 200);         // which is seen where it is as well, past the bevel
+        CHECK(at(out, g.lens.bend + 12.0) < 20 && at(out, -4.0) < 20);
+        // Flat and without a blur, it is no glass, and shows it there alone.
+        CHECK(!drawn({{L"p1.rotate", turn}, {L"backdrop.refraction", L"0"}}, line, &out).lens);
+        CHECK(at(out, 2.5) < 20 && at(out, g.lens.bend - 1.0) > 200);
+    }
+    // On a plate too small for it the bevel is smaller, and what it bends stays on its own side of the middle.
+    const auto thin = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" fill=\"liquid\" refraction=\"2\" padding-x=\"0\" padding-y=\"0\"/></settings>"
+                               L"<div anchor=\"center\" size=\"4\" extend=\"backdrop\" style=\"width: 8em; height: 1em\"></div>");
+    Picture background, out;
+    background.width = 1280, background.height = 720;
+    background.bgra.assign((size_t)1280 * 720 * 4, 255);
+    SkinPreview preview;
+    CHECK(thin && preview.Render(background, std::make_shared<alc::Instance>(thin, std::map<std::wstring, std::wstring>{}), true, ClockStyle{}, kUs, Friday(), &out));
+    const std::vector<SkinView::Glass> told = preview.Glasses();
+    CHECK(told.size() == 1);
+    if (told.size() != 1) return;
+    const float half = (told[0].area.rect.bottom - told[0].area.rect.top) / 2.0f;
+    CHECK(told[0].lens && told[0].lens.width < half && told[0].lens.bend <= half);
+}
+
 TEST(alcmotion_images_fit_and_mask) {
     // Images come from the component's folder; here a red strip 4:1 drawn into a square box.
     struct Strip : alc::Images {

@@ -8,6 +8,7 @@
 // fields the settings app shows. One more material is one more entry, with its words in the four languages.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,12 @@ struct Paint {
     Amount strength;
 };
 
+// A bevel all round the surface that bends the picture under it towards the edge (skin::Lens), each as a share
+// of what is usual: how far it bends, how wide the bevel is, and how far apart it draws the colours.
+struct Bevel {
+    Amount bend, width, split;
+};
+
 struct Material {
     const wchar_t *id = L"";     // as <backdrop fill> and the setting's value name it
     const wchar_t *label = L"";  // i18n::Label
@@ -43,9 +50,15 @@ struct Material {
     // Whether that picture's colours are made more vivid, by the field `saturation`; they are as they are
     // otherwise.
     bool vivid = false;
+    // How much of the blur asked for it has: glass that is to be seen through has less of it.
+    double soft = 1.0;
+    std::optional<Bevel> bevel;
     Paint paint;
     // How much stronger than asked its outline is drawn: on a pale surface the same line shows less.
     double edge = 1.0;
+    // Whether that outline is the light its bevel catches, at the top left and, fainter, at the bottom right,
+    // instead of a line as strong all round.
+    bool lit = false;
     // How strong the light from the top is, where the surface does not say (<backdrop sheen>).
     double sheen = 0.0;
     // The field with the colour that the words over it take in place of the one they would have; null for

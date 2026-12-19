@@ -569,6 +569,19 @@ struct BoxAnimation {
     std::vector<BoxKeyframe> frames;  // by offset, with 0 and 1 filled in from the element's own style
 };
 
+// How a box bends what it shows of what is under it (css::Style::backdropFilter), as a thick piece of glass
+// with a bevel all round its edge does: straight through in its middle, and towards its edge from further and
+// further in. In hundredths of the display's height, so that the bevels of all the glass on it are as wide; on
+// a box too small for that all of it is smaller (SkinView).
+struct Lens {
+    float width = 0.0f;  // how far in from its edge the bevel goes; 0 for flat glass
+    float bend = 0.0f;   // how far in what its very edge shows lies
+    float split = 0.0f;  // how much further for red, and less far for blue, as a share of that
+    explicit operator bool() const { return width > 0.0f && bend > 0.0f; }
+    bool operator==(const Lens &o) const { return width == o.width && bend == o.bend && split == o.split; }
+    bool operator!=(const Lens &o) const { return !(*this == o); }
+};
+
 struct Box {
     enum class Kind : uint8_t { Element, Text, Break };
     Kind kind = Kind::Element;
@@ -595,6 +608,8 @@ struct Box {
     bool encloses = false;
     // Of those, a plate the panel's reflection is mirrored beyond, as it is beyond the panel's own.
     bool mirrors = false;
+    // Of a plate made of glass that bends what is under it.
+    Lens lens;
     // The gradient that fills the words in it which take one (css::Style::inked), over its border box,
     // its end colours going on past it. Words take that of the nearest box that has one.
     std::shared_ptr<const css::Gradient> letters;

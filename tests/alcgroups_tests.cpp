@@ -351,6 +351,8 @@ TEST(AlcGroupsTheMaterialsOfAPlate) {
         // What its recipe reads is there to be read.
         CHECK(!m.ink || own(m.ink));
         CHECK(!m.paint.strength.field || own(m.paint.strength.field));
+        if (m.bevel)
+            for (const material::Amount *a : {&m.bevel->bend, &m.bevel->width, &m.bevel->split}) CHECK(a->field && own(a->field));
         if (m.paint.kind == material::Paint::Kind::Gradient) CHECK(own(L"colors") && own(L"angle"));
         if (m.paint.kind == material::Paint::Kind::Picture) CHECK(own(L"picture") && own(L"picture-blur") && own(L"picture-dim"));
         for (const skin::PresetField &f : m.fields) {
@@ -365,11 +367,44 @@ TEST(AlcGroupsTheMaterialsOfAPlate) {
         }
     }
     const std::map<std::wstring, std::vector<std::wstring>> uses = {
-        {L"acrylic", {L"color", L"blur", L"saturation"}}, {L"clear", {L"blur", L"saturation"}}, {L"light", {L"blur", L"saturation"}},
+        {L"acrylic", {L"color", L"blur", L"saturation"}}, {L"clear", {L"blur", L"saturation"}}, {L"liquid", {L"color", L"blur", L"saturation"}}, {L"light", {L"blur", L"saturation"}},
         {L"color", {L"color", L"blur"}},                  {L"gradient", {L"blur"}},             {L"picture", {L"color"}}};
     for (const auto &[id, shared] : uses) CHECK(material::Find(id) && material::Uses(*material::Find(id)) == shared);
     // A choice of a component's own is a plate of one colour.
     CHECK(!material::Find(L"cover") && &material::Of(L"cover") == &material::Plain());
+}
+
+TEST(AlcGroupsAPlateOfLiquidGlassBendsWhatIsUnderIt) {
+    const auto plate = [](const std::wstring &more) -> skin::Box {
+        const auto c = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" " + more + L"/></settings><div anchor=\"center\" size=\"5\" extend=\"backdrop\">A</div>");
+        CHECK(c != nullptr);
+        if (!c) return {};
+        const skin::Resolved r = Render(c);
+        CHECK(r.panels.size() == 1 && r.panels[0].root && !r.panels[0].root->children.empty());
+        return r.panels.empty() || !r.panels[0].root || r.panels[0].root->children.empty() ? skin::Box{} : r.panels[0].root->children.front();
+    };
+    const auto insets = [](const skin::Box &b) {
+        return std::count_if(b.style.boxShadow.begin(), b.style.boxShadow.end(), [](const css::Shadow &s) { return s.inset; });
+    };
+    const skin::Box whole = plate(L"fill=\"liquid\" blur=\"1\" outline=\"0.14\"");
+    CHECK(whole.tag == L"::backdrop" && whole.lens && whole.lens.split > 0.0f);
+    // Clearer than other glass, at the same blur; its edge is light rather than a line.
+    const skin::Box clear = plate(L"fill=\"clear\" blur=\"1\" outline=\"0.14\"");
+    CHECK(!clear.lens && insets(clear) == 0 && insets(whole) == 3);
+    CHECK(whole.style.backdropFilter.size() == 2 && clear.style.backdropFilter.size() == 2 &&
+          whole.style.backdropFilter[0].radius.rem < clear.style.backdropFilter[0].radius.rem / 5);
+    CHECK(insets(plate(L"fill=\"liquid\" blur=\"1\"")) == 0);
+    // Without a blur it bends what is under it as sharp as it is.
+    const skin::Box sharp = plate(L"fill=\"liquid\"");
+    CHECK(sharp.lens == whole.lens && sharp.style.backdropFilter.empty());
+    // Each of its settings, and a bevel of another width bends as steeply.
+    const skin::Lens twice = plate(L"fill=\"liquid\" refraction=\"2\"").lens, wide = plate(L"fill=\"liquid\" bevel=\"2\"").lens;
+    CHECK(Near(twice.bend, whole.lens.bend * 2) && Near(twice.width, whole.lens.width));
+    CHECK(Near(wide.bend, whole.lens.bend * 2) && Near(wide.width, whole.lens.width * 2));
+    CHECK(plate(L"fill=\"liquid\" dispersion=\"0\"").lens.split == 0.0f);
+    CHECK(!plate(L"fill=\"liquid\" refraction=\"0\"").lens);
+    // A plate drawn with another bevel is another plate.
+    CHECK(sharp != plate(L"fill=\"liquid\" refraction=\"0.5\""));
 }
 
 TEST(AlcGroupsALightPlateRecolorsTheWords) {

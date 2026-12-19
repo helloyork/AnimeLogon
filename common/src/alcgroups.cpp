@@ -191,17 +191,30 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     // Its edge.
     const std::wstring edgeColor = v.Text(L"outline-color", L"#FFFFFF");
     const double edge = std::min(1.0, outline * made.edge);
+    const bool lit = made.lit && edge > 0;
     std::vector<css::Declaration> edged;
-    if (edge > 0) Give(&edged, L"border", Rem(v.Number(L"outline-width", 0.0625)) + L" solid " + Faded(edgeColor, edge));
+    if (edge > 0 && !lit) Give(&edged, L"border", Rem(v.Number(L"outline-width", 0.0625)) + L" solid " + Faded(edgeColor, edge));
 
     std::vector<css::Declaration> plate = around;
     Give(&plate, L"background", before ? Faded(color, opacity) : Painted(made.paint, v, color));
     std::wstring shadows;
     if (const double glow = v.Number(L"outline-glow"); edge > 0 && glow > 0) shadows = L"0 0 " + Rem(glow) + L" " + Faded(edgeColor, edge);
     if (drop > 0) shadows += (shadows.empty() ? L"" : L", ") + (L"0 0.55vh 2.4vh " + Faded(L"#000000", drop));
+    if (lit) {
+        // As wide on all the glass of a display, as the bevel is: this many hundredths of its height, at the width
+        // an outline has unless it says.
+        const double wide = 0.1 * v.Number(L"outline-width", 0.0625) / 0.0625;
+        const auto light = [&](double from, double soft, double strength) {
+            const std::wstring at = Css(from) + L"vh ";
+            shadows += (shadows.empty() ? L"" : L", ") + (L"inset " + at + at + Css(soft) + L"vh " + Faded(edgeColor, edge * strength));
+        };
+        light(wide, wide, 1.0);
+        light(-wide, wide, 0.6);
+        light(0, wide * 8, 0.25);  // what of it the bevel spreads
+    }
     if (!shadows.empty()) Give(&plate, L"box-shadow", shadows);
     if (blur > 0 && made.through)
-        Give(&plate, L"backdrop-filter", L"blur(" + Rem(blur / 2) + L") saturate(" + Css(made.vivid ? v.Number(L"saturation", 1.6) : 1.0) + L")");
+        Give(&plate, L"backdrop-filter", L"blur(" + Rem(blur * made.soft / 2) + L") saturate(" + Css(made.vivid ? v.Number(L"saturation", 1.6) : 1.0) + L")");
     if (picture) Give(&plate, L"overflow", L"hidden");
     else plate.insert(plate.end(), edged.begin(), edged.end());
     out.behind.push_back(Made(L"::backdrop", std::move(plate)));
@@ -236,6 +249,12 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
         }
     }
     for (skin::Box &b : out.behind) b.behind = true;
+    if (made.bevel) {
+        // As on a control an eighth of a display high.
+        constexpr double kWidth = 2.0, kBend = 3.4, kSplit = 0.14;
+        const double wide = v.Number(made.bevel->width);
+        out.behind.front().lens = {(float)(kWidth * wide), (float)(kBend * wide * v.Number(made.bevel->bend)), (float)(kSplit * v.Number(made.bevel->split))};
+    }
     out.behind.front().mirrors = true;
 
     const double sheen = v.Number(L"sheen", made.sheen);

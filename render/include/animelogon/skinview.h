@@ -363,6 +363,7 @@ public:
         float rotate = 0.0f;  // degrees clockwise about the middle of `area`
         float opacity = 1.0f;
         std::wstring filter;
+        skin::Lens lens;  // its bevel, in the target's pixels: the page bends it the same way after `filter`
         std::optional<tilt::View> tilt;  // as Bound's
     };
     std::vector<Glass> Glasses(size_t slot) const;
@@ -479,6 +480,7 @@ private:
             // its transforms and the panel's turn, with the panel's place.
             D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();
             std::vector<css::Filter> filters;
+            skin::Lens lens;
         };
         std::vector<Glass> glasses;
         // Where its buttons are (Regions).

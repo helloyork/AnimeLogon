@@ -9,7 +9,7 @@ const plate = {
 };
 // As the program sends them (app/src/library.cpp).
 const materials = {
-  acrylic: ['color', 'blur', 'saturation'], clear: ['blur', 'saturation'], light: ['blur', 'saturation'],
+  acrylic: ['color', 'blur', 'saturation'], clear: ['blur', 'saturation'], liquid: ['color', 'blur', 'saturation'], light: ['blur', 'saturation'],
   color: ['color', 'blur'], gradient: ['blur'], picture: ['color'],
 };
 const shown = (preset, values) =>

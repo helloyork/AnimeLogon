@@ -912,7 +912,7 @@ std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
     // The material, and under each the fields that only it has. The words name every material there is.
     std::vector<PresetField> filled = {
         other(L"fill", L"材质",
-              L"圆角矩形底板的材质。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
+              L"圆角矩形底板的材质。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；液态玻璃：边缘折射下方画面的厚玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
               material::Plain().id, Control::Choice)};
     for (const material::Material &m : material::All()) {
         filled.front().options.push_back({m.id, m.label});
@@ -932,7 +932,7 @@ std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
         out.push_back(std::move(f));
         if (shape) out.insert(out.end(), filled.begin(), filled.end());
     }
-    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
+    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃、液态玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
     out.push_back(number(L"outline", L"描边", L"底板边缘一圈细线的浓度，像玻璃的边。", L"0", 0, 1, 0.01, L"percent"));
     out.push_back(other(L"outline_color", L"描边颜色", L"", L"#FFFFFF", Control::Color));
     out.push_back(number(L"outline_width", L"描边粗细", L"相对于组件大小。", L"0.0625", 0.005, 0.3, 0.0025, L"em"));
@@ -2785,7 +2785,7 @@ namespace {
 // `a` and `b` the same, the boxes `apart` keys compared but for how they are turned and faded, and so
 // the words and breaks straight in them, which carry their style (`within`).
 bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bool within = false) {
-    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.button != b.button ||
+    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.lens != b.lens || a.button != b.button ||
         a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;

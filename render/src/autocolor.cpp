@@ -126,16 +126,16 @@ bool BackdropSwitch(const skin::Skin &skin, const skin::Values &values, const sk
     return true;
 }
 
-// Whether panel `panel` of `skin` shows a built-in component's card: a backdrop that blurs what is under
-// it. The card is part of how the component looks rather than a shade lifting its words, so the
-// wallpaper's colours leave it on; only a shade without a blur is taken away over a light picture.
+// Whether panel `panel` of `skin` shows a built-in component's card: a backdrop that blurs or bends what is
+// under it. The card is part of how the component looks rather than a shade lifting its words, so the
+// wallpaper's colours leave it on; only a shade without either is taken away over a light picture.
 bool Card(const skin::Skin &skin, const skin::Panel &panel) {
     if (!skin.builtIn || !panel.root) return false;
     for (const skin::Box &b : panel.root->children) {
         const css::Style &s = b.style;
         if (b.kind != skin::Box::Kind::Element || s.display == css::Display::None || s.visibility != css::Visibility::Visible) continue;
         if (s.position == css::Position::Static || s.zAuto || s.zIndex >= 0) continue;
-        if (!s.backdropFilter.empty() && s.opacity > 0.0f) return true;
+        if ((!s.backdropFilter.empty() || b.lens) && s.opacity > 0.0f) return true;
     }
     return false;
 }

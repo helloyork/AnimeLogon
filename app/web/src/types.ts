@@ -846,6 +846,9 @@ export interface Glass {
   ry: number;
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
+  // Of glass with a bevel that bends what is under it: how wide the bevel is and how far in what its very edge
+  // shows lies, in the picture's pixels, and how much further that is for red and less far for blue, as a share.
+  lens?: [number, number, number];
   rotate?: number;  // degrees clockwise about its middle
   // Of a tilted panel: all of it is as the panel is drawn flat, and this is how that is seen (tilt.ts): the
   // plane (a, b, d, e, g, h), the middle it is told about (x, y), how far it is moved then (x, y).

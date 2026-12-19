@@ -2037,6 +2037,7 @@ public:
         struct Glass {
             D2D1_ROUNDED_RECT area;  // under `world`
             std::vector<css::Filter> filters;
+            skin::Lens lens;
             D2D1_MATRIX_3X2_F world;
         };
         std::vector<Glass> glasses;
@@ -2248,7 +2249,7 @@ private:
             if (Fill f = LetterFill(item, radii, opacity); f.image) fills_.blocks.push_back(std::move(f));
         const size_t inks = fills_.letters.size();
         if (b.letters) fills_.letters.push_back({GradientBrush(*b.letters, r, 1.0f), world * base_});
-        if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
+        if (own && (!s.backdropFilter.empty() || b.lens)) Glass(item, world, radii);
         // A <button>, or an element with pointer events of its own (skin::Box::pointer): pressed and
         // hovered where it is drawn.
         if (b.button >= 0 && s.pointerEvents && (b.tag == L"button" || b.pointer)) Press(b.button, Bounds(world, r));
@@ -2424,7 +2425,7 @@ private:
     // Its box as laid out, with how it is turned and moved into the bitmap's pixels, so that glass
     // under a turned box is turned with it.
     void Glass(const Item &item, const D2D1_MATRIX_3X2_F &world, const float radii[4][2]) {
-        found.glasses.push_back({D2D1::RoundedRect(item.rect, radii[0][0], radii[0][1]), item.box->style.backdropFilter, world * base_});
+        found.glasses.push_back({D2D1::RoundedRect(item.rect, radii[0][0], radii[0][1]), item.box->style.backdropFilter, item.box->lens, world * base_});
     }
 
     ComPtr<ID2D1Brush> Solid(const D2D1_COLOR_F &c) {
@@ -3708,6 +3709,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         glass.area = g.area;
         glass.turn = g.world * D2D1::Matrix3x2F::Translation(built.at.x, built.at.y);
         glass.filters = g.filters;
+        glass.lens = g.lens;
         built.glasses.push_back(std::move(glass));
     }
     if ((!built.spectra.empty() || !built.tickers.empty() || !built.movies.empty()) &&

@@ -63,6 +63,7 @@ struct Glass {
     std::wstring filter;
     float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
     std::optional<animelogon::tilt::View> tilt;  // how a tilted panel is seen
+    animelogon::skin::Lens lens;                 // its bevel, in the picture's pixels (SkinView::Glass)
 };
 
 // What the lock-screen preview shows its components besides the clock, as this person's own lock

@@ -442,7 +442,7 @@ void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
 }
 
 // One piece of a component's glass for the page (pictures.h Glass), in the picture's pixels: its
-// instance, its box and corners, how visible it is, its filter as CSS.
+// instance, its box and corners, how visible it is, its filter as CSS, and its bevel's width, bend and split.
 void WriteGlass(json::Writer &w, const Glass &g) {
     w.BeginObject().Member(L"instance", g.instance).Member(L"screen", (int)g.screen);
     w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
@@ -450,6 +450,7 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
     if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
     WriteTilt(w, g.tilt);
+    if (g.lens) w.Key(L"lens").BeginArray().Number((double)g.lens.width).Number((double)g.lens.bend).Number((double)g.lens.split).EndArray();
     w.Member(L"filter", g.filter).EndObject();
 }
 
@@ -2968,7 +2969,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt, g.lens});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
@@ -3329,7 +3330,7 @@ void Host::PanelLater(ICoreWebView2WebResourceRequestedEventArgs *args, PanelAsk
                                    (double)d.where.right / width, (double)d.where.bottom / height);
             std::vector<Glass> glasses;
             for (const SkinView::Glass &g : d.glasses)
-                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt});
+                glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate, g.tilt, g.lens});
             if (const std::wstring glass = GlassHeader(glasses, width, height); !glass.empty()) heading.more += L"\r\nX-Part-Glass: " + glass;
             SharedBody in = memory;
             if (shared && !made->written && !made->pixels.empty()) {

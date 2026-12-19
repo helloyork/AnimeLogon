@@ -9,7 +9,8 @@
 // element that has one: that would make it the backdrop root, and the glass would see only what is
 // drawn inside it. A transform is fine, and so is a mask on a piece itself: the theme's layers over its
 // component cover it so (covers.tsx).
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { bevelMap } from './bevel';
 import { useCover, type Covers } from './covers';
 import { discard } from './native';
 import { cssTilt, seen } from './tilt';
@@ -61,9 +62,58 @@ export function GlassLayer({ glass, width, height, fade, style, covers, back }: 
           transition: fade?.transition,
         };
         const by = covers?.[g.instance];
-        return by ? <CoveredPiece key={k} g={g} width={width} height={height} style={piece} by={by} back={back} /> : <div key={k} className="glass-piece" style={piece} />;
+        return by ? <CoveredPiece key={k} g={g} width={width} height={height} style={piece} by={by} back={back} /> : <Piece key={k} g={g} style={piece} />;
       })}
     </div>
+  );
+}
+
+const Piece = ({ g, style }: { g: Glass; style: CSSProperties }) =>
+  g.lens ? <BentPiece g={g} lens={g.lens} style={style} /> : <div className="glass-piece" style={style} />;
+
+// A piece with a bevel, which bends what is under it as the logon screen's does (render/shaders/lens.hlsl): its
+// backdrop, once filtered, is moved by a map of how far each of its pixels is bent, each colour by a little more
+// or less. An SVG filter's lengths are the page's, so the piece is measured as it is shown.
+function BentPiece({ g, lens: [bevel, bend, split], style }: { g: Glass; lens: [number, number, number]; style: CSSProperties }) {
+  const piece = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = piece.current;
+    if (!el) return;
+    const measure = () => setSize(s => (s && s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  const w = g.right - g.left, h = g.bottom - g.top, r = Math.min(g.rx, g.ry);
+  const map = useMemo(() => bevelMap(w, h, r, bevel), [w, h, r, bevel]);
+  const far = size && h > 0 ? (2 * bend * size.h) / h : 0;
+  // A filter that changed is only sure to be drawn anew under another name.
+  const own = 'bevel' + useId().replace(/[^\w-]/g, '-');
+  const id = `${own}-${[w, h, r, bevel, far, split].map(n => Math.round(n * 100)).join('-')}`;
+  const bent = (share: number, channel: number, name: string) => (
+    <>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale={far * share} xChannelSelector="R" yChannelSelector="G" result={name + 'moved'} />
+      <feColorMatrix in={name + 'moved'} result={name} values={[0, 1, 2].map(row => [0, 1, 2].map(c => (c === row && c === channel ? 1 : 0)).join(' ') + ' 0 0').join(' ') + ' 0 0 0 1 0'} />
+    </>
+  );
+  return (
+    <>
+      {size && map && far > 0 && (
+        <svg className="glass-cover">
+          <filter id={id} x="0" y="0" width={size.w} height={size.h} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+            <feImage href={map} x="0" y="0" width={size.w} height={size.h} preserveAspectRatio="none" result="map" />
+            {bent(1 + split, 0, 'red')}
+            {bent(1, 1, 'green')}
+            {bent(1 - split, 2, 'blue')}
+            <feBlend in="red" in2="green" mode="screen" result="both" />
+            <feBlend in="both" in2="blue" mode="screen" />
+          </filter>
+        </svg>
+      )}
+      <div ref={piece} className="glass-piece" style={size && map && far > 0 ? { ...style, backdropFilter: `${style.backdropFilter ?? ''} url(#${id})`.trim() } : style} />
+    </>
   );
 }
 
@@ -75,11 +125,11 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
   const id = 'glass' + useId().replace(/[^\w-]/g, '-');
   const w = g.right - g.left, h = g.bottom - g.top;
   if (w <= 0 || h <= 0) return null;
-  if (!cover) return <div className="glass-piece" style={cover === null ? { ...style, visibility: 'hidden' } : style} />;
+  if (!cover) return <Piece g={g} style={cover === null ? { ...style, visibility: 'hidden' } : style} />;
   const box = seenPlane(g).translate(g.left + w / 2, g.top + h / 2).rotate(g.rotate ?? 0).translate(-w / 2, -h / 2).scale(w, h).inverse();
   return (
     <>
-      <div className="glass-piece" style={{ ...style, mask: `url(#${id})` }} />
+      <Piece g={g} style={{ ...style, mask: `url(#${id})` }} />
       <svg className="glass-cover">
         <mask id={id} x="0" y="0" width="1" height="1" maskContentUnits="objectBoundingBox" style={{ maskType: 'alpha' }}>
           <g transform={`matrix(${box.a} ${box.b} ${box.c} ${box.d} ${box.e} ${box.f})`}>

@@ -1682,7 +1682,7 @@ A few more say what the page offers:
 | `radius` | 0 to 2 | `0.35` | Its corners (em). |
 | `padding-x`, `padding-y` | 0 to 3 | `0.6`, `0.4` | From the content to the plate's edge (em). The plate takes no room and moves nothing. |
 | `blur` | 0 to 2 | `0` | Blurs what is under the plate (em). |
-| `saturation` | 1 to 3 | `1.6` | How vivid what is blurred is, with the three fills that are glass. |
+| `saturation` | 1 to 3 | `1.6` | How vivid what is blurred is, with `acrylic`, `clear`, `liquid` and `light`. |
 | `outline` | 0 to 1 | `0` | How strong the line round the plate's edge is. |
 | `outline-color`, `outline-width` | a color, 0.005 to 0.3 | `#FFFFFF`, `0.0625` | That line's color and thickness (em). |
 | `outline-glow` | 0 to 2 | `0` | How far that line glows outward (em). |
@@ -1692,12 +1692,13 @@ A few more say what the page offers:
 |---|---|---|
 | `acrylic` | What is under it, blurred, with the base color over it | `tint`: how strong the base color is, `0.4` by default |
 | `clear` | Glass that is almost transparent | |
+| `liquid` | Thick clear glass whose edge bends what is under it, the outline drawn as light on that edge | `refraction`: how far it bends, 0 to 2; `bevel`: how wide the edge is, 0.2 to 3; `1` for both is the usual amount. `dispersion`: how far apart the colors are at the edge, 0 to 1, `0.3` by default. `glass-tint`: how strong the base color is, `0.3` by default |
 | `light` | Milky glass | `ink`: the color of dark text on it, `#16181D` by default; see `recolors` below |
 | `color` | The base color | |
 | `gradient` | A gradient | `colors`, `angle`: its stops and its angle, `135` degrees by default |
 | `picture` | A picture the person chooses | `picture`: the picture; `picture-blur`, `picture-dim`: its blur (em) and brightness, `0` and `1` by default. The base color until one is chosen |
 
-`acrylic`, `clear` and `light` need a `blur`: `<backdrop opacity="1" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.14" drop="0.3"/>` is the card of the built-in components.
+`acrylic`, `clear` and `light` need a `blur`; `liquid` bends what is under it without one, and takes a tenth of it, so that it stays clear. Its bevel and the light on it are as wide on every plate of a display, whatever the component's size, and smaller on a plate too small for them; `outline-width` makes that light wider or narrower. `<backdrop opacity="1" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.14" drop="0.3"/>` is the card of the built-in components.
 
 `toggle`, `without`, declaring a setting again and settings of your own work as in a [text style](#settings-textstyle), except that there is no background while the switch `toggle` names is off. A `fill` declared again can leave out fills and add options of its own; an option AnimeLogon does not know is drawn as `color`, and the component puts its own content on the plate (`position: absolute; z-index: -1`).
 
