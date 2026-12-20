@@ -44,7 +44,8 @@ Windows N and KN editions are not supported.
 
 To update, run the setup program of the new version. Themes and settings are kept.
 
-> The programs are not code-signed. If Windows shows "Windows protected your PC", select
+> The setup program and AnimeLogon's programs are code-signed. Windows may still show "Windows
+> protected your PC" for a release that few people have downloaded yet; select
 > **More info > Run anyway**.
 
 ## Usage

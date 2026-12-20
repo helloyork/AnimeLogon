@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Installation
+
+- The setup program and AnimeLogon's programs are code-signed: when setup asks for administrator rights, Windows shows a verified publisher instead of an unknown one. Windows may still show "Windows protected your PC" for a new release that few people have downloaded yet.
+
 ## 1.4.0
 
 Released 2026-12-20 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.4.0)
