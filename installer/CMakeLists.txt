@@ -212,10 +212,8 @@ animelogon_add_executable(uninstaller ADMIN WIN32 LOCALES
 
 foreach(target installer uninstaller)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-    # Both run elevated, install.exe from wherever it was downloaded to. The DLLs they import that
-    # are not KnownDLLs (dwmapi, d2d1, DWrite, bcrypt...) come from System32 only, never from the
-    # program's own folder, where anyone could have put a file of that name beside the download
-    # (0x800 is LOAD_LIBRARY_SEARCH_SYSTEM32). What they load later is limited the same way at
-    # start-up (SetDefaultDllDirectories in install.cpp and uninstall.cpp).
-    target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+    # Both run elevated, install.exe from wherever it was downloaded to, where anyone could have put a
+    # file beside it. What they import comes from System32 only, as every program's does
+    # (cmake/AnimeLogon.cmake); what they load later is limited the same way at start-up
+    # (SetDefaultDllDirectories in install.cpp and uninstall.cpp).
 endforeach()

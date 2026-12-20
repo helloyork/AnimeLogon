@@ -28,6 +28,7 @@
 
 #include "animelogon/autocolor.h"
 #include "animelogon/background.h"
+#include "animelogon/beside.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
@@ -60,6 +61,7 @@
 #include "exporter.h"
 #include "fonts.h"
 #include "framepixels.h"
+#include "kWebView2LoaderDigest.h"
 #include "lockscreen.h"
 #include "machinefeed.h"
 #include "placesearch.h"
@@ -1015,8 +1017,10 @@ void Host::Fit() {
 }
 
 void Host::StartWebView() {
-    // Delay-loaded, so the elevated helper runs without it; it ships beside the program.
-    if (!LoadLibraryExW(L"WebView2Loader.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)) {
+    // Delay-loaded, so the elevated helper runs without it; it ships beside the program, and only the
+    // one it ships with is loaded (beside.h).
+    if (std::wstring why; !beside::Load(L"WebView2Loader.dll", kWebView2LoaderDigest, &why)) {
+        ALOG(L"app: %s", why.c_str());
         MessageBoxW(hwnd_, i18n::Tr("app.error.loader").c_str(), L"AnimeLogon", MB_OK | MB_ICONWARNING);
         DestroyWindow(hwnd_);
         return;

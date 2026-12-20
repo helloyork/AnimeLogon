@@ -3,6 +3,10 @@ add_executable(animelogon_tests runner.cpp common_tests.cpp clock_tests.cpp skin
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
 target_sources(animelogon_tests PRIVATE sandbox_tests.cpp)
+# What a program takes from its own folder (beside.h), and the digests the build wrote for it.
+target_sources(animelogon_tests PRIVATE beside_tests.cpp)
+animelogon_digest(animelogon_tests overlay kOverlayDigest)
+animelogon_digest(animelogon_tests webview2_loader kWebView2LoaderDigest)
 # The graphics device the settings app's previews share, on the card chosen.
 target_sources(animelogon_tests PRIVATE previewdevice_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.

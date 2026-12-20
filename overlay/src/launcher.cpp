@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "animelogon/beside.h"
 #include "animelogon/instance.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
@@ -27,6 +28,7 @@
 #include "componentdata.h"
 #include "endingwatch.h"
 #include "events.h"
+#include "kOverlayDigest.h"
 #include "livedata.h"
 #include "namespaces.h"
 #include "overlayexit.h"
@@ -212,9 +214,26 @@ bool SignedIn(DWORD session) {
     return in;
 }
 
+// Whether this launcher is signed. A signed one starts only the overlay it was built with: started
+// as a service from a folder of somebody else's, it would otherwise put whatever is called
+// overlay.exe there on the screen the password is typed into, under AnimeLogon's signature. An
+// unsigned build starts any, so that one of its programs can be replaced alone while developing.
+bool Signed() {
+    static const bool is = [] {
+        wchar_t self[MAX_PATH * 2]{};
+        return GetModuleFileNameW(nullptr, self, ARRAYSIZE(self)) && animelogon::beside::CarriesSignature(self);
+    }();
+    return is;
+}
+
 // Spawns overlay.exe onto WinSta0\Winlogon in `session`, by borrowing winlogon's token.
 // `hadUser`: somebody has been signed in to the session (sessionrecord.h).
 HANDLE SpawnOverlay(DWORD session, bool dismissed, bool hadUser) {
+    animelogon::beside::Held built;  // nobody writes to it from the check until it has started
+    if (std::wstring why; Signed() && !built.Open(OverlayPath(), kOverlayDigest, &why)) {
+        ALOG(L"launcher: %s -- not started", why.c_str());
+        return nullptr;
+    }
     const DWORD winlogon = FindWinlogon(session);
     if (!winlogon) return nullptr;
     HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, winlogon);

@@ -93,6 +93,7 @@ target_include_directories(parser PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PR
 # WebView2 only for the session's panel: check, pack and shot start without it. Media Foundation only
 # when a plugin's theme is staged, so the parser still starts where it is missing (Windows N).
 target_link_options(parser PRIVATE /DELAYLOAD:WebView2Loader.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+animelogon_digest(parser webview2_loader kWebView2LoaderDigest)
 add_dependencies(parser backend frontend fetcher)
 add_custom_command(TARGET parser POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:parser>)

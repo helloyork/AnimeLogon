@@ -173,5 +173,6 @@ set_target_properties(app PROPERTIES CXX_STANDARD 20)
 # Windows N has no Media Foundation without the Media Feature Pack, and the elevated helper needs
 # no browser: both are loaded only when used, so the app can say what is missing.
 target_link_options(app PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll /DELAYLOAD:WebView2Loader.dll)
+animelogon_digest(app webview2_loader kWebView2LoaderDigest)
 add_custom_command(TARGET app POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:app>)

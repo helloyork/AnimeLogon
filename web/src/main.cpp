@@ -49,7 +49,7 @@ namespace ipc = animelogon::web::ipc;
 namespace {
 
 // Exit codes the parent reads when web.exe ends before it starts drawing.
-constexpr int kBadArguments = 2, kBadBlock = 3, kNoDevice = 4, kNoPack = 5, kNoChromium = 6;
+constexpr int kBadArguments = 2, kBadBlock = 3, kNoDevice = 4, kNoPack = 5, kNoChromium = 6, kNotSandboxed = 7;
 
 ipc::Block *g_block = nullptr;
 HANDLE g_pak = nullptr;
@@ -598,6 +598,16 @@ int Warm() {
     return 0;
 }
 
+bool Sandboxed() {
+    HANDLE token = nullptr;
+    DWORD container = 0, restricted = 0, n = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    GetTokenInformation(token, TokenIsAppContainer, &container, sizeof(container), &n);
+    GetTokenInformation(token, TokenHasRestrictions, &restricted, sizeof(restricted), &n);
+    CloseHandle(token);
+    return container && restricted;
+}
+
 // The properties the parent wrote before the start, for the shim; later changes go through Tend.
 std::string StartingProperties() {
     std::string json;
@@ -634,6 +644,9 @@ void Store(const std::string &json) {
 
 int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     if (__argc == 2 && wcscmp(__wargv[1], L"--warm") == 0) return Warm();
+    // Every process this program is runs in its parent's sandbox. Outside one nothing beside it is
+    // loaded: the libcef.dll in another folder could be anyone's.
+    if (!Sandboxed()) return kNotSandboxed;
     // Before anything in libcef.dll runs, in every process this program is.
     if (!animelogon::web::PipesUnderLocal()) return kNoChromium;
     CefMainArgs args(instance);

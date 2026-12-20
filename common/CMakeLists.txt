@@ -8,6 +8,7 @@ add_library(animelogon_common STATIC
     src/alctext.cpp
     src/audiocapture.cpp
     src/background.cpp
+    src/beside.cpp
     src/bitmap.cpp
     src/blur.cpp
     src/clock.cpp

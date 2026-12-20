@@ -47,3 +47,5 @@ animelogon_add_executable(launcher
             src/namespaces.cpp src/clocktext.cpp src/endingwatch.cpp
     DESCRIPTION "AnimeLogon Service"
     LIBS wtsapi32 userenv advapi32 animelogon_backend_link)
+# The overlay it starts as the system account, once it is signed (launcher.cpp).
+animelogon_digest(launcher overlay kOverlayDigest)

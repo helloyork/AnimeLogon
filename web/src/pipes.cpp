@@ -65,7 +65,8 @@ void Patch(HMODULE module) {
 }  // namespace
 
 bool PipesUnderLocal() {
-    HMODULE cef = LoadLibraryW(L"libcef.dll");
+    // From this program's folder, as what it imports in turn; not from the current directory or PATH.
+    HMODULE cef = LoadLibraryExW(L"libcef.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!cef) return false;
     Patch(cef);
     return true;
