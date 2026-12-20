@@ -41,6 +41,7 @@ constexpr int kStreamBuffers = 16;
 constexpr size_t kStreamCushion = kRate / 10;
 // The most of it queued and waiting at once: how far its sound may fall behind the page.
 constexpr size_t kStreamLatency = kRate * 3 / 10;
+constexpr size_t kStreamMost = kRate * 2;        // taken from the stream in one turn, in frames
 constexpr size_t kStreamHistory = 16384;  // what Recent can look back on, in frames
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
@@ -419,8 +420,11 @@ struct AudioSystem::Track {
     }
 
     bool FeedStream() {
+        // What has come since the last turn, but no more than two seconds of it at once: how much there is
+        // is the word of the process that plays, and one that always has more would hold this thread.
         float in[2048 * 2];
-        for (size_t n; (n = stream(in, 2048)) > 0;) waiting.insert(waiting.end(), in, in + n * 2);
+        for (size_t n, left = kStreamMost; left && (n = stream(in, std::min<size_t>(left, 2048))) > 0; left -= std::min(left, n))
+            waiting.insert(waiting.end(), in, in + n * 2);
         // Paused -- the display dark, the frame rate's still picture -- what comes is let go: played
         // once it goes on, it would keep the sound behind the page from then on.
         if (paused) {

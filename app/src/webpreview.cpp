@@ -32,6 +32,7 @@ constexpr unsigned kHeartbeatMs = 5000;
 constexpr unsigned long long kFirstFrameMs = 20000;
 
 // The page's sound goes out in pieces of 20 ms, at most kBuffers - 1 of them waiting to play.
+constexpr size_t kMostFrames = 48000 * 2;  // taken from web.exe in one turn
 constexpr size_t kChunkFrames = 960;
 constexpr int kBuffers = 16;
 // Chromium hands the sound over in bursts, up to 80 ms apart while the page starts: after the queue
@@ -125,7 +126,9 @@ bool WebPreview::Hear(float volume, std::wstring *why) {
                 host->Discard();
                 waiting.clear();
             } else {
-                for (size_t n; (n = host->Audio(in.data(), kChunkFrames)) > 0;) waiting.insert(waiting.end(), in.begin(), in.begin() + n * 2);
+                // No more than two seconds at once: how much there is is web.exe's word (audio.cpp's FeedStream).
+                for (size_t n, left = kMostFrames; left && (n = host->Audio(in.data(), std::min(left, kChunkFrames))) > 0; left -= std::min(left, n))
+                    waiting.insert(waiting.end(), in.begin(), in.begin() + n * 2);
             }
             XAUDIO2_VOICE_STATE state{};
             s->voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
