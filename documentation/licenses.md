@@ -35,6 +35,16 @@ The following parts have licenses of their own, which do not include the Commons
 Components derived from the skill or from the built-in components are not
 required to use the license of AnimeLogon, and may be sold.
 
+## Name and logo
+
+The AnimeLogon name and logo are not licensed under the licenses above. All rights are reserved in
+`res/animelogon.ico`, `res/animelogon.svg` and `res/readme/banner.png`.
+
+- The name and logo may be used to refer to AnimeLogon, for example in articles, videos and tutorials.
+- They may be distributed with unmodified copies of AnimeLogon.
+- Modified versions that are distributed must use another name and logo, and must not be presented as
+  official versions.
+
 ## Third-party software
 
 | Folder | Software | License | Use |

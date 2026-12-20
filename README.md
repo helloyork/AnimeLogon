@@ -127,7 +127,8 @@ it, or a product or service whose value derives entirely or substantially from i
 
 The following notice applies to every file in this repository outside `vendor/`,
 `skills/animelogon-components/`, `skills/animelogon-scenes/`, `skills/animelogon-plugins/` and
-`res/examples/`, except the place list `res/places/places.bin`:
+`res/examples/`, except the place list `res/places/places.bin` and the logo files `res/animelogon.ico`,
+`res/animelogon.svg` and `res/readme/banner.png`:
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
@@ -137,5 +138,8 @@ The following notice applies to every file in this repository outside `vendor/`,
 > License, v. 2.0.
 >
 > The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
+
+The AnimeLogon name and logo are reserved. See [Name and logo](documentation/licenses.md#name-and-logo)
+for the permitted uses.
 
 See [Licenses](documentation/licenses.md) for the excluded files and third-party software.

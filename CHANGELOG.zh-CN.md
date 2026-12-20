@@ -42,6 +42,7 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 ### 许可证
 
 - 许可证改为 Mozilla Public License 2.0 附加 Commons Clause。仍可免费使用、修改和分享 AnimeLogon，包括在公司内部使用；不得出售 AnimeLogon，也不得出售价值完全或实质上来自它的产品或服务。基于内置组件或组件编写指南制作的组件仍可出售。插件编写指南改为 MIT 许可证，与组件、场景的编写指南一致。此前的版本沿用发布时的许可证（见[许可证](documentation/licenses.zh-CN.md)）。
+- 保留 AnimeLogon 名称和 Logo 的权利。可以用来指代 AnimeLogon，也可以随未修改的版本分发；分发修改版时必须更换名称和 Logo（见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)）。
 
 ## 1.3.0
 
