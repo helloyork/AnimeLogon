@@ -141,10 +141,11 @@ bool Commit(const std::wstring &component, const Write &write, bool systemOnly, 
 // copy for the machine like the store, readable by SYSTEM alone (kFileSddl), and encrypted with
 // SYSTEM's own data protection key (DPAPI, the account's scope, not the machine's), so that the file
 // copied off the machine, or read by anything that is not SYSTEM, says nothing. The Feed page writes
-// them through the pipe and only ever learns which are filled in; the backend learns the same; the
-// service hands the values to the signed-in person's agent for that person's network process, which
+// them through the pipe and only ever learns which are filled in; the backend's script can read them
+// (Secret.<id>:read()); the service hands the values to the signed-in person's agent for that person's network process, which
 // alone puts them into requests (backend/src/fetcher.cpp). Not a vault: whoever is SYSTEM, or can
-// change AnimeLogon's own programs, can read them.
+// change AnimeLogon's own programs, can read them, and so can each signed-in person whose lock screen
+// shows the component, since the agent that is handed them runs as that person.
 
 using Secrets = std::map<std::wstring, std::wstring>;  // module id -> value
 

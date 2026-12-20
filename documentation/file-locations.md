@@ -41,7 +41,7 @@ with AnimeLogon for built-in components.
 | File | Contents |
 |---|---|
 | `keep.data` | Data kept by the frontend script between lock screens (`keep`), separately for each placement. |
-| `secret.data` | Tokens entered on the **Component data** page, encrypted. |
+| `secret.data` | Tokens entered on the **Component data** page, encrypted. The component uses them on the lock screen of every account, so other people who use the computer can obtain them. |
 | `pictures\` | Pictures retrieved from the network, stored as `<16 hex digits>.bmp`. Deleted when no longer referenced. |
 | `store.data`, `private.data` | Data stored by the component. |
 
