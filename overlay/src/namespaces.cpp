@@ -93,8 +93,9 @@ bool WriteMessage(HANDLE pipe, OVERLAPPED *ov, HANDLE stop, const std::string &m
 
 }  // namespace
 
-bool Namespaces::Start(const wchar_t *pipe) {
+bool Namespaces::Start(const wchar_t *pipe, const wchar_t *sddl) {
     pipeName_ = pipe;
+    sddl_ = sddl;
     {
         std::lock_guard<std::mutex> hold(stateLock_);
         Value block;
@@ -109,7 +110,7 @@ bool Namespaces::Start(const wchar_t *pipe) {
     // The first instance, made here, so that a program that made the pipe before the service fails
     // this rather than being talked to.
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(channels::kPipeSddl, SDDL_REVISION_1, &sd, nullptr)) return false;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl_.c_str(), SDDL_REVISION_1, &sd, nullptr)) return false;
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
     HANDLE first = CreateNamedPipeW(pipeName_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                     PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
@@ -127,7 +128,7 @@ bool Namespaces::Start(const wchar_t *pipe) {
         while (WaitForSingleObject(stop_, 0) != WAIT_OBJECT_0) {
             if (instance == INVALID_HANDLE_VALUE) {
                 PSECURITY_DESCRIPTOR d = nullptr;
-                if (ConvertStringSecurityDescriptorToSecurityDescriptorW(channels::kPipeSddl, SDDL_REVISION_1, &d, nullptr)) {
+                if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl_.c_str(), SDDL_REVISION_1, &d, nullptr)) {
                     SECURITY_ATTRIBUTES a{sizeof(a), d, FALSE};
                     instance = CreateNamedPipeW(pipeName_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
