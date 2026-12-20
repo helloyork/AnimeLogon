@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(AnimeLogon VERSION 1.3.0 LANGUAGES CXX RC)
+project(AnimeLogon VERSION 1.4.0 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "AnimeLogon builds with MSVC.")

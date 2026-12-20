@@ -49,7 +49,7 @@ whose program lies in your plugin's folder); one that keeps running between scre
 leave by itself once AnimeLogon's service is gone. One that belongs to the lock screen your engine
 draws, such as a window that waits for the desktop to appear, has to leave with the engine when
 another theme takes its place: the rotation can change the theme while the lock screen stays up
-(after AnimeLogon 1.3.0). The engine can tell: `stop` is set with no `wake` before it, and the session
+(from AnimeLogon 1.4.0 on). The engine can tell: `stop` is set with no `wake` before it, and the session
 is still locked. AnimeLogon may add arguments in a later contract; ignore those you do not know.
 
 ## Shared memory
