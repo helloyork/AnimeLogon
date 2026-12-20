@@ -1,5 +1,6 @@
 // What a program takes from its own folder (beside.h): the digest that signing leaves alone, the file
-// held while it is used, and that no program of AnimeLogon's takes a system library from there.
+// held while it is used, and that no program of AnimeLogon's takes a system library from there. And what
+// each is linked with against being misused: Control Flow Guard.
 #include "check.h"
 
 #include <windows.h>
@@ -56,14 +57,17 @@ Bytes Signed(Bytes program, size_t signature) {
     return program;
 }
 
-// The flags `program` says its imports are loaded with, or ~0 when it cannot be read.
-DWORD ImportFlags(const std::wstring &program) {
+// The flags `program` says its imports are loaded with, or ~0 when it cannot be read. `guarded`: whether
+// it lists its functions for Control Flow Guard.
+DWORD ImportFlags(const std::wstring &program, bool *guarded) {
     HMODULE m = LoadLibraryExW(program.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if (!m) return ~0u;
     const BYTE *base = reinterpret_cast<const BYTE *>((ULONG_PTR)m & ~(ULONG_PTR)3);
     const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(base + reinterpret_cast<const IMAGE_DOS_HEADER *>(base)->e_lfanew);
     const IMAGE_DATA_DIRECTORY &d = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
-    const DWORD flags = d.VirtualAddress ? reinterpret_cast<const IMAGE_LOAD_CONFIG_DIRECTORY64 *>(base + d.VirtualAddress)->DependentLoadFlags : 0;
+    const auto *config = d.VirtualAddress ? reinterpret_cast<const IMAGE_LOAD_CONFIG_DIRECTORY64 *>(base + d.VirtualAddress) : nullptr;
+    const DWORD flags = config ? config->DependentLoadFlags : 0;
+    *guarded = config && (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_GUARD_CF) && config->GuardCFFunctionCount;
     FreeLibrary(m);
     return flags;
 }
@@ -136,9 +140,9 @@ TEST(AProgramsDigestStaysWhenItIsSigned) {
     // No program at all, and one cut short.
     WriteAll(file, Bytes{'M', 'Z'});
     CHECK(DigestOf(file).empty() && !beside::CarriesSignature(file));
-    Bytes far = Bytes(plain.begin(), plain.begin() + 128);
-    reinterpret_cast<IMAGE_DOS_HEADER *>(far.data())->e_lfanew = 0x7ffffff0;
-    WriteAll(file, far);
+    Bytes distant = Bytes(plain.begin(), plain.begin() + 128);
+    reinterpret_cast<IMAGE_DOS_HEADER *>(distant.data())->e_lfanew = 0x7ffffff0;
+    WriteAll(file, distant);
     CHECK(DigestOf(file).empty());
     WriteAll(file, {});
     CHECK(DigestOf(file).empty());
@@ -180,9 +184,11 @@ TEST(AFileTakenFromTheFolderIsHeldAndIsTheOneExpected) {
 TEST(EveryProgramTakesSystemLibrariesFromSystem32) {
     for (const wchar_t *name : {L"launcher.exe", L"overlay.exe", L"animelogon.exe", L"scene.exe", L"backend.exe", L"fetcher.exe",
                                 L"frontend.exe", L"parser.exe", L"uninstall.exe", L"install.exe", L"web\\web.exe"}) {
-        const DWORD flags = ImportFlags(Program(name));
-        if (flags != LOAD_LIBRARY_SEARCH_SYSTEM32) std::printf("  %ls: %lx\n", name, flags);
+        bool guarded = false;
+        const DWORD flags = ImportFlags(Program(name), &guarded);
+        if (flags != LOAD_LIBRARY_SEARCH_SYSTEM32 || !guarded) std::printf("  %ls: %lx, %s\n", name, flags, guarded ? "guarded" : "not guarded");
         CHECK(flags == LOAD_LIBRARY_SEARCH_SYSTEM32);
+        CHECK(guarded);
     }
     // A file called d3d11.dll beside scene.exe, which imports it, is left alone: the program starts, and
     // ends because it was given nothing to draw.
