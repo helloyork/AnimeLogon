@@ -7,6 +7,11 @@
 The lock screen appears when the computer is locked (<kbd>Win</kbd>+<kbd>L</kbd>) or started, and shows
 the current theme. Any key or a click opens the Windows sign-in screen.
 
+AnimeLogon does not record what is typed. The password box is Windows' own, and while it is shown every
+key goes to Windows. A component can declare the keys it uses, such as the space bar. Each time the lock
+screen appears, at most one press of such a key goes to a component. Wallpapers receive no keys. Plug-ins
+are separate programs, and this section does not cover them.
+
 ## Themes
 
 | Task | Steps |

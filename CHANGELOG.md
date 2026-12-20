@@ -12,6 +12,12 @@ Changes merged into the develop branch for the next release.
 ### Installation
 
 - The setup program and AnimeLogon's programs are code-signed: when setup asks for administrator rights, Windows shows a verified publisher instead of an unknown one. Windows may still show "Windows protected your PC" for a new release that few people have downloaded yet.
+- AnimeLogon's programs no longer load other programs' files that were placed in their folder. If the program that draws the lock screen has been replaced or altered, it is not started, and Windows' own lock screen is shown. Installing AnimeLogon again repairs it.
+
+### Fixed
+
+- A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
+- The log no longer names the function of a component that a key press led to.
 
 ## 1.4.0
 
