@@ -48,6 +48,10 @@ System tray** hides the icon and sets the number of themes listed.
 |---|---|---|
 | The AnimeLogon window opens | GitHub and the GitCode mirror | Checks for a new version. Can be turned off under **Settings > About > Check for updates**. |
 | **Discover** opens | GitHub and the GitCode mirror | Reads the message shown on the page. |
+| A wallpaper is imported from Wallpaper Engine | Steam (`api.steampowered.com`, `steamcommunity.com`) | Reads the name of the Workshop item's author for the theme's credits. Sends the item's ID and the author's Steam ID. |
+| A component with network access is on the lock screen | The addresses listed when the component is installed | Retrieves the data the component shows. What is sent depends on the component. |
+| AnimeLogon is installed and Microsoft Edge WebView2 is missing | `go.microsoft.com` | Downloads Microsoft's installer. See [Changes to Windows](system-changes.md#installed-with-animelogon). |
 
-Both requests send only the program's name and version. When a new version is available, the window links
+The requests to GitHub and GitCode send only the program's name and version. AnimeLogon collects no usage
+data. When a new version is available, the window links
 to its setup program on whichever of the two sites is reachable.

@@ -40,5 +40,8 @@
 |---|---|---|
 | 打开 AnimeLogon 窗口 | GitHub 和 GitCode 镜像 | 检查新版本。可在「设置 › 关于 › 检查更新」中关闭。 |
 | 打开「发现」页 | GitHub 和 GitCode 镜像 | 读取该页显示的消息。 |
+| 从 Wallpaper Engine 导入壁纸 | Steam（`api.steampowered.com`、`steamcommunity.com`） | 读取创意工坊条目的作者名称，用于主题的署名。发送条目 ID 和作者的 Steam ID。 |
+| 锁屏上有可联网的组件 | 安装该组件时列出的地址 | 获取组件显示的数据。发送的内容由组件决定。 |
+| 安装 AnimeLogon 且缺少 Microsoft Edge WebView2 | `go.microsoft.com` | 下载 Microsoft 的安装程序。详见[对系统的更改](system-changes.zh-CN.md#随-animelogon-安装的内容)。 |
 
-以上请求仅发送程序名称和版本号。有新版本时，窗口提供两个站点中可访问的一个的安装程序下载链接。
+向 GitHub 和 GitCode 发送的请求仅包含程序名称和版本号。AnimeLogon 不收集使用数据。有新版本时，窗口提供两个站点中可访问的一个的安装程序下载链接。
