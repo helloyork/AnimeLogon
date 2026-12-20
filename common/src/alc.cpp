@@ -108,7 +108,11 @@ std::wstring EffectiveText(const Component &component, const std::map<std::wstri
     for (size_t hops = 0; at && hops <= component.settings.size(); ++hops) {
         if (const auto kept = values.find(at->id); kept != values.end() && IsValue(*at, kept->second))
             return IsValue(setting, kept->second) ? kept->second : setting.fallback;
-        if (FollowsTheme(component, values, *at)) return values.find(skin::kThemeMaterial)->second;
+        if (FollowsTheme(component, values, *at)) {
+            // A choice of the component's own that follows the plate's material may not have this one.
+            const std::wstring &theme = values.find(skin::kThemeMaterial)->second;
+            return IsValue(setting, theme) ? theme : setting.fallback;
+        }
         if (at->follows.empty()) return IsValue(setting, at->fallback) ? at->fallback : setting.fallback;
         at = component.FindSetting(at->follows);
     }

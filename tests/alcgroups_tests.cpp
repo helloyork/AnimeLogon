@@ -873,6 +873,15 @@ TEST(AlcGroupsAPlateFollowsTheMaterialOfItsTheme) {
     const auto own = Compile(L"<settings><group id=\"backdrop\" label=\"B\"><choice id=\"fill\" label=\"F\" default=\"plain\"><option value=\"plain\" label=\"P\"/>"
                              L"<option value=\"liquid\" label=\"L\"/></choice></group></settings><div>A</div>");
     CHECK(has(own, liquid) == L"plain" && !follows(own, liquid));
+    // One that follows the plate's takes the theme's material only where it is a choice of its own.
+    const auto edge = of(L"<backdrop opacity=\"1\" shape=\"plate\" fill=\"acrylic\"/><choice id=\"edge\" label=\"E\" default={Settings.backdrop.fill}>"
+                         L"<option value=\"acrylic\" label=\"A\"/><option value=\"light\" label=\"L\"/></choice>");
+    const alc::Setting *edges = edge ? edge->FindSetting(L"edge") : nullptr;
+    CHECK(edges != nullptr);
+    if (edges) {
+        CHECK(alc::EffectiveText(*edge, {{key, L"light"}}, *edges) == L"light");
+        CHECK(alc::IsValue(*edges, alc::EffectiveText(*edge, liquid, *edges)));
+    }
     // The component takes the theme's material among its values, and a material only.
     skin::Skin skin;
     skin.format2 = plate;

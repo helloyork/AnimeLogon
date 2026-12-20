@@ -2432,7 +2432,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // first, as they are at this moment, to fade out over it.
     auto turnTo = [&](double t, bool lit) {
         const ULONGLONG began = GetTickCount64();
-        Beat();
+        // A scene's file and a plug-in's engine are read and checked here, as they are when a screen is
+        // prepared, and are given as long: hundreds of megabytes of them may come from a slow disk.
+        Watch(watchdog::kPrepareMs, L"turning to another theme");
         const std::shared_ptr<Coming> next = std::move(coming);
         coming.reset();
         comingTargets.clear();
@@ -2484,8 +2486,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         presenter.SetTargets(targets);
 
         // The wallpapers: each new one begins at its own beginning, each still shown goes on.
-        for (auto &[id, player] : next->videos)
+        for (auto &[id, player] : next->videos) {
+            // One that failed earlier on this screen has been opened again since, and is given another chance.
+            unplayable.erase(id);
             if (players.emplace(id, player).second) playsFrom[id] = t;
+        }
         unplayable.insert(next->unplayable.begin(), next->unplayable.end());
         scenes.Turn(presenter, plan, t);
         Beat();
@@ -2561,6 +2566,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         RecordTurn(next->state, ShownBy(plan), !opt.windowed);
         ALOG(L"rotation: another time period's theme took its place on %zu of %zu display(s) in %llu ms, %s", next->changes.size(),
              targets.size(), GetTickCount64() - began, lit ? L"fading in" : L"in the dark");
+        Watch(watchdog::kLiveMs, L"showing the screen");
     };
     // Once a turn of the frame loop, after its picture was drawn.
     auto tendTurn = [&](ULONGLONG now, double t) {
