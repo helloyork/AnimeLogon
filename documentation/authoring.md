@@ -19,6 +19,7 @@
 
 | `format` | Content |
 |---|---|
+| `4` | A theme material. Requires a version later than AnimeLogon 1.3. |
 | `3` | Layers |
 | `2` | Background music, a greeting, a source credit, a focal point, a crossfade other than the default, more than 8 components, a web wallpaper, a format 2 component, a built-in component other than `clock`, `battery`, `media`, `countdown` and `spectrum`, or a setting that AnimeLogon 1.0 does not support |
 | `1` | Everything else. Readable by AnimeLogon 1.0. |

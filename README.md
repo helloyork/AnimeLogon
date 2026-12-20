@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/helloyork/AnimeLogon)](https://github.com/helloyork/AnimeLogon/releases/latest)
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
+[![License: MPL 2.0 with Commons Clause](https://img.shields.io/badge/License-MPL_2.0_with_Commons_Clause-blue.svg)](LICENSE)
 
 [简体中文](README.zh-CN.md) · [Download](https://github.com/helloyork/AnimeLogon/releases/latest) · [Website](https://animelogon.com/en) · [Documentation](https://animelogon.com/en/docs/guide) · [Changelog](CHANGELOG.md)
 
@@ -111,19 +111,31 @@ See [Building from source](documentation/building.md) for ARM64, build options a
 - Submit bug reports and feature requests to [Issues](https://github.com/helloyork/AnimeLogon/issues).
   Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - Open pull requests against `develop`.
-- Do not commit video or image files, or code under a license incompatible with the MPL 2.0.
-- Contributions are licensed under the MPL 2.0.
+- Do not commit video or image files, or code under a license incompatible with that of AnimeLogon.
+- Contributions are licensed under the license of AnimeLogon. By submitting one, you also grant Nomen
+  (helloyork) a perpetual, worldwide, non-exclusive, royalty-free, irrevocable right to use, modify,
+  sublicense and distribute it under any terms, including in paid editions.
 
 ## License
 
-Mozilla Public License 2.0 © 2026 Nomen (helloyork). See [LICENSE](LICENSE).
+> On December 18, 2026 ([0b8a1b8](https://github.com/helloyork/AnimeLogon/commit/0b8a1b858b00f94c0f6a0ea8edc541865e76f40e)), we changed the license as follows: MPL 2.0 -> MPL 2.0 + Commons Clause. Versions up to 1.3.x are not affected.
+
+Mozilla Public License 2.0 with the Commons Clause © 2026 Nomen (helloyork). See [LICENSE](LICENSE).
+
+AnimeLogon may be used, modified and redistributed free of charge, including within companies. Selling
+it, or a product or service whose value derives entirely or substantially from it, is not permitted.
 
 The following notice applies to every file in this repository outside `vendor/`,
-`skills/animelogon-components/`, `skills/animelogon-scenes/` and `res/examples/`, except the place
-list `res/places/places.bin`:
+`skills/animelogon-components/`, `skills/animelogon-scenes/`, `skills/animelogon-plugins/` and
+`res/examples/`, except the place list `res/places/places.bin`:
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
 > https://mozilla.org/MPL/2.0/.
+>
+> This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public
+> License, v. 2.0.
+>
+> The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
 
 See [Licenses](documentation/licenses.md) for the excluded files and third-party software.

@@ -593,7 +593,12 @@ export interface Group {
   preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'glow' | 'texteffects' | 'textstyle' | 'blend' | 'datetime';
   properties: boolean;
   toggle: string;
+  // It is for one option of a choice: on the page while that is the one chosen.
+  whileChosen?: { id: string; option: string };
   modified: boolean;
+  // A backdrop's: which of the settings that materials share each one uses, by the material's name, the value of
+  // the setting `fill` (common/include/animelogon/material.h).
+  materials?: Record<string, string[]>;
 }
 
 export interface Instance {
@@ -706,6 +711,12 @@ export interface OpenTheme {
   crossfade: number;  // seconds a video wallpaper's loop crossfades over, 0 for a cut
   crossfadeModified: boolean;
   ownCrossfade: number;
+  // What the components' plates are made of where a component's own is not set, '' for each component's own; and
+  // the materials there are for it.
+  material: string;
+  materialModified: boolean;
+  ownMaterial: string;
+  materials: { options: Option[] };
   wake: Wake;
   wakeModified: boolean;
   wakeSeconds: number;
@@ -843,6 +854,9 @@ export interface Glass {
   ry: number;
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
+  // Of glass with a bevel that bends what is under it: how wide the bevel is and how far in what its very edge
+  // shows lies, in the picture's pixels, and how much further that is for red and less far for blue, as a share.
+  lens?: [number, number, number];
   rotate?: number;  // degrees clockwise about its middle
   // Of a tilted panel: all of it is as the panel is drawn flat, and this is how that is seen (tilt.ts): the
   // plane (a, b, d, e, g, h), the middle it is told about (x, y), how far it is moved then (x, y).

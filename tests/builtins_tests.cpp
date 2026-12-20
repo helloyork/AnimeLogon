@@ -30,6 +30,7 @@
 #include <fstream>
 #include <regex>
 #include "animelogon/luaenv.h"
+#include "animelogon/material.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
@@ -1434,6 +1435,102 @@ TEST(BuiltInsInOneLanguageDrawAsTheyDoInIt) {
     CHECK(BuiltInSource(L"clock", &source) && !checker::InOneLanguage(source, L"fr", &one, &why) && why.find(L"zh-CN, en, ja, zh-Hant") != std::wstring::npos);
     // en-GB reads the en table.
     CHECK(checker::InOneLanguage(source, L"en-GB", &one, &why) && one.find("name=\"Clock\"") != std::string::npos);
+}
+
+// Every built-in component's plates, those that are one of its own elements too, are of any material there is,
+// with words that can be read on one whose words are dark, and follow the one the theme's are made of.
+TEST(BuiltInComponentsPlatesAreOfAnyMaterial) {
+    const data::Snapshot sample = data::Sample(134070000000000000ull);
+    const SYSTEMTIME when = Day(2026, 12, 7);
+    auto said = std::make_shared<expr::Table>();
+    said->fields = {{L"text", expr::Value::String(L"Back at five.")}, {L"from", expr::Value::String(L"Lin")}};
+    const expr::Value note = expr::Value::Of(std::move(said));
+    const css::Color white = css::Color::Rgba(1, 1, 1);
+    std::function<void(const skin::Box &, const std::function<void(const skin::Box &)> &)> each = [&](const skin::Box &b, const std::function<void(const skin::Box &)> &f) {
+        f(b);
+        for (const skin::Box &c : b.children) each(c, f);
+    };
+    // What shows the plates that a component does not as it comes.
+    const std::map<std::wstring, skin::Values> shown = {{L"note", {{L"look", L"glass"}}}, {L"spectrum_ring", {{L"center.content", L"circle"}}}};
+    size_t own = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        for (const alc::Group &g : s.format2->groups) {
+            if (g.preset != alc::Preset::Backdrop) continue;
+            const alc::Setting *fill = s.format2->FindSetting(g.id + L".fill");
+            CHECK(fill && fill->readyMade);
+            if (!fill) continue;
+            for (const material::Material &m : material::All())
+                CHECK(std::any_of(fill->options.begin(), fill->options.end(), [&](const auto &o) { return o.value == m.id; }));
+            if (g.id == L"backdrop" && id != L"media_card") continue;
+            // Those that are the component's own card, dial or disc, shown as it comes.
+            ++own;
+            skin::Values values = shown.count(id) ? shown.at(id) : skin::Values{};
+            const auto drawn = [&](const std::wstring &key, const std::wstring &material) {
+                skin::Values v = values;
+                v[key] = material;
+                return PanelsOf(s.format2, v, sample, when, L"en-US", id == L"note" ? &note : nullptr);
+            };
+            std::vector<skin::Box> looks;
+            for (const material::Material &m : material::All()) {
+                const std::vector<skin::Panel> panels = drawn(fill->id, m.id);
+                size_t plates = 0, light = 0, words = 0;
+                for (const skin::Panel &p : panels) {
+                    if (!p.root) continue;
+                    each(*p.root, [&](const skin::Box &b) {
+                        if (b.tag == L"::backdrop" && ++plates == 1) looks.push_back(b);
+                        if (b.kind == skin::Box::Kind::Text && b.text.find_first_not_of(L" \r\n\t") != std::wstring::npos && ++words && b.style.color == white) ++light;
+                    });
+                }
+                if (!plates || (m.ink && light)) std::printf("  %ls in %ls: %zu plates, %zu of %zu words white\n", id.c_str(), m.id, plates, light, words);
+                CHECK(plates > 0 && (!m.ink || light == 0));
+                if (!material::ForThemes(m.id)) continue;
+                const std::vector<skin::Panel> themed = drawn(skin::kThemeMaterial, m.id);
+                CHECK(themed.size() == panels.size());
+                for (size_t i = 0; i < themed.size() && i < panels.size(); ++i) CHECK(!themed[i].root == !panels[i].root && (!themed[i].root || *themed[i].root == *panels[i].root));
+            }
+            CHECK(looks.size() == material::All().size());
+            for (size_t i = 0; i + 1 < looks.size(); ++i) CHECK(looks[i] != looks[i + 1]);
+        }
+    }
+    CHECK(own == 6);
+}
+
+// The settings of the glass that six components had of their own are the plate's now.
+TEST(BuiltInGlassKeepsWhatWasSetForIt) {
+    const struct {
+        const wchar_t *id;
+        skin::Values before, after;
+    } moves[] = {
+        {L"spectrum_ring", {{L"center.color", L"#102030"}, {L"center.opacity", L"0.5"}, {L"center.blur", L"0.4"}}, {{L"circle.color", L"#102030"}, {L"circle.tint", L"0.5"}, {L"circle.blur", L"0.4"}}},
+        {L"date_card", {{L"card.opacity", L"0.7"}, {L"card.blur", L"0"}}, {{L"card.tint", L"0.7"}, {L"card.blur", L"0"}}},
+        {L"clock_flip", {{L"card.opacity", L"0.7"}, {L"card.blur", L"0.5"}}, {{L"card.tint", L"0.7"}, {L"card.blur", L"0.5"}}},
+        // A card without a blur had no edge, until it is given a material or an edge.
+        {L"clock_flip", {{L"card.blur", L"0"}}, {{L"card.blur", L"0"}, {L"card.outline", L"0"}}},
+        {L"clock_flip", {{L"card.blur", L"0"}, {L"card.outline", L"0.3"}}, {{L"card.blur", L"0"}, {L"card.outline", L"0.3"}}},
+        {L"clock_flip", {{L"card.blur", L"0"}, {L"card.fill", L"liquid"}}, {{L"card.blur", L"0"}, {L"card.fill", L"liquid"}}},
+        {L"clock_analog", {{L"dial.face", L"glass"}, {L"dial.face_color", L"#102030"}, {L"dial.blur", L"0.3"}}, {{L"face.fill", L"acrylic"}, {L"face.color", L"#102030"}, {L"face.blur", L"0.6"}}},
+        {L"clock_analog", {{L"dial.blur", L"0"}}, {{L"face.blur", L"0.01"}}},
+        // A solid dial had neither an edge nor a shadow, and blurred nothing.
+        {L"clock_analog", {{L"dial.face", L"solid"}, {L"dial.blur", L"0.3"}}, {{L"face.fill", L"color"}, {L"face.blur", L"0"}, {L"face.outline", L"0"}, {L"face.drop", L"0"}}},
+        {L"clock_analog", {{L"dial.face", L"solid"}, {L"face.drop", L"0.5"}}, {{L"face.fill", L"color"}, {L"face.blur", L"0"}, {L"face.outline", L"0"}, {L"face.drop", L"0.5"}}},
+        {L"note", {{L"look", L"glass"}, {L"tint", L"#102030"}, {L"tint_opacity", L"0.5"}, {L"frost", L"0.8"}}, {{L"look", L"glass"}, {L"glass.color", L"#102030"}, {L"glass.tint", L"0.5"}, {L"glass.blur", L"0.8"}}},
+    };
+    for (const auto &m : moves) {
+        const skin::Values now = Migrated(m.id, m.before);
+        if (now != m.after) {
+            std::printf("  %ls:", m.id);
+            for (const auto &[key, value] : now) std::printf(" %ls=%ls", key.c_str(), value.c_str());
+            std::printf("\n");
+        }
+        CHECK(now == m.after && Migrated(m.id, now) == now);
+        skin::Skin s;
+        CHECK(BuiltInComponent(m.id, &s));
+        for (const auto &[key, value] : now) CHECK(skin::Accepts(s, key, value));
+    }
+    CHECK(OldKeys(L"clock_analog", L"face.fill") == std::vector<std::wstring>{L"dial.face"});
 }
 
 // The ring's middle shows the picture the person chose, and the plain circle until they choose one; the song

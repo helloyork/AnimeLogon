@@ -10,6 +10,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/i18n.h"
+#include "animelogon/material.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
 #include "animelogon/previewdevice.h"
@@ -1544,6 +1545,77 @@ TEST(AppLibraryWallpaperAndFit) {
     CHECK(l.SetCrossfade(0.0f, 0) && l.settings().themeOverrides.at(kThemeT).crossfade == 0.0f && l.Edited(kThemeT).crossfade == 0.0f);
     CHECK(l.SetCrossfade(1.0f, 0) && !l.settings().themeOverrides.at(kThemeT).crossfade);
     CHECK(l.SetWallpaper(kNoWallpaper) && l.Edited(kThemeT).wallpaper == kNoWallpaper);
+}
+
+TEST(AppLibrarySetsTheMaterialOfAThemesPlates) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(!l.SetMaterial(L"liquid"));  // nothing open
+    CHECK(l.Open(kThemeT));
+    const std::wstring plain = l.AddInstance(L"battery"), set = l.AddInstance(L"battery"), flip = l.AddInstance(L"clock_flip");
+    CHECK(!plain.empty() && !set.empty() && !flip.empty());
+    const int before = l.Modifications(kThemeT);
+    // What the page is told of the theme, and of a component's `fill`.
+    const auto opened = [&] {
+        json::Writer writer;
+        l.WriteOpen(writer);
+        json::Value v;
+        CHECK(json::Parse(writer.text(), &v));
+        return v;
+    };
+    const auto told = [&](const std::wstring &instance, const std::wstring &key, const wchar_t *member) -> std::wstring {
+        const json::Value v = opened();
+        for (size_t i = 0; i < v[L"instances"].size(); ++i) {
+            if (v[L"instances"][i][L"id"].Str() != instance) continue;
+            const json::Value &settings = v[L"instances"][i][L"settings"];
+            for (size_t n = 0; n < settings.size(); ++n)
+                if (settings[n][L"id"].Str() == key) return settings[n][member].Str();
+        }
+        return L"?";
+    };
+    CHECK(opened()[L"material"].Str().empty() && !opened()[L"materialModified"].Bool() && opened()[L"ownMaterial"].Str().empty());
+    const json::Value v = opened();
+    std::vector<std::wstring> offered, themed;
+    for (size_t i = 0; i < v[L"materials"][L"options"].size(); ++i) offered.push_back(v[L"materials"][L"options"][i][L"value"].Str());
+    for (const material::Material &m : material::All())
+        if (material::ForThemes(m.id)) themed.push_back(m.id);
+    CHECK(offered == themed && !offered.empty());
+    CHECK(told(plain, L"backdrop.fill", L"value") == L"acrylic" && told(plain, L"backdrop.fill", L"followsLabel").empty());
+
+    CHECK(!l.SetMaterial(L"marble") && !l.SetMaterial(L"picture") && l.Modifications(kThemeT) == before);
+    CHECK(l.SetMaterial(L"liquid") && l.Modifications(kThemeT) == before + 1 && l.settings().themeOverrides.at(kThemeT).material == L"liquid");
+    CHECK(opened()[L"material"].Str() == L"liquid" && opened()[L"materialModified"].Bool());
+    // A plate whose material nobody set follows, whichever element it is of.
+    CHECK(told(plain, L"backdrop.fill", L"value") == L"liquid" && told(flip, L"card.fill", L"value") == L"liquid");
+    CHECK(told(plain, L"backdrop.fill", L"follows") == skin::kThemeMaterial && told(plain, L"backdrop.fill", L"followsLabel") == i18n::Tr("inspector.material"));
+    // Set for itself it does not: its own default too, which would be what it has were there none. Set to what
+    // the theme's is, it follows again.
+    CHECK(l.SetValue(set, L"backdrop.fill", L"acrylic") && told(set, L"backdrop.fill", L"value") == L"acrylic" && told(set, L"backdrop.fill", L"followsLabel").empty());
+    CHECK(l.SetMaterial(L"light") && told(plain, L"backdrop.fill", L"value") == L"light" && told(set, L"backdrop.fill", L"value") == L"acrylic");
+    CHECK(l.ClearValues(set, {L"backdrop.fill"}) && told(set, L"backdrop.fill", L"value") == L"light");
+    CHECK(l.SetValue(set, L"backdrop.fill", L"clear") && l.SetValue(set, L"backdrop.fill", L"light") && !Own(l, kThemeT, set).count(L"backdrop.fill"));
+    // Copied components are drawn as they were, so the theme they are copied to has the material too.
+    CHECK(l.CopyComponents({kThemeU}) == 1 && l.Edited(kThemeU).material == L"light");
+    for (const auto &[id, o] : l.settings().themeOverrides)
+        for (const auto &[name, i] : o.instances) CHECK(!i.values.count(skin::kThemeMaterial));
+    // Kept and read again, undone, and taken back.
+    CHECK(l.Save() && s.written.find(L"theme." + kThemeT + L".material = light\r\n") != std::wstring::npos);
+    CHECK(l.Undo() && l.Undo() && l.Undo() && l.Undo() && l.Undo() && l.Undo() && !l.settings().OverridesFor(kThemeT).material);
+    CHECK(l.Redo() && l.Edited(kThemeT).material == L"liquid");
+    CHECK(l.SetMaterial(L"") && !l.settings().OverridesFor(kThemeT).material && l.Modifications(kThemeT) == before);
+
+    // A theme that has one: none, set by the person, is kept as theirs.
+    FakeStores own = Stores();
+    own.store.themes[kThemeT] = "<theme format=\"4\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/><material ref=\"clear\"/></theme>";
+    app::Library m(own);
+    CHECK(m.Open(kThemeT) && m.Edited(kThemeT).material == L"clear" && m.Modifications(kThemeT) == 0);
+    CHECK(m.SetMaterial(L"") && m.settings().themeOverrides.at(kThemeT).material == L"" && m.Modifications(kThemeT) == 1 && m.Edited(kThemeT).material.empty());
+    CHECK(m.SetMaterial(L"clear") && m.Modifications(kThemeT) == 0);
+    // One whose material this version does not have is as one without, and keeps it.
+    own.store.themes[kThemeT] = "<theme format=\"4\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/><material ref=\"marble\"/></theme>";
+    app::Library later(own);
+    CHECK(later.Open(kThemeT) && later.SetMaterial(L"liquid") && later.Modifications(kThemeT) == 1);
+    CHECK(later.SetMaterial(L"") && later.Modifications(kThemeT) == 0 && later.Edited(kThemeT).material == L"marble");
 }
 
 TEST(AppLibraryAppliesForgetsAndMovesThemes) {

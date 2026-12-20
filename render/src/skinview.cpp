@@ -15,6 +15,7 @@
 #include "animelogon/files.h"
 #include "animelogon/hanforms.h"
 #include "animelogon/log.h"
+#include "lens.h"
 #include "skinparts.h"
 
 using Microsoft::WRL::ComPtr;
@@ -4135,6 +4136,19 @@ std::wstring FilterText(const std::vector<css::Filter> &filters, const std::func
 
 }  // namespace
 
+namespace {
+
+// `lens` on a box as large as `r`, in its pixels, `unit` of them to a hundredth of the display's height: smaller
+// on one that is less than a ninth of the display high or wide, by as much as it is, and never past its middle.
+skin::Lens BevelOn(const D2D1_RECT_F &r, const skin::Lens &lens, float unit) {
+    constexpr float kRoom = 5.5f;  // half a ninth
+    const float half = std::min(r.right - r.left, r.bottom - r.top) / 2.0f;
+    const float by = std::min(unit, half / kRoom);
+    return {std::min(lens.width * by, half), std::min(lens.bend * by, half), lens.split};
+}
+
+}  // namespace
+
 std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
     std::vector<Glass> out;
     if (slot >= slots_.size()) return out;
@@ -4147,20 +4161,23 @@ std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
         if (shown <= 0.0f) continue;
         const float own = 1.0f / b.dense;
         const auto px = [&](const css::Length &l) { return l.Px(b.px * own, 0.0f, (float)s.width, (float)s.height); };
-        auto add = [&](const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &turn, const std::wstring &filter) {
+        auto add = [&](const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &turn, const std::wstring &filter, const skin::Lens &lens) {
             const parts::TurnedArea at = parts::Turned(area, b.tilted ? turn * D2D1::Matrix3x2F::Scale(own, own) : turn);
-            out.push_back({i, at.area, at.degrees, shown, filter});
+            out.push_back({i, at.area, at.degrees, shown, filter, BevelOn(area.rect, lens, (float)s.height / 100.0f * b.dense)});
+            // Of a box that a transform makes larger, as much larger.
+            const float larger = (at.area.rect.right - at.area.rect.left) / std::max(1.0f, area.rect.right - area.rect.left);
+            out.back().lens.width *= larger, out.back().lens.bend *= larger;
             if (b.tilted) out.back().tilt = b.view;
         };
         // As Composite draws them: the boxes' glass, then the ready-made backdrop's.
         for (const Built::Glass &g : b.glasses) {
             const std::wstring filter = FilterText(g.filters, px);
-            if (!filter.empty()) add(g.area, g.turn, filter);
+            if (!filter.empty() || g.lens) add(g.area, g.turn, filter, g.lens);
         }
         if (b.glass && b.plate && panel.glass > 0.0f) {
             wchar_t blur[48];
             swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px * own / 2.0f));
-            add(b.plateArea, b.turn, blur);
+            add(b.plateArea, b.turn, blur, {});
         }
     }
     return out;
@@ -4349,8 +4366,23 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region)) {
             std::vector<ComPtr<ID2D1Effect>> chain;
             std::vector<Pane> panes;
-            for (const Built::Glass &g : b.glasses)
-                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn, seenBy});
+            for (const Built::Glass &g : b.glasses) {
+                ComPtr<ID2D1Image> made = parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true);
+                if (g.lens) {
+                    const D2D1_RECT_F &r = g.area.rect;
+                    const skin::Lens bevel = BevelOn(r, g.lens, (float)targetSize.height / 100.0f * b.dense);
+                    parts::LensShape shape;
+                    shape.halfWidth = (r.right - r.left) / 2.0f, shape.halfHeight = (r.bottom - r.top) / 2.0f;
+                    shape.radius = std::min(g.area.radiusX, g.area.radiusY);
+                    shape.width = bevel.width, shape.bend = bevel.bend, shape.split = bevel.split;
+                    const auto flat3 = [](const D2D1_MATRIX_3X2_F &m) { return tilt::Projection{m._11, m._21, m._31, m._12, m._22, m._32, 0, 0, 1}; };
+                    const tilt::Projection turned = tilt::Projection::Move((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0).Then(flat3(g.turn));
+                    shape.there = (seenBy ? turned.Then(*seenBy) : turned).Then(flat3(move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top)));
+                    const float width = (float)(region.right - region.left), height = (float)(region.bottom - region.top);
+                    if (const ComPtr<ID2D1Image> bent = parts::LensOver(dc_.Get(), made.Get(), width, height, shape, &chain)) made = bent;
+                }
+                panes.push_back({g.area, made, g.turn, seenBy});
+            }
             Glaze(target, behind.Get(), region, panes, move, shown);
         }
     }

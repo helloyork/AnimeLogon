@@ -53,7 +53,8 @@ void RemoveBuiltInForTests(const std::wstring &id);
 // adjustments (p1.l1.a1.*), its shadow (p1.s1.*) and how it came in (p1.enter*) are its format 2
 // settings, groups and ready-made groups now.
 const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id);
-// `values` for the component `id` with what each old key keeps moved to its new key. A value kept
+// `values` for the component `id` with what each old key keeps moved to its new key, said as the new one
+// says it where that differs: a solid dial plate is the material `color` without an edge or a shadow. A value kept
 // under an old key wins over one under its new key, as an adjustment won over the setting that fed
 // it -- but for the panel's old settings `position` and `size`, which p1.anchor and p1.size, adjustments
 // in 1.0 as well, won over: those stay. Whoever writes the new key takes the old one away (OldKeys).

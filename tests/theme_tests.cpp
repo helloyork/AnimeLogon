@@ -203,11 +203,47 @@ TEST(ThemeLimits) {
     CHECK(error.find(L"normalised") != std::wstring::npos);
 }
 
+TEST(ThemeMaterialIsOfFormat4) {
+    const std::string four = "format=\"4\" name=\"t\"", kLiquid = "<material ref=\"liquid\"/>";
+    theme::Theme t;
+    std::wstring error;
+    CHECK(theme::Parse(Theme(kWallpaper + kLiquid + kClock, four), theme::Form::Installed, &t, &error) && t.material == L"liquid");
+    // An earlier format has none, so that an AnimeLogon that reads no format 4 says the theme needs a newer one.
+    for (const char *n : {"1", "2", "3"})
+        CHECK(!Parses(Theme(kWallpaper + kLiquid, std::string("format=\"") + n + "\" name=\"t\""), theme::Form::Installed, &error) && error.find(L"format 4") != std::wstring::npos);
+    CHECK(Parses(Theme(kWallpaper + kClock, four)) && Parses(Theme(kWallpaper + kLiquid, four), theme::Form::Installed));
+    // A name this version has no material of is kept; what is no name is refused, as are two of them.
+    CHECK(theme::Parse(Theme(kWallpaper + "<material ref=\"brushed-steel-2\"/>", four), theme::Form::Installed, &t, &error) && t.material == L"brushed-steel-2");
+    CHECK(theme::Normalize(t).find("<material ref=\"brushed-steel-2\"/>") != std::string::npos);
+    for (const std::string &bad : {std::string("<material/>"), std::string("<material ref=\"\"/>"), std::string("<material ref=\"Liquid\"/>"), std::string("<material ref=\"2\"/>"),
+                                   std::string("<material ref=\"a b\"/>"), "<material ref=\"" + std::string(33, 'a') + "\"/>", std::string("<material ref=\"liquid\" blur=\"1\"/>"),
+                                   std::string("<material ref=\"liquid\"><set key=\"a\" value=\"b\"/></material>"), kLiquid + kLiquid})
+        CHECK(!Parses(Theme(kWallpaper + bad, four)));
+
+    // It is written back, and the theme says format 4 only where it has one.
+    t = {};
+    CHECK(theme::Parse(Theme(kWallpaper + kLiquid + kClock, four), theme::Form::Installed, &t, &error));
+    const std::string written = theme::Normalize(t);
+    theme::Theme again;
+    CHECK(written.find("format=\"4\"") != std::string::npos && theme::Parse(written, theme::Form::Installed, &again, &error) && again.material == L"liquid");
+    CHECK(theme::Normalize(again) == written);
+
+    // As edited, each component has it among its values, and theme.xml does not.
+    const theme::Theme edited = theme::Edited(t, {});
+    CHECK(!edited.components.empty() && edited.components[0].sets.at(skin::kThemeMaterial) == L"liquid" && theme::Normalize(edited).find('@') == std::string::npos);
+    ThemeOverrides o;
+    o.material = L"clear";
+    CHECK(theme::Edited(t, o).material == L"clear" && theme::Edited(t, o).components[0].sets.at(skin::kThemeMaterial) == L"clear");
+    o.material = L"";
+    const theme::Theme none = theme::Edited(edited, o);
+    CHECK(none.material.empty() && !none.components[0].sets.count(skin::kThemeMaterial) && theme::Normalize(none).find("format=\"4\"") == std::string::npos);
+}
+
 TEST(ThemeNewerFormat) {
     theme::Theme t;
     std::wstring error;
     bool newer = false;
-    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"4\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
+    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"5\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(newer);
     CHECK(!theme::Parse(Theme(kWallpaper, "format=\"x\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(!newer);

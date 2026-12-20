@@ -2,7 +2,7 @@
 <!-- A note written on the Component data page (the Feed): the words, their own line breaks kept,
      wrapped within a width and cut short after so many lines, then, if written and switched on, who
      wrote it and when it was last changed. It is drawn on a sheet of paper (a soft colour, dark ink,
-     a slight tilt and a strip of tape at the top, each a setting), on a card of frosted glass, or as
+     a slight tilt and a strip of tape at the top, each a setting), on a card of a material, or as
      words alone with the usual backdrop to keep them readable on a light wallpaper.
 
      The note is one for the whole computer: the same on the sign-in screen at startup as on every
@@ -22,9 +22,9 @@
 
 <settings>
   <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-  <color id="color" label="颜色" detail="毛玻璃和纯文字样式中的文字颜色。" default="#FFFFFF"/>
+  <color id="color" label="颜色" detail="卡片和纯文字样式中的文字颜色。" default="#FFFFFF"/>
   <!-- Each style's own settings are written in its option: the page shows them while it is chosen. -->
-  <choice id="look" label="样式" detail="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。" default="paper">
+  <choice id="look" label="样式" detail="纸张和卡片样式不使用背景底板；卡片的材质在「属性 › 卡片材质」中设置。" default="paper">
     <option value="paper" label="纸张">
       <choice id="paper" label="纸张颜色" default="white">
         <option value="white" label="白色"/>
@@ -36,11 +36,7 @@
       <toggle id="tilt" label="倾斜" detail="将纸张略微倾斜放置。" default="true"/>
       <toggle id="tape" label="胶带" detail="在纸张顶部显示一段胶带。" default="true"/>
     </option>
-    <option value="glass" label="毛玻璃">
-      <color id="tint" label="卡片颜色" default="#101218"/>
-      <number id="tint_opacity" label="卡片不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="frost" label="模糊" detail="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em" zero="none"/>
-    </option>
+    <option value="glass" label="卡片"/>
     <option value="plain" label="纯文字"/>
   </choice>
   <toggle id="plate" label="背景底板" detail="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
@@ -61,7 +57,7 @@
       <option value="center" label="居中"/>
       <option value="right" label="右对齐"/>
     </choice>
-    <number id="width" label="宽度" detail="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。" default="11" min="3" max="40" step="0.5" unit="em"/>
+    <number id="width" label="宽度" detail="便签内容在此宽度内自动换行；纸张和卡片样式中也是卡片的宽度。相对于组件大小。" default="11" min="3" max="40" step="0.5" unit="em"/>
     <number id="lines" label="最多行数" detail="超出时最后一行以省略号截断。" default="8" min="1" max="30" step="1"/>
   </group>
 
@@ -82,10 +78,15 @@
       <color id="color" label="颜色" detail="纸张样式中使用纸张的文字颜色。" default={Settings.color}/>
     </textstyle>
     <group id="card" label="卡片">
-      <number id="radius" label="圆角" detail="纸张和毛玻璃样式的卡片圆角，相对于组件大小。" default="0.16" min="0" max="2" step="0.01" unit="em"/>
+      <number id="radius" label="圆角" detail="纸张和卡片样式的圆角，相对于组件大小。" default="0.16" min="0" max="2" step="0.01" unit="em"/>
       <number id="padding_x" label="水平内边距" detail="文字到卡片左右边缘的距离，相对于组件大小。" default="0.8" min="0" max="3" step="0.01" unit="em"/>
       <number id="padding_y" label="垂直内边距" detail="文字到卡片上下边缘的距离，相对于组件大小。" default="0.75" min="0" max="3" step="0.01" unit="em"/>
     </group>
+    <!-- What the card is made of, as a backdrop's plate is; paper is the component's own. -->
+    <backdrop id="glass" label="卡片材质" toggle={Settings.look == "glass"} around="element" fill="acrylic" color="#101218" tint="0.35"
+              outline="0.18" outline-width="0.03" drop="0.3" sheen="0 acrylic" without="opacity" opacity="1" recolors={Settings.color}>
+      <number id="blur" label="模糊" detail="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </backdrop>
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.4" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.25" y="0.08"/>
@@ -99,7 +100,6 @@
 <!-- The note, written on the Component data page: one copy for the whole computer. The samples are
      only for the component library's card and the theme editor's preview. -->
 <feed>
-  <note text="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。"/>
   <text id="text" label="便签内容" multiline="true" max="500" sample="下午三点开会，&#10;晚饭不用等我。&#10;钥匙在门口的抽屉里。"/>
   <text id="from" label="署名" max="32" sample="小林"/>
 </feed>
@@ -158,9 +158,9 @@
      extend="animation texteffects shadow halo glow reflection blend" extend:backdrop={not card}
      class="panel"
      style="opacity: {Settings.opacity}">
-    <!-- The card: a sheet of paper, a pane of frosted glass, or none, for words alone. -->
-    <div class="card" class:paper={paper} class:pane={glass} class:tilt={paper and Settings.tilt}
-         style="--sheet: {sheet}; --tint: color-mix(in srgb, {Settings.tint} {round(Settings.tint_opacity * 100)}%, transparent); --frost: {Settings.frost / 2}rem; --card-radius: {Settings.card.radius}rem; --card-x: {card and Settings.card.padding_x or 0}rem; --card-y: {card and Settings.card.padding_y or 0}rem"
+    <!-- The card: a sheet of paper, a pane of the material chosen, or none, for words alone. -->
+    <div class="card" class:paper={paper} class:pane={glass} extend:glass={glass} class:tilt={paper and Settings.tilt}
+         style="--sheet: {sheet}; --card-radius: {Settings.card.radius}rem; --card-x: {card and Settings.card.padding_x or 0}rem; --card-y: {card and Settings.card.padding_y or 0}rem"
          style:width={card and (Settings.layout.width .. 'rem') or nil}
          style:max-width={not card and (Settings.layout.width .. 'rem') or nil}>
       {#if paper and Settings.tape}
@@ -192,9 +192,8 @@
   /* A strip of tape across the sheet's top edge, half on it, turned against the sheet. */
   .tape { position: absolute; top: -0.32rem; left: 50%; width: 2.6rem; height: 0.64rem; margin-left: -1.3rem; rotate: 4deg;
           background: rgba(236, 226, 200, 0.82); box-shadow: 0 0.02rem 0.08rem rgba(0, 0, 0, 0.16); }
-  /* A pane of frosted glass: what is under it blurred, a tint over that, and a fine light edge. */
-  .pane { background: var(--tint); backdrop-filter: blur(var(--frost)) saturate(1.6); border: 0.03rem solid rgba(255, 255, 255, 0.18);
-          box-shadow: 0 0.55vh 2.4vh rgba(0, 0, 0, 0.3); }
+  /* A pane has room for the edge its material draws. */
+  .pane { border: 0.03rem solid transparent; }
   /* The note keeps its own line breaks and wraps within the width; its box runs from the top of its
      first line's capitals to its last line's baseline, so that the card's padding is even. */
   .words { white-space: pre-line; overflow-wrap: break-word; text-box: trim-both cap alphabetic; }
@@ -212,7 +211,6 @@
   <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
   <string key="颜色">Color</string>
   <string key="样式">Style</string>
-  <string key="毛玻璃">Frosted glass</string>
   <string key="纯文字">Plain text</string>
   <string key="文字颜色">Text color</string>
   <string key="模糊">Blur</string>
@@ -236,13 +234,11 @@
   <string key="垂直内边距">Vertical padding</string>
   <string key="显示内容">Content</string>
   <string key="排版">Layout</string>
-  <string key="卡片">Cards</string>
+  <string key="卡片">Card</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
   <string key="便签">Note</string>
   <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">Shows one note shared on this computer, on the sign-in screen at startup and every user's lock screen.</string>
-  <string key="毛玻璃和纯文字样式中的文字颜色。">The text color in the Frosted glass and Plain text styles.</string>
-  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">The Paper and Frosted glass styles come with their own card and do not use the background plate.</string>
   <string key="纸张">Paper</string>
   <string key="纸张颜色">Paper color</string>
   <string key="白色">White</string>
@@ -254,29 +250,29 @@
   <string key="将纸张略微倾斜放置。">Places the paper slightly tilted.</string>
   <string key="胶带">Tape</string>
   <string key="在纸张顶部显示一段胶带。">Shows a piece of tape at the top of the paper.</string>
-  <string key="卡片颜色">Card color</string>
-  <string key="卡片不透明度">Card opacity</string>
   <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">Blurs the picture beneath the card; at 0 it is not blurred. Relative to the component's size.</string>
   <string key="署名">Signature</string>
   <string key="显示在「数据」页填写的署名；未填写时不显示。">Shows the signature written on the Component data page; not shown when none is written.</string>
   <string key="更新时间">Update time</string>
   <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">Shows when the note was first shown on the lock screen or the sign-in screen at startup after its content changed.</string>
   <string key="自动时便签内容左对齐，署名右对齐。">With Auto, the note is left-aligned and the signature right-aligned.</string>
-  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">The note's text wraps automatically within this width; in the Paper and Frosted glass styles it is also the card's width. Relative to the component's size.</string>
   <string key="纸张样式中使用纸张的文字颜色。">In the Paper style, the paper's text color is used.</string>
   <string key="各行之间的距离，相对于本段文字的字号。">The distance between lines, relative to this text's font size.</string>
   <string key="与便签内容的距离，相对于组件大小。">The distance from the note's text, relative to the component's size.</string>
-  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">The corner radius of the card in the Paper and Frosted glass styles, relative to the component's size.</string>
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">The distance from the text to the left and right edges of the card, relative to the component's size.</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">The distance from the text to the top and bottom edges of the card, relative to the component's size.</string>
   <string key="便签内容">Note text</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">A note for everyone who uses this computer, shown on the sign-in screen at startup and on each user's lock screen.</string>
   <string key="上午 {time}">{time} AM</string>
   <string key="下午 {time}">{time} PM</string>
   <string key="更新于 {time}">Updated {time}</string>
   <string key="昨天更新">Updated yesterday</string>
   <string key="{count} 天前更新" one="Updated {count} day ago">Updated {count} days ago</string>
   <string key="—— {name}">— {name}</string>
+  <string key="卡片和纯文字样式中的文字颜色。">The text color in the Card and Plain text styles.</string>
+  <string key="纸张和卡片样式不使用背景底板；卡片的材质在「属性 › 卡片材质」中设置。">The Paper and Card styles do not use the background plate; the card's material is set in Properties › Card material.</string>
+  <string key="便签内容在此宽度内自动换行；纸张和卡片样式中也是卡片的宽度。相对于组件大小。">The note's text wraps within this width, which is also the card's width in the Paper and Card styles. Relative to the component's size.</string>
+  <string key="纸张和卡片样式的圆角，相对于组件大小。">How round the corners are in the Paper and Card styles, relative to the component's size.</string>
+  <string key="卡片材质">Card material</string>
 </strings>
 
 <strings lang="ja">
@@ -284,7 +280,6 @@
   <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
   <string key="颜色">色</string>
   <string key="样式">スタイル</string>
-  <string key="毛玻璃">すりガラス</string>
   <string key="纯文字">テキストのみ</string>
   <string key="文字颜色">文字の色</string>
   <string key="模糊">ぼかし</string>
@@ -313,8 +308,6 @@
   <string key="外围阴影">外側の影</string>
   <string key="便签">メモ</string>
   <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">このコンピューターで共有するメモを表示します。起動時のサインイン画面と各ユーザーのロック画面に表示されます。</string>
-  <string key="毛玻璃和纯文字样式中的文字颜色。">すりガラスとテキストのみのスタイルでの文字色です。</string>
-  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙とすりガラスのスタイルには専用のカードがあるため、背景プレートは使われません。</string>
   <string key="纸张">紙</string>
   <string key="纸张颜色">紙の色</string>
   <string key="白色">白</string>
@@ -326,29 +319,29 @@
   <string key="将纸张略微倾斜放置。">紙を少し傾けて配置します。</string>
   <string key="胶带">テープ</string>
   <string key="在纸张顶部显示一段胶带。">紙の上部にテープを表示します。</string>
-  <string key="卡片颜色">カードの色</string>
-  <string key="卡片不透明度">カードの不透明度</string>
   <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">カードの下の画面をぼかします。0 にするとぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="署名">署名</string>
   <string key="显示在「数据」页填写的署名；未填写时不显示。">[コンポーネント データ] ページで入力した署名を表示します。入力されていない場合は表示されません。</string>
   <string key="更新时间">更新日時</string>
   <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">メモの内容が変更された後、最初にロック画面または起動時のサインイン画面に表示された日時を表示します。</string>
   <string key="自动时便签内容左对齐，署名右对齐。">自動の場合、メモの内容は左揃え、署名は右揃えになります。</string>
-  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">メモの内容はこの幅で自動的に折り返されます。紙とすりガラスのスタイルでは、カードの幅にもなります。コンポーネントのサイズを基準とします。</string>
   <string key="纸张样式中使用纸张的文字颜色。">紙のスタイルでは、紙の文字色が使われます。</string>
   <string key="各行之间的距离，相对于本段文字的字号。">行どうしの間隔です。このテキストのフォント サイズを基準とします。</string>
   <string key="与便签内容的距离，相对于组件大小。">メモの内容との間隔です。コンポーネントのサイズを基準とします。</string>
-  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">紙とすりガラスのスタイルのカードの角の丸みです。コンポーネントのサイズを基準とします。</string>
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字からカードの左右の端までの距離です。コンポーネントのサイズを基準とします。</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字からカードの上下の端までの距離です。コンポーネントのサイズを基準とします。</string>
   <string key="便签内容">メモの内容</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">このコンピューターを使うすべての人に向けたメモです。起動時のサインイン画面と、各ユーザーのロック画面に表示されます。</string>
   <string key="上午 {time}">午前 {time}</string>
   <string key="下午 {time}">午後 {time}</string>
   <string key="更新于 {time}">{time} に更新</string>
   <string key="昨天更新">昨日更新</string>
   <string key="{count} 天前更新">{count} 日前に更新</string>
   <string key="—— {name}">—— {name}</string>
+  <string key="卡片和纯文字样式中的文字颜色。">カードとテキストのみのスタイルでの文字色です。</string>
+  <string key="纸张和卡片样式不使用背景底板；卡片的材质在「属性 › 卡片材质」中设置。">紙とカードのスタイルでは背景プレートは使われません。カードのマテリアルは「プロパティ › カードのマテリアル」で設定します。</string>
+  <string key="便签内容在此宽度内自动换行；纸张和卡片样式中也是卡片的宽度。相对于组件大小。">メモの内容はこの幅で自動的に折り返されます。紙とカードのスタイルでは、カードの幅にもなります。コンポーネントのサイズを基準とします。</string>
+  <string key="纸张和卡片样式的圆角，相对于组件大小。">紙とカードのスタイルの角の丸みです。コンポーネントのサイズを基準とします。</string>
+  <string key="卡片材质">カードのマテリアル</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -356,7 +349,6 @@
   <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
   <string key="颜色">顏色</string>
   <string key="样式">樣式</string>
-  <string key="毛玻璃">毛玻璃</string>
   <string key="纯文字">純文字</string>
   <string key="文字颜色">文字顏色</string>
   <string key="模糊">模糊</string>
@@ -385,8 +377,6 @@
   <string key="外围阴影">外圍陰影</string>
   <string key="便签">便條</string>
   <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">顯示一則本機共用的便條，開機登入畫面和各使用者的鎖定畫面上都能看到。</string>
-  <string key="毛玻璃和纯文字样式中的文字颜色。">毛玻璃和純文字樣式中的文字顏色。</string>
-  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙張和毛玻璃樣式帶有自己的卡片，不使用背景底板。</string>
   <string key="纸张">紙張</string>
   <string key="纸张颜色">紙張顏色</string>
   <string key="白色">白色</string>
@@ -398,29 +388,29 @@
   <string key="将纸张略微倾斜放置。">將紙張略微傾斜放置。</string>
   <string key="胶带">膠帶</string>
   <string key="在纸张顶部显示一段胶带。">在紙張頂部顯示一段膠帶。</string>
-  <string key="卡片颜色">卡片顏色</string>
-  <string key="卡片不透明度">卡片不透明度</string>
   <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面；為 0 時不模糊。相對於元件大小。</string>
   <string key="署名">署名</string>
   <string key="显示在「数据」页填写的署名；未填写时不显示。">顯示在「資料」頁填寫的署名；未填寫時不顯示。</string>
   <string key="更新时间">更新時間</string>
   <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">顯示便條內容更改後首次在鎖定畫面或開機登入畫面上顯示的時間。</string>
   <string key="自动时便签内容左对齐，署名右对齐。">自動時便條內容靠左對齊，署名靠右對齊。</string>
-  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">便條內容在此寬度內自動換行；紙張和毛玻璃樣式中也是卡片的寬度。相對於元件大小。</string>
   <string key="纸张样式中使用纸张的文字颜色。">紙張樣式中使用紙張的文字顏色。</string>
   <string key="各行之间的距离，相对于本段文字的字号。">各行之間的距離，相對於本段文字的字型大小。</string>
   <string key="与便签内容的距离，相对于组件大小。">與便條內容的距離，相對於元件大小。</string>
-  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">紙張和毛玻璃樣式的卡片圓角，相對於元件大小。</string>
   <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字到卡片左右邊緣的距離，相對於元件大小。</string>
   <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字到卡片上下邊緣的距離，相對於元件大小。</string>
   <string key="便签内容">便條內容</string>
-  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">寫給使用此電腦的每個人的便條，顯示在開機登入畫面和每位使用者的鎖定畫面上。</string>
   <string key="上午 {time}">上午 {time}</string>
   <string key="下午 {time}">下午 {time}</string>
   <string key="更新于 {time}">更新於 {time}</string>
   <string key="昨天更新">昨天更新</string>
   <string key="{count} 天前更新">{count} 天前更新</string>
   <string key="—— {name}">—— {name}</string>
+  <string key="卡片和纯文字样式中的文字颜色。">卡片和純文字樣式中的文字顏色。</string>
+  <string key="纸张和卡片样式不使用背景底板；卡片的材质在「属性 › 卡片材质」中设置。">紙張和卡片樣式不使用背景底板；卡片的材質在「屬性 › 卡片材質」中設定。</string>
+  <string key="便签内容在此宽度内自动换行；纸张和卡片样式中也是卡片的宽度。相对于组件大小。">便條內容在此寬度內自動換行；紙張和卡片樣式中也是卡片的寬度。相對於元件大小。</string>
+  <string key="纸张和卡片样式的圆角，相对于组件大小。">紙張和卡片樣式的圓角，相對於元件大小。</string>
+  <string key="卡片材质">卡片材質</string>
 </strings>
 
 <strings lang="ko">

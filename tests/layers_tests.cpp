@@ -309,7 +309,7 @@ TEST(LayersStandAmongTheComponentsOfAThemeXml) {
     // A theme of a later format is for a newer AnimeLogon.
     theme::Theme later;
     bool newer = false;
-    CHECK(!theme::Parse(Xml(Clock("a"), "4"), theme::Form::Installed, &later, nullptr, &newer) && newer);
+    CHECK(!theme::Parse(Xml(Clock("a"), "5"), theme::Form::Installed, &later, nullptr, &newer) && newer);
 }
 
 TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {
@@ -719,7 +719,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     const std::vector<uint8_t> now = p.Pack(xml, {hills, girl});
     const size_t at = xml.find("format=\"3\"");
     CHECK(at != std::string::npos);
-    xml.replace(at, 10, "format=\"4\" depth=\"new\"");
+    xml.replace(at, 10, "format=\"5\" depth=\"new\"");
     const std::vector<uint8_t> next = p.Pack(xml, {hills, girl});
     CHECK(p.Stage(now, &dir).ok && p.Stage(next, &dir).error == newer);
     for (const char *name : {"depths/girl.png", "layers/girl.exr", "layers/GIRL.png", "theme.xmlx/l.png"}) {
@@ -737,7 +737,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     CHECK(p.Stage(packed(now), &dir).error == compressed && p.Stage(packed(next), &dir).error == newer);
     // Cut short, or its theme.xml damaged: no package at all.
     std::vector<uint8_t> broken = changed(next, "layers/girl.png", "depths/girl.png");
-    const std::string format = "format=\"4\"";
+    const std::string format = "format=\"5\"";
     *std::search(broken.begin(), broken.end(), format.begin(), format.end()) = 'F';
     CHECK(p.Stage(broken, &dir).error == invalid);
     broken = next;

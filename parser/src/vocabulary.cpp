@@ -458,7 +458,8 @@ void AddSettings(std::vector<ElementWord> *out) {
             words.push_back(Several(L"without", L"Fields left off the page, apart by spaces. Each keeps the value its attribute gives.", {L"format", L"pattern", L"language"}));
         if (style || backdrop) {
             const std::wstring on = L"<toggle id=\"on\" label=\"On\" default=\"true\"/>\n";
-            words.push_back(In(W(L"toggle", backdrop ? L"The <toggle> its row shows as its switch; there is no backdrop while it is off." : L"The <toggle> its row shows as its switch.",
+            words.push_back(In(W(L"toggle", backdrop ? L"The <toggle> its row shows as its switch; there is no backdrop while it is off. Or {Settings.look == \"card\"}, an option of a <choice>: it is on the page, and drawn, while that is chosen."
+                                                     : L"The <toggle> its row shows as its switch.",
                                  L"{Settings.on}"),
                                InSettings(on + tag + L"@/>")));
             words.push_back(Several(L"without", L"Fields left off the page, apart by spaces. Each keeps the value its attribute gives.",
@@ -470,8 +471,10 @@ void AddSettings(std::vector<ElementWord> *out) {
                                  L"{Settings.ink}"),
                                InSettings(L"<color id=\"ink\" label=\"Ink\" default=\"#FFFFFF\"/>\n" + tag + L"@/>")));
             words.push_back(W(L"glow-reach", L"How far a glow goes past the element: a share of its height, a share of its width, and em.", L"0.4 0.3 1.5"));
-            words.push_back(Choose(L"around", L"What a plate goes round: the element's box, or also what it holds that stands out beside it, such as a hung AM/PM.", {L"box", L"content"}));
-            words.push_back(W(L"sheen", L"How strong the light from the top of the plate is, 0 to 1; by default as the fill has it.", L"0.07"));
+            words.push_back(Choose(L"around", L"What a plate goes round: the element's box, or also what it holds that stands out beside it, such as a hung AM/PM; or element: "
+                                              L"it is the element itself, as large as its border box and with its corners.", {L"box", L"content", L"element"}));
+            words.push_back(W(L"sheen", L"How strong the light from the top of the plate is, 0 to 1, and after it the materials that is for, if not for all; by default as the material has it.",
+                              L"0.07 acrylic"));
         }
         for (const skin::PresetField &f : skin::PresetFields(r.name)) {
             std::wstring name = f.id;

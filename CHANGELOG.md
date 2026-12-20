@@ -13,9 +13,18 @@ Changes merged into the develop branch for the next release.
 
 - When a time period of the rotation begins or ends while the lock screen is showing, the lock screen fades to that period's theme without being unlocked first. Displays whose theme stays the same are not affected. The change waits until nobody is using the mouse, the keyboard or the touch screen, and for an hour after somebody last used a web wallpaper or a component with a frontend script.
 
+- **Theme material**, above the wake transition on a theme's page and under **Theme settings** in the Editor, sets what the background plates of all the theme's components are made of: acrylic, clear glass, liquid glass, light acrylic or a solid color. A plate whose own material has been chosen keeps it. Themes have none until one is chosen, so they look the same as before. A theme package with a theme material needs this version or later.
+
 ### Components
 
+- The cards of the **Flip clock**, **Date card**, **Note** and **Cover card**, the dial of the **Analog clock** and the disc in the middle of the **Ring spectrum** can now be made of any material, liquid glass included. Their default look is the same, and what was set for them before is kept.
 - **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
+- A background plate's **Fill** is now called **Material**. The six choices there were look the same as before.
+- New material: **Liquid glass**, clear glass whose edge bends and catches light. **Refraction**, **Bevel width** and **Dispersion** set how the edge bends what is under it; the outline's settings set the light on it.
+
+### Component data
+
+- The page shows far less explanatory text. What a component's author explains is behind the information icon beside its name, and an item without a date shows a calendar icon while it is pointed at. The handle that puts a list's items in order now appears when an item is pointed at.
 
 ### Fixed
 
@@ -26,6 +35,14 @@ Changes merged into the develop branch for the next release.
 ### For creators
 
 - An engine can be told to stop while the lock screen stays up, as another theme may now take its place there. A program a plugin runs outside AnimeLogon's job should leave then too; [the engine's reference](skills/animelogon-plugins/reference/engine.md) says how to tell.
+- `<backdrop>` takes `fill="liquid"`, with `refraction`, `bevel`, `dispersion` and `glass-tint` ([reference](skills/animelogon-components/reference/format-2.md#settings-backdrop)). Earlier versions do not accept a component that writes these.
+- A `<backdrop>` can be the card, dial or disc a component lays out (`around="element"`), hold materials of the component's own (`<option>`) and belong to one option of a choice (`toggle={Settings.look == "card"}`). Its `sheen` can be limited to the materials named after the number. Earlier versions do not accept a component that writes these ([reference](skills/animelogon-components/reference/format-2.md#settings-backdrop)).
+- `theme.xml` has `<material ref="liquid"/>`, in the new theme format 4 ([reference](skills/animelogon-components/reference/theme-package.md)). A component's ready-made `fill` takes the theme's material without any change to the component.
+- On the Component data page, a module's `detail` and a `<note>` without a web address are shown from an information icon instead of being written out, so a label should say by itself what to fill in.
+
+### License
+
+- AnimeLogon is now under the Mozilla Public License 2.0 with the Commons Clause. Using, modifying and sharing it free of charge remains permitted, including within companies; selling it, or a product or service whose value comes entirely or substantially from it, is not. Components made from the built-in ones or from the component guide may still be sold. The plug-in guide is now under the MIT License, like the component and scene guides. Earlier releases keep the license they were published under ([Licenses](documentation/licenses.md)).
 
 ## 1.3.0
 

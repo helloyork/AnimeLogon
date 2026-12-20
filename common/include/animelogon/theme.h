@@ -7,6 +7,7 @@
 //     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" focus="0.3,0.4" brightness="0.7" blur="1.5" crossfade="1"/>
 //     <wake style="slide" duration="0.8"/>
 //     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6" crossfade="2"/>
+//     <material ref="liquid"/>
 //     <greeting volume="0.8">
 //       <sound ref="5d41402abc4b2a76b9719d911017c592ae2b9c1f5b4d8e1a3c5d7e9f0a1b2c3d"/>
 //     </greeting>
@@ -53,6 +54,11 @@
 //   `name`, only in a package, is what the sound is shown as once imported (1 to 128 characters; the
 //   file's name without it). `volume`, from 0 to 1, 1 without it. Without <greeting>, the theme's
 //   scene's suggestion, or no greeting. Only in format 2.
+// - <material ref>, at most once: what the plates of the theme's components are made of, where neither the
+//   theme nor the person has set a component's own: a material's name (material.h), a lowercase letter and
+//   then up to 31 lowercase letters, digits and -. One this version does not have, or one that is chosen for
+//   each plate (a gradient, a picture), changes nothing. Without it each component's plates are of its own
+//   default. Only in format 4.
 // - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
 //   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
 //   twice. They are drawn in the order written, so a later one covers an earlier one.
@@ -75,7 +81,8 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 3 for a theme with a <layer>, which AnimeLogon 1.2 and earlier do not read and say needs a
+// - `format` is 4 for a theme with a <material>, which AnimeLogon 1.3 and earlier do not read and say needs a newer
+//   AnimeLogon; otherwise 3 for a theme with a <layer>, which AnimeLogon 1.2 and earlier do not read and say needs a
 //   newer AnimeLogon; otherwise 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
 //   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads.
@@ -196,6 +203,7 @@ struct Theme {
     std::vector<std::wstring> musicNames;
     float musicVolume = 1.0f;
     float musicCrossfade = kCrossfadeDefault;  // seconds a music file's loop crossfades over, 0 for a cut
+    std::wstring material;  // what its components' plates are made of (<material>); empty for each component's own
     Greeting greeting;  // the theme's own; settings.ini's greeting overrides are applied by greeting.h, not Edited
     // The stack over the wallpaper, from the bottom up: the components, and the layers among them, each
     // where its `over` says, never lower than the layer before it.
@@ -211,7 +219,7 @@ struct Theme {
     std::vector<std::wstring> Stack() const;
 };
 
-// `newer` is set when the file is refused only because its format is newer than 3, so the
+// `newer` is set when the file is refused only because its format is newer than 4, so the
 // settings app can say that this theme needs a newer AnimeLogon.
 bool Parse(std::string_view utf8, Form form, Theme *theme, std::wstring *error, bool *newer = nullptr);
 // The theme as it is stored or packed: written afresh, so nothing unchecked survives. Sets are
@@ -220,6 +228,8 @@ bool Parse(std::string_view utf8, Form form, Theme *theme, std::wstring *error, 
 std::string Normalize(const Theme &theme);
 
 bool IsInstanceId(const std::wstring &id);
+// A material's name by its shape alone, whether this version has it or not.
+bool IsMaterialName(const std::wstring &name);
 // A setting id or an adjustment key, by shape alone: also a format 2 panel's own placements, which
 // format 1's panels do not have (p<n>.width, .height, .rotate, .rotate-x,
 // .rotate-y, .perspective, .plane, .reflection-plane and .delay; alc::IsPlacement).
@@ -277,7 +287,8 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
 // goes directly over the layer before it, so that it covers no component that one does not. With another
 // wallpaper in place of the theme's own it has no layers, which were cut out of that one. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before
-// exporting. Overrides that cannot apply, or instances past kMaxInstances, are reported in
+// exporting. A theme with a material has it among each instance's sets (skin::kThemeMaterial), which Normalize
+// leaves out. Overrides that cannot apply, or instances past kMaxInstances, are reported in
 // `problems` and left out.
 Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<std::wstring> *problems = nullptr);
 

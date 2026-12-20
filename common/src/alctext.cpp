@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "animelogon/i18n.h"
+#include "animelogon/material.h"
 #include "animelogon/text.h"
 
 namespace animelogon::alc {
@@ -500,7 +501,14 @@ std::vector<std::wstring> Texts(const Component &component) {
     AddText(&out, component.name);
     AddText(&out, component.description);
     for (const Setting &s : component.settings) {
-        if (s.readyMade) continue;
+        if (s.readyMade) {
+            // Its words are AnimeLogon's, but for the materials a component adds to its backdrop's.
+            const Group *in = component.FindGroup(s.group);
+            if (in && in->preset == Preset::Backdrop && s.name == L"fill")
+                for (const Option &o : s.options)
+                    if (!material::Find(o.value)) AddText(&out, o.label);
+            continue;
+        }
         AddText(&out, s.label);
         AddText(&out, s.detail);
         for (const Option &o : s.options) AddText(&out, o.label);

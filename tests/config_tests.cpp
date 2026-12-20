@@ -831,7 +831,7 @@ TEST(ImportPackageChecksAndStages) {
                .empty());
     CHECK(!error(Package(PackageTheme(L"default", {}), {{"wallpaper.png", L"", png}})).empty());
     // A newer format asks for a newer AnimeLogon.
-    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"4\" name=\"Later\"/>")}};
+    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"5\" name=\"Later\"/>")}};
     std::vector<uint8_t> newerZip;
     package::WriteToMemory(newer, &newerZip, nullptr);
     CHECK(error(newerZip).find(L"新版") != std::wstring::npos);
@@ -883,6 +883,7 @@ TEST(ExportBakesOverridesAndIsDeterministic) {
     o.instances[L"clock"].values[L"p1.l1.t1.weight"] = L"600";
     o.instances[L"clock"].values[L"no-such-setting"] = L"1";  // the clock does not take it
     o.instances[L"small"].visible = false;
+    o.material = L"liquid";
     std::vector<package::Item> items, again;
     std::wstring error;
     CHECK(exporter::Build(r.themeId, s, disk, scratch, &items, &error));
@@ -898,6 +899,8 @@ TEST(ExportBakesOverridesAndIsDeterministic) {
     CHECK(reader.Read(reader.Theme(), package::kMaxXmlBytes, &bytes, nullptr));
     CHECK(theme::Parse(Text(bytes), theme::Form::Package, &th, nullptr));
     CHECK(th.fit == Scaling::Stretch && th.wallpaper == L"wallpaper.png");
+    // What its plates are made of is the theme's, said once, in the format that has it.
+    CHECK(th.material == L"liquid" && Text(bytes).find("format=\"4\"") != std::string::npos && Text(bytes).find('@') == std::string::npos);
     const theme::Instance *clock = th.Find(L"clock");
     // 1.0's key for the time's weight goes out as the clock's own.
     CHECK(clock && clock->ref == L"clock" && clock->sets == (skin::Values{{L"color", L"#FFD27F"}, {L"time.weight", L"600"}}));
@@ -918,6 +921,8 @@ TEST(ExportBakesOverridesAndIsDeterministic) {
     store::PackageResult back2;
     CHECK(store::CommitPackage(t, dir, &back2) == commit::kOk);
     CHECK(back2.wallpaperReused && back2.wallpaperId == r.wallpaperId && back2.componentsReused.size() == 2);
+    theme::Theme installed;
+    CHECK(disk.LoadTheme(back2.themeId, &installed, nullptr) && installed.material == L"liquid");
 
     // The built-in theme on the built-in wallpaper packs no files.
     Settings plain;

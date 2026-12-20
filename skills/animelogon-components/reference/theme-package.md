@@ -38,7 +38,8 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
   any of these they call damaged. A theme with a `<layer>`, or with a component whose panel is tilted, fitted
   by its corners or delayed (`p1.rotate-x`, `p1.rotate-y`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`,
-  `p1.delay`), says `3`: AnimeLogon 1.2 and earlier do not read it, and say that it needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  `p1.delay`), says `3`: AnimeLogon 1.2 and earlier do not read it, and say that it needs a newer AnimeLogon. A
+  theme with `<material>` says `4`, which AnimeLogon 1.3 and earlier do not read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
   wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its
@@ -99,6 +100,12 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   - `volume`: 0 to 1, default 1.
   - Without `<greeting>`, the theme has no greeting (or what a scene wallpaper suggests). The person can
     turn it on or off, change its volume, and add or remove sounds for the theme in AnimeLogon.
+- `<material ref>`, at most once, format 4 only: what the background plates of the theme's components are made of,
+  where the theme does not set it for a component with a `<set>` (`backdrop.fill` for most) and the person has
+  not chosen it. `ref` is `acrylic`, `clear`, `liquid`, `light` or `color`
+  ([Background plate](format-2.md#settings-backdrop)). `gradient` and `picture`, whose colors and picture are chosen for
+  each plate, and a name this version does not know change nothing. Without `<material>`, each component's plates
+  are as the component says. The person can choose another, or none, for the theme in AnimeLogon.
 - `<component id ref visible?>`, up to 64.
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice

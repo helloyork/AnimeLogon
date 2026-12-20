@@ -41,8 +41,11 @@ struct BackdropBoxes {
     // A panel's <backdrop/> that writes no fill and whose new settings are as they come is not these boxes but
     // the panel's own (skin::ReadBackdrop), pixel for pixel what it was when that was all there was.
     bool panels = false;
+    // They are the element itself (around="element"): as large as its border box, with its corners and its
+    // background-clip, and an edge as wide as its border, where it has one, until the person sets the width.
+    bool itself = false, bordered = false;
 };
-// `filled` is Group::filled.
-BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled);
+// `filled` is Group::filled, `edge` how wide its outline is until the person says otherwise, in em.
+BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled, double edge = 0.0625);
 
 }  // namespace animelogon::alc
