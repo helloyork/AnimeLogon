@@ -8,6 +8,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 已经合入 develop 分支、将随下一个版本发布的变化。
 
+### 安装
+
+- 安装程序和 AnimeLogon 的程序有了代码签名：安装时请求管理员权限的窗口显示已验证的发布者，不再是「未知发布者」。新版本刚发布、下载量还少时，Windows 仍可能提示「Windows 已保护你的电脑」。
+
 ## 1.4.0
 
 2026-12-20 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.4.0)

@@ -190,6 +190,22 @@ if(payload_web_machines)
     list(APPEND payload_targets web)
 endif()
 add_dependencies(installer ${payload_targets})
+# The same programs without install.exe, and the list of them, one path a line, with the ARM64
+# build's when install.exe carries those: a release signs them between building the two
+# (.github/workflows/release.yml). Only what this project compiles is listed. WebView2's loader has
+# Microsoft's signature already, and the CEF runtime's files stay as its makers ship them.
+add_custom_target(installed_programs)
+add_dependencies(installed_programs ${payload_targets})
+set(payload_own "")
+foreach(target IN LISTS payload_targets)
+    string(APPEND payload_own "$<TARGET_FILE:${target}>\n")
+    if(payload_arm64_dir AND target STREQUAL "web")
+        string(APPEND payload_own "${payload_arm64_dir}/web/$<TARGET_FILE_NAME:web>\n")
+    elseif(payload_arm64_dir)
+        string(APPEND payload_own "${payload_arm64_dir}/$<TARGET_FILE_NAME:${target}>\n")
+    endif()
+endforeach()
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/installed_programs.txt CONTENT "${payload_own}")
 if(payload_packed_outputs)
     add_custom_target(payload_packed DEPENDS ${payload_packed_outputs})
     add_dependencies(payload_packed ${payload_targets})

@@ -8,10 +8,23 @@ name: Release
 # `gh workflow run release.yml --ref develop`), it is a rehearsal: the same builds and packaging,
 # with the version read from CMakeLists.txt and the suffix -rehearsal, and the files kept as the
 # run's artifact for a week instead of going to a release. Nothing is published.
+#
+# A release is signed with Azure Artifact Signing: the programs this project compiles, for both
+# architectures, then the setup program that carries them. The x64 job, which signs, runs in the
+# environment `release` and waits there until a reviewer approves it. Azure takes the run's own
+# OpenID Connect token for that environment, so there is no signing key or password to keep. The
+# environment's secrets AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID say which
+# identity signs. A rehearsal is not signed unless it is run with `sign` (-f sign=true): then it
+# waits for the same approval and signs with a test certificate, which Windows does not trust.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the test certificate (waits for approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -107,7 +120,15 @@ jobs:
     needs: arm64
     runs-on: windows-latest
     timeout-minutes: 60
+    # No environment, and so no approval, when nothing is signed.
+    environment: ${{ (github.event_name == 'push' || inputs.sign) && 'release' || '' }}
+    permissions:
+      contents: write
+      id-token: write
     env:
+      SIGN: ${{ github.event_name == 'push' || inputs.sign }}
+      # The certificate profiles of the signing account.
+      PROFILE: ${{ github.event_name == 'push' && 'animelogon-release' || 'animelogon-test' }}
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.arm64.outputs.version }}
       SUFFIX: ${{ needs.arm64.outputs.suffix }}
@@ -131,13 +152,63 @@ jobs:
           path: cef-downloads
           key: cef-x64-${{ hashFiles('cmake/CefRuntime.cmake') }}
 
-      - name: Build
+      # Everything install.exe carries, and the list of the programs to sign (installer/CMakeLists.txt).
+      - name: Build the programs
+        id: programs
         run: |
           $arm64 = (Resolve-Path arm64-release).Path
           cmake --preset x64 -DBUILD_TESTING=OFF "-DANIMELOGON_BUILD=${{ github.run_number }}" "-DANIMELOGON_VERSION_SUFFIX=$env:SUFFIX" "-DANIMELOGON_ARM64_PAYLOAD_DIR=$arm64" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset x64-release --target installed_programs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = Get-Content build/x64/installer/Release/installed_programs.txt | Where-Object { $_ } | ForEach-Object { (Resolve-Path $_).Path }
+          $files
+          "files<<END`n$($files -join "`n")`nEND" >> $env:GITHUB_OUTPUT
+
+      - name: Sign the programs
+        if: env.SIGN == 'true'
+        uses: ./.github/actions/sign
+        with:
+          files: ${{ steps.programs.outputs.files }}
+          profile: ${{ env.PROFILE }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # install.exe packs the programs as they are now, signed.
+      - name: Build the setup program
+        run: |
           cmake --build --preset x64-release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Sign the setup program
+        if: env.SIGN == 'true'
+        uses: ./.github/actions/sign
+        with:
+          files: ${{ github.workspace }}\build\x64\bin\Release\install.exe
+          profile: ${{ env.PROFILE }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The programs are looked at again after the setup program was built: one linked anew by that
+      # build would have gone into it unsigned. Each signature needs a timestamp, since the
+      # certificates are valid for a few days only. Windows trusts the release's certificate and not
+      # the test one, whose signatures are only checked to be there and to match their files.
+      - name: Check the signatures
+        if: env.SIGN == 'true'
+        env:
+          PROGRAMS: ${{ steps.programs.outputs.files }}
+        run: |
+          $accepted = if ($env:PROFILE -eq 'animelogon-release') { @('Valid') } else { @('Valid', 'NotTrusted', 'UnknownError') }
+          $wrong = 0
+          foreach ($file in @($env:PROGRAMS -split "`r?`n" | Where-Object { $_ }) + (Resolve-Path build/x64/bin/Release/install.exe).Path) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            $good = "$($signature.Status)" -in $accepted -and $signature.SignerCertificate -and $signature.TimeStamperCertificate
+            if (-not $good) { $wrong++ }
+            '{0}  {1}  {2}' -f $(if ($good) { 'ok   ' } else { 'WRONG' }), $signature.Status, $file
+          }
+          if ($wrong) { throw "$wrong files are not signed as they should be" }
 
       # One setup program: install.exe carries every file it installs for both architectures, the
       # licences and the web wallpaper runtimes included. Beside it, the programs' symbols of both
