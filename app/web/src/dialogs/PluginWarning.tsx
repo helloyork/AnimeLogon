@@ -2,8 +2,10 @@
 // whether the plugin was picked on the settings page or opened from its file. It is laid out as the
 // confirmation for components that can do more than show things (Capabilities.tsx): for each plugin,
 // what its program can do. A plugin's program runs as SYSTEM on the logon screen, sees what is typed
-// there and can do anything to the computer, and nothing vouches for who made it: its name, version and
-// author are shown as it states them, and said to be unverified. Cancel has the focus; the install
+// there and can do anything to the computer. One AnimeLogon's maintainer signed says so, and that the
+// signature limits nothing; of any other, its name, version and author are shown as it states them, and
+// said to be unverified. A signed plugin is confirmed the same way as any, so that confirming one does
+// not become a habit. Cancel has the focus; the install
 // button stays off until the person ticks that they trust where it comes from. Closing the dialog in
 // any way other than that button installs nothing. The administrator's prompt comes after it
 // (app/src/host.cpp ConfirmPlugins).
@@ -57,10 +59,17 @@ export function PluginWarningDialog({ d }: { d: Extract<DialogState, { kind: 'pl
                       <span className="capability-name">{t('plugin_warning.input')}</span>
                       <span className="t-cap">{t('plugin_warning.input.detail')}</span>
                     </li>
-                    <li>
-                      <span className="capability-name">{t('plugin_warning.source')}</span>
-                      <span className="t-cap selectable">{t('plugin_warning.source.detail', { author: p.author || t('plugin_warning.author_none') })}</span>
-                    </li>
+                    {p.verified ? (
+                      <li>
+                        <span className="capability-name">{t('plugin_warning.verified')}</span>
+                        <span className="t-cap">{t('plugin_warning.verified.detail')}</span>
+                      </li>
+                    ) : (
+                      <li>
+                        <span className="capability-name">{t('plugin_warning.source')}</span>
+                        <span className="t-cap selectable">{t('plugin_warning.source.detail', { author: p.author || t('plugin_warning.author_none') })}</span>
+                      </li>
+                    )}
                   </ul>
                 </section>
               ))}

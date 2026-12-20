@@ -94,6 +94,19 @@ bool CarriesSignature(const std::wstring &path) {
     return read && l.carries;
 }
 
+bool MayCarrySignature(const std::wstring &path) {
+    HANDLE file = OpenToRead(path);
+    if (file == INVALID_HANDLE_VALUE) return true;
+    uint8_t head[4096];
+    DWORD got = 0;
+    LARGE_INTEGER size{};
+    Layout l;
+    const bool read = GetFileSizeEx(file, &size) && ReadFile(file, head, sizeof(head), &got, nullptr) &&
+                      Read(head, got, (ULONGLONG)size.QuadPart, &l);
+    CloseHandle(file);
+    return !read || l.carries;
+}
+
 Held::~Held() {
     if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
 }

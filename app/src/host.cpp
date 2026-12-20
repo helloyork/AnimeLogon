@@ -4333,13 +4333,14 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
     if (!problems.empty()) Problem(problems);
     if (pendingPlugins_.empty()) return;
     // Whatever brings a plugin's program in is warned of first, every time -- a new install and an
-    // update alike -- with what the plugin says of itself, which nothing has verified. The
-    // administrator's prompt comes only once the person has confirmed it.
+    // update alike -- with what the plugin says of itself, and whether AnimeLogon's maintainer signed
+    // it. Signed or not, it is the same confirmation, so that confirming one does not become a habit.
+    // The administrator's prompt comes only once the person has confirmed it.
     json::Writer w;
     w.BeginObject().Member(L"type", L"pluginWarning").Key(L"plugins").BeginArray();
     for (const PendingPlugin &p : pendingPlugins_) {
         w.BeginObject().Member(L"id", p.result.plugin).Member(L"name", p.result.name).Member(L"version", p.result.version);
-        w.Member(L"author", p.result.author).Member(L"previous", p.previous).EndObject();
+        w.Member(L"author", p.result.author).Member(L"previous", p.previous).Member(L"verified", p.result.vouched).EndObject();
     }
     w.EndArray().EndObject();
     Send(w);

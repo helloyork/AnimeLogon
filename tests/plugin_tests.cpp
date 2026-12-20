@@ -1,10 +1,11 @@
 // Plugins (plugin.h): the manifest, the plugin archive and the other archives' refusal of programs
 // (package.h), the elevated helper's install, in-place upgrade and removal (store.h), and the check
-// an installed plugin passes before its program starts. Plugins are not signed: a plugin.sig that
-// earlier plugins carry is taken and ignored.
+// an installed plugin passes before its program starts, and who vouches for a plugin: a plugin.sig by
+// one of the maintainer's keys, or a plugin.xml the build knows.
 #include "check.h"
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <sddl.h>
 
 #include <algorithm>
@@ -123,6 +124,41 @@ bool Checks(std::vector<uint8_t> archive, std::wstring *why = nullptr) {
 }
 
 bool Contains(const std::wstring &text, const wchar_t *part) { return text.find(part) != std::wstring::npos; }
+
+// A P-256 key made for a test, as the maintainer's keys are made (tools/plugin_sign.cpp), and its
+// signatures of plugin.xml.
+struct TestKey {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_KEY_HANDLE key = nullptr;
+    plugin::Key pub;
+    TestKey() {
+        BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0);
+        BCryptGenerateKeyPair(alg, &key, 256, 0);
+        BCryptFinalizeKeyPair(key, 0);
+        uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
+        ULONG n = 0;
+        BCryptExportKey(key, nullptr, BCRYPT_ECCPUBLIC_BLOB, blob, sizeof(blob), &n, 0);
+        memcpy(pub.x, blob + sizeof(BCRYPT_ECCKEY_BLOB), 32);
+        memcpy(pub.y, blob + sizeof(BCRYPT_ECCKEY_BLOB) + 32, 32);
+    }
+    ~TestKey() {
+        if (key) BCryptDestroyKey(key);
+        if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    }
+    std::vector<uint8_t> Sign(const std::string &xml) const {
+        uint8_t digest[32];
+        BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, (PUCHAR)xml.data(), (ULONG)xml.size(), digest, sizeof(digest));
+        std::vector<uint8_t> sig(64);
+        ULONG n = 0;
+        BCryptSignHash(key, nullptr, digest, sizeof(digest), sig.data(), 64, &n, 0);
+        return sig;
+    }
+    plugin::Trust Trusting() const {
+        plugin::Trust t;
+        t.keys.push_back(pub);
+        return t;
+    }
+};
 
 // plugin::CheckInstalled, saying why when it refuses.
 bool Installed(const std::wstring &dir, plugin::Manifest *m, std::wstring *why) {
@@ -978,12 +1014,17 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     const std::wstring dir = store::In(t, WallpaperDir(id));
     store::PluginResult r;
 
-    // Unsigned, as anyone's plugin is: installed. A plugin.sig it came with is not kept.
+    // By a program without a signature, as this one is, any plugin is installed: one whose plugin.sig
+    // signs nothing too. The plugin.sig it came with is kept beside it, as it came.
     const std::vector<uint8_t> sig(64, 7);
     CHECK(store::CommitPlugin(t, Stage(scratch, Pack(p.Manifest(), &sig, p.files)), &r) == commit::kOk);
     CHECK(r.id == id && r.version == L"1.0.0" && r.previousVersion.empty());
     CHECK(Exists(dir + L"\\engine\\engine.exe") && Exists(dir + L"\\assets\\room.bin") && Exists(dir + L"\\still.png"));
-    CHECK(Exists(dir + L"\\plugin.xml") && !Exists(dir + L"\\plugin.sig") && Exists(dir + L"\\wallpaper.ini"));
+    CHECK(Exists(dir + L"\\plugin.xml") && Exists(dir + L"\\plugin.sig") && Exists(dir + L"\\wallpaper.ini"));
+    {
+        std::vector<uint8_t> kept;
+        CHECK(secure::ReadFileBytes(dir + L"\\plugin.sig", &kept, 64) && kept == sig);
+    }
     CHECK(scratch::ReadText(dir + L"\\assets\\room.bin", 1024) == "the room");
     const std::string xml = p.Manifest();
     CHECK(scratch::ReadText(dir + L"\\plugin.xml", 1 << 20) == xml);
@@ -1281,6 +1322,83 @@ TEST(PluginInstalledIsHeldToWhatWasInstalled) {
     const std::string ini = ToUtf8(SerializeWallpaperInfo(info));
     scratch::WriteFileBytes(dir + L"\\wallpaper.ini", ini.data(), ini.size());
     CHECK(!plugin::CheckInstalled(dir, &m, &why) && Contains(why, L"install it again"));
+}
+
+TEST(PluginSignatureVouches) {
+    const FakePlugin p;
+    const std::string xml = p.Manifest();
+    const TestKey key, other;
+    const std::vector<uint8_t> good = key.Sign(xml), stranger = other.Sign(xml);
+    const plugin::Trust trust = key.Trusting();
+    std::wstring why;
+    plugin::Checked c;
+    // Signed by a key the build has: whole, and vouched for.
+    CHECK(plugin::CheckArchiveBytes(Pack(xml, &good, p.files), &c, &why, trust) && c.vouched && c.signature == good);
+    // By another key, by none, or a signature of something else: as whole, and not vouched for.
+    CHECK(plugin::CheckArchiveBytes(Pack(xml, &stranger, p.files), &c, &why, trust) && !c.vouched);
+    CHECK(plugin::CheckArchiveBytes(Packed(p), &c, &why, trust) && !c.vouched && c.signature.empty());
+    FakePlugin changed = p;
+    changed.version = "1.0.1";
+    CHECK(plugin::CheckArchiveBytes(Pack(changed.Manifest(), &good, p.files), &c, &why, trust) && !c.vouched);
+    std::vector<uint8_t> flipped = good;
+    flipped[10] ^= 1;
+    CHECK(plugin::CheckArchiveBytes(Pack(xml, &flipped, p.files), &c, &why, trust) && !c.vouched);
+    // Known by its plugin.xml, as the plugins released before signing are: vouched for without one.
+    plugin::Trust known;
+    known.known.push_back(Sha256Of(xml.data(), xml.size()));
+    CHECK(plugin::CheckArchiveBytes(Packed(p), &c, &why, known) && c.vouched);
+    // Withdrawn: not vouched for, signed or known.
+    plugin::Trust withdrawn = trust;
+    withdrawn.known = known.known;
+    withdrawn.withdrawn = known.known;
+    CHECK(plugin::CheckArchiveBytes(Pack(xml, &good, p.files), &c, &why, withdrawn) && !c.vouched);
+    // A hash that is not plugin.xml's is not believed.
+    const std::vector<uint8_t> bytes(xml.begin(), xml.end());
+    CHECK(plugin::Vouched(bytes, Sha256Of(bytes.data(), bytes.size()), {}, known));
+    CHECK(!plugin::Vouched(bytes, known.known[0].substr(0, 63) + L"0", {}, known));
+    // The build's own list holds no plugin made here.
+    CHECK(plugin::CheckArchiveBytes(Pack(xml, &good, p.files), &c, &why) && !c.vouched);
+    for (const std::wstring &sha : plugin::Maintainer().known) CHECK(sha.size() == 64);
+}
+
+TEST(PluginInstalledIsHeldToItsSignatureWhenAsked) {
+    const std::wstring scratch = ScratchDir();
+    paths::UseSandbox(scratch + L"\\");
+    struct Leave {
+        std::wstring dir;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(dir);
+        }
+    } leave{scratch};
+    scratch::PlainTarget t(scratch + L"\\data");
+    FakePlugin p;
+    const std::string xml = p.Manifest();
+    const TestKey key;
+    const std::vector<uint8_t> sig = key.Sign(xml);
+    const plugin::Trust trust = key.Trusting(), none;
+    store::PluginResult r;
+    CHECK(store::CommitPlugin(t, Stage(scratch, Pack(xml, &sig, p.files)), &r) == commit::kOk);
+    const std::wstring dir = store::In(t, WallpaperDir(L"0123456789abcdef"));
+    plugin::Manifest m;
+    std::wstring why;
+    // Asked only of a program that carries a signature: by the plugin.sig kept beside it.
+    CHECK(plugin::CheckInstalled(dir, &m, &why, trust, true));
+    CHECK(!plugin::CheckInstalled(dir, &m, &why, none, true) && why == plugin::kNotVouched);
+    CHECK(plugin::CheckInstalled(dir, &m, &why, none, false));
+    // Its plugin.sig gone, or another put in its place: no longer vouched for.
+    const std::vector<uint8_t> wrong(64, 1);
+    scratch::WriteFileBytes(dir + L"\\plugin.sig", (const char *)wrong.data(), wrong.size());
+    CHECK(!plugin::CheckInstalled(dir, &m, &why, trust, true) && why == plugin::kNotVouched);
+    DeleteFileW((dir + L"\\plugin.sig").c_str());
+    CHECK(!plugin::CheckInstalled(dir, &m, &why, trust, true) && why == plugin::kNotVouched);
+    // Known by its plugin.xml, it needs none.
+    plugin::Trust known;
+    known.known.push_back(Sha256Of(xml.data(), xml.size()));
+    CHECK(plugin::CheckInstalled(dir, &m, &why, known, true));
+    // Withdrawn, it is started by no build.
+    known.withdrawn = known.known;
+    CHECK(!plugin::CheckInstalled(dir, &m, &why, known, false) && Contains(why, L"withdrawn"));
 }
 
 // How long the check takes before an engine starts, which the logon screen waits for: printed, for

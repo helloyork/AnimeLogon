@@ -1731,6 +1731,7 @@
   "package.error.picture_file": "The package's picture file {name} couldn't be read.",
   "package.error.invalid": "This file isn't a valid theme package (.altheme).",
   "plugin.error.invalid": "This file isn't a valid AnimeLogon plug-in (.alplugin), or it isn't made for this version of AnimeLogon.",
+  "plugin.error.unsigned": "This version of AnimeLogon only installs plug-ins signed by its maintainer.",
   "package.error.newer": "This theme needs a newer version of AnimeLogon.",
   "package.error.no_component": "The package lacks the component file {name} that theme.xml names.",
   "package.error.no_wallpaper": "The package lacks the wallpaper file {name} that theme.xml names.",
@@ -2044,6 +2045,8 @@
   "plugin_warning.title_update": "Update plug-ins",
   "plugin_warning.title_update.one": "Update plug-in",
   "plugin_warning.update": "Update",
+  "plugin_warning.verified": "Verified publisher",
+  "plugin_warning.verified.detail": "Signed by AnimeLogon’s maintainer. The signature only shows where the plug-in comes from; it doesn’t limit what the plug-in can do.",
   "plugin_warning.version": "Version {version}",
 
   "preset.save": "Save as preset…",

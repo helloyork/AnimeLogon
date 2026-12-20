@@ -12,7 +12,9 @@ archive, makes a theme for it, covers the lock screen with its still picture, st
 hands the screen over to the engine, which may keep the password screen.
 
 **The engine runs as SYSTEM on the sign-in screen.** It can see what is typed there, passwords
-included, and do anything to the computer. Nothing signs or vouches for a plugin: AnimeLogon warns the
+included, and do anything to the computer. Released builds of AnimeLogon -- the ones that carry a code
+signature -- install and start only plugins signed by AnimeLogon's maintainer; a build you make from
+the source takes any plugin, which is where a plugin of your own runs. Either way AnimeLogon warns the
 person before every install and update, and installs only after they tick that they understand and
 an administrator approves. Write plugins accordingly: do the least you need, read only your own
 files, and never send anything typed on the password screen anywhere.

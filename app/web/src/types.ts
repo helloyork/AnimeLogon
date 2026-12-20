@@ -224,6 +224,7 @@ export interface PluginArriving {
   version: string;
   author: string;
   previous: string;
+  verified: boolean;  // signed by AnimeLogon's maintainer (common/include/animelogon/plugin.h Vouched)
 }
 
 export interface Library {

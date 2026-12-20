@@ -10,13 +10,19 @@ start.
 
 ## Security model
 
-- **Nothing vouches for a plugin.** Anyone can make one. AnimeLogon does not check who made it and
-  does not limit what its program does.
+- **Released builds take only the maintainer's plugins.** A program of AnimeLogon's that carries a
+  code signature installs and starts a plugin only when AnimeLogon's maintainer vouches for it: its
+  `plugin.sig` is a signature of `plugin.xml` by one of the maintainer's keys built into it, or its
+  `plugin.xml` is one the build knows by its SHA-256. Anything else is refused at install, and an
+  installed plugin that is not vouched for shows its still and never starts. A build without a
+  signature, as anyone builds it from the source, takes any plugin. Neither limits what a plugin's
+  program does.
 - **Its program has the whole computer.** On the logon screen the engine runs as SYSTEM, sees what
   is typed on the password screen and can do anything to the computer and every account on it.
 - **The person is warned every time.** Before a plugin is installed, and before every update, the
   settings app shows a warning that says so, with the name, version and author the plugin states,
-  marked as not verified. The install button stays off until the person ticks that they understand;
+  marked as not verified -- or, for a plugin the maintainer signed, that the publisher is verified and
+  that this limits nothing. The install button stays off until the person ticks that they understand;
   Cancel is the default. The administrator's prompt comes after it.
 - **Only one way in.** A plugin comes in only through the settings app's elevated install, into a
   folder only administrators can change. Theme packages (`.altheme`), component packages and the
@@ -26,7 +32,9 @@ start.
   each start of the engine, `plugin.xml` must still hash to it and every file under `engine/` must
   still match it. This catches damage and changes made after installation. It says nothing about
   whether the plugin is safe.
-- **No signature.** A `plugin.sig` from earlier plugins is ignored.
+- **The signature.** `plugin.sig` is ECDSA P-256 over the SHA-256 of `plugin.xml`'s exact bytes, 64
+  bytes, r then s. It is kept beside the installed plugin and checked again before each start. A
+  signature by a key the build does not have counts as none.
 
 ## The archive
 
@@ -35,7 +43,7 @@ An `.alplugin` is a zip file of stored (uncompressed) entries:
 | Entry | Rules |
 |---|---|
 | `plugin.xml` | Exactly one; at most 256 KB; UTF-8. |
-| `plugin.sig` | Optional and ignored; at most 64 bytes. Earlier plugins were signed. |
+| `plugin.sig` | Optional; at most 64 bytes: the maintainer's signature of `plugin.xml` (above). |
 | Every other entry | Exactly the files `plugin.xml` lists, each at most 256 MB, with the size and SHA-256 it lists. |
 
 - At most 512 entries, and at most 1 GB in all.
@@ -88,7 +96,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `id` | 16 lowercase hexadecimal digits, the same in every version. A newer version replaces the installed plugin of the same `id`. `0000000000000001` is AnimeLogon's own. Pick it at random once. |
 | `version` | One to four numbers separated by dots, each at most nine digits (`1`, `1.2`, `1.2.3.4`). Compared number by number: `1.10` is newer than `1.9`, and `1.8` equals `1.8.0`. |
 | `contract` | `1`. |
-| `key` | Optional and ignored. Earlier, signed plugins carry it. |
+| `key` | Optional and ignored: a signature is tried against every key the build has. |
 
 ### Children
 

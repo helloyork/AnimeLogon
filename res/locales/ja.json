@@ -1731,6 +1731,7 @@
   "package.error.picture_file": "テーマ パッケージ内の画像ファイル {name} を読み取れませんでした。",
   "package.error.invalid": "このファイルは有効なテーマ パッケージ (.altheme) ではありません。",
   "plugin.error.invalid": "このファイルは有効な AnimeLogon プラグイン (.alplugin) ではないか、このバージョンの AnimeLogon 用ではありません。",
+  "plugin.error.unsigned": "このバージョンの AnimeLogon は、メンテナーが署名したプラグインのみインストールします。",
   "package.error.newer": "このテーマには新しいバージョンの AnimeLogon が必要です。",
   "package.error.no_component": "theme.xml で指定されたコンポーネント ファイル {name} がテーマ パッケージにありません。",
   "package.error.no_wallpaper": "theme.xml で指定された壁紙ファイル {name} がテーマ パッケージにありません。",
@@ -2044,6 +2045,8 @@
   "plugin_warning.title_update": "プラグインの更新",
   "plugin_warning.title_update.one": "プラグインの更新",
   "plugin_warning.update": "更新",
+  "plugin_warning.verified": "確認済みの発行元",
+  "plugin_warning.verified.detail": "AnimeLogon のメンテナーが署名しています。署名はプラグインの入手元を示すだけで、プラグインの動作を制限するものではありません。",
   "plugin_warning.version": "バージョン {version}",
 
   "preset.save": "プリセットとして保存…",

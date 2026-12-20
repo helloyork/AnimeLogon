@@ -21,6 +21,10 @@ std::wstring Digest(HANDLE file);
 
 // Whether the program at `path` carries a signature. Whether Windows trusts it is not asked.
 bool CarriesSignature(const std::wstring &path);
+// Whether the program at `path` may carry one: false only when it reads as a program that carries
+// none. One that cannot be opened or read counts as signed, for those who ask in order to hold a
+// signed program to more than an unsigned one.
+bool MayCarrySignature(const std::wstring &path);
 
 // A file held open so that nobody can write to it for as long as this lives. It can still be
 // renamed or deleted, as an upgrade does to a file in use.

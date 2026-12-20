@@ -1,6 +1,7 @@
 #include "animelogon/plugin.h"
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/beside.h"
 #include "animelogon/files.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -527,19 +529,37 @@ bool HashFile(const std::wstring &path, uint64_t *bytes, std::wstring *sha, std:
     return !sha->empty();
 }
 
-bool CheckOpened(Checked *c, std::wstring *why) {
+struct Provider {
+    BCRYPT_ALG_HANDLE h = nullptr;
+    explicit Provider(const wchar_t *id) {
+        if (BCryptOpenAlgorithmProvider(&h, id, nullptr, 0) != 0) h = nullptr;
+    }
+    ~Provider() {
+        if (h) BCryptCloseAlgorithmProvider(h, 0);
+    }
+};
+
+bool IsHex64(const std::wstring &s) {
+    if (s.size() != 64) return false;
+    for (wchar_t c : s)
+        if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return false;
+    return true;
+}
+
+bool CheckOpened(Checked *c, std::wstring *why, const Trust &trust) {
     const package::Reader &r = *c->reader;
-    // A plugin.sig, which earlier plugins carry, is left unread: it proves nothing to anyone here.
-    const package::Entry *xml = r.Find("plugin.xml");
+    const package::Entry *xml = r.Find("plugin.xml"), *sig = r.Find("plugin.sig");
     if (!xml) return Fail(why, L"has no plugin.xml");
     std::wstring reason;
     if (!r.Read(*xml, package::kMaxPluginManifestBytes, &c->xml, &reason)) return Fail(why, L"plugin.xml " + reason);
+    if (sig && !r.Read(*sig, package::kPluginSignatureBytes, &c->signature, &reason)) return Fail(why, L"plugin.sig " + reason);
     Manifest &m = c->manifest;
     if (!ParseManifest(std::string_view((const char *)c->xml.data(), c->xml.size()), &m, &reason))
         return Fail(why, L"plugin.xml " + reason);
     if (m.contract != kContract)
         return Fail(why, Format(L"is made for contract %d, and this AnimeLogon speaks contract %d", m.contract, kContract));
     c->sha256 = Sha256Of(c->xml.data(), c->xml.size());
+    c->vouched = Vouched(c->xml, c->sha256, c->signature, trust);
     if (m.engine.empty()) {
         std::wstring made;
         for (const auto &[arch, exe] : m.engines) made += (made.empty() ? L"" : L" and ") + arch;
@@ -1002,22 +1022,88 @@ std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::ws
     return text;
 }
 
-bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why) {
+const Trust &Maintainer() {
+    // The maintainer's public keys, and the plugins released before plugins were signed again. A key
+    // that is lost or exposed is taken out here, and a new one put in; a plugin found wanting goes
+    // into the withdrawn list, after which no build that lists it installs or starts it.
+    static const Trust trust{
+        {},
+        // plugin.xml of each plugin released unsigned, from 2026-12-02 to 2026-12-19, by SHA-256.
+        {
+            L"0ab21c052a471b000938d14fc25bb9a7bd160c61bc4f02e82e1a247b5ac98ef8",  // 14850d6f71945310 2.0.0
+            L"416be7d5f6f77b03c388955b375dbca11767e9db2f93261a02b37cfb7d9ccbae",  // babef41b6293319d 2.0.0
+            L"a82da1dc81dfd8bcb365dc9ead5d216e3ea78a85d1ad0715aa01e677e048d1b9",  // babef41b6293319d 2.1.0
+            L"b6dba193471730a717272726ea6674b1ce25a964e673067cd76183524129eb15",  // babef41b6293319d 2.1.1
+            L"a4695b0add908b00dc785cc2a1f838696f2493a8366bb3d0a61451a6b9336097",  // babef41b6293319d 2.1.2
+            L"ea6adca858d70a2a693a49d73fbc78d7d3f04ddabc98babdfa593cdbccc224f2",  // babef41b6293319d 2.2.0
+            L"934e03ef9da34fc9ad80221287b4b9baf7c6cb4f9888bf0ee6b504e349c2cbbb",  // babef41b6293319d 2.2.1
+        },
+        {},  // withdrawn
+    };
+    return trust;
+}
+
+bool Signs(const Key &key, const void *message, size_t size, const uint8_t *signature, size_t signatureBytes) {
+    if (signatureBytes != 64 || size > 0xFFFFFFFFu) return false;
+    uint8_t digest[32];
+    {
+        Provider sha(BCRYPT_SHA256_ALGORITHM);
+        if (!sha.h || BCryptHash(sha.h, nullptr, 0, (PUCHAR)message, (ULONG)size, digest, sizeof(digest)) != 0) return false;
+    }
+    Provider ecdsa(BCRYPT_ECDSA_P256_ALGORITHM);
+    if (!ecdsa.h) return false;
+    uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
+    auto *header = reinterpret_cast<BCRYPT_ECCKEY_BLOB *>(blob);
+    header->dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    header->cbKey = 32;
+    memcpy(blob + sizeof(BCRYPT_ECCKEY_BLOB), key.x, 32);
+    memcpy(blob + sizeof(BCRYPT_ECCKEY_BLOB) + 32, key.y, 32);
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (BCryptImportKeyPair(ecdsa.h, nullptr, BCRYPT_ECCPUBLIC_BLOB, &handle, blob, sizeof(blob), 0) != 0) return false;
+    const NTSTATUS status = BCryptVerifySignature(handle, nullptr, digest, sizeof(digest), (PUCHAR)signature, 64, 0);
+    BCryptDestroyKey(handle);
+    return status == 0;
+}
+
+bool Vouched(const std::vector<uint8_t> &xml, const std::wstring &sha256, const std::vector<uint8_t> &signature, const Trust &trust) {
+    // The hash is taken here again rather than believed: callers pass what they computed, and a
+    // mistake there must not let a plugin through.
+    const std::wstring sha = Sha256Of(xml.data(), xml.size());
+    if (!IsHex64(sha) || sha != sha256) return false;
+    if (std::find(trust.withdrawn.begin(), trust.withdrawn.end(), sha) != trust.withdrawn.end()) return false;
+    if (std::find(trust.known.begin(), trust.known.end(), sha) != trust.known.end()) return true;
+    for (const Key &k : trust.keys)
+        if (Signs(k, xml.data(), xml.size(), signature.data(), signature.size())) return true;
+    return false;
+}
+
+bool OnlyVouched() {
+    static const bool only = [] {
+        wchar_t self[MAX_PATH * 2];
+        const DWORD n = GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+        // A program that cannot say where it is holds itself to the stricter rule.
+        if (n == 0 || n >= ARRAYSIZE(self)) return true;
+        return beside::MayCarrySignature(self);
+    }();
+    return only;
+}
+
+bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why, const Trust &trust) {
     Checked c;
     c.reader = std::make_unique<package::Reader>();
     std::wstring reason;
     if (!c.reader->OpenPlugin(path, &reason)) return Fail(why, reason);
-    if (!CheckOpened(&c, why)) return false;
+    if (!CheckOpened(&c, why, trust)) return false;
     *out = std::move(c);
     return true;
 }
 
-bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why) {
+bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why, const Trust &trust) {
     Checked c;
     c.reader = std::make_unique<package::Reader>();
     std::wstring reason;
     if (!c.reader->OpenPluginBytes(std::move(bytes), &reason)) return Fail(why, reason);
-    if (!CheckOpened(&c, why)) return false;
+    if (!CheckOpened(&c, why, trust)) return false;
     *out = std::move(c);
     return true;
 }
@@ -1028,7 +1114,7 @@ std::wstring LocalPath(const std::wstring &dir, std::string_view path) {
     return out;
 }
 
-bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why) {
+bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, const Trust &trust, bool onlyVouched) {
     std::vector<uint8_t> xml, ini;
     std::wstring reason;
     const std::wstring xmlPath = dir + L"\\" + kManifestName, iniPath = dir + L"\\wallpaper.ini";
@@ -1045,6 +1131,19 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why) {
     if (!secure::IsTrusted(xmlPath, &reason)) return Fail(why, L"plugin.xml " + reason);
     if (!secure::ReadFileBytes(xmlPath, &xml, package::kMaxPluginManifestBytes)) return Fail(why, L"plugin.xml could not be read");
     if (Sha256Of(xml.data(), xml.size()) != installed.sha256) return Fail(why, L"plugin.xml is not the one that was installed");
+    // Withdrawn plugins are not started by any build; one the maintainer does not vouch for, not by
+    // a build that carries a signature.
+    if (std::find(trust.withdrawn.begin(), trust.withdrawn.end(), installed.sha256) != trust.withdrawn.end())
+        return Fail(why, L"has been withdrawn");
+    if (onlyVouched) {
+        std::vector<uint8_t> sig;
+        const std::wstring sigPath = dir + L"\\" + kSignatureName;
+        if (GetFileAttributesW(sigPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (!secure::IsTrusted(sigPath, &reason)) return Fail(why, L"plugin.sig " + reason);
+            if (!secure::ReadFileBytes(sigPath, &sig, package::kPluginSignatureBytes)) return Fail(why, L"plugin.sig could not be read");
+        }
+        if (!Vouched(xml, installed.sha256, sig, trust)) return Fail(why, kNotVouched);
+    }
     Manifest m;
     if (!ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &reason)) return Fail(why, L"plugin.xml " + reason);
     if (m.version != installed.pluginVersion) return Fail(why, L"plugin.xml and wallpaper.ini disagree");

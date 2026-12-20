@@ -1731,6 +1731,7 @@
   "package.error.picture_file": "无法读取主题包中的图片文件 {name}。",
   "package.error.invalid": "此文件不是有效的主题包（.altheme）。",
   "plugin.error.invalid": "此文件不是有效的 AnimeLogon 插件（.alplugin），或不适用于此版本的 AnimeLogon。",
+  "plugin.error.unsigned": "此版本的 AnimeLogon 只安装由其维护者签名的插件。",
   "package.error.newer": "此主题需要新版 AnimeLogon。",
   "package.error.no_component": "主题包缺少 theme.xml 指定的组件文件 {name}。",
   "package.error.no_wallpaper": "主题包缺少 theme.xml 指定的壁纸文件 {name}。",
@@ -2044,6 +2045,8 @@
   "plugin_warning.title_update": "更新插件",
   "plugin_warning.title_update.one": "更新插件",
   "plugin_warning.update": "更新",
+  "plugin_warning.verified": "发布者已验证",
+  "plugin_warning.verified.detail": "由 AnimeLogon 维护者签名。签名只能证明插件的来源，不能限制插件的行为。",
   "plugin_warning.version": "版本 {version}",
 
   "preset.save": "存为预设…",

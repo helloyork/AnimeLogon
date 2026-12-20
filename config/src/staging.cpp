@@ -489,6 +489,12 @@ Result Plugin(const std::wstring &source, const std::wstring &dir) {
         ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
         return Error(animelogon::i18n::Tr("plugin.error.invalid"));
     }
+    // Refused here already, rather than after the person has confirmed it, by a program that would
+    // not install it (plugin.h OnlyVouched); the elevated helper asks again.
+    if (animelogon::plugin::OnlyVouched() && !c.vouched) {
+        ALOG(L"import: %s %s", source.c_str(), animelogon::plugin::kNotVouched);
+        return Error(animelogon::i18n::Tr("plugin.error.unsigned"));
+    }
     // The archive as it is: the elevated helper reads nothing else, and checks it all again.
     const std::wstring staged = dir + L"\\plugin.alplugin";
     c.reader.reset();
@@ -503,6 +509,7 @@ Result Plugin(const std::wstring &source, const std::wstring &dir) {
     r.plugin = c.manifest.id;
     r.version = c.manifest.version;
     r.author = c.manifest.author;
+    r.vouched = c.vouched;
     return r;
 }
 

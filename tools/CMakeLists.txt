@@ -62,6 +62,11 @@ target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 # A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.
 target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie ole32)
 
+# Signs plugins as AnimeLogon's maintainer (animelogon/plugin.h Vouched). Run by the maintainer only;
+# not installed.
+add_executable(plugin_sign plugin_sign.cpp)
+target_link_libraries(plugin_sign PRIVATE animelogon_common bcrypt)
+
 # A picture bent by bones (animelogon/rig.h), drawn on the processor; also times it and fuzzes its reader.
 add_executable(rig_preview rig_preview.cpp)
 target_link_libraries(rig_preview PRIVATE animelogon_common ole32)

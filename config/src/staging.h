@@ -24,8 +24,10 @@ struct Result {
     std::wstring error;  // one sentence for the person
     std::wstring name;   // the theme's or component's name, for the message after the import
     // A plugin's (Plugin): its id, which is its wallpaper's, its version, and who it says made it
-    // (empty when it does not say).
+    // (empty when it does not say); and whether AnimeLogon's maintainer vouches for it (plugin.h
+    // Vouched). A program that carries a signature stages no other.
     std::wstring plugin, version, author;
+    bool vouched = false;
     // Something the person should know about what was staged, which did not stop it: one sentence,
     // or empty.
     std::wstring warning;

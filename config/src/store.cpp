@@ -1529,6 +1529,9 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
     // all of it verifies.
     plugin::Checked c;
     if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why)) return Refused(L"plugin: refused", why);
+    // A program that carries a signature writes no plugin its maintainer does not vouch for, however
+    // it is asked to (plugin.h OnlyVouched). Nothing of the plugin is read past here before this.
+    if (plugin::OnlyVouched() && !c.vouched) return Refused(L"plugin: refused", plugin::kNotVouched);
     const plugin::Manifest &m = c.manifest;
     if (!IsWallpaperId(m.id) || m.id == kBundledWallpaper) return Refused(L"plugin: refused", L"its id is not one a wallpaper may have");
     for (const wchar_t *kept : {kInfoName, plugin::kStillName})
@@ -1585,6 +1588,9 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
         if (e != ERROR_SUCCESS) break;
         if (entry.name == m.still) still = bytes;
     }
+    // Its signature, kept to be checked again each time it starts (plugin.h CheckInstalled).
+    if (e == ERROR_SUCCESS && !c.signature.empty())
+        e = t.WriteBytes(incoming + L"\\" + plugin::kSignatureName, c.signature.data(), c.signature.size());
     // The still as the logon screen reads pictures. Its bytes come from the plugin, whose program
     // is about to run as SYSTEM anyway, so this one picture is decoded here rather than as the
     // signed-in user, as every picture from anywhere else is (image.h).

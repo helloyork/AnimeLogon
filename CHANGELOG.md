@@ -13,6 +13,7 @@ Changes merged into the develop branch for the next release.
 
 - The setup program and AnimeLogon's programs are code-signed: when setup asks for administrator rights, Windows shows a verified publisher instead of an unknown one. Windows may still show "Windows protected your PC" for a new release that few people have downloaded yet.
 - AnimeLogon's programs no longer load other programs' files that were placed in their folder. If the program that draws the lock screen has been replaced or altered, it is not started, and Windows' own lock screen is shown. Installing AnimeLogon again repairs it.
+- Released versions install and start only plug-ins signed by AnimeLogon's maintainer. Plug-ins released before this version keep working, and can still be installed. Any other plug-in is refused when it is installed; one already installed shows only its still picture. Before installing a signed plug-in, the confirmation shows a verified publisher, and still asks you to confirm what the plug-in can do. Builds made from the source accept any plug-in, as before.
 
 ### Fixed
 

@@ -87,4 +87,5 @@ in a sandbox do not require administrator approval and do not affect the lock sc
 
 The program of a plug-in runs as SYSTEM on the sign-in screen and has full control of the computer.
 Plug-ins are installed under **Settings > Plug-ins** after a warning and administrator approval.
-AnimeLogon does not verify the author of a plug-in.
+Released versions of AnimeLogon install and start only plug-ins signed by its maintainer; a build made
+from the source accepts any plug-in.
