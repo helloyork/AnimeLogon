@@ -407,9 +407,7 @@ bool Host::Failed(std::wstring *why) const {
     // The text is written before the state (main.cpp fail), and copied before it is used.
     std::wstring said;
     if (s_->status->state < 0) {
-        wchar_t error[std::size(ipc::Status{}.error)];
-        memcpy(error, s_->status->error, sizeof(error));
-        said.assign(error, wcsnlen_s(error, std::size(error)));
+        said = ChildText(s_->status->error, std::size(s_->status->error));
         if (said.empty()) said = L"renderer rejected the scene";
     } else if (gone) {
         // Gone without a word: ended from outside, crashed, or out of memory before it could say.
@@ -555,7 +553,7 @@ bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, s
         if (GetTickCount64() > deadline) return Fail(why, L"the renderer took too long drawing the Lottie animation");
     }
     if (s.status->state < 0) {
-        const std::wstring error(s.status->error, wcsnlen_s(s.status->error, std::size(s.status->error)));
+        const std::wstring error = ChildText(s.status->error, std::size(s.status->error));
         return Fail(why, error.empty() ? L"the renderer could not draw the Lottie animation" : error);
     }
     const size_t n = s.status->normalizedBytes;

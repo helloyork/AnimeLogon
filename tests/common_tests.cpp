@@ -23,6 +23,15 @@
 
 using namespace animelogon;
 
+// What a sandboxed child says goes into a log as one line, however it is written and wherever it ends.
+TEST(WhatAChildSaysStaysOnOneLine) {
+    const wchar_t lines[] = L"no texture\r\n2026-12-20 overlay: signed in\x2028\x202E" L"back\x85\ttab";
+    CHECK(animelogon::ChildText(lines, std::size(lines)) == L"no texture  2026-12-20 overlay: signed in  back  tab");
+    const wchar_t unended[4] = {L'a', L'b', L'c', L'd'};
+    CHECK(animelogon::ChildText(unended, std::size(unended)) == L"abcd");
+    CHECK(animelogon::ChildText(L"", 1).empty());
+}
+
 // The service starts with an early group only from the drive Windows is on (machine.h).
 TEST(ServiceGroupOnlyOnTheWindowsDrive) {
     wchar_t windows[MAX_PATH]{};

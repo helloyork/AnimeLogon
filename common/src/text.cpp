@@ -109,4 +109,16 @@ std::wstring RandomHex(size_t bytes) {
     return out;
 }
 
+std::wstring ChildText(const wchar_t *text, size_t size) {
+    std::wstring out;
+    for (size_t i = 0; i < size; ++i) {
+        const wchar_t c = text[i];  // read once: the child may still be writing
+        if (!c) break;
+        // Also the line and paragraph separators, and the marks that turn the direction of what follows.
+        const bool control = c < 0x20 || (c >= 0x7F && c < 0xA0) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+        out += control ? L' ' : c;
+    }
+    return out;
+}
+
 }  // namespace animelogon
