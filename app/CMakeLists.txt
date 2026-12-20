@@ -4,14 +4,28 @@
 # The page is React with Fluent UI (app/web), bundled by esbuild into index.html, app.css and
 # app.js in the build tree, which the program carries as resources. It needs Node.js and npm.
 # The packages are installed without running their install scripts: none of them needs one.
+# With ANIMELOGON_PAGE_DIR the page another build made there (its app/web) is carried as it is, and
+# nothing of npm's runs: a release builds it apart from the job that signs (.github/workflows/release.yml).
+set(ANIMELOGON_PAGE_DIR "" CACHE PATH "The app/web directory of a build whose settings page to carry instead of building it")
 find_program(NODE_EXECUTABLE node REQUIRED)
-find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
 set(APP_WEB_SRC ${CMAKE_CURRENT_SOURCE_DIR}/web)
-set(APP_WEB_DIR ${CMAKE_CURRENT_BINARY_DIR}/web)
+if(ANIMELOGON_PAGE_DIR)
+    file(TO_CMAKE_PATH "${ANIMELOGON_PAGE_DIR}" APP_WEB_DIR)
+    foreach(file IN ITEMS index.html app.css app.js npm-licenses.txt)
+        if(NOT EXISTS "${APP_WEB_DIR}/${file}")
+            message(FATAL_ERROR "ANIMELOGON_PAGE_DIR holds no ${file}: ${APP_WEB_DIR}")
+        endif()
+    endforeach()
+    message(STATUS "animelogon.exe carries the settings page in ${APP_WEB_DIR}")
+else()
+    find_program(NPM_EXECUTABLE NAMES npm.cmd npm REQUIRED)
+    set(APP_WEB_DIR ${CMAKE_CURRENT_BINARY_DIR}/web)
+endif()
 # The page's strings are res/locales/*.json, which it bundles.
 # So are the Steam Workshop's tags, steam/tags.json.
 file(GLOB_RECURSE app_web_sources CONFIGURE_DEPENDS ${APP_WEB_SRC}/src/*.ts ${APP_WEB_SRC}/src/*.tsx ${APP_WEB_SRC}/src/*.css
      ${PROJECT_SOURCE_DIR}/res/locales/*.json ${PROJECT_SOURCE_DIR}/steam/tags.json)
+if(NOT ANIMELOGON_PAGE_DIR)
 add_custom_command(OUTPUT ${APP_WEB_SRC}/node_modules/.package-lock.json
     # npm is a .cmd script: called through cmd so that the build step goes on after it.
     COMMAND cmd /c npm ci --ignore-scripts --no-audit --no-fund
@@ -19,9 +33,6 @@ add_custom_command(OUTPUT ${APP_WEB_SRC}/node_modules/.package-lock.json
     WORKING_DIRECTORY ${APP_WEB_SRC}
     COMMENT "Installing the settings page's packages"
     VERBATIM)
-# It also writes the licences of the npm packages that went into app.js, which install.exe installs
-# as licenses\npm.txt (installer/CMakeLists.txt).
-set(ANIMELOGON_NPM_NOTICES ${APP_WEB_DIR}/npm-licenses.txt PARENT_SCOPE)
 add_custom_command(OUTPUT ${APP_WEB_DIR}/index.html ${APP_WEB_DIR}/app.css ${APP_WEB_DIR}/app.js
                           ${APP_WEB_DIR}/npm-licenses.txt
     COMMAND ${NODE_EXECUTABLE} build.mjs --out ${APP_WEB_DIR}
@@ -30,6 +41,10 @@ add_custom_command(OUTPUT ${APP_WEB_DIR}/index.html ${APP_WEB_DIR}/app.css ${APP
     WORKING_DIRECTORY ${APP_WEB_SRC}
     COMMENT "Bundling the settings page"
     VERBATIM)
+endif()
+# The build of the page also writes the licences of the npm packages that went into app.js, which
+# install.exe installs as licenses\npm.txt (installer/CMakeLists.txt).
+set(ANIMELOGON_NPM_NOTICES ${APP_WEB_DIR}/npm-licenses.txt PARENT_SCOPE)
 add_custom_target(app_web DEPENDS ${APP_WEB_DIR}/index.html ${APP_WEB_DIR}/app.css ${APP_WEB_DIR}/app.js)
 configure_file(src/web.rc.in ${CMAKE_CURRENT_BINARY_DIR}/web.rc @ONLY)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/web.rc PROPERTIES

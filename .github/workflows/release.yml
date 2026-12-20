@@ -16,6 +16,10 @@ name: Release
 # environment's secrets AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID say which
 # identity signs. A rehearsal is not signed unless it is run with `sign` (-f sign=true): then it
 # waits for the same approval and signs with a test certificate, which Windows does not trust.
+#
+# Any step of a job that may ask GitHub for that token could sign with it. So the x64 job runs no
+# code from npm: the settings app's page, which npm packages build, comes ready made from the arm64
+# job, which may sign nothing. The actions are named by commit, since a tag can be moved.
 on:
   push:
     tags: ['v*']
@@ -27,7 +31,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 defaults:
   run:
@@ -51,7 +55,7 @@ jobs:
       suffix: ${{ steps.version.outputs.suffix }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # v1.1.0-beta1 is version 1.1.0 with the suffix -beta1. The numbers must be the ones in
       # CMakeLists.txt, so that a tag cannot ship programs that carry another version. A rehearsal
@@ -76,14 +80,14 @@ jobs:
           "prerelease=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
 
       # The settings app's page is bundled with esbuild (app/web).
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: app/web/package-lock.json
 
       # The CEF runtime web wallpapers run on (cmake/CefRuntime.cmake), shared with the Build workflow.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: cef-downloads
           key: cef-arm64-${{ hashFiles('cmake/CefRuntime.cmake') }}
@@ -96,7 +100,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # What install.exe carries for ARM64, and the programs' symbols, for the x64 job.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: arm64-release
           path: |
@@ -112,6 +116,7 @@ jobs:
             build/arm64/bin/Release/uninstall.exe
             build/arm64/bin/Release/web/
             build/arm64/bin/Release/*.pdb
+            build/arm64/app/web/
           retention-days: 1
           if-no-files-found: error
 
@@ -134,20 +139,18 @@ jobs:
       SUFFIX: ${{ needs.arm64.outputs.suffix }}
       PRERELEASE: ${{ needs.arm64.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: app/web/package-lock.json
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: arm64-release
-          path: arm64-release
+          path: arm64-artifact
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: cef-downloads
           key: cef-x64-${{ hashFiles('cmake/CefRuntime.cmake') }}
@@ -156,8 +159,9 @@ jobs:
       - name: Build the programs
         id: programs
         run: |
-          $arm64 = (Resolve-Path arm64-release).Path
-          cmake --preset x64 -DBUILD_TESTING=OFF "-DANIMELOGON_BUILD=${{ github.run_number }}" "-DANIMELOGON_VERSION_SUFFIX=$env:SUFFIX" "-DANIMELOGON_ARM64_PAYLOAD_DIR=$arm64" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
+          $arm64 = (Resolve-Path arm64-artifact/bin/Release).Path
+          $page = (Resolve-Path arm64-artifact/app/web).Path
+          cmake --preset x64 -DBUILD_TESTING=OFF "-DANIMELOGON_BUILD=${{ github.run_number }}" "-DANIMELOGON_VERSION_SUFFIX=$env:SUFFIX" "-DANIMELOGON_ARM64_PAYLOAD_DIR=$arm64" "-DANIMELOGON_PAGE_DIR=$page" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset x64-release --target installed_programs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -219,7 +223,7 @@ jobs:
         run: |
           $dist = (New-Item -ItemType Directory -Force dist).FullName
           Copy-Item build/x64/bin/Release/install.exe (Join-Path $dist "AnimeLogon-$env:VERSION-setup.exe") -ErrorAction Stop
-          foreach ($arch in @{ name = 'x64'; from = 'build/x64/bin/Release' }, @{ name = 'arm64'; from = 'arm64-release' }) {
+          foreach ($arch in @{ name = 'x64'; from = 'build/x64/bin/Release' }, @{ name = 'arm64'; from = 'arm64-artifact/bin/Release' }) {
             $to = (New-Item -ItemType Directory -Force "symbols/$($arch.name)").FullName
             Copy-Item "$($arch.from)/*.pdb", "$($arch.from)/web/*.pdb" $to -ErrorAction Stop
           }
@@ -232,7 +236,7 @@ jobs:
       # A rehearsal keeps its files with the run, to be downloaded and tried; nothing is published.
       - name: Keep a rehearsal's files
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rehearsal-${{ env.VERSION }}
           path: dist/
