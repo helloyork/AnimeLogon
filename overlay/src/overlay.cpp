@@ -381,8 +381,12 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
     g_music.SetLevel(g_overlay.wallpaperMute ? 0.0f : g_overlay.wallpaperLevel);
 }
 
+// What the log says of a key press a component took: not which function or action it led to, which a
+// component with one for each of its keys would give the key away by.
+constexpr const wchar_t *kKeyTaken = L"components: a key press went to a component -- the one this time";
+
 // Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
-// a key press a component took, whose action is not logged, so that the log never says which key.
+// a key press a component took, of which the log says no more than kKeyTaken.
 // `script`: a frontend script asked for the action (a built-in method), already checked against its
 // <permissions>. `event`: an element's pointer event (press::Router::TakeEvents), not logged, as the
 // pointer moving about the screen makes them.
@@ -392,7 +396,8 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         Wake(what);
     } else if (o.call.script && !o.call.function.empty() && g_pressLayer) {
         // A function of the component's frontend script; its arguments may be someone's own words.
-        if (!event) ALOG(L"components: %s -- the frontend script's %s", key ? L"a key" : L"a button", o.call.function.c_str());
+        if (key) ALOG(L"%s", kKeyTaken);
+        else if (!event) ALOG(L"components: a button -- the frontend script's %s", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (!event) TouchedScript(o.instance);
         if (g_pressFronts) g_pressFronts->Event(o.instance, o.call.function, o.call.args);
@@ -404,7 +409,8 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         // A call of the component's backend: what it does comes back as the component's store, and
         // the button shows its pending: until the answer. Its arguments may be someone's own words:
         // not logged.
-        if (!event) ALOG(L"components: a button -- service.%s", o.call.function.c_str());
+        if (key) ALOG(L"%s", kKeyTaken);
+        else if (!event) ALOG(L"components: a button -- service.%s", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (g_pressCalls && o.instance < g_pressCallers.size()) {
             g_pressCalls->Call(o.instance, o.button, g_pressCallers[o.instance].component, g_pressCallers[o.instance].instance, o.call);
@@ -421,7 +427,7 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         const bool dragged = (isSystem && system.how == animelogon::alc::SystemAction::How::Set) ||
                              (isMedia && media.what == animelogon::alc::MediaAction::What::Progress && !media.relative) ||
                              (isWallpaper && wallpaper.what == animelogon::alc::WallpaperAction::What::Volume && wallpaper.set);
-        if (key) ALOG(L"components: a key press went to a component -- the one this time");
+        if (key) ALOG(L"%s", kKeyTaken);
         else if (!dragged && !event) ALOG(L"components: %s -- %s", script ? L"a frontend script" : L"a button", o.action.c_str());
         // The button's sound, as it does what it says (heard only when the settings let components be).
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
