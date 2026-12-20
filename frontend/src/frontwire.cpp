@@ -25,7 +25,7 @@ bool Known(uint8_t k) {
         case Kind::Start: case Kind::Add: case Kind::Event: case Kind::Bind: case Kind::Store: case Kind::Data:
         case Kind::Session: case Kind::Ready: case Kind::Reply: case Kind::Signal: case Kind::Stop: case Kind::Up: case Kind::Failed:
         case Kind::Vars: case Kind::Keep: case Kind::Call: case Kind::Act: case Kind::Log: case Kind::Timeout: case Kind::Stopped:
-        case Kind::Write:
+        case Kind::Write: case Kind::Remove: case Kind::Removed:
             return true;
     }
     return false;
@@ -217,6 +217,7 @@ bool FromHost(Kind k) {
     switch (k) {
         case Kind::Up: case Kind::Failed: case Kind::Vars: case Kind::Keep: case Kind::Call: case Kind::Act:
         case Kind::Log: case Kind::Timeout: case Kind::Stopped: case Kind::Write:
+        case Kind::Removed:
             return true;
         default: return false;
     }

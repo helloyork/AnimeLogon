@@ -24,7 +24,7 @@ namespace bake {
 // Bakes and writes the background if the settings now call for a different one. Returns
 // true if it wrote. With `preview`, writes the image there instead, unconditionally.
 bool Refresh(const std::wstring &preview = {});
-// The same for a primary display that has been planned already. On any thread with COM, one at a time.
+// The same for a primary display that has been planned already. Either on any thread with COM; a second waits for the first.
 bool Of(const plan::Display &primary, const std::wstring &preview = {});
 
 // The first frame of `video` as the display `rect` shows it, fitted to `canvas` by `fit` around

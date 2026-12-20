@@ -140,6 +140,15 @@ int wmain(int argc, wchar_t **argv) {
                 case Kind::Add:
                     for (const PlacementScript &p : m.placements) add(p);
                     break;
+                // Whatever it kept or wrote was sent as each run of it ended, so before this.
+                case Kind::Remove: {
+                    runtimes.erase(m.instance);
+                    Message removed;
+                    removed.kind = Kind::Removed;
+                    removed.instance = m.instance;
+                    send(removed);
+                    break;
+                }
                 // What concerns every placement: the component's store, the data, the session, the backend.
                 case Kind::Store:
                     start.store = m.store;

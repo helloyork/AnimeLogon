@@ -46,7 +46,11 @@ The engine runs in a job that ends it when AnimeLogon's side goes, and it inheri
 on its command line. A program of yours started some other way, outside that job, is ended by
 AnimeLogon when your plugin is updated or removed and when AnimeLogon is uninstalled (any process
 whose program lies in your plugin's folder); one that keeps running between screens should also
-leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments in a later contract; ignore those you do not know.
+leave by itself once AnimeLogon's service is gone. One that belongs to the lock screen your engine
+draws, such as a window that waits for the desktop to appear, has to leave with the engine when
+another theme takes its place: the rotation can change the theme while the lock screen stays up
+(from AnimeLogon 1.4.0 on). The engine can tell: `stop` is set with no `wake` before it, and the session
+is still locked. AnimeLogon may add arguments in a later contract; ignore those you do not know.
 
 ## Shared memory
 

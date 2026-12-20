@@ -20,11 +20,13 @@ namespace updates {
 
 using animelogon::Format;
 
-const Place kGitHub{L"api.github.com", L"/repos/helloyork/AnimeLogon/releases/latest",
+const Place kGitHub{L"api.github.com", L"/repos/helloyork/AnimeLogon/releases/latest", nullptr,
                     L"https://github.com/helloyork/AnimeLogon/releases/download/",
                     L"https://github.com/helloyork/AnimeLogon/releases/tag/",
                     L"https://github.com/helloyork/AnimeLogon/releases"};
+// GitCode serves the files of the latest release under the tag "latest" too.
 const Place kGitCode{L"api.gitcode.com", L"/api/v5/repos/nominaawa/AnimeLogon/releases/latest",
+                     L"https://gitcode.com/nominaawa/AnimeLogon/releases/download/latest/SHA256SUMS.txt",
                      L"https://gitcode.com/nominaawa/AnimeLogon/releases/download/",
                      L"https://gitcode.com/nominaawa/AnimeLogon/releases/",
                      L"https://gitcode.com/nominaawa/AnimeLogon/releases"};
@@ -35,6 +37,8 @@ constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
 constexpr const wchar_t *kSwitch = L"CheckForUpdates";
 // A release's answer is a few tens of kilobytes, most of it its notes.
 constexpr size_t kMostBytes = 2u << 20;
+// SHA256SUMS.txt is a line for each file.
+constexpr size_t kMostSumsBytes = 16u << 10;
 constexpr DWORD kTimeout = 10000;
 // discover.json is a line or two, and the Discover page waits for it.
 constexpr size_t kMostDiscoverBytes = 16u << 10;
@@ -85,6 +89,26 @@ bool ReadRelease(std::wstring_view text, Release *out) {
         if (asset[L"name"].Str() == setup) r.setup = true;
     *out = std::move(r);
     return true;
+}
+
+bool ReadSums(std::wstring_view sums, Release *out) {
+    constexpr std::wstring_view kBefore = L"AnimeLogon-", kAfter = L"-setup.exe";
+    while (!sums.empty()) {
+        const size_t end = sums.find_first_of(L"\r\n");
+        const std::wstring_view line = sums.substr(0, end);
+        sums.remove_prefix(end == std::wstring_view::npos ? sums.size() : end + 1);
+        // The name is what follows the last space, or the asterisk of a file read as binary.
+        const std::wstring_view name = line.substr(line.find_last_of(L" *") + 1);
+        if (name.size() <= kBefore.size() + kAfter.size() || name.substr(0, kBefore.size()) != kBefore ||
+            name.substr(name.size() - kAfter.size()) != kAfter)
+            continue;
+        std::array<int, 3> numbers{};
+        if (!ParseVersion(name.substr(kBefore.size(), name.size() - kBefore.size() - kAfter.size()), false, &numbers)) continue;
+        out->version = Plain(numbers);
+        out->setup = true;
+        return true;
+    }
+    return false;
 }
 
 std::wstring DownloadLink(const Place &place, const std::wstring &version) {
@@ -201,8 +225,20 @@ struct Check::State : net::Requests {
     bool Ask(const Place &place, Release *release) {
         DWORD status = 0, error = 0;
         std::string body;
+        ULONGLONG start = GetTickCount64();
+        if (place.sums) {
+            if (!Get(place.sums, false, kTimeout, kMostSumsBytes, &status, &body, &error))
+                ALOG(L"update: %s could not be reached (%lu, after %llu ms)", place.sums, error, GetTickCount64() - start);
+            else if (status != 200)
+                ALOG(L"update: %s answered %lu", place.sums, status);
+            else if (ReadSums(animelogon::FromUtf8(body), release))
+                return true;
+            else
+                ALOG(L"update: %s names no setup program of a plain version", place.sums);
+            body.clear();
+            start = GetTickCount64();
+        }
         const std::wstring url = std::wstring(L"https://") + place.host + place.path;
-        const ULONGLONG start = GetTickCount64();
         if (!Get(url, false, kTimeout, kMostBytes, &status, &body, &error)) {
             ALOG(L"update: %s could not be reached (%lu, after %llu ms)", place.host, error, GetTickCount64() - start);
             return false;
@@ -299,16 +335,17 @@ DWORD SetEnabled(bool on) {
 
 // --- the Discover page without Steam ---------------------------------------------------------
 
-// GitCode's copy is read through its contents API, which answers anyone. Its other addresses do
-// not serve the file: gitcode.com/<owner>/<repo>/raw/... answers with the site's HTML,
-// raw.gitcode.com/.../raw/main/... refuses .json files (403, "no preview yet"), and the address it
-// gives for a file's own bytes names that version's blob, so it changes with each one. The mirror's
+// raw.gitcode.com serves GitCode's copy, but has refused .json files for a time (403, "no preview
+// yet"); the contents API always has the file, but not always an answer for people without an
+// account (updates.h). gitcode.com/<owner>/<repo>/raw/... answers with the site's HTML. The mirror's
 // default branch is main, as it was created.
-const wchar_t *const kDiscoverUrls[2] = {
+const wchar_t *const kDiscoverUrls[3] = {
     L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json",
+    L"https://raw.gitcode.com/nominaawa/AnimeLogon/raw/main/discover.json",
     L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main"};
-// The places above as the page names them.
-static const wchar_t *const kDiscoverHosts[2] = {L"github.com", L"gitcode.com"};
+// The places above as the page names them, and as the log does.
+static const wchar_t *const kDiscoverHosts[3] = {L"github.com", L"gitcode.com", L"gitcode.com"};
+static const wchar_t *const kDiscoverNames[3] = {L"github.com", L"gitcode.com", L"api.gitcode.com"};
 
 bool IsDiscoverLink(std::wstring_view url) {
     constexpr std::wstring_view kScheme = L"https://";
@@ -447,7 +484,7 @@ DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring fi
     state_->agent = L"AnimeLogon/" + own;
     std::shared_ptr<State> s = state_;
     state_->thread = std::thread([s, mirrorFirst, file, window, done] {
-        const int order[2] = {mirrorFirst ? 1 : 0, mirrorFirst ? 0 : 1};
+        const int order[3] = {mirrorFirst ? 1 : 0, mirrorFirst ? 0 : 1, 2};
         DiscoverAnswer a;
         a.done = true;
         if (!file.empty()) {
@@ -455,21 +492,21 @@ DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring fi
             if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.content)) a.host = L"file";
             else ALOG(L"discover: %s is not a discover.json", file.c_str());
         }
-        for (int k = 0; file.empty() && k < 2 && a.host.empty(); ++k) {
+        for (int k = 0; file.empty() && k < 3 && a.host.empty(); ++k) {
             const int i = order[k];
             DWORD status = 0, error = 0;
             std::string body;
             const ULONGLONG start = GetTickCount64();
             // GitCode's API sends the file in base64 inside JSON: a third again as large, and more.
-            const size_t most = i == 1 ? 2 * kMostDiscoverBytes : kMostDiscoverBytes;
+            const size_t most = i == 2 ? 2 * kMostDiscoverBytes : kMostDiscoverBytes;
             if (!s->Get(kDiscoverUrls[i], false, kDiscoverTimeout, most, &status, &body, &error))
-                ALOG(L"discover: %s could not be reached (%lu, after %llu ms)", kDiscoverHosts[i], error, GetTickCount64() - start);
+                ALOG(L"discover: %s could not be reached (%lu, after %llu ms)", kDiscoverNames[i], error, GetTickCount64() - start);
             else if (status != 200)
-                ALOG(L"discover: %s answered %lu", kDiscoverHosts[i], status);
-            else if (i == 1 && (!FromGitCodeContents(animelogon::FromUtf8(body), &body) || body.size() > kMostDiscoverBytes))
-                ALOG(L"discover: %s answered with no file", kDiscoverHosts[i]);
+                ALOG(L"discover: %s answered %lu", kDiscoverNames[i], status);
+            else if (i == 2 && (!FromGitCodeContents(animelogon::FromUtf8(body), &body) || body.size() > kMostDiscoverBytes))
+                ALOG(L"discover: %s answered with no file", kDiscoverNames[i]);
             else if (!ReadDiscover(animelogon::FromUtf8(body), &a.content))
-                ALOG(L"discover: %s answered with no discover.json", kDiscoverHosts[i]);
+                ALOG(L"discover: %s answered with no discover.json", kDiscoverNames[i]);
             else
                 a.host = kDiscoverHosts[i];
         }

@@ -20,6 +20,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
+#include <wrl/client.h>
 
 #include <map>
 #include <memory>
@@ -56,6 +57,10 @@ public:
     // Starts each run, drawing on `device`, in `locale` (webhost.h kEnglish or kChinese), the page told
     // it is shown in `language` (webhost.h PageLanguage).
     void Begin(ID3D11Device *device, const std::string &locale, const std::string &language = "en-us");
+    // Another theme takes the place of the one before on some displays while the screen is up: a page that is
+    // still shown goes on, one that is not any more ends, and one that comes starts, as in Begin, whose
+    // device and languages it takes.
+    void Turn(const plan::Plan &plan);
     // Takes each run's newest frame, fades the page in once it shows something, and watches for
     // failure. `draw`: the screen is lit and drawn; `fps`: the wallpaper's cap now (kFpsStill holds
     // the page where it is). True when a picture on the screen changed.
@@ -127,6 +132,11 @@ private:
         animelogon::Focus focus;
     };
 
+    // The runs `plan` shows and where, in place of those there were.
+    void Lay(const plan::Plan &plan);
+    void Start(Run &r);
+    // A run is over: it played its lock, if its page showed.
+    void Leave(Run &r);
     // The run and its page's CSS pixels at `at`, or -1 off every page.
     int At(POINT at, float *x, float *y) const;
     bool Clickable(const Run &r, float x, float y) const;
@@ -138,6 +148,8 @@ private:
     animelogon::RenderSettings render_;
     bool stillThisLock_ = false;
     bool live_ = false;
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;  // Begin's, while the screen is up, and its languages
+    std::string locale_, language_;
     bool input_ = false;
     int held_ = -1;  // the run a press went to, until its release
     animelogon::web::Hearing hearing_;

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -294,6 +295,8 @@ bool Refresh(const std::wstring &preview) {
 }
 
 bool Of(const plan::Display &primary, const std::wstring &preview) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> hold(one);
     std::wstring why;
     const plan::Wallpaper &wallpaper = primary.wallpaper;
     const int windowW = primary.rect.right - primary.rect.left, windowH = primary.rect.bottom - primary.rect.top;

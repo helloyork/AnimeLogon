@@ -2,8 +2,8 @@
 <!-- An analogue clock: a round dial with hour and minute hands, an optional second hand in the accent
      colour, and the date under the dial if switched on. The dial's markers are a setting: none, four
      or twelve hour markers, minute marks, or Arabic or Roman numerals. The dial may have a face of its
-     own, solid or frosted, which is the component's backdrop: a wallpaper's automatic colours turn it
-     off where the wallpaper is light and calm.
+     own, made of a material as any backdrop's plate is: where it is one that the wallpaper does not show
+     through, a wallpaper's automatic colours turn it off over a light and calm one.
 
      The markers are drawn with SVG in a square 100 units across, the middle at 0,0. The numerals and
      the hands are elements placed absolutely about the dial's middle: a hand stands with its foot at
@@ -19,7 +19,7 @@
   <font id="font" label="字体" detail="用于表盘数字和日期。列出为所有用户安装的字体和导入的字体文件。" default=""/>
   <color id="color" label="颜色" default="#FFFFFF"/>
   <color id="accent" label="强调色" detail="秒针和中心圆点的颜色。" default={Settings.color}/>
-  <toggle id="plate" label="表盘底板" detail="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。" default="true">
+  <toggle id="plate" label="表盘底板" detail="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；材质在「属性 › 表盘底板」中设置。" default="true">
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
@@ -51,16 +51,14 @@
   <properties>
     <group id="dial" label="表盘">
       <number id="size" label="直径" detail="相对于组件大小。" default="4" min="1" max="12" step="0.05" unit="em"/>
-      <choice id="face" label="底板样式" detail="底板在「表盘底板」打开时显示。" default="glass">
-        <option value="solid" label="实色"/>
-        <option value="glass" label="毛玻璃"/>
-      </choice>
-      <color id="face_color" label="底板颜色" default="#101218"/>
-      <number id="blur" label="模糊" detail="毛玻璃底板对下方画面的模糊程度。相对于组件大小。" default="0.35" min="0" max="2" step="0.01" unit="em"/>
       <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
       <color id="border_color" label="边框颜色" default={Settings.color}/>
       <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
     </group>
+    <backdrop id="face" label="表盘底板" toggle={Settings.plate} opacity={Settings.plate_strength} around="element" fill="acrylic" color="#101218"
+              tint="0.4" saturation="1.7" outline="0.14" outline-width="0.03" drop="0.3" sheen="0 acrylic" without="opacity" recolors={Settings.color}>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面；为 0 时不模糊。相对于组件大小。" default="0.7" min="0" max="4" step="0.01" unit="em" zero="none"/>
+    </backdrop>
     <group id="marks" label="刻度">
       <color id="color" label="颜色" default={Settings.color}/>
       <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
@@ -110,10 +108,8 @@
      extend="animation texteffects shadow halo glow reflection blend"
      class="panel"
      style="opacity: {Settings.opacity}; --d: {D}rem">
-  <!-- The face: the dial's backdrop, behind everything, solid or frosted. -->
-  <span class="face" class:glass={Settings.plate and Settings.dial.face == "glass"}
-        style="opacity: {Settings.plate and Settings.plate_strength or 0}; background: {Settings.dial.face == "glass" and ('color-mix(in srgb, ' .. Settings.dial.face_color .. ' 40%, transparent)') or Settings.dial.face_color}"
-        style:backdrop-filter={Settings.plate and Settings.dial.face == "glass" and ('blur(' .. Settings.dial.blur .. 'rem) saturate(1.7)') or nil}></span>
+  <!-- The face: the dial's backdrop, behind everything. -->
+  <span class="face" class:edged={Settings.face.outline > 0} extend="face"></span>
   <div class="dial">
     {#if Settings.dial.border > 0}
       <span class="rim" style="border: {Settings.dial.border}rem solid color-mix(in srgb, {Settings.dial.border_color} {round(Settings.dial.border_opacity * 100)}%, transparent)"></span>
@@ -168,9 +164,11 @@
 <style>
   /* The dial above, the date centred under it. */
   .panel { position: relative; display: flex; flex-direction: column; align-items: center; }
-  /* The face is the panel's own backdrop: round, as large as the dial, at the top in the middle. */
+  /* The face is the panel's own backdrop: round, as large as the dial, at the top in the middle, with room
+     for the edge its material draws. */
   .face { position: absolute; z-index: -1; left: 50%; top: 0; width: var(--d); height: var(--d); margin-left: calc(-0.5 * var(--d));
           border-radius: 50%; }
+  .face.edged { border: max(1px, 0.03rem) solid transparent; }
   .dial { position: relative; width: var(--d); height: var(--d); }
   .rim { position: absolute; inset: 0; border-radius: 50%; }
   .marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
@@ -188,8 +186,6 @@
   /* Each text is an inline-block of its own style, its box from the top of its capitals to its
      baseline, as its ink is. */
   .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
-  /* The glass face's light edge and the soft shadow under it. */
-  .face.glass { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.55vh 2.4vh color-mix(in srgb, #000000 30%, transparent); }
 </style>
 
 <!-- The words above in other languages: the settings app shows them in its own language, and t() draws
@@ -204,7 +200,6 @@
   <string key="强调色">Accent color</string>
   <string key="秒针和中心圆点的颜色。">The color of the second hand and the center dot.</string>
   <string key="表盘底板">Dial plate</string>
-  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">Shows a round plate behind the dial for legibility on light wallpapers; its style is set in “Properties › Dial”.</string>
   <string key="浓度">Strength</string>
   <string key="组件不透明度">Component opacity</string>
   <string key="整个组件的不透明度。">The opacity of the whole component.</string>
@@ -227,13 +222,7 @@
   <string key="表盘">Dial</string>
   <string key="直径">Diameter</string>
   <string key="相对于组件大小。">Relative to the component's size.</string>
-  <string key="底板样式">Plate style</string>
-  <string key="底板在「表盘底板」打开时显示。">The plate is shown when “Dial plate” is on.</string>
-  <string key="实色">Solid</string>
-  <string key="毛玻璃">Frosted glass</string>
-  <string key="底板颜色">Plate color</string>
   <string key="模糊">Blur</string>
-  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">How strongly the frosted plate blurs the picture beneath it. Relative to the component's size.</string>
   <string key="边框宽度">Border width</string>
   <string key="为 0 时不显示边框。相对于组件大小。">At 0 no border is drawn. Relative to the component's size.</string>
   <string key="边框颜色">Border color</string>
@@ -259,6 +248,8 @@
   <string key="与表盘的距离，相对于组件大小。">Distance from the dial, relative to the component's size.</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
+  <string key="模糊底板下方的画面；为 0 时不模糊。相对于组件大小。">Blurs the picture beneath the plate; at 0 it is not blurred. Relative to the component's size.</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；材质在「属性 › 表盘底板」中设置。">Shows a round plate behind the dial for legibility on light wallpapers; its material is set in Properties › Dial plate.</string>
 </strings>
 
 <strings lang="ja">
@@ -270,7 +261,6 @@
   <string key="强调色">アクセント カラー</string>
   <string key="秒针和中心圆点的颜色。">秒針と中心の点の色です。</string>
   <string key="表盘底板">文字盤プレート</string>
-  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">文字盤の背後に円形のプレートを表示し、明るい壁紙での読みやすさを高めます。スタイルは [プロパティ] › [文字盤] で設定します。</string>
   <string key="浓度">濃さ</string>
   <string key="组件不透明度">コンポーネントの不透明度</string>
   <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
@@ -293,13 +283,7 @@
   <string key="表盘">文字盤</string>
   <string key="直径">直径</string>
   <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
-  <string key="底板样式">プレートのスタイル</string>
-  <string key="底板在「表盘底板」打开时显示。">「文字盤プレート」がオンのときにプレートが表示されます。</string>
-  <string key="实色">単色</string>
-  <string key="毛玻璃">すりガラス</string>
-  <string key="底板颜色">プレートの色</string>
   <string key="模糊">ぼかし</string>
-  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">すりガラスのプレートが下の画面をぼかす強さです。コンポーネントのサイズを基準とします。</string>
   <string key="边框宽度">枠線の幅</string>
   <string key="为 0 时不显示边框。相对于组件大小。">0 にすると枠線は表示されません。コンポーネントのサイズを基準とします。</string>
   <string key="边框颜色">枠線の色</string>
@@ -325,6 +309,8 @@
   <string key="与表盘的距离，相对于组件大小。">文字盤との距離です。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
+  <string key="模糊底板下方的画面；为 0 时不模糊。相对于组件大小。">プレートの下の画面をぼかします。0 にするとぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；材质在「属性 › 表盘底板」中设置。">文字盤の背後に円形のプレートを表示し、明るい壁紙での読みやすさを高めます。マテリアルは「プロパティ › 文字盤プレート」で設定します。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -336,7 +322,6 @@
   <string key="强调色">強調色</string>
   <string key="秒针和中心圆点的颜色。">秒針和中心圓點的顏色。</string>
   <string key="表盘底板">錶盤底板</string>
-  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">在錶盤下方顯示圓形底板，提高在淺色桌布上的可讀性；樣式在「屬性 › 錶盤」中設定。</string>
   <string key="浓度">濃度</string>
   <string key="组件不透明度">元件不透明度</string>
   <string key="整个组件的不透明度。">整個元件的不透明度。</string>
@@ -359,13 +344,7 @@
   <string key="表盘">錶盤</string>
   <string key="直径">直徑</string>
   <string key="相对于组件大小。">相對於元件大小。</string>
-  <string key="底板样式">底板樣式</string>
-  <string key="底板在「表盘底板」打开时显示。">底板在「錶盤底板」開啟時顯示。</string>
-  <string key="实色">實色</string>
-  <string key="毛玻璃">毛玻璃</string>
-  <string key="底板颜色">底板顏色</string>
   <string key="模糊">模糊</string>
-  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">毛玻璃底板對下方畫面的模糊程度。相對於元件大小。</string>
   <string key="边框宽度">邊框寬度</string>
   <string key="为 0 时不显示边框。相对于组件大小。">為 0 時不顯示邊框。相對於元件大小。</string>
   <string key="边框颜色">邊框顏色</string>
@@ -391,4 +370,6 @@
   <string key="与表盘的距离，相对于组件大小。">與錶盤的距離，相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
+  <string key="模糊底板下方的画面；为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面；為 0 時不模糊。相對於元件大小。</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；材质在「属性 › 表盘底板」中设置。">在錶盤下方顯示圓形底板，提高在淺色桌布上的可讀性；材質在「屬性 › 錶盤底板」中設定。</string>
 </strings>

@@ -39,7 +39,6 @@
 #include "exporter.h"
 #include "library.h"
 #include "offscreen.h"
-#include "oneminute.h"
 #include "pictures.h"
 #include "plan.h"
 #include "scenestills.h"
@@ -310,7 +309,7 @@ TEST(LayersStandAmongTheComponentsOfAThemeXml) {
     // A theme of a later format is for a newer AnimeLogon.
     theme::Theme later;
     bool newer = false;
-    CHECK(!theme::Parse(Xml(Clock("a"), "4"), theme::Form::Installed, &later, nullptr, &newer) && newer);
+    CHECK(!theme::Parse(Xml(Clock("a"), "5"), theme::Form::Installed, &later, nullptr, &newer) && newer);
 }
 
 TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {
@@ -720,7 +719,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     const std::vector<uint8_t> now = p.Pack(xml, {hills, girl});
     const size_t at = xml.find("format=\"3\"");
     CHECK(at != std::string::npos);
-    xml.replace(at, 10, "format=\"4\" depth=\"new\"");
+    xml.replace(at, 10, "format=\"5\" depth=\"new\"");
     const std::vector<uint8_t> next = p.Pack(xml, {hills, girl});
     CHECK(p.Stage(now, &dir).ok && p.Stage(next, &dir).error == newer);
     for (const char *name : {"depths/girl.png", "layers/girl.exr", "layers/GIRL.png", "theme.xmlx/l.png"}) {
@@ -738,7 +737,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     CHECK(p.Stage(packed(now), &dir).error == compressed && p.Stage(packed(next), &dir).error == newer);
     // Cut short, or its theme.xml damaged: no package at all.
     std::vector<uint8_t> broken = changed(next, "layers/girl.png", "depths/girl.png");
-    const std::string format = "format=\"4\"";
+    const std::string format = "format=\"5\"";
     *std::search(broken.begin(), broken.end(), format.begin(), format.end()) = 'F';
     CHECK(p.Stage(broken, &dir).error == invalid);
     broken = next;
@@ -936,9 +935,87 @@ TEST(APluginsFrontLayerGoesOverItsBlurredWallpaper) {
     }
 }
 
+// The picture a theme leaves lies over the one that takes its place and fades out: whole at first, then as
+// far as Cover says, then gone -- and only on the displays that changed.
+TEST(APictureThatGivesWayFadesOutOverTheNewOne) {
+    using Microsoft::WRL::ComPtr;
+    Sandbox box;
+    const std::wstring still = WallpaperImagePath(FromUtf8(box.Wallpaper(Smooth(64, 32))));
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                      &device, nullptr, &context)));
+    if (!device) return;
+    const auto texture = [&](uint32_t colour, UINT bind) {
+        const std::vector<uint32_t> pixels(64 * 32, colour);
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 64;
+        d.Height = 32;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = bind;
+        const D3D11_SUBRESOURCE_DATA data{pixels.data(), 64 * 4, 0};
+        ComPtr<ID3D11Texture2D> t;
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, &data, &t)));
+        return t;
+    };
+    const auto picture = [&](uint32_t colour, ComPtr<ID3D11ShaderResourceView> *view) {
+        CHECK(SUCCEEDED(device->CreateShaderResourceView(texture(colour, D3D11_BIND_SHADER_RESOURCE).Get(), nullptr, view->ReleaseAndGetAddressOf())));
+        Presenter::Picture p;
+        p.kind = Presenter::Picture::Kind::Scene;
+        p.scene = view->Get();
+        p.sceneW = 64;
+        p.sceneH = 32;
+        p.sceneMix = 1.0f;
+        return p;
+    };
+    Presenter presenter;
+    CHECK(presenter.UseDevice(device.Get()));
+    Presenter::Target t;
+    t.rect = t.canvas = {0, 0, 64, 32};
+    t.wallpaper.source = plan::Source::Web;
+    t.wallpaper.path = still;
+    Presenter::Target beside = t;
+    beside.rect = beside.canvas = {64, 0, 128, 32};
+    presenter.SetTargets({t, beside});
+    CHECK(presenter.LoadImageNow(still, still));
+    const auto drawn = [&](size_t i, const Presenter::Picture &p) -> uint32_t {
+        const ComPtr<ID3D11Texture2D> to = texture(0, D3D11_BIND_RENDER_TARGET);
+        CHECK(presenter.Draw(i, p, 0.0f, to.Get()));
+        D3D11_TEXTURE2D_DESC d{};
+        to->GetDesc(&d);
+        d.BindFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging)));
+        context->CopyResource(staging.Get(), to.Get());
+        CHECK(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)));
+        const uint32_t at = ((const uint32_t *)((const uint8_t *)map.pData + 16 * map.RowPitch))[40] & 0xFFFFFF;
+        context->Unmap(staging.Get(), 0);
+        return at;
+    };
+    ComPtr<ID3D11ShaderResourceView> redView, blueView;
+    const Presenter::Picture red = picture(0xFFFF0000, &redView), blue = picture(0xFF0000FF, &blueView);
+    CHECK(drawn(0, red) == 0xFF0000 && !presenter.Covered());
+    CHECK(presenter.Hold({0}, {red, red}) && presenter.Covered());
+    presenter.SetTargets({t, beside});
+    CHECK(drawn(0, blue) == 0xFF0000 && drawn(1, blue) == 0x0000FF);
+    presenter.Cover(0.5f);
+    const uint32_t half = drawn(0, blue);
+    if (std::abs((int)(half >> 16) - 128) > 1 || std::abs((int)(half & 0xFF) - 128) > 1) std::printf("  half way: %06x\n", half);
+    CHECK(std::abs((int)(half >> 16) - 128) <= 1 && std::abs((int)(half & 0xFF) - 128) <= 1 && !(half & 0xFF00));
+    presenter.Cover(0.0f);
+    CHECK(!presenter.Covered() && drawn(0, blue) == 0x0000FF);
+}
+
 // hills under girl and three components, one under both, one between them with glass, one on top: the same
 // picture from the logon screen and from the settings app, whole or as the components alone laid over the
-// wallpaper, and as the theme's cover; and the same again when the person's order swaps the layers.
+// wallpaper, and as the theme's cover; and the same again when the person's order swaps the layers. None of the
+// components shows the time or the date: along the edge of a shape that changes every day the two may be a level
+// further apart on some days.
 TEST(AStackIsDrawnAlikeEverywhere) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     {
@@ -947,15 +1024,13 @@ TEST(AStackIsDrawnAlikeEverywhere) {
                                         Layer("girl", box.Shape(Disc(256, 144, 0.6, 0.45, 0.12, 0.08))),
                                     "3", box.Wallpaper(Smooth(960, 540)).c_str()));
         t.components = {Ring(L"low", L"center"),
-                        {L"middle", L"moon", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
+                        {L"middle", L"volume", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
                         {L"high", L"spectrum_ring", true, {{L"p1.anchor", L"right"}, {L"p1.size", L"14"}, {L"center.content", L"circle"}, {L"p1.offset-x", L"12"}}}};
         t.layers[0].over = 1;
         t.layers[1].over = 2;
         const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
         for (const float blur : {0.0f, 1.5f}) {
             t.blur = blur;
-            // Every picture of this round, the moon in each, at one minute (a round takes seconds).
-            InOneMinute();
             Settings s;
             s.theme = box.Theme(t);
             const Picture locked = Locked(s, one, 2);

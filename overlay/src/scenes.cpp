@@ -88,11 +88,24 @@ void Scenes::Begin() {
     live_ = true;
     DropSketches();
     looks_.Forget();
-    for (auto &[id,e] : entries_) {
-        e.active = e.failures < 3 && !e.blocked && !e.staticOnly && !stillThisLock_; e.fade = 0; e.last = GetTickCount64(); e.frames = 0;
-        if (e.active && e.failed) { e.failed = false; Fail(e.id,L"renderer could not be prepared"); }
-        else if (e.host && !e.failed) Arrived(e,e.last);
+    for (auto &[id,e] : entries_) Enter(e,0);
+}
+void Scenes::Enter(Entry &e, double at) {
+    e.active = e.failures < 3 && !e.blocked && !e.staticOnly && !stillThisLock_; e.fade = 0; e.last = GetTickCount64(); e.frames = 0; e.from = at;
+    if (e.active && e.failed) { e.failed = false; Fail(e.id,L"renderer could not be prepared"); }
+    else if (e.host && !e.failed) Arrived(e,e.last);
+}
+void Scenes::Turn(Presenter &presenter, const plan::Plan &plan, double at) {
+    std::map<std::wstring, const scene::Host *> before;
+    std::set<std::wstring> stay;
+    for (const auto &d : plan.displays) if (d.wallpaper.source == plan::Source::Scene) stay.insert(Key(d.wallpaper,d.canvas));
+    for (auto &[key,e] : entries_) {
+        if (stay.count(key)) before[key] = e.host.get();
+        else Leave(e);
     }
+    Prepare(presenter,plan);
+    for (auto &[key,e] : entries_)
+        if (const auto was = before.find(key); was == before.end() || was->second != e.host.get()) Enter(e,at);
 }
 bool Scenes::Arrived(Entry &e, ULONGLONG now) {
     if (!e.starting) return true;
@@ -153,6 +166,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
         // The values are already the scene's defaults (Bake), so none go with the inputs.
         scene::Inputs own = inputs;
         own.framing = e.framing; own.pieces = e.pieces;
+        own.data.time = std::max(0.0,inputs.data.time-e.from);
         e.host->SetRunning(live_ && e.active && moving,own,rate > 0 ? rate : 1.f);
         if (e.host->Poll()) { e.last = now; changed = live_ || changed; if (live_) ++e.frames; }
         if (e.host->Ready()) {
@@ -187,13 +201,14 @@ void Scenes::Pause() {
         e.host->SetRunning(false,own);
     }
 }
+void Scenes::Leave(Entry &e) {
+    if (!e.active || !e.everReady) return;
+    ALOG(L"scene: %s drew %u frames this lock, with at most %llu of its %llu MiB",e.id.c_str(),e.frames,e.host?e.host->PeakMemory()>>20:0,e.host?e.host->MemoryLimit()>>20:0);
+    if (!e.failed && !health_.Blocked(e.id)) { health_.Played(e.id); e.failures = 0; }
+}
 void Scenes::End() {
-    for (const auto &[key,e] : entries_) if (e.active && e.everReady)
-        ALOG(L"scene: %s drew %u frames this lock, with at most %llu of its %llu MiB",e.id.c_str(),e.frames,e.host?e.host->PeakMemory()>>20:0,e.host?e.host->MemoryLimit()>>20:0);
     Pause();
-    for (auto &[key,e] : entries_) if (e.active && e.everReady && !e.failed && !health_.Blocked(e.id)) {
-        health_.Played(e.id); e.failures = 0;
-    }
+    for (auto &[key,e] : entries_) Leave(e);
 }
 void Scenes::Unlocked() {
     health_.Unlocked();

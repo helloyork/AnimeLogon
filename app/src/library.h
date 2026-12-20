@@ -310,6 +310,9 @@ public:
     // How the open theme's video wallpaper goes back to its start: a crossfade of 0 (a cut) to
     // kCrossfadeMax seconds, in tenths.
     bool SetCrossfade(float seconds, int gesture);
+    // What the open theme's components' plates are made of where a component's own is not set: a material
+    // that a theme can have (material::ForThemes), or empty for each component's own.
+    bool SetMaterial(const std::wstring &material);
     // Whether the open theme's web wallpaper takes clicks on the logon screen
     // (theme.<id>.wallpaper_interactive): kept only while on, off being what every theme starts with.
     bool SetInteractive(bool on);
@@ -385,9 +388,10 @@ private:
     // moves it. Empty when it has no such item.
     std::vector<std::wstring> OrderWith(const std::wstring &id, const std::wstring &item, size_t to) const;
     void Touched(const std::wstring &id);
-    // The overrides that give theme `target` the instances `want`, keeping the rest of its own.
+    // The overrides that give theme `target` the instances `from`, another theme's as edited, and the material of
+    // that theme's plates, keeping the rest of its own.
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,
-                                             const std::vector<animelogon::theme::Instance> &want) const;
+                                             const std::vector<animelogon::theme::Instance> &from) const;
     std::wstring InstanceLabel(const animelogon::theme::Theme &edited, const animelogon::theme::Instance &i) const;
     std::wstring WallpaperMeta(const std::wstring &ref) const;
     const animelogon::WallpaperInfo *Wallpaper(const std::wstring &id) const;

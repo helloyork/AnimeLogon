@@ -166,4 +166,4 @@ test that runs inside VS Code (`--extensionTestsPath`); the comment at its top s
 
 ## Licence
 
-[MPL 2.0](https://github.com/helloyork/AnimeLogon/blob/master/LICENSE).
+[MPL 2.0 with the Commons Clause](https://github.com/helloyork/AnimeLogon/blob/master/LICENSE).

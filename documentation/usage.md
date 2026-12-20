@@ -29,7 +29,8 @@ Components are added with **Import… > Component** or on the **Components** pag
 Rotation requires two or more themes under **Rotation**, at the bottom of the **Themes** page. Themes
 switch at a set interval (5 minutes or longer), at each lock or by time period, and the sign-in screen
 background switches with them. Switching takes place only while a user is signed in and the computer is
-unlocked.
+unlocked, except at the beginning and end of a time period, when the lock screen also switches while it
+is showing.
 
 ## Language
 

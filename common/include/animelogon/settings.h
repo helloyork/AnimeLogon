@@ -190,7 +190,8 @@ constexpr size_t kRotationMax = 64;
 
 // A time period of the rotation, `rotation_period.<n>.*` with n from 1: while it holds the local
 // time, the logon screen moves through the period's own themes, in its own way, instead of
-// `rotation_themes`. Where periods overlap, the one listed first holds.
+// `rotation_themes`. Where periods overlap, the one listed first holds. One that begins or ends while
+// the lock screen is up takes over there (rotation.h TurnPeriod); nothing else moves until unlocked.
 //   time    = HH:MM-HH:MM  local wall-clock time. An end before the start runs past midnight into
 //                          the next day; an end equal to the start is a whole day.
 //   days    = mon,tue,...  the days it begins on (a period running past midnight goes on into the
@@ -283,7 +284,7 @@ struct InstanceOverrides {
 };
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .focus / .wake /
-// .wake-duration / .brightness / .blur / .crossfade / .greeting / .greeting-volume / .greeting-sounds /
+// .wake-duration / .brightness / .blur / .crossfade / .material / .greeting / .greeting-volume / .greeting-sounds /
 // .music / .music-volume / .music-crossfade / .order / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
@@ -294,6 +295,9 @@ struct ThemeOverrides {
     std::optional<float> brightness;   // theme.<theme id>.brightness
     std::optional<float> blur;         // theme.<theme id>.blur
     std::optional<float> crossfade;    // theme.<theme id>.crossfade: the video wallpaper's loop, seconds
+    // theme.<theme id>.material: what the plates of its components are made of, where a component's own is not
+    // set: a material's name (theme.h <material>), or "none", empty here, for each component's own.
+    std::optional<std::wstring> material;
     // The theme's greeting (greeting.h), each in place of what its scene suggests:
     std::optional<bool> greeting;                       // theme.<theme id>.greeting: on or off
     std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1

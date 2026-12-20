@@ -1393,30 +1393,6 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
         k.view.Restart();
         k.view.Tick(t, utc);
     };
-    // strays(a, b): the bytes of `a` further than 24 from any `b` has within two pixels of them. A half
-    // card drawn apart is painted once at rest, folded over, with its words on whole pixels there,
-    // then turned as the panel is put together; drawn again for each frame, its words are put on whole
-    // pixels where they are: the two may stand a pixel or so apart while it turns. Seen almost edge on,
-    // a half card squashed to a row or two of pixels is sampled from its picture rather than drawn
-    // that thin, and that row may be lighter or darker: a few hundred bytes over a whole flip.
-    auto strays = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-        int n = 0;
-        if (a.size() != b.size()) return (int)a.size() + 1;
-        for (size_t i = 0; i < a.size(); ++i) {
-            if (std::abs((int)a[i] - (int)b[i]) <= 24) continue;
-            const int x = (int)((i / 4) % Canvas::kWidth), y = (int)((i / 4) / Canvas::kWidth);
-            int lo = 255, hi = 0;
-            for (int dy = -2; dy <= 2; ++dy)
-                for (int dx = -2; dx <= 2; ++dx) {
-                    const int xx = x + dx, yy = y + dy;
-                    if (xx < 0 || yy < 0 || xx >= (int)Canvas::kWidth || yy >= (int)Canvas::kHeight) continue;
-                    const int v = b[((size_t)yy * Canvas::kWidth + xx) * 4 + i % 4];
-                    lo = std::min(lo, v), hi = std::max(hi, v);
-                }
-            n += a[i] + 24 < lo || a[i] > hi + 24;
-        }
-        return n;
-    };
     const char *dump = std::getenv("ANIMELOGON_DUMP");
     for (const std::wstring effect : {L"flip", L"fade", L"none"})
         for (const auto *look : {&bare, &dressed}) {
@@ -1431,14 +1407,25 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
             // Shown for the first time, it shows the time as it is, not flipping to it.
             CHECK(!both.apart.view.Animating());
             both.Tick(at(10, 0, 0), 1.0);
-            const bool moves = effect != L"none";
+            const bool moves = effect != L"none", flips = effect == L"flip";
             CHECK(both.apart.view.Animating() == moves);
+            auto most = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+                int d = a.size() == b.size() ? 0 : 256;
+                for (size_t i = 0; i < a.size() && i < b.size(); ++i) d = std::max(d, std::abs((int)a[i] - (int)b[i]));
+                return d;
+            };
+            // A flip begins as the old time stood: nothing of the new one shows through the translucent
+            // card that covers it, nor is the card's colour laid over itself.
+            if (flips) {
+                both.At(1.0);
+                const int d = most(both.apart.Draw(), before);
+                if (d > 2) std::printf("  %s: the flip's first moment differs from the old time by %d\n", both.name.c_str(), d);
+                CHECK(d <= 2);
+            }
             std::vector<uint8_t> quarter;
-            int away = 0;
             for (int f = 0; f < 60; ++f) {
                 both.At(1.0 + f / 60.0);
                 const std::vector<uint8_t> a = both.apart.Draw();
-                away += strays(a, both.whole.Draw());
                 if (f == 9) quarter = a;
                 // With ANIMELOGON_DUMP set, a frame every tenth of a second of the bare flip and fade.
                 if (dump && look == &bare && moves && f % 6 == 0) {
@@ -1454,44 +1441,39 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
             char what[96];
             snprintf(what, sizeof what, "clock_flip, %ls, %s", effect.c_str(), look == &bare ? "bare" : "dressed");
             both.Say(what);
-            if (away) std::printf("  %s: %d byte(s) further than two pixels from a redraw\n", both.name.c_str(), away);
             // On its way the picture is neither the old time nor the new one; then it is the new one,
             // as drawn when first shown at 10:00 but for rounding.
             Canvas fresh;
             CHECK(fresh.Ready());
             start(fresh, values, at(10, 0, 0));
             const std::vector<uint8_t> after = fresh.Draw(), settled = both.apart.Draw();
-            int most = 0;
-            for (size_t i = 0; i < after.size() && i < settled.size(); ++i) most = std::max(most, std::abs((int)after[i] - (int)settled[i]));
-            if (most) std::printf("  %s: settled differs from a fresh 10:00 by %d\n", both.name.c_str(), most);
-            CHECK(before != after && settled.size() == after.size() && most <= 2);
+            const int off = most(after, settled);
+            if (off) std::printf("  %s: settled differs from a fresh 10:00 by %d\n", both.name.c_str(), off);
+            CHECK(before != after && off <= 2);
             if (moves) CHECK(quarter != before && quarter != after);
-            // Laid out and painted as the change starts and as it ends, not for each frame of it; and
-            // drawn as a redraw would draw it, but for where its turning words fall on the pixels.
-            if (moves) CHECK(both.apartBuilds <= 4 && both.wholeBuilds >= 30 && both.layers > 0);
+            // A fade is laid out and painted as it starts and as it ends, not for each frame of it. A
+            // flip is for each frame while it runs, as what moves in it moves inside a window, and not
+            // once it has ended. Either way it is drawn as a redraw would draw it.
+            if (flips) CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds >= 30 && both.apartBuilds <= 42);
+            else if (moves) CHECK(both.apartBuilds <= 4 && both.wholeBuilds >= 30 && both.layers > 0);
             else CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds <= 2 && both.layers == 0);
-            CHECK(away <= 400 && both.last == 0);
+            CHECK(both.off == 0 && both.last == 0);
         }
 
     // The seconds, flipping each second for three seconds, over nothing as the lock screen draws:
-    // built as each flip starts and as it ends.
+    // built for each frame of a flip and not between them.
     Both both;
     CHECK(both.Ready(true));
     std::map<std::wstring, std::wstring> values = bare;
     values[L"content.seconds"] = L"true";
     for (Canvas *k : {&both.apart, &both.whole}) start(*k, values, at(9, 59, 57));
     both.At(0.0);
-    int away = 0;
     for (int s = 1; s <= 3; ++s) {
         both.Tick(at(s < 3 ? 9 : 10, s < 3 ? 59 : 0, (WORD)((57 + s) % 60)), s);
-        for (int f = 0; f < 60; ++f) {
-            both.At(s + f / 60.0);
-            away += strays(both.apart.Draw(), both.whole.Draw());
-        }
+        for (int f = 0; f < 60; ++f) both.At(s + f / 60.0);
     }
     both.Say("clock_flip, seconds, over nothing");
-    if (away) std::printf("  clock_flip, seconds: %d byte(s) further than two pixels from a redraw\n", away);
-    CHECK(both.apartBuilds <= 7 && both.wholeBuilds >= 90 && away <= 3 * 400 && both.last == 0);
+    CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds >= 90 && both.apartBuilds <= 3 * 42 && both.off == 0 && both.last == 0);
 }
 
 TEST(alcmotion_the_record_turns_as_the_panel_is_put_together) {
@@ -1688,6 +1670,67 @@ TEST(alcmotion_glass_is_told_and_gathers_from_beside_it) {
         if (edge[1] <= 60) std::printf("  glass: %d just inside the edge, beside white\n", edge[1]);
         CHECK(edge[1] > 60);
     }
+}
+
+TEST(alcmotion_a_bevel_bends_what_is_under_glass) {
+    // A plate of liquid glass, clear of all it has but its bevel, over black with one white line down it, as
+    // far in from the plate's left edge as the very edge is told to show.
+    const auto c = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" fill=\"liquid\" glass-tint=\"0\" sheen=\"0\" dispersion=\"0\" radius=\"0.2\"/></settings>"
+                           L"<div anchor=\"center\" size=\"10\" extend=\"backdrop\" style=\"width: 8em; height: 5em\"></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const auto drawn = [&](const std::map<std::wstring, std::wstring> &values, const std::function<bool(double, double)> &white, Picture *out) {
+        Picture background;
+        background.width = 1280, background.height = 720;
+        background.bgra.assign((size_t)1280 * 720 * 4, 0);
+        for (UINT y = 0; y < 720; ++y)
+            for (UINT x = 0; x < 1280; ++x) {
+                uint8_t *p = &background.bgra[((size_t)y * 1280 + x) * 4];
+                p[0] = p[1] = p[2] = white && white(x + 0.5, y + 0.5) ? 255 : 0, p[3] = 255;
+            }
+        SkinPreview preview;
+        std::vector<SkinView::Glass> told;
+        if (preview.Render(background, std::make_shared<alc::Instance>(c, values), true, ClockStyle{}, kUs, Friday(), out)) told = preview.Glasses();
+        CHECK(told.size() <= 1);
+        return told.empty() ? SkinView::Glass{} : told[0];
+    };
+    for (const wchar_t *turn : {L"0", L"90", L"25"}) {
+        Picture out;
+        const SkinView::Glass g = drawn({{L"p1.rotate", turn}}, nullptr, &out);
+        const D2D1_RECT_F &r = g.area.rect;
+        const double cx = (r.left + r.right) / 2.0, cy = (r.top + r.bottom) / 2.0, left = (r.left - r.right) / 2.0;
+        const double angle = g.rotate * 3.14159265358979 / 180.0, cosine = std::cos(angle), sine = std::sin(angle);
+        CHECK(g.lens && g.lens.width > 8.0f && g.lens.bend > g.lens.width && g.filter.empty());
+        // Across the plate from its left edge, whichever way that is now.
+        const auto line = [&](double x, double y) { return std::abs((x - cx) * cosine + (y - cy) * sine - (left + g.lens.bend - 1.0)) < 3.0; };
+        // How white it is `in` pixels in from that edge, half way along it.
+        const auto at = [&](const Picture &p, double in) {
+            const double u = left + in;
+            const size_t i = ((size_t)std::floor(cy + u * sine) * 1280 + (size_t)std::floor(cx + u * cosine)) * 4;
+            return i + 1 < p.bgra.size() ? (int)p.bgra[i + 1] : -1;
+        };
+        drawn({{L"p1.rotate", turn}}, line, &out);
+        if (at(out, 2.5) <= 150) std::printf("  bevel turned %ls: %d at its edge, the line %.1f in\n", turn, at(out, 2.5), g.lens.bend);
+        CHECK(at(out, 2.5) > 150);                       // the edge shows the line
+        CHECK(at(out, g.lens.bend - 1.0) > 200);         // which is seen where it is as well, past the bevel
+        CHECK(at(out, g.lens.bend + 12.0) < 20 && at(out, -4.0) < 20);
+        // Flat and without a blur, it is no glass, and shows it there alone.
+        CHECK(!drawn({{L"p1.rotate", turn}, {L"backdrop.refraction", L"0"}}, line, &out).lens);
+        CHECK(at(out, 2.5) < 20 && at(out, g.lens.bend - 1.0) > 200);
+    }
+    // On a plate too small for it the bevel is smaller, and what it bends stays on its own side of the middle.
+    const auto thin = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" fill=\"liquid\" refraction=\"2\" padding-x=\"0\" padding-y=\"0\"/></settings>"
+                               L"<div anchor=\"center\" size=\"4\" extend=\"backdrop\" style=\"width: 8em; height: 1em\"></div>");
+    Picture background, out;
+    background.width = 1280, background.height = 720;
+    background.bgra.assign((size_t)1280 * 720 * 4, 255);
+    SkinPreview preview;
+    CHECK(thin && preview.Render(background, std::make_shared<alc::Instance>(thin, std::map<std::wstring, std::wstring>{}), true, ClockStyle{}, kUs, Friday(), &out));
+    const std::vector<SkinView::Glass> told = preview.Glasses();
+    CHECK(told.size() == 1);
+    if (told.size() != 1) return;
+    const float half = (told[0].area.rect.bottom - told[0].area.rect.top) / 2.0f;
+    CHECK(told[0].lens && told[0].lens.width < half && told[0].lens.bend <= half);
 }
 
 TEST(alcmotion_images_fit_and_mask) {
@@ -2769,6 +2812,25 @@ TEST(alcmotion_panels_may_be_far_larger_than_the_display) {
         auto red = [&](int y) { return (int)px[((size_t)y * Canvas::kWidth + Canvas::kWidth / 2) * 4 + 2]; };
         CHECK(red(200) > 0 && std::abs(red(0) - red(200)) <= 2);
     }
+}
+
+TEST(alcmotion_a_panel_larger_than_the_display_keeps_what_can_be_seen_of_it) {
+    // Three displays high, held by its middle, with a bar down each side that lies wholly past the display's edge: light
+    // from the bars comes in over it. One that zooms in keeps much more round the display, and both show the same.
+    const std::wstring glow = L"<settings><glow strength=\"3\" radius=\"0.4\" softness=\"1\"/></settings><div extend=\"glow\" anchor=\"center\" margin=\"0\" size=\"10\" enter=\"",
+                       bars = L"\" style=\"width: 3em; height: 3em; display: flex; justify-content: space-between\">"
+                              L"<div style=\"width: 0.5em; background: #FF0000\"></div><div style=\"width: 0.5em; background: #FF0000\"></div></div>";
+    Canvas fades, zooms;
+    CHECK(fades.Show(glow + L"fade" + bars, 50, nullptr, {{L"p1.size", L"100"}}) && zooms.Show(glow + L"zoom" + bars, 50, nullptr, {{L"p1.size", L"100"}}));
+    const std::vector<uint8_t> a = fades.Draw(), b = zooms.Draw();
+    CHECK(a.size() == b.size() && !a.empty());
+    int most = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) most = std::max(most, std::abs((int)a[i] - (int)b[i]));
+    CHECK(most <= 6);  // a wide blur of Direct2D comes out some levels apart by where in its picture it lies
+    const auto red = [&](int x) { return (int)a[((size_t)(Canvas::kHeight / 2) * Canvas::kWidth + x) * 4 + 2]; };
+    CHECK(red(2) > 20 && red(Canvas::kWidth - 3) > 20 && red(Canvas::kWidth / 2) < 4);
+    CHECK(fades.view.PanelBytes() > 0 && fades.view.PanelBytes() * 2 < zooms.view.PanelBytes());
+    std::printf("      %zu KB of %zu, %d at most apart\n", fades.view.PanelBytes() / 1024, zooms.view.PanelBytes() / 1024, most);
 }
 
 TEST(alcmotion_buttons_press_and_follow_the_pointer) {

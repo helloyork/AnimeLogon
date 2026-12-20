@@ -9,6 +9,63 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.4.0
+
+Released 2026-12-20 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.4.0)
+
+### Themes
+
+- When a time period of the rotation begins or ends while the lock screen is showing, the lock screen fades to that period's theme without being unlocked first. Displays whose theme stays the same are not affected. The change waits until nobody is using the mouse, the keyboard or the touch screen, and for an hour after somebody last used a web wallpaper or a component with a frontend script.
+- **Theme material**, above the wake transition on a theme's page and under **Theme settings** in the Editor, sets what the background plates of all the theme's components are made of: acrylic, clear glass, liquid glass, light acrylic or a solid color. A plate whose own material has been chosen keeps it. Themes have none until one is chosen, so they look the same as before. A theme package with a theme material needs this version or later.
+
+### Components
+
+- The cards of the **Flip clock**, **Date card**, **Note** and **Cover card**, the dial of the **Analog clock** and the disc in the middle of the **Ring spectrum** can now be made of any material, liquid glass included. Their default look is the same, and what was set for them before is kept.
+- **Flip clock**: while a card flips, the old and the new figure no longer show through each other on translucent cards, and the card's color no longer jumps as the flip begins and ends. The half that turns darkens slightly as it folds.
+- A background plate's **Fill** is now called **Material**. The six choices there were look the same as before.
+- New material: **Liquid glass**, clear glass whose edge bends and catches light. **Refraction**, **Bevel width** and **Dispersion** set how the edge bends what is under it; the outline's settings set the light on it.
+
+### Component data
+
+- The page shows far less explanatory text. What a component's author explains is behind the information icon beside its name, and an item without a date shows a calendar icon while it is pointed at. The handle that puts a list's items in order now appears when an item is pointed at.
+
+### Fixed
+
+- On networks where GitHub is out of reach, the check for a new version and the **Discover** page no longer come up empty at times when GitCode's API refuses requests because too many were made.
+- alc: after an update, `alc update` names the version it updated to. It named the old version twice.
+- A component that reaches far past the screen's edges, such as a **Ring spectrum** filling the screen with **Properties › Glow** on, takes much less graphics memory and lowers the frame rate less. The difference is largest on a 4K display and with an integrated GPU.
+
+### For creators
+
+- An engine can be told to stop while the lock screen stays up, as another theme may now take its place there. A program a plugin runs outside AnimeLogon's job should leave then too; [the engine's reference](skills/animelogon-plugins/reference/engine.md) says how to tell.
+- `<backdrop>` takes `fill="liquid"`, with `refraction`, `bevel`, `dispersion` and `glass-tint` ([reference](skills/animelogon-components/reference/format-2.md#settings-backdrop)). Earlier versions do not accept a component that writes these.
+- A `<backdrop>` can be the card, dial or disc a component lays out (`around="element"`), hold materials of the component's own (`<option>`) and belong to one option of a choice (`toggle={Settings.look == "card"}`). Its `sheen` can be limited to the materials named after the number. Earlier versions do not accept a component that writes these ([reference](skills/animelogon-components/reference/format-2.md#settings-backdrop)).
+- `theme.xml` has `<material ref="liquid"/>`, in the new theme format 4 ([reference](skills/animelogon-components/reference/theme-package.md)). A component's ready-made `fill` takes the theme's material without any change to the component.
+- On the Component data page, a module's `detail` and a `<note>` without a web address are shown from an information icon instead of being written out, so a label should say by itself what to fill in.
+
+### License
+
+- AnimeLogon is now under the Mozilla Public License 2.0 with the Commons Clause. Using, modifying and sharing it free of charge remains permitted, including within companies; selling it, or a product or service whose value comes entirely or substantially from it, is not. Components made from the built-in ones or from the component guide may still be sold. The plug-in guide is now under the MIT License, like the component and scene guides. Earlier releases keep the license they were published under ([Licenses](documentation/licenses.md)).
+- The AnimeLogon name and logo are reserved. They may be used to refer to AnimeLogon and shared with unmodified copies; modified versions that are distributed must use another name and logo ([Name and logo](documentation/licenses.md#name-and-logo)).
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.2 or earlier, also read the upgrade notes of the versions below.
+2. **The theme can change while the lock screen is showing**: This concerns only a theme rotation with time periods. Before, the next period's theme came in the next time the screen was locked.
+3. **Plug-ins**: Plug-ins made for 1.3 go on working. If a time period changes a plug-in's theme while the screen is locked, a transition the plug-in plays on the desktop after unlocking may still play until the plug-in is updated.
+4. **Themes made in 1.4 may not import in 1.3**: Themes with a theme material need 1.4. When you share one, ask the other person to upgrade.
+5. **The license has changed**: See **License** above. Using AnimeLogon free of charge is not affected.
+
+### Known issues
+
+- The programs are not code-signed. If Windows shows "Windows protected your PC", select **More info › Run anyway**.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
+
 ## 1.3.0
 
 Released 2026-12-15 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.3.0)

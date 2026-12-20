@@ -8,11 +8,12 @@
 //                     (more placements), Event (a function of the script a <button>'s handler or a
 //                     key its <permissions> declares calls), Bind (a <slider> on one of its
 //                     variables), Store, Data, Session, Ready, Reply (a backend call's answer), Signal
-//                     (from the backend), Stop
+//                     (from the backend), Remove (a placement leaves, the others go on), Stop
 //   host -> overlay   Up, Failed, Vars (the globals the markup reads, as changed), Keep (its <var>
 //                     variables, as changed), Call (of the backend), Act (a built-in method's action,
 //                     which the overlay checks again), Write (keys of the Feed and the Store
-//                     it set, which the overlay hands to the service), Log, Timeout, Stopped
+//                     it set, which the overlay hands to the service), Log, Timeout, Removed
+//                     (nothing more comes from that placement), Stopped
 //
 // The overlay decodes what a host sends with this decoder alone, strictly: one kind of message from
 // the second list, every field in its place, values no deeper than kMaxValueDepth and no more than
@@ -48,8 +49,10 @@ constexpr size_t kMaxText = 4096;       // characters of one message's words
 enum class Kind : uint8_t {
     // overlay -> host
     Start = 1, Add = 2, Event = 3, Bind = 5, Store = 6, Data = 7, Session = 8, Ready = 9, Reply = 10, Signal = 11, Stop = 12,
+    Remove = 13,
     // host -> overlay
     Up = 30, Failed = 31, Vars = 32, Keep = 33, Call = 35, Act = 36, Log = 37, Timeout = 38, Stopped = 39, Write = 40,
+    Removed = 41,
 };
 // Whether a host may send a message of `kind`.
 bool FromHost(Kind kind);

@@ -12,6 +12,7 @@
 #include "animelogon/clock.h"
 #include "animelogon/data.h"
 #include "animelogon/files.h"
+#include "animelogon/material.h"
 #include "animelogon/text.h"
 
 namespace animelogon::skin {
@@ -893,37 +894,33 @@ std::vector<PresetField> TextStyleFields() {
     };
 }
 
-// What a <backdrop/> has besides a format 1 panel's: how its plate is filled, its edge and its shadow. The
-// defaults are a plate of one colour with neither.
+// What a <backdrop/> has besides a format 1 panel's: what its plate is made of (material.h), its edge and its
+// shadow. The defaults are a plate of one colour with neither.
 std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
     auto number = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, double min, double max, double step,
-                     const wchar_t *unit, bool none = false, const wchar_t *option = L"") {
+                     const wchar_t *unit, bool none = false) {
         PresetField f;
         f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
         f.min = min, f.max = max, f.step = step, f.unit = unit, f.zeroNone = none;
-        if (*option) f.parent = L"fill", f.option = option;
         return f;
     };
-    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control, const wchar_t *option = L"") {
+    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control) {
         PresetField f;
         f.id = id, f.label = label, f.detail = detail, f.fallback = fallback, f.control = control;
-        if (*option) f.parent = L"fill", f.option = option;
         return f;
     };
-    PresetField fill = other(L"fill", L"填充",
-                             L"圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
-                             L"color", Control::Choice);
-    fill.options = {{L"acrylic", L"亚克力"}, {L"clear", L"通透玻璃"}, {L"light", L"浅色亚克力"}, {L"color", L"纯色"}, {L"gradient", L"渐变"}, {L"picture", L"图片"}};
-    const std::vector<PresetField> filled = {
-        fill,
-        number(L"tint", L"底色浓度", L"填充为亚克力时，盖在模糊画面上的底色有多浓。", L"0.4", 0, 1, 0.01, L"percent", false, L"acrylic"),
-        other(L"ink", L"浅色卡片文字颜色", L"填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。", L"#16181D", Control::Color, L"light"),
-        other(L"colors", L"渐变颜色", L"渐变的各个颜色及其位置。", L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%", Control::Colors, L"gradient"),
-        number(L"angle", L"渐变角度", L"0 度自下而上，90 度自左向右。", L"135", 0, 360, 1, L"degrees", false, L"gradient"),
-        other(L"picture", L"图片", L"铺满底板。所选图片也会显示在开机登录界面上。", L"", Control::Picture, L"picture"),
-        number(L"picture_blur", L"图片模糊", L"相对于组件大小；为 0 时不模糊。", L"0", 0, 2, 0.01, L"em", true, L"picture"),
-        number(L"picture_dim", L"图片亮度", L"", L"1", 0.1, 1, 0.01, L"percent", false, L"picture"),
-    };
+    // The material, and under each the fields that only it has. The words name every material there is.
+    std::vector<PresetField> filled = {
+        other(L"fill", L"材质",
+              L"圆角矩形底板的材质。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；液态玻璃：边缘折射下方画面的厚玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
+              material::Plain().id, Control::Choice)};
+    for (const material::Material &m : material::All()) {
+        filled.front().options.push_back({m.id, m.label});
+        for (PresetField f : m.fields) {
+            f.parent = L"fill", f.option = m.id;
+            filled.push_back(std::move(f));
+        }
+    }
     std::vector<PresetField> out;
     for (PresetField &f : had) {
         const bool shape = f.id == L"shape";
@@ -935,7 +932,7 @@ std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
         out.push_back(std::move(f));
         if (shape) out.insert(out.end(), filled.begin(), filled.end());
     }
-    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
+    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃、液态玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
     out.push_back(number(L"outline", L"描边", L"底板边缘一圈细线的浓度，像玻璃的边。", L"0", 0, 1, 0.01, L"percent"));
     out.push_back(other(L"outline_color", L"描边颜色", L"", L"#FFFFFF", Control::Color));
     out.push_back(number(L"outline_width", L"描边粗细", L"相对于组件大小。", L"0.0625", 0.005, 0.3, 0.0025, L"em"));
@@ -2148,7 +2145,7 @@ std::wstring ValueOf(const Setting &setting, const Values &values) {
 }
 
 std::wstring ValueOf(const Skin &skin, const Setting &setting, const Values &values) {
-    if (!skin.format2 || setting.follows.empty()) return ValueOf(setting, values);
+    if (!skin.format2 || (setting.follows.empty() && !values.count(kThemeMaterial))) return ValueOf(setting, values);
     const alc::Setting *own = skin.format2->FindSetting(setting.id);
     if (!own) return ValueOf(setting, values);
     std::wstring v = alc::EffectiveText(*skin.format2, values, *own);
@@ -2457,8 +2454,10 @@ bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstr
 }
 
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
-    // A format 2 component takes values for its settings, and where its panels are and how large.
+    // A format 2 component takes values for its settings, and where its panels are and how large, and the theme's
+    // material among them.
     if (skin.format2) {
+        if (key == kThemeMaterial) return material::ForThemes(value);
         if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
         std::wstring attribute;
         return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);
@@ -2788,7 +2787,7 @@ namespace {
 // `a` and `b` the same, the boxes `apart` keys compared but for how they are turned and faded, and so
 // the words and breaks straight in them, which carry their style (`within`).
 bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bool within = false) {
-    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.button != b.button ||
+    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.lens != b.lens || a.button != b.button ||
         a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;

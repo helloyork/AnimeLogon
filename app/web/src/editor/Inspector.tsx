@@ -113,7 +113,7 @@ const underBackground = () => (EDITOR ? [inOutline(), { label: tr('outline.backg
 // The first window's: the outline, then the picture's fields and what is the whole theme's.
 function Overview() {
   const s = useStore();
-  const sections = useSections('overview', ['outline', 'picture', 'author']);
+  const sections = useSections('overview', ['outline', 'picture', 'author', 'material']);
   const t = s.open!;
   return (
     <>
@@ -132,7 +132,7 @@ function Overview() {
 
 // The Editor's, from the foot of its list.
 function ThemeSettingsView() {
-  const sections = useSections('theme', ['wake', 'music', 'greeting']);
+  const sections = useSections('theme', ['material', 'wake', 'music', 'greeting']);
   return (
     <>
       <Head path={[inOutline(), { label: tr('layers.theme') }]} />
@@ -145,6 +145,13 @@ function ThemeSections({ sections }: { sections: Sections }) {
   const t = useStore().open!, scene = t.wallpaper.scene;
   return (
     <>
+      <Section value="material" title={tr('inspector.material')} sections={sections}>
+        <div className="props">
+          <ChoiceField id="theme-material" label={tr('inspector.material.plates')} detail={tr('inspector.material.plates.detail')} value={t.material} modified={t.materialModified}
+            options={[{ value: '', label: tr('inspector.material.own') }, ...t.materials.options]}
+            write={v => edit('material', { value: v })} onReset={() => edit('material', { value: t.ownMaterial })} />
+        </div>
+      </Section>
       {/* How the lock screen gives way to the sign-in screen when a key or a click wakes it. The
           lock-screen preview plays it. */}
       <Section value="wake" title={tr('inspector.wake')} sections={sections}>
@@ -318,10 +325,11 @@ function InstanceView({ inst }: { inst: Instance }) {
   // A single panel's own adjustments are on this page, so its row is left out.
   const parts = (inst.parts || []).filter(p => (inst.panels ?? 1) > 1 || p.key.includes('.'));
   // A format 2 component's groups: cards of their own, and rows of the Properties card; or among how it looks.
-  const groups = inst.groups || [], looks = groups.filter(inLook);
+  const valueOf = (key: string) => inst.settings?.find(st => st.id === key)?.value;
+  const groups = (inst.groups || []).filter(g => !g.whileChosen || valueOf(g.whileChosen.id) === g.whileChosen.option);
+  const looks = groups.filter(inLook);
   const cards = groups.filter(g => !g.properties && !inLook(g));
   const rows = groups.filter(g => g.properties && !inLook(g));
-  const valueOf = (key: string) => inst.settings?.find(st => st.id === key)?.value;
   // How it looks first, then what it shows: switches that only show or hide parts of it.
   const own = (inst.settings || []).filter(st => !st.groupId && !st.folded && !st.content);
   const content = (inst.settings || []).filter(st => !st.folded && st.content);

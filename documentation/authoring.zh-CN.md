@@ -19,6 +19,7 @@
 
 | `format` | 内容 |
 |---|---|
+| `4` | 主题材质，需要 1.3 之后的 AnimeLogon 版本 |
 | `3` | 图层 |
 | `2` | 背景音乐、问候、署名、焦点、非默认的交叉淡化、超过 8 个组件、网页壁纸、格式 2 的组件、`clock`、`battery`、`media`、`countdown`、`spectrum` 以外的内置组件，或 AnimeLogon 1.0 不支持的设置 |
 | `1` | 其他内容。可由 AnimeLogon 1.0 读取。 |

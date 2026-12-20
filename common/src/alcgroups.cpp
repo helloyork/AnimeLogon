@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cwchar>
 
+#include "animelogon/material.h"
+
 namespace animelogon::alc {
 
 namespace {
@@ -21,6 +23,7 @@ public:
         const std::wstring *v = Find(name);
         return v ? *v : fallback;
     }
+    double Number(const material::Amount &amount) const { return amount.field ? Number(amount.field, amount.value) : amount.value; }
     double Number(const wchar_t *name, double fallback = 0.0) const {
         const std::wstring *v = Find(name);
         if (!v) return fallback;
@@ -64,6 +67,14 @@ std::wstring Rgb(const std::wstring &hex, double opacity) {
 std::wstring Linear(const std::wstring &colors, double angle) {
     const bool one = colors.find(L',') == std::wstring::npos;
     return L"linear-gradient(" + Css(angle) + L"deg, " + colors + (one ? L", " + colors : L"") + L")";
+}
+
+// What a material paints over the picture under it, as a background; a picture's colour, which is seen where the
+// picture is not.
+std::wstring Painted(const material::Paint &paint, const Values &v, const std::wstring &color) {
+    if (paint.kind == material::Paint::Kind::Gradient) return Linear(v.Text(L"colors"), v.Number(L"angle", 135));
+    const std::wstring own = paint.color ? std::wstring(paint.color) : color;
+    return paint.strength.field ? Faded(own, v.Number(paint.strength)) : own;
 }
 
 void Give(std::vector<css::Declaration> *out, const wchar_t *property, std::wstring value) {
@@ -143,16 +154,17 @@ std::shared_ptr<const css::Gradient> TextEffectsGradient(const skin::Evaluated &
     return std::make_shared<const css::Gradient>(style.backgroundImage[0].gradient);
 }
 
-BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
+BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled, double usual) {
     BackdropBoxes out;
     const Values v(attributes);
     const std::wstring fill = v.Text(L"fill", L"color"), color = v.Text(L"color", L"#000000"), reach = v.Text(L"glow-reach");
     const double opacity = v.Number(L"opacity"), blur = v.Number(L"blur"), outline = v.Number(L"outline"), drop = v.Number(L"drop");
-    const bool clear = fill == L"clear", light = fill == L"light", acrylic = fill == L"acrylic", gradient = fill == L"gradient", picture = fill == L"picture";
-    const bool plain = !clear && !light && !acrylic && !gradient && !picture;
+    const material::Material &made = material::Of(fill);
+    const bool picture = made.paint.kind == material::Paint::Kind::Picture;
     // Written without a fill, and of one colour: a blur makes a plate of a glow and shows however faint the
-    // plate is, as before there were other fills.
-    const bool before = !filled && plain;
+    // plate is, as before there were other materials.
+    const bool before = !filled && &made == &material::Plain();
+    out.itself = v.Text(L"around") == L"element";
     out.panels = before && outline <= 0 && drop <= 0 && reach.empty() && !v.Find(L"sheen");
     if (opacity <= 0 && !(before && blur > 0)) return out;
 
@@ -173,31 +185,43 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
 
     // The plate: as far out from the element as the padding says.
     std::vector<css::Declaration> around = placed;
-    Give(&around, L"inset", Rem(-v.Number(L"padding-y", 0.4)) + L" " + Rem(-v.Number(L"padding-x", 0.6)));
-    Give(&around, L"border-radius", Rem(v.Number(L"radius", 0.35)));
+    if (out.itself) {
+        Give(&around, L"inset", L"0");
+    } else {
+        Give(&around, L"inset", Rem(-v.Number(L"padding-y", 0.4)) + L" " + Rem(-v.Number(L"padding-x", 0.6)));
+        Give(&around, L"border-radius", Rem(v.Number(L"radius", 0.35)));
+    }
     if (!before) Give(&around, L"opacity", Css(opacity));
 
-    // Its edge: on clear and light glass the same strength shows less, and is given more.
+    // Its edge.
     const std::wstring edgeColor = v.Text(L"outline-color", L"#FFFFFF");
-    const double edge = std::min(1.0, outline * (clear ? 2.4 : light ? 4.3 : 1.0));
+    const double edge = std::min(1.0, outline * made.edge);
+    const bool lit = made.lit && edge > 0;
     std::vector<css::Declaration> edged;
-    if (edge > 0) Give(&edged, L"border", Rem(v.Number(L"outline-width", 0.0625)) + L" solid " + Faded(edgeColor, edge));
+    const double width = v.Number(L"outline-width", usual);
+    if (edge > 0 && !lit) Give(&edged, L"border", Rem(width) + L" solid " + Faded(edgeColor, edge));
+    out.bordered = out.itself && width == usual;
 
     std::vector<css::Declaration> plate = around;
-    Give(&plate, L"background", clear      ? std::wstring(L"rgb(255 255 255 / 0.1)")
-                                : light    ? std::wstring(L"rgb(246 247 250 / 0.8)")
-                                : acrylic  ? Faded(color, v.Number(L"tint", 0.4))
-                                : gradient ? Linear(v.Text(L"colors"), v.Number(L"angle", 135))
-                                : before   ? Faded(color, opacity)
-                                           : color);
+    Give(&plate, L"background", before ? Faded(color, opacity) : Painted(made.paint, v, color));
     std::wstring shadows;
     if (const double glow = v.Number(L"outline-glow"); edge > 0 && glow > 0) shadows = L"0 0 " + Rem(glow) + L" " + Faded(edgeColor, edge);
     if (drop > 0) shadows += (shadows.empty() ? L"" : L", ") + (L"0 0.55vh 2.4vh " + Faded(L"#000000", drop));
+    if (lit) {
+        // As wide on all the glass of a display, as the bevel is: this many hundredths of its height, at the width
+        // its outline has until the person says otherwise.
+        const double wide = 0.1 * width / usual;
+        const auto light = [&](double from, double soft, double strength) {
+            const std::wstring at = Css(from) + L"vh ";
+            shadows += (shadows.empty() ? L"" : L", ") + (L"inset " + at + at + Css(soft) + L"vh " + Faded(edgeColor, edge * strength));
+        };
+        light(wide, wide, 1.0);
+        light(-wide, wide, 0.6);
+        light(0, wide * 8, 0.25);  // what of it the bevel spreads
+    }
     if (!shadows.empty()) Give(&plate, L"box-shadow", shadows);
-    // A picture covers what is under it.
-    if (blur > 0 && !picture)
-        Give(&plate, L"backdrop-filter",
-             L"blur(" + Rem(blur / 2) + L") saturate(" + Css(clear || light || acrylic ? v.Number(L"saturation", 1.6) : 1.0) + L")");
+    if (blur > 0 && made.through)
+        Give(&plate, L"backdrop-filter", L"blur(" + Rem(blur * made.soft / 2) + L") saturate(" + Css(made.vivid ? v.Number(L"saturation", 1.6) : 1.0) + L")");
     if (picture) Give(&plate, L"overflow", L"hidden");
     else plate.insert(plate.end(), edged.begin(), edged.end());
     out.behind.push_back(Made(L"::backdrop", std::move(plate)));
@@ -224,7 +248,7 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
         item.literal = true;
         image.item = std::move(item);
         out.behind.back().children.push_back(std::move(image));
-        // The edge lies over the picture, as it does over the other fills.
+        // The edge lies over the picture, as it does over the other materials.
         if (!edged.empty()) {
             std::vector<css::Declaration> ring = around;
             ring.insert(ring.end(), edged.begin(), edged.end());
@@ -232,9 +256,17 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
         }
     }
     for (skin::Box &b : out.behind) b.behind = true;
+    if (made.bevel) {
+        // As on a control an eighth of a display high.
+        constexpr double kWidth = 2.0, kBend = 3.4, kSplit = 0.14;
+        const double wide = v.Number(made.bevel->width);
+        out.behind.front().lens = {(float)(kWidth * wide), (float)(kBend * wide * v.Number(made.bevel->bend)), (float)(kSplit * v.Number(made.bevel->split))};
+    }
     out.behind.front().mirrors = true;
 
-    const double sheen = v.Number(L"sheen", clear ? 0.16 : light ? 0.3 : acrylic ? 0.07 : 0.0);
+    const std::wstring of = v.Text(L"sheen-of");
+    const bool said = of.empty() || (L" " + of + L" ").find(L" " + fill + L" ") != std::wstring::npos;
+    const double sheen = said ? v.Number(L"sheen", made.sheen) : made.sheen;
     if (sheen > 0) {
         std::vector<css::Declaration> top = around;
         Give(&top, L"background", L"linear-gradient(to bottom, " + Faded(L"#FFFFFF", sheen) + L", transparent 55%)");
@@ -243,6 +275,9 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
     if (v.Text(L"around") == L"content")
         for (auto *boxes : {&out.behind, &out.sheen})
             for (skin::Box &b : *boxes) b.encloses = true;
+    if (out.itself)
+        for (auto *boxes : {&out.behind, &out.sheen})
+            for (skin::Box &b : *boxes) b.fits = true;
     return out;
 }
 

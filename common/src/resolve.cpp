@@ -238,6 +238,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         const auto o = overrides.instances.find(instance.id);
         if (o != overrides.instances.end())
             Merge(c.skin, Migrated(instance.ref, o->second.values), L"theme." + id + L"." + instance.id, &c.values, problems);
+        if (!edited.material.empty()) c.values[skin::kThemeMaterial] = edited.material;
         r.components.push_back(std::move(c));
     }
     layersUnder(edited.components.size());

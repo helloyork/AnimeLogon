@@ -78,6 +78,8 @@ public:
     void SetComponentOpacity(float opacity) { componentOpacity_ = opacity; }
     // Draws the components on the target covering `monitor` alone. False if none covers it.
     bool MoveComponentsTo(const RECT &monitor);
+    // Whether target `i`'s display is one the components are drawn on now.
+    bool TakesComponents(size_t i) const { return i < targets_.size() && targets_[i].showComponents; }
     // The primary window's components as Render draws them over its picture, onto `surface`
     // (`width` x `height`, the primary display's pixels) instead: what a plugin's engine is handed
     // when the screen is woken (plugins.h). False when that window shows none.
@@ -191,6 +193,15 @@ public:
     // One picture per target. `dim` fades the picture to black, over the darkening of the
     // target's own brightness; `opacity` fades the window.
     bool Render(const std::vector<Picture> &pictures, float dim, float opacity);
+    // Another picture takes the place of one that is up, the windows staying as they are. Hold keeps what
+    // the targets `which` names show now, components and all, drawn from `pictures`; from then on it lies
+    // over whatever is drawn for them, as far as Cover says (1, until it is called, hides what is under it;
+    // at 0 it is let go of). False when it could not be kept: the new picture is then simply there.
+    bool Hold(const std::vector<size_t> &which, const std::vector<Picture> &pictures);
+    void Cover(float shows);
+    bool Covered() const { return !before_.empty(); }
+    // The targets from now on, on the windows there are: as many, and lying where they did.
+    // Their components are those SetComponents gives next.
     // What Render draws, without windows, for tools and tests: UseDevice in CreateDevice's place and
     // SetTargets in CreateWindows's, then Draw one target as its window would show it into `to`, a
     // B8G8R8A8 render target as large as its display.
@@ -251,6 +262,9 @@ private:
     // once, with the removed reason.
     void Lose(const wchar_t *what, HRESULT hr);
     void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer);
+    bool DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Texture2D *back);
+    // The picture Hold kept of target `i`, over the one just drawn into `back`, as far as Cover says.
+    bool LayBefore(size_t i, ID3D11Texture2D *back);
     // Works out the steps target `i` is drawn in, its layers among its components.
     void Settle(size_t i);
     // The shaders that draw a layer, made the first time a theme has one.
@@ -291,6 +305,8 @@ private:
     std::vector<Window> retired_;  // the windows of the layout before, until RetireOld
     bool visible_ = false;
     float opacity_ = -1.0f;
+    std::map<size_t, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> before_;  // the pictures Hold kept, by target
+    float beforeShows_ = 1.0f;                                                   // how much of them still shows
     bool lost_ = false;
     HRESULT removed_ = S_OK;
     ComponentLayer *components_ = nullptr;

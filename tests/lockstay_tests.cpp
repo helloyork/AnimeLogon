@@ -1,9 +1,11 @@
 // keep_display_on and password_return: the settings keys, and the overlay's decisions on them
-// (overlay/src/displayhold.h, overlay/src/passwordreturn.h).
+// (overlay/src/displayhold.h, overlay/src/passwordreturn.h). And when a lock screen that is up may show
+// the theme of another time period (overlay/src/lockedturn.h).
 #include "check.h"
 
 #include "animelogon/settings.h"
 #include "displayhold.h"
+#include "lockedturn.h"
 #include "passwordreturn.h"
 
 using animelogon::KeepDisplayOn;
@@ -93,4 +95,52 @@ TEST(PasswordScreenIsCoveredAgainOnlyAfterAWakeLeftAlone) {
     in.used = false;
     in.pluginHasScreen = true;
     CHECK(!Due(in));  // a plugin's engine has the password screen and decides for itself
+}
+
+TEST(LockedScreenTurnsToAnotherPeriodsThemeOnlyInNobodysWay) {
+    using lockedturn::May;
+    lockedturn::Input quiet;
+    quiet.locked = true;
+    quiet.idleMs = lockedturn::kQuietMs;
+    quiet.upMs = lockedturn::kQuietMs;
+    CHECK(May(quiet));
+
+    lockedturn::Input in = quiet;
+    in.locked = false;
+    CHECK(!May(in));  // nobody is signed in: the picture behind the password box could not follow
+    in = quiet;
+    in.woke = true;
+    CHECK(!May(in));
+    in = quiet;
+    in.busy = true;
+    CHECK(!May(in));
+    in = quiet;
+    in.idleMs = lockedturn::kQuietMs - 1;
+    CHECK(!May(in));  // somebody is at it
+    in.lit = false;
+    CHECK(May(in));  // in the dark nobody is: that input was what came before
+    in.holding = true;
+    CHECK(!May(in));
+    in = quiet;
+    in.upMs = lockedturn::kQuietMs - 1;
+    CHECK(!May(in));  // it has only just come up
+    in.lit = false;
+    CHECK(May(in));
+    in = quiet;
+    in.holding = true;
+    CHECK(!May(in));  // a slider held still
+    in = quiet;
+    in.waiting = true;
+    CHECK(!May(in));
+
+    // What somebody did on a component with a script is left alone for an hour, on a dark display too.
+    in = quiet;
+    in.touchedMs = 0;
+    CHECK(!May(in));
+    in.touchedMs = lockedturn::kTouchedMs - 1;
+    CHECK(!May(in));
+    in.lit = false;
+    CHECK(!May(in));
+    in.touchedMs = lockedturn::kTouchedMs;
+    CHECK(May(in));
 }

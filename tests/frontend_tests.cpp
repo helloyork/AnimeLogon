@@ -412,6 +412,13 @@ TEST(FrontendMessagesReadBackExactly) {
     CHECK(!front::Decode(front::Encode(bad), &back, &why) && why.find(L"deep") != std::wstring::npos);
     CHECK(front::FromHost(front::Kind::Vars) && front::FromHost(front::Kind::Act) && !front::FromHost(front::Kind::Start) &&
           !front::FromHost(front::Kind::Event));
+    CHECK(front::FromHost(front::Kind::Removed) && !front::FromHost(front::Kind::Remove));
+    for (const front::Kind kind : {front::Kind::Remove, front::Kind::Removed}) {
+        front::Message leaves;
+        leaves.kind = kind;
+        leaves.instance = 5;
+        CHECK(front::Decode(front::Encode(leaves), &back, &why) && back.kind == kind && back.instance == 5);
+    }
 }
 
 // A count is only what the frontend sandbox says: tables nested as deep as may be, each claiming
@@ -980,5 +987,101 @@ TEST(FrontendRunsSandboxedForTheScreen) {
         const expr::Value mine = kept.table() ? kept.table()->Field(L"t1/i1") : expr::Value();
         CHECK(mine.table() && mine.table()->Field(L"page").number() == 2);
     }
+    RemoveTree(dir);
+}
+
+// The theme of one display gives way to another while the screen stays up: its placements leave with what
+// they kept, those of the other displays go on as they are, and nothing one of those that left says is done.
+TEST(FrontendPlacementsLeaveWhileTheScreenStaysUp) {
+    const std::wstring dir = Scratch(L"leave");
+    const std::string alc = ToUtf8(kMeta + L"<permissions><system allow=\"volume\" description=\"Turns it up\"/></permissions>\n"
+                                           L"<var><number id=\"page\" default=\"1\"/></var>\n"
+                                           L"<script lang=\"lua\">\nran = 0\n"
+                                           L"every(1, function() ran = ran + 1 System.setVolume(0.5) end)\n"
+                                           L"function turn() page = page + 1 end\n</script>\n"
+                                           L"<div><p>{page} {ran}</p></div>");
+    WriteText(dir + L"\\component.alc", alc);
+    std::wstring why;
+    auto c = std::make_shared<alc::Component>();
+    CHECK(alc::Parse(alc, c.get(), &why) && c->frontend);
+    if (!c->frontend) return;
+    const auto instance = std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{});
+    std::vector<std::wstring> lines;
+    front::Screen::Options o;
+    o.trusted = false;
+    o.keepDir = dir;
+    o.health = dir + L"\\health.ini";
+    o.log = [&](const std::wstring &, const std::wstring &line, bool) { lines.push_back(line); };
+    const auto placed = [&](size_t view, const wchar_t *theme) { return front::Placement{view, L"c1", dir, L"i1", theme, instance, {}}; };
+    const auto number = [](front::Screen &screen, size_t view, const wchar_t *name) {
+        const expr::Value v = screen.Variables(view);
+        return v.table() ? v.table()->Field(name).number() : -1.0;
+    };
+    const auto said = [&](const wchar_t *what) {
+        return std::count_if(lines.begin(), lines.end(), [&](const std::wstring &l) { return l.find(what) != std::wstring::npos; });
+    };
+    std::vector<size_t> acted;
+    const auto pump = [&](front::Screen &screen, const std::function<bool()> &done, double seconds) {
+        for (const ULONGLONG until = GetTickCount64() + (ULONGLONG)(seconds * 1000); GetTickCount64() < until; Sleep(10)) {
+            for (const front::Out::Act &a : screen.Tick().acts) acted.push_back(a.view);
+            if (done()) return true;
+        }
+        return false;
+    };
+    {
+        front::Screen screen(o);
+        CHECK(!screen.Starting({1, 2}));
+        screen.Cover(true, L"alt", {placed(1, L"day"), placed(2, L"other")});
+        const bool starting = screen.Starting({1, 2});
+        const bool started = pump(screen, [&] { return number(screen, 1, L"ran") >= 1 && number(screen, 2, L"ran") >= 1; }, 20);
+        for (const std::wstring &line : lines)
+            if (SandboxMissing(line)) {
+                std::printf("  skipped: the frontend's sandbox cannot start here (%ls)\n", line.c_str());
+                RemoveTree(dir);
+                return;
+            }
+        CHECK(starting && started && !screen.Starting({1, 2}));
+        screen.Event(1, L"turn", {});
+        CHECK(pump(screen, [&] { return number(screen, 1, L"page") == 2; }, 10));
+
+        // One of two leaves, and the theme that comes shows the component too.
+        screen.Event(2, L"turn", {});
+        CHECK(pump(screen, [&] { return number(screen, 2, L"page") == 2; }, 10));
+        const double ran = number(screen, 2, L"ran");
+        screen.Leave({1});
+        acted.clear();
+        screen.Event(1, L"turn", {});  // nothing reaches it any more
+        screen.Cover(true, L"alt", {placed(2, L"other"), placed(3, L"night")});
+        CHECK(pump(screen, [&] { return number(screen, 3, L"ran") >= 1 && screen.Variables(1).nil(); }, 10));
+        CHECK(number(screen, 3, L"page") == 1);
+        // The other display's script went on: it counts on from where it was, in the same process.
+        CHECK(pump(screen, [&] { return number(screen, 2, L"ran") > ran; }, 10));
+        CHECK(number(screen, 2, L"page") == 2 && said(L"frontend started") == 1);
+        CHECK(std::find(acted.begin(), acted.end(), 1u) == acted.end() && std::find(acted.begin(), acted.end(), 2u) != acted.end());
+
+        // All of them leave for a theme with the component: its process goes, and another starts for the new one,
+        // which shows what it kept when it was last there.
+        screen.Event(3, L"turn", {});
+        screen.Event(3, L"turn", {});
+        CHECK(pump(screen, [&] { return number(screen, 3, L"page") == 3; }, 10));
+        screen.Leave({2, 3});
+        screen.Cover(true, L"alt", {placed(4, L"day")});
+        CHECK(number(screen, 4, L"page") == 2);
+        CHECK(pump(screen, [&] { return number(screen, 4, L"ran") >= 1; }, 20));
+        CHECK(said(L"frontend started") == 2 && said(L"frontend ended") == 1);
+        CHECK(screen.Variables(2).nil() && screen.Variables(3).nil());
+
+        // One kept just before it left, with no look in between: it is there when it comes back.
+        screen.Event(4, L"turn", {});
+        Sleep(300);
+        screen.Leave({4});
+        CHECK(pump(screen, [&] { return screen.Variables(4).nil(); }, 10));
+        CHECK(!screen.Any());
+        screen.Cover(true, L"alt", {placed(5, L"day"), placed(6, L"night")});
+        CHECK(number(screen, 5, L"page") == 3 && number(screen, 6, L"page") == 3);
+        screen.End();
+    }
+    // Nothing that left was counted as a crash.
+    CHECK(GetFileAttributesW((dir + L"\\health.ini").c_str()) == INVALID_FILE_ATTRIBUTES || said(L"crash") == 0);
     RemoveTree(dir);
 }

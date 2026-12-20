@@ -25,7 +25,7 @@ constexpr size_t kMaxComponentBytes = 64 * 1024;
 // The built-in components: common/components/<id>.alc, built in by common/CMakeLists.txt as the
 // files' bytes, and read and drawn as any imported component.alc is. They are templates for
 // components of one's own: their sources may also be used under the MIT License, as in
-// skills/animelogon-components/LICENSE, so what is made from them need not use the MPL.
+// skills/animelogon-components/LICENSE, so what is made from them need not use AnimeLogon's.
 struct BuiltInFile {
     const wchar_t *id;
     const unsigned char *bytes;
@@ -312,13 +312,21 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
     // The ring spectrum: what is in its middle, and the switch that turns it off, were the Content
     // card's; they open from the Center row of its Properties now.
     static const Moves ring = {
-        {L"content.middle", L"center.middle"}, {L"content.center", L"center.content"}, {L"content.picture", L"center.picture"}};
+        {L"content.middle", L"center.middle"}, {L"content.center", L"center.content"}, {L"content.picture", L"center.picture"},
+        {L"center.color", L"circle.color"},    {L"center.opacity", L"circle.tint"},    {L"center.blur", L"circle.blur"}};
+    // Cards whose glass was the component's own before it was a material, as a backdrop's plate is.
+    static const Moves card = {{L"card.opacity", L"card.tint"}};
+    static const Moves dial = {{L"dial.face", L"face.fill"}, {L"dial.face_color", L"face.color"}, {L"dial.blur", L"face.blur"}};
+    static const Moves note = {{L"tint", L"glass.color"}, {L"tint_opacity", L"glass.tint"}, {L"frost", L"glass.blur"}};
     return id == kClockComponent ? clock
            : id == L"spectrum"   ? spectrum
            : id == L"spectrum_ring" ? ring
            : id == L"countdown"  ? countdown
            : id == L"battery"    ? battery
            : id == L"media"      ? media
+           : id == L"clock_flip" || id == L"date_card" ? card
+           : id == L"clock_analog" ? dial
+           : id == L"note"       ? note
                                  : none;
 }
 
@@ -331,6 +339,42 @@ bool YieldsTo(const std::wstring &from, const std::wstring &to) {
     return (from == L"position" && to == L"p1.anchor") || (from == L"size" && to == L"p1.size");
 }
 
+// What `value`, kept under `from` by the component `id`, is under its key now.
+std::wstring Said(const std::wstring &id, const std::wstring &from, const std::wstring &value) {
+    // Glass that blurred nothing still made what is under it more vivid, which a material does only with a blur: the
+    // least there is, too little to be seen.
+    const auto blur = [&](double times) {
+        wchar_t *end = nullptr;
+        const double n = std::wcstod(value.c_str(), &end);
+        if (end == value.c_str() || *end) return value;
+        wchar_t now[48];
+        swprintf_s(now, L"%.6g", n > 0 ? n * times : 0.01);
+        return std::wstring(now);
+    };
+    if (id == L"note" && from == L"frost") return blur(1);
+    if (id != L"clock_analog") return value;
+    if (from == L"dial.face") return value == L"solid" ? L"color" : value == L"glass" ? L"acrylic" : value;
+    // It was the blur's radius; a material's is twice that.
+    return from == L"dial.blur" ? blur(2) : value;
+}
+
+// What a component showed with `kept`, its values before they were moved, that its settings now would not
+// show by themselves: what they say instead, where `out` says nothing of it.
+void Keep(const std::wstring &id, const skin::Values &kept, skin::Values *out) {
+    const auto is = [&](const wchar_t *key, auto &&holds) {
+        const auto it = kept.find(key);
+        return it != kept.end() && holds(it->second);
+    };
+    // A solid dial plate had neither an edge nor a shadow, and no blur whatever was kept for the glass one.
+    if (id == L"clock_analog" && is(L"dial.face", [](const std::wstring &v) { return v == L"solid"; })) {
+        if (!kept.count(L"face.blur")) (*out)[L"face.blur"] = L"0";
+        out->emplace(L"face.outline", L"0"), out->emplace(L"face.drop", L"0");
+    }
+    // A card that blurs nothing has no edge, until its material or its edge is set.
+    if (id == L"clock_flip" && !out->count(L"card.fill") && is(L"card.blur", [](const std::wstring &v) { return std::wcstod(v.c_str(), nullptr) <= 0; }))
+        out->emplace(L"card.outline", L"0");
+}
+
 }  // namespace
 
 skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
@@ -339,9 +383,10 @@ skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
     skin::Values out = values;
     for (const auto &[from, to] : moves)
         if (const auto it = values.find(from); it != values.end()) {
-            if (!YieldsTo(from, to) || !values.count(to)) out[to] = it->second;
+            if (!YieldsTo(from, to) || !values.count(to)) out[to] = Said(id, from, it->second);
             if (from != to) out.erase(from);
         }
+    Keep(id, values, &out);
     return out;
 }
 

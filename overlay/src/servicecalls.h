@@ -44,6 +44,8 @@ public:
     // buttons now.
     std::vector<size_t> TakeChanged();
     std::vector<std::wstring> Pending(size_t instance) const;
+    // Whether any button waits for an answer.
+    bool Waiting() const { return !out_.empty(); }
     // Lets go of the link: the service takes it as the screen going away.
     void End();
 

@@ -142,7 +142,7 @@ jobs:
       # One setup program: install.exe carries every file it installs for both architectures, the
       # licences and the web wallpaper runtimes included. Beside it, the programs' symbols of both
       # architectures in one zip, so that anyone can read a crash reported against this release;
-      # the project is open source, so they are published with it. The log lists every file's
+      # the source code is public, so they are published with it. The log lists every file's
       # SHA-256, as SHA256SUMS.txt does.
       - name: Package
         run: |

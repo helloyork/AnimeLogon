@@ -289,6 +289,9 @@ struct Item {
     // Where it is, in pixels from the root's border box, before any transform.
     D2D1_RECT_F rect{};
     float border[4]{}, padding[4]{};  // top, right, bottom, left
+    // Of a plate that is its holder (skin::Box::fits): how far in from each edge what the holder holds begins, as
+    // laid out, in whole pixels: where a background cut to its padding box ends.
+    float inside[4]{};
     bool reaches[4]{};  // a picture whose edge is the inside of its holder's border, on each side (Reach)
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
@@ -583,8 +586,20 @@ private:
     }
 
     // Widens the plates of `item` that enclose what it holds (skin::Box::encloses) to take in what stands out
-    // beside it, such as a hung AM/PM. Nothing else moves.
+    // beside it, such as a hung AM/PM, and makes those that are `item` itself (::fits) as large as it is, its border
+    // with it. Nothing else moves.
     void Enclose(Item &item) {
+        for (auto &c : item.children) {
+            if (!c->box || !c->box->fits) continue;
+            const D2D1_RECT_F was = c->rect, &to = item.rect;
+            c->rect = to;
+            const float inside[4] = {was.top - to.top, to.right - was.right, to.bottom - was.bottom, was.left - to.left};
+            std::copy(inside, inside + 4, c->inside);
+            for (auto &picture : c->children) {
+                picture->rect.left += to.left - was.left, picture->rect.top += to.top - was.top;
+                picture->rect.right += to.right - was.right, picture->rect.bottom += to.bottom - was.bottom;
+            }
+        }
         auto encloses = [](const std::unique_ptr<Item> &c) { return c->box && c->box->encloses; };
         if (std::none_of(item.children.begin(), item.children.end(), encloses)) return;
         float left = item.rect.left, right = item.rect.right;
@@ -2037,6 +2052,7 @@ public:
         struct Glass {
             D2D1_ROUNDED_RECT area;  // under `world`
             std::vector<css::Filter> filters;
+            skin::Lens lens;
             D2D1_MATRIX_3X2_F world;
         };
         std::vector<Glass> glasses;
@@ -2248,7 +2264,7 @@ private:
             if (Fill f = LetterFill(item, radii, opacity); f.image) fills_.blocks.push_back(std::move(f));
         const size_t inks = fills_.letters.size();
         if (b.letters) fills_.letters.push_back({GradientBrush(*b.letters, r, 1.0f), world * base_});
-        if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
+        if (own && (!s.backdropFilter.empty() || b.lens)) Glass(item, world, radii);
         // A <button>, or an element with pointer events of its own (skin::Box::pointer): pressed and
         // hovered where it is drawn.
         if (b.button >= 0 && s.pointerEvents && (b.tag == L"button" || b.pointer)) Press(b.button, Bounds(world, r));
@@ -2424,7 +2440,7 @@ private:
     // Its box as laid out, with how it is turned and moved into the bitmap's pixels, so that glass
     // under a turned box is turned with it.
     void Glass(const Item &item, const D2D1_MATRIX_3X2_F &world, const float radii[4][2]) {
-        found.glasses.push_back({D2D1::RoundedRect(item.rect, radii[0][0], radii[0][1]), item.box->style.backdropFilter, world * base_});
+        found.glasses.push_back({D2D1::RoundedRect(item.rect, radii[0][0], radii[0][1]), item.box->style.backdropFilter, item.box->lens, world * base_});
     }
 
     ComPtr<ID2D1Brush> Solid(const D2D1_COLOR_F &c) {
@@ -2651,7 +2667,8 @@ private:
                 return r;
             }
             float edges[4];
-            for (int i = 0; i < 4; ++i) edges[i] = item.border[i] + (edge == css::BoxEdge::Content ? item.padding[i] : 0.0f);
+            for (int i = 0; i < 4; ++i)
+                edges[i] = item.box->fits ? item.inside[i] : item.border[i] + (edge == css::BoxEdge::Content ? item.padding[i] : 0.0f);
             Inset(radii, edges, out);
             return D2D1::RectF(r.left + edges[3], r.top + edges[0], r.right - edges[1], r.bottom - edges[2]);
         };
@@ -3535,21 +3552,27 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         placed.x += PanelShift(placed.x + covers.left, placed.x + covers.right, w, true);
         placed.y += PanelShift(placed.y + covers.top, placed.y + covers.bottom, h, true);
     }
-    // A panel larger than its display, or far past its edges, has its bitmap cut to what can come onto
-    // the display: the display and around it as far as half its longer side and the panel's shadows,
-    // and on top as far as a rise brings it in from (0.35 em) -- or a whole side, where elements drawn
-    // apart move on their own. What it holds past that is never seen, and a ring many times the display does
-    // not take as many times its memory. On a display so large that this is more than a bitmap can be (a
-    // little over half of it on an 8K one), it is cut as much nearer the display as it has to be: a bitmap
-    // that cannot be made is a panel not drawn. A panel within all that is drawn as it always was.
+    // A panel larger than its display, or past its edges, has its bitmap cut to what can come onto the
+    // display: the display, and around it as far as the panel's shadows and light reach in (`pad`), above it as
+    // far as a rise brings it in from (0.35 em), and half the display's longer side more where the panel is
+    // brought in otherwise -- a zoom, which draws it smaller, or a reflection, which mirrors what lies
+    // past the edge -- or a whole side, where elements drawn apart move on their own. What it holds past
+    // that is never seen, and all of it is cleared and drawn every frame if it moves: a ring of a spectrum three
+    // times as high as a 4K display took as many times the memory and the time. On a display so large that this is
+    // more than a bitmap can be (a little over half of it on an 8K one), it is cut as much nearer the display
+    // as it has to be: a bitmap that cannot be made is a panel not drawn. A panel within all that is drawn
+    // whole.
     // What of a tilted one comes onto the display is not told by where it lies flat -- one tilted far is seen
     // a fraction as long, and perspective brings in what is far off -- so it is whole, unless it is more than
     // BuildTilted could make fit.
     float border = pad;
     built.whole = D2D1::SizeF(ink.right - ink.left + 2 * pad, ink.bottom - ink.top + 2 * pad);
     if (!panel.Tilted() || Thinned(built.whole) < 1.0f) {
-        const float around = (apart.empty() && !panel.Tilted() ? 0.5f : 1.0f) * std::max(w, h) + pad;
-        const float rise = 0.35f * u.em;
+        // How many of its ways in are `kind`, which may play at once: the lock screen's, and its block's (or that way out).
+        const auto comes = [&](skin::Enter kind) { return (int)(panel.enter == kind) + (int)(panel.live.in.kind == kind || panel.live.out.kind == kind); };
+        const float sides = !apart.empty() || panel.Tilted() ? 1.0f : comes(skin::Enter::Zoom) || panel.reflection.edge != skin::Edge::None ? 0.5f : 0.0f;
+        const float around = sides * std::max(w, h) + (sides > 0.0f ? pad : 0.0f);  // and `border` round that
+        const float rise = 0.35f * u.em * (float)std::max(comes(skin::Enter::Rise), sides > 0.0f ? 1 : 0);
         const float most = (float)dc_->GetMaximumBitmapSize();
         auto room = [&](float side) { return std::max(0.0f, std::floor((most - side) / 2.0f) - 2.0f); };  // on each side of it
         const float across = room(w), down = room(h + rise);
@@ -3708,6 +3731,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         glass.area = g.area;
         glass.turn = g.world * D2D1::Matrix3x2F::Translation(built.at.x, built.at.y);
         glass.filters = g.filters;
+        glass.lens = g.lens;
         built.glasses.push_back(std::move(glass));
     }
     if ((!built.spectra.empty() || !built.tickers.empty() || !built.movies.empty()) &&

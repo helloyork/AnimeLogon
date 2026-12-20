@@ -18,7 +18,7 @@
 //                          first moment, in place of their stills
 //     --moments <n>        with --live: n pictures, a third of a second apart, <out>-0.png and so on
 //     --time <frames>      how long the graphics card takes for a frame of the first display, with the
-//                          theme's layers and without them
+//                          theme's layers and without them, and how much of its memory is in use
 //     --stills             first draws the scene stills the plan wants into the sandbox's library, as the
 //                          lock screen does while somebody is at the desktop (overlay/src/scenestills.h),
 //                          logging to <sandbox dir>\lock_picture.log
@@ -232,10 +232,12 @@ int wmain(int argc, wchar_t **argv) {
             if (live && moments > 0 && !SavePicture(name, shown)) return Failed(name + L" cannot be written");
         }
         if (frames > 0) {
+            const UINT w = (UINT)sizes[0].cx, h = (UINT)sizes[0].cy;
+            const double a = screen.Time(0, w, h, frames);
+            std::wprintf(L"the graphics card's memory in use after them: %.0f MB\n", (double)screen.Memory() / 1048576.0);
             offscreen::Screen without;
             if (!without.Open(bare, settings, app::UserFormat(), &why)) return Failed(why);
-            const UINT w = (UINT)sizes[0].cx, h = (UINT)sizes[0].cy;
-            const double a = screen.Time(0, w, h, frames), b = without.Time(0, w, h, frames);
+            const double b = without.Time(0, w, h, frames);
             std::wprintf(L"a frame at %ux%u on the graphics card, the median of %d: %.3f ms with %zu layer(s), %.3f ms without\n", w, h, frames, a,
                          plan.displays[0].wallpaper.layers.size(), b);
         }

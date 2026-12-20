@@ -18,6 +18,11 @@ public:
     // chosen for it holds for the whole lock. Before anything asks Static().
     void Power(bool onBattery, bool saver);
     void Begin();
+    // Another theme takes the place of the one before on some displays while the screen is up, `plan` as
+    // Prepare takes it: a scene that is still shown as it was goes on, one that is not any more has played
+    // its lock, and one that comes begins now, at `at` seconds of the clock Tick gives the scenes, which is
+    // its start.
+    void Turn(Presenter &presenter, const plan::Plan &plan, double at);
     // `fps` is the frame rate cap for the power state now (settings.h FrameRateNow): a scene stops
     // where it is while it is kFpsStill.
     bool Tick(const animelogon::scene::Inputs &inputs, bool draw, float refresh, int fps);
@@ -59,11 +64,15 @@ private:
         bool staticOnly = false;
         bool hears = false;  // the scene reads audio.* (scenegraph::ReadsSound)
         unsigned frames = 0; // new frames this lock, for the log
+        double from = 0.0;   // where its own time starts on the clock Tick gives: not 0 for one that came in a Turn
         // The quality, video memory and particle settings the renderer was started with.
         int quality = -1, videoMemory = -1, particles = -1;
         // The video goes over whole: the renderer fits it into its node.
         animelogon::Scaling fit = animelogon::Scaling::Stretch;
     };
+    // A scene starts with the screen, or in a Turn; and has played as far as it will.
+    void Enter(Entry &e, double at);
+    void Leave(Entry &e);
     // Takes a scene.exe that has been made. True once it runs; false while it is being made, and when it
     // could not be, which has then been counted if the scene plays this lock.
     bool Arrived(Entry &e, ULONGLONG now);

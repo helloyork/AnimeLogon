@@ -600,6 +600,105 @@ TEST(RotationPeriodsGoByTheLocalClock) {
     CHECK(!rotation::Advance(s, All(s), {evening.utc + kMinute, evening.local + kMinute}, &st, &moved, First));
 }
 
+TEST(RotationTurnsOnlyWithThePeriodsWhileLocked) {
+    // Days 18:00 to 06:00: B, then C. The rest of the time: A, D, moving on every 10 minutes.
+    Settings s = Rotating({kA, kD});
+    s.rotationPeriodsOn = true;
+    RotationPeriod night;
+    night.start = 18 * 60;
+    night.end = 6 * 60;
+    night.days = 0x7f;
+    night.themes = {kB, kC};
+    night.trigger = RotationTrigger::Lock;
+    s.rotationPeriods = {night};
+    const rotation::Lists lists = {{kA, kD}, {kB, kC}};
+    constexpr uint64_t kDay = 24 * 60 * kMinute;
+    const uint64_t day = kT0 / kDay * kDay;
+    const auto at = [&](int hour, int minute) { return At(day + (uint64_t)(hour * 60 + minute) * kMinute); };
+    bool moved = false;
+
+    // Nothing before a desktop has looked.
+    rotation::State state;
+    CHECK(!rotation::TurnPeriod(s, lists, at(18, 30), &state, &moved, First) && !moved && state.period < 0);
+
+    CHECK(rotation::Advance(s, lists, at(17, 0), &state, &moved, First));
+    CHECK(state.current == kA);
+    // The main list's interval is long over, but only a period moves it on now.
+    CHECK(!rotation::TurnPeriod(s, lists, at(17, 59), &state, &moved, First) && !moved && state.current == kA);
+    CHECK(rotation::TurnPeriod(s, lists, at(18, 0), &state, &moved, First) && moved);
+    CHECK(rotation::Shown(s, state) == kB && state.period == 1);
+    // Once: the same period goes on, past midnight too.
+    CHECK(!rotation::TurnPeriod(s, lists, at(18, 0), &state, &moved, First) && !moved);
+    CHECK(!rotation::TurnPeriod(s, lists, at(24 + 5, 59), &state, &moved, First) && state.current == kB);
+    // It has been on a logon screen: a list that moves after each moves on at the desktop.
+    rotation::State unlocked = state;
+    CHECK(rotation::Advance(s, lists, at(23, 0), &unlocked, &moved, First) && moved && unlocked.current == kC);
+    // The period ends: the main list goes on from the theme it showed last.
+    CHECK(rotation::TurnPeriod(s, lists, at(24 + 6, 0), &state, &moved, First) && moved);
+    CHECK(rotation::Shown(s, state) == kD && state.period == 0);
+    // Straight into the next evening's round, and through a whole one nobody looked at.
+    CHECK(rotation::TurnPeriod(s, lists, at(24 + 18, 1), &state, &moved, First) && state.current == kC);
+    CHECK(rotation::TurnPeriod(s, lists, at(3 * 24 + 19, 0), &state, &moved, First) && state.current == kB);
+
+    // The state written while locked reads back.
+    rotation::State read;
+    CHECK(rotation::Parse(rotation::Serialize(state), &read, nullptr) && read.current == kB && read.screen == state.screen);
+}
+
+TEST(RotationTurnWhileLockedLeavesTheHandAndTheSwitchesAlone) {
+    Settings s = Rotating({kA});
+    s.rotationPeriodsOn = true;
+    RotationPeriod night;
+    night.start = 18 * 60;
+    night.end = 6 * 60;
+    night.days = 0x7f;
+    night.themes = {kB};
+    s.rotationPeriods = {night};
+    const rotation::Lists lists = {{kA}, {kB}};
+    constexpr uint64_t kDay = 24 * 60 * kMinute;
+    const uint64_t day = kT0 / kDay * kDay;
+    const auto at = [&](int hour) { return At(day + (uint64_t)hour * 60 * kMinute); };
+    bool moved = false;
+    rotation::State start;
+    CHECK(rotation::Advance(s, lists, at(17), &start, &moved, First));
+
+    // Chosen by hand and locked before a desktop's look took it in: it stays.
+    Settings chosen = s;
+    chosen.theme = kC;
+    ++chosen.themeChosen;
+    rotation::State state = start;
+    CHECK(!rotation::TurnPeriod(chosen, lists, at(18), &state, &moved, First) && rotation::Shown(chosen, state) == kC);
+
+    // The rotation off, or the periods.
+    Settings off = s;
+    off.rotation = false;
+    CHECK(!rotation::TurnPeriod(off, lists, at(18), &state, &moved, First));
+    off = s;
+    off.rotationPeriodsOn = false;
+    CHECK(!rotation::TurnPeriod(off, lists, at(18), &state, &moved, First));
+
+    // Both lists show the same theme: the period is noted, and nothing is to be seen.
+    const rotation::Lists same = {{kA}, {kA}};
+    Settings alike = s;
+    alike.rotationPeriods[0].themes = {kA};
+    state = start;
+    CHECK(rotation::TurnPeriod(alike, same, at(18), &state, &moved, First) && !moved && state.period == 1);
+
+    // No theme of the period is installed: the one chosen by hand shows, as from a desktop.
+    const rotation::Lists gone = {{kA}, {}};
+    state = start;
+    CHECK(rotation::TurnPeriod(s, gone, at(18), &state, &moved, First) && rotation::Shown(s, state) == s.theme);
+    // None at all is: nothing moves.
+    const rotation::Lists none = {{}, {}};
+    state = start;
+    CHECK(!rotation::TurnPeriod(s, none, at(18), &state, &moved, First));
+
+    // The clock was set back behind when the theme came up.
+    state = start;
+    state.since = at(40).utc;
+    CHECK(rotation::TurnPeriod(s, lists, at(18), &state, &moved, First) && moved && state.since == at(18).utc);
+}
+
 TEST(RotationStateWithPeriodsIsChecked) {
     rotation::State st;
     CHECK(!rotation::Parse("format=1\nperiod=25\n", &st));

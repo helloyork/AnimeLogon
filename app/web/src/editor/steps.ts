@@ -233,7 +233,7 @@ export function stepOf(op: string, a: Args): string {
       return tr('step.background');
     case 'addPart': case 'removePart': return tr('step.background');
     case 'music': case 'musicVolume': case 'musicCrossfade': case 'musicReset': case 'greeting': case 'greetingVolume': case 'greetingSounds':
-    case 'greetingReset': case 'greetingAdd': case 'crossfade': case 'wake': case 'wakeSeconds': case 'interactive':
+    case 'greetingReset': case 'greetingAdd': case 'crossfade': case 'material': case 'wake': case 'wakeSeconds': case 'interactive':
       return tr('step.theme');
   }
   return '';

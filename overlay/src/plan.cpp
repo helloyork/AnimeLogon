@@ -284,6 +284,18 @@ std::wstring Describe(const Display &d) {
                               d.components.empty() ? L"" : d.showComponents ? L", drawn here" : L", not drawn here");
 }
 
+std::set<std::wstring> Replaced(const Plan &now, const Plan &next) {
+    std::set<std::wstring> gone;
+    for (const Display &d : now.displays) {
+        const auto then = std::find_if(next.displays.begin(), next.displays.end(), [&](const Display &n) { return n.monitorKey == d.monitorKey; });
+        if (then == next.displays.end() || then->themeId == d.themeId) continue;
+        for (const Component &c : d.components) gone.insert(c.key);
+    }
+    for (const Display &d : next.displays)
+        for (const Component &c : d.components) gone.erase(c.key);
+    return gone;
+}
+
 std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std::wstring &id) {
     std::vector<size_t> changed;
     for (size_t i = 0; i < shown->size(); ++i) {

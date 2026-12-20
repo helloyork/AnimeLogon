@@ -8,18 +8,24 @@
      new one comes down after it; or the old figure fades into the new one; or it changes at once.
      The time is all it needs, so it always shows, and the start-up screen shows the same.
 
-     How a card flips, with only what moves cheaply: each half of a card is a block of its own, cut to
-     its half by its own overflow, and a flip is a CSS transition of the halves' scale (about the
-     slit) and opacity, nothing else. A half that has flipped is left folded over (scale 1 -1) and
-     transparent rather than squashed to nothing, as an element at rest at no size could not be drawn
-     apart from the panel. Each card keeps three sets of halves, which take turns from one minute (or
-     second) to the next: the set whose turn it is flips, from the figure before to the figure now;
-     the set whose turn is next shows the new upper half behind it; the set that flipped last shows
-     the old lower half until the new one covers it. A transition plays only for a change after the
-     component first shows, so the clock does not flip as the lock screen comes up, and the theme
-     page's still pictures show the time as it is. A card whose figure has not changed swaps its sets
-     at once, with nothing to see. The figure before is the one a minute (or a second) ago, worked
-     out from the time.
+     How a card flips: each half of a card is a block of its own, cut to its half by its own overflow,
+     and turns about the slit by a CSS transition of its scale, changing places with the half on its
+     other side when it stands edge on. The cards are translucent, so a half that turns must not lie
+     over another: what it covers is not drawn. The halves that stay are seen through a window that
+     moves with the edge of the one that turns, while what the window shows is moved back by as much
+     and so stands still. All of it runs on one curve, so that the edges meet throughout. What the card
+     is made of lies under the halves once, for the same reason. A window that moves with something in it
+     that moves has the whole panel drawn for each frame of the flip; the figures nobody can see are
+     left out, to keep that short.
+
+     Each card keeps three sets of halves, which take turns from one minute (or second) to the next:
+     the set whose turn it is flips, from the figure before to the figure now; the set whose turn is
+     next shows the new upper half as the old one folds away from it; the set that flipped last shows
+     the old lower half until the new one has come down over it. A transition plays only for a change
+     after the component first shows, so the clock does not flip as the lock screen comes up, and the
+     theme page's still pictures show the time as it is. A card whose figure has not changed swaps its
+     sets at once, with nothing to see. The figure before is the one a minute (or a second) ago,
+     worked out from the time.
 
      AnimeLogon's own flip clock, written only with what any component may write, so that it can be
      the start of one of your own. Its size and where it is are the panel's, which the theme page
@@ -61,10 +67,9 @@
   <animation/>
 
   <properties>
-    <group id="card" label="卡片">
-      <color id="color" label="颜色" default="#14161C"/>
-      <number id="opacity" label="不透明度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="blur" label="模糊" detail="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0.32" min="0" max="1" step="0.01" unit="em" zero="none"/>
+    <!-- Each card is made of a material, as a backdrop's plate is. -->
+    <backdrop id="card" label="卡片" around="element" fill="acrylic" color="#14161C" tint="0.4" blur="0.32" outline="0.14" outline-width="0.03"
+              sheen="0 acrylic" without="opacity drop" opacity="1" recolors={Settings.color}>
       <number id="radius" label="圆角" detail="相对于组件大小。" default="0.14" min="0" max="1" step="0.005" unit="em"/>
       <number id="width" label="宽度" detail="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。" default="0.8" min="0.2" max="4" step="0.01" unit="em"/>
       <number id="height" label="高度" detail="相对于组件大小。" default="1.14" min="0.2" max="4" step="0.01" unit="em"/>
@@ -72,7 +77,7 @@
       <number id="slit" label="缝隙宽度" detail="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。" default="0.014" min="0" max="0.1" step="0.001" unit="em" zero="none"/>
       <color id="slit_color" label="缝隙颜色" default="#000000"/>
       <number id="slit_opacity" label="缝隙不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
-    </group>
+    </backdrop>
     <textstyle id="digits" label="数字" font={Settings.font} weight="600" color={Settings.color} figures="tabular" without="max case">
       <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="3" step="0.01" unit="times"/>
       <number id="tracking" label="字距" detail="每组两位一张时两位数字之间的字距，相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
@@ -121,44 +126,62 @@
 {@const groups = Settings.content.seconds and {hours, minutes, seconds} or {hours, minutes}}
 {@const ampm = Settings.content.ampm and (Time.ampm or '') ~= '' and Time.ampm or nil}
 <!-- How a figure changes: a flip turns the halves about the slit over the duration, easing as a card
-     turning evenly looks from the front, and swaps which half shows when it stands edge on, half way;
-     the set that flipped last hides its old lower half once the new one has come down over it. -->
+     turning evenly looks from the front, and swaps which half shows when it stands edge on, half way.
+     The windows slide by half a card either way (`fold`, in the component's size) on the same curve,
+     and the half that turns loses light until it stands edge on and gets it back after. -->
 {@const effect = Settings.change.effect}
 {@const D = Settings.change.duration}
-{@const turning = 'scale ' .. D .. 's cubic-bezier(0.37, 0, 0.63, 1), opacity 0.001s linear ' .. D / 2 .. 's'}
-{@const hiding = 'opacity 0.001s linear ' .. D .. 's'}
+{@const ease = D .. 's cubic-bezier(0.37, 0, 0.63, 1)'}
+{@const turning = 'scale ' .. ease .. ', opacity 0.001s linear ' .. D / 2 .. 's'}
+{@const sliding = 'translate ' .. ease}
+{@const shading = 'opacity ' .. ease}
+{@const fold = Settings.card.height / 2}
 
 <div anchor="top"
      size="8"
      margin="7"
      extend="backdrop animation texteffects shadow halo glow reflection blend"
      class="panel"
-     style="opacity: {Settings.opacity}; --w: {digit and Settings.card.width or Settings.card.width * 2}rem; --h: {Settings.card.height}rem; --r: {Settings.card.radius}rem; --card: color-mix(in srgb, {Settings.card.color} {round(Settings.card.opacity * 100)}%, transparent); --slit: {Settings.card.slit}rem; --slit-color: color-mix(in srgb, {Settings.card.slit_color} {round(Settings.card.slit_opacity * 100)}%, transparent)">
+     style="opacity: {Settings.opacity}; --w: {digit and Settings.card.width or Settings.card.width * 2}rem; --h: {Settings.card.height}rem; --r: {Settings.card.radius}rem; --slit: {Settings.card.slit}rem; --slit-color: color-mix(in srgb, {Settings.card.slit_color} {round(Settings.card.slit_opacity * 100)}%, transparent)">
   {#each groups as group, g}
     <div class="group" style="margin-left: {g > 1 and Settings.layout.gap or 0}rem">
       {#each group as card, c}
         {@const moving = effect == "flip" and card.text ~= card.was}
-        <div class="card" class:whole={effect ~= "flip"} class:glassy={Settings.card.blur > 0} style:backdrop-filter={Settings.card.blur > 0 and ('blur(' .. Settings.card.blur / 2 .. 'rem) saturate(1.6)') or nil} style="margin-left: {c > 1 and Settings.card.gap or 0}rem">
+        <div class="card" extend="card" class:whole={effect ~= "flip"} class:glassy={Settings.card.blur > 0} style="margin-left: {c > 1 and Settings.card.gap or 0}rem">
           {#if effect == "flip"}
             <!-- Three sets of halves, each taking a role by whose turn it is: 0 flips now (its upper
                  half the old figure folding away, its lower half the new figure coming down), 1 is
-                 next (its upper half the new figure, shown), 2 flipped last (its lower half the old
-                 figure, shown until covered, then hidden). Folded over, a half is transparent. -->
-            {#each {0, 1, 2} as k}
-              {@const role = (k - card.turn) % 3}
-              <div class="half top" style="scale: 1 {role == 1 and 1 or -1}; opacity: {role == 1 and 1 or 0}; z-index: {3 - role}"
-                   style:transition={moving and role == 0 and turning or nil}>
-                <div class="face">
-                  <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 1 and card.text or card.was}</span>
+                 next (its upper half the new figure, seen above the one folding away), 2 flipped last
+                 (its lower half the old figure, seen below the one coming down). -->
+            <div class="leaves">
+              {#each {0, 1, 2} as k}
+                {@const role = (k - card.turn) % 3}
+                {@const up = role == 2 and -fold or fold}
+                {@const down = role == 2 and fold or -fold}
+                <div class="window upper" style="translate: 0 {up}rem; z-index: {3 - role}" style:transition={moving and role == 1 and sliding or nil}>
+                  <div class="half" style="translate: 0 {-up}rem; scale: 1 {role == 1 and 1 or -1}; opacity: {role == 1 and 1 or 0}"
+                       style:transition={moving and (role == 0 and turning or role == 1 and sliding) or nil}>
+                    {#if role == 1 or role == 0 and moving}
+                      <div class="face">
+                        <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 1 and card.text or card.was}</span>
+                      </div>
+                    {/if}
+                    <div class="shade" style="opacity: {role == 0 and 0.6 or 0}" style:transition={moving and role == 0 and shading or nil}></div>
+                  </div>
                 </div>
-              </div>
-              <div class="half bottom" style="scale: 1 {role == 1 and -1 or 1}; opacity: {role == 0 and 1 or 0}; z-index: {3 - role}"
-                   style:transition={moving and (role == 0 and turning or role == 2 and hiding) or nil}>
-                <div class="face">
-                  <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 2 and card.was or card.text}</span>
+                <div class="window lower" style="translate: 0 {down}rem; z-index: {3 - role}" style:transition={moving and role == 2 and sliding or nil}>
+                  <div class="half" style="translate: 0 {-down}rem; scale: 1 {role == 1 and -1 or 1}; opacity: {role == 1 and 0 or 1}"
+                       style:transition={moving and (role == 0 and turning or role == 2 and sliding) or nil}>
+                    {#if role == 0 or role == 2 and moving}
+                      <div class="face">
+                        <span class="text" extend="digits" style="top: {-Settings.digits.rise}rem">{role == 2 and card.was or card.text}</span>
+                      </div>
+                    {/if}
+                    <div class="shade" style="opacity: {role == 1 and 0.6 or 0}" style:transition={moving and role == 0 and shading or nil}></div>
+                  </div>
                 </div>
-              </div>
-            {/each}
+              {/each}
+            </div>
           {:else}
             <!-- The whole figure on the card; fading, a new figure comes in as the old one goes out. -->
             {#key effect == "fade" and card.text or ""}
@@ -183,19 +206,28 @@
   /* The groups in a row, the cards of each in a row, all on one middle line. */
   .panel { display: flex; flex-direction: row; align-items: center; }
   .group { display: flex; flex-direction: row; }
-  /* A card: the box its halves, its slit and its AM/PM are placed in. Without a flip it is one piece,
-     the card's colour its own background. */
-  .card { position: relative; flex: none; width: var(--w); height: var(--h); border-radius: var(--r); }
-  .card.whole { background: var(--card); }
-  /* A half: the card's colour, cut to the upper or the lower half of the card by its own overflow,
-     turning about the slit. */
-  .half { position: absolute; left: 0; width: 100%; height: calc(var(--h) / 2); overflow: hidden; background: var(--card); }
-  .half.top { top: 0; border-radius: var(--r) var(--r) 0 0; transform-origin: 50% 100%; }
-  .half.bottom { top: calc(var(--h) / 2); border-radius: 0 0 var(--r) var(--r); transform-origin: 50% 0; }
+  /* A card: the box its halves, its slit and its AM/PM are placed in, made of its material: one piece under
+     all the halves, however they lie over each other, so that a translucent card stays as it is while it
+     flips. Its colour ends at its edge, or without a flip goes on under it. */
+  .card { position: relative; flex: none; width: var(--w); height: var(--h); border-radius: var(--r); background-clip: padding-box; }
+  .card.whole { background-clip: border-box; }
+  /* The halves of a card, cut to its inside. */
+  .leaves { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; border-radius: var(--r); }
+  .glassy > .leaves { border-radius: max(0rem, calc(var(--r) - max(1px, 0.03rem))); }
+  /* A window a card high, from half a card above the half it shows or from that half down. */
+  .window { position: absolute; left: 0; width: 100%; height: var(--h); overflow: hidden; }
+  .window.upper { top: calc(var(--h) / -2); }
+  .window.lower { top: calc(var(--h) / 2); }
+  /* A half, cut to the upper or the lower half of the card by its own overflow, turning about the slit. */
+  .half { position: absolute; left: 0; width: 100%; height: calc(var(--h) / 2); overflow: hidden; }
+  .upper > .half { top: calc(var(--h) / 2); transform-origin: 50% 100%; }
+  .lower > .half { top: 0; transform-origin: 50% 0; }
   /* The figure, centred on the whole card: a lower half holds it half a card higher, so that its
      lower half shows. */
   .face { position: absolute; left: 0; top: 0; width: 100%; height: var(--h); display: flex; align-items: center; justify-content: center; }
-  .half.bottom > .face { top: calc(var(--h) / -2); }
+  .lower .face { top: calc(var(--h) / -2); }
+  /* The light a half loses as it turns away from it. */
+  .shade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000000; }
   /* Each text is a box of its own style, from the top of its capitals to its baseline, as its ink is. */
   .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
   /* The slit across the middle, over the halves. */
@@ -203,8 +235,8 @@
   /* AM/PM in the bottom right corner, over the halves. */
   .ampm { position: absolute; z-index: 5; right: 0.55em; bottom: 0.5em; }
 
-  /* A card that blurs what is under it: a light edge and a soft shadow, as glass has. */
-  .card.glassy { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.06rem 0.3rem color-mix(in srgb, #000000 30%, transparent); }
+  /* A card that blurs what is under it: room for the edge its material draws, and a soft shadow, as glass has. */
+  .card.glassy { border: max(1px, 0.03rem) solid transparent; box-shadow: 0 0.06rem 0.3rem color-mix(in srgb, #000000 30%, transparent); }
 </style>
 
 <!-- The words above in other languages: the settings app shows them in its own language, and t() draws
@@ -258,10 +290,8 @@
   <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">With one card per pair, the letter spacing between the two digits, relative to this text's font size.</string>
   <string key="基线偏移">Baseline shift</string>
   <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">How far the digits are raised in the card; a negative value lowers them. Relative to the component's size.</string>
-  <string key="模糊">Blur</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the card, like frosted glass; none at 0. Relative to the component's size.</string>
 </strings>
 
 <strings lang="ja">
@@ -312,10 +342,8 @@
   <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">2 桁ごとに 1 枚の場合の、2 つの数字の間の文字間隔です。このテキストのフォント サイズを基準とします。</string>
   <string key="基线偏移">ベースライン シフト</string>
   <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">カード内で数字を上に移動する距離です。負の値で下に移動します。コンポーネントのサイズを基準とします。</string>
-  <string key="模糊">ぼかし</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">カードの下の画面をすりガラスのようにぼかします。0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -366,8 +394,6 @@
   <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">每組兩位一張時兩位數字之間的字距，相對於本段文字的字級。</string>
   <string key="基线偏移">基線位移</string>
   <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">數字在卡片中上移的距離，負值下移；相對於元件大小。</string>
-  <string key="模糊">模糊</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
-  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
 </strings>

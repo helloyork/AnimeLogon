@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -218,5 +219,10 @@ std::wstring Describe(const Display &display);
 // showable after all: every one of `shown` that is that wallpaper becomes the built-in one,
 // keeping its fit, so the displays stay covered. Returns the indices it changed.
 std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std::wstring &id);
+
+// The instances (Component::key) that go as `next` takes the place of `now`: those on a display that shows
+// another theme in `next`, and on none of its displays. A display that is only not there in `next` gives up
+// none: it may come back, and they are still its own then.
+std::set<std::wstring> Replaced(const Plan &now, const Plan &next);
 
 }  // namespace plan

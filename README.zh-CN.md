@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/helloyork/AnimeLogon)](https://github.com/helloyork/AnimeLogon/releases/latest)
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
+[![License: MPL 2.0 with Commons Clause](https://img.shields.io/badge/License-MPL_2.0_with_Commons_Clause-blue.svg)](LICENSE)
 
 [English](README.md) · [下载](https://github.com/helloyork/AnimeLogon/releases/latest) · [网站](https://animelogon.com) · [文档](https://animelogon.com/docs/guide) · [更新日志](CHANGELOG.zh-CN.md)
 
@@ -97,17 +97,28 @@ ARM64 版本、构建选项和测试见[从源码构建](documentation/building.
 
 - 问题反馈和功能建议提交至 [Issues](https://github.com/helloyork/AnimeLogon/issues)。安全漏洞请按 [SECURITY.md](SECURITY.md) 的说明私下报告。
 - 拉取请求提交至 `develop` 分支。
-- 请勿提交视频或图片文件，以及许可证与 MPL 2.0 不兼容的代码。
-- 提交的贡献以 MPL 2.0 授权。
+- 请勿提交视频或图片文件，以及许可证与 AnimeLogon 不兼容的代码。
+- 提交的贡献以 AnimeLogon 的许可证授权。提交即表示同时授予 Nomen (helloyork) 永久、全球、非独占、免版税且不可撤销的权利，可以按任何条款使用、修改、再许可和分发该贡献，包括用于付费版本。
 
 ## 许可证
 
-Mozilla Public License 2.0 © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)。
+> 2026 年 12 月 18 日（[0b8a1b8](https://github.com/helloyork/AnimeLogon/commit/0b8a1b858b00f94c0f6a0ea8edc541865e76f40e)），我们对许可证进行了如下更改：MPL 2.0 -> MPL 2.0 + Commons Clause。1.3.x 及更早的版本不受影响。
 
-以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`res/examples/` 和地点列表 `res/places/places.bin` 以外的所有文件：
+Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)。
+
+允许免费使用、修改和再分发 AnimeLogon，包括在公司内部使用。不得出售 AnimeLogon，也不得出售价值完全或实质上来自 AnimeLogon 的产品或服务。
+
+以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`skills/animelogon-plugins/`、`res/examples/`、地点列表 `res/places/places.bin`，以及 Logo 文件 `res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 以外的所有文件：
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
 > https://mozilla.org/MPL/2.0/.
+>
+> This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public
+> License, v. 2.0.
+>
+> The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
+
+保留 AnimeLogon 名称和 Logo 的权利，允许的使用方式见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)。
 
 上述例外文件及第三方软件的许可条款见[许可证](documentation/licenses.zh-CN.md)。

@@ -27,6 +27,7 @@ set(payload_documents
     "licenses/DirectXTex.txt"        "${PROJECT_SOURCE_DIR}/vendor/directxtex/LICENSE"
     "licenses/Lua.txt"               "${PROJECT_SOURCE_DIR}/vendor/lua/LICENSE"
     "licenses/Yoga.txt"              "${PROJECT_SOURCE_DIR}/vendor/yoga/LICENSE"
+    "licenses/liquid-glass.txt"      "${PROJECT_SOURCE_DIR}/render/shaders/liquid-glass.LICENSE.txt"
     "licenses/PublicSuffixList.txt"  "${PROJECT_SOURCE_DIR}/vendor/psl/LICENSE"
     # The npm packages bundled into the settings app's page (app/web/build.mjs writes it).
     "licenses/npm.txt"               "${ANIMELOGON_NPM_NOTICES}")

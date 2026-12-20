@@ -93,7 +93,6 @@
 <!-- The list, written on the Component data page: one copy for the whole computer. The samples are
      only for the component library's card and the theme editor's preview. -->
 <feed>
-  <note text="写下要做的事。在锁屏上点按待办可将其标记为已完成，再次点按可取消。"/>
   <list id="tasks" label="待办" max="50">
     <text id="title" label="事项" max="200" required="true"/>
     <toggle id="done" label="已完成"/>
@@ -102,7 +101,7 @@
     <item title="买牛奶和面包"/>
     <item title="给家里打电话"/>
   </list>
-  <toggle id="clear_done" label="每天清除已完成的待办" detail="开启后，前一天或更早完成的待办会在锁屏或开机登录界面显示时删除。"/>
+  <toggle id="clear_done" label="每天清除已完成的待办"/>
 </feed>
 
 <!-- The background script: it ticks a task when the lock screen asks, dates finished tasks and clears
@@ -343,11 +342,9 @@
   <string key="在已完成的待办上显示删除线。">Shows a strikethrough on completed to-dos.</string>
   <string key="待办事项">To-do items</string>
   <string key="勾选框">Check box</string>
-  <string key="写下要做的事。在锁屏上点按待办可将其标记为已完成，再次点按可取消。">Write down what you need to do. On the lock screen, tap a to-do to mark it done; tap it again to undo.</string>
   <string key="事项">Task</string>
   <string key="已完成">Done</string>
   <string key="每天清除已完成的待办">Clear completed to-dos daily</string>
-  <string key="开启后，前一天或更早完成的待办会在锁屏或开机登录界面显示时删除。">When on, to-dos completed the day before or earlier are deleted when the lock screen or the sign-in screen at startup is shown.</string>
   <string key="待办">To-do</string>
   <string key="还剩 {count} 项" one="{count} item left">{count} items left</string>
   <string key="全部完成">All done</string>
@@ -412,11 +409,9 @@
   <string key="在已完成的待办上显示删除线。">完了した ToDo に取り消し線を表示します。</string>
   <string key="待办事项">ToDo 項目</string>
   <string key="勾选框">チェック ボックス</string>
-  <string key="写下要做的事。在锁屏上点按待办可将其标记为已完成，再次点按可取消。">やることを書き込みます。ロック画面で ToDo をタップすると完了になり、もう一度タップすると元に戻ります。</string>
   <string key="事项">項目</string>
   <string key="已完成">完了</string>
   <string key="每天清除已完成的待办">完了した ToDo を毎日削除</string>
-  <string key="开启后，前一天或更早完成的待办会在锁屏或开机登录界面显示时删除。">オンにすると、前日以前に完了した ToDo は、ロック画面または起動時のサインイン画面の表示時に削除されます。</string>
   <string key="待办">ToDo</string>
   <string key="还剩 {count} 项">残り {count} 件</string>
   <string key="全部完成">すべて完了</string>
@@ -481,11 +476,9 @@
   <string key="在已完成的待办上显示删除线。">在已完成的待辦上顯示刪除線。</string>
   <string key="待办事项">待辦事項</string>
   <string key="勾选框">核取方塊</string>
-  <string key="写下要做的事。在锁屏上点按待办可将其标记为已完成，再次点按可取消。">寫下要做的事。在鎖定畫面上點按待辦可將其標記為已完成，再次點按可取消。</string>
   <string key="事项">事項</string>
   <string key="已完成">已完成</string>
   <string key="每天清除已完成的待办">每天清除已完成的待辦</string>
-  <string key="开启后，前一天或更早完成的待办会在锁屏或开机登录界面显示时删除。">開啟後，前一天或更早完成的待辦會在鎖定畫面或開機登入畫面顯示時刪除。</string>
   <string key="待办">待辦</string>
   <string key="还剩 {count} 项">還剩 {count} 項</string>
   <string key="全部完成">全部完成</string>

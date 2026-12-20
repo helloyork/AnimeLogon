@@ -112,17 +112,18 @@ public:
         if (root.name != L"theme") return Fail(root, L"the root element must be <theme>");
         // A newer format first, as anything else in it may be new as well.
         for (const auto &[name, value] : root.attributes)
-            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 3) {
+            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 4) {
                 newer_ = true;
                 return Fail(root, L"format " + value + L" needs a newer AnimeLogon");
             }
-        // `second` and `third`: the theme says at least that format.
-        bool format = false, second = false, third = false;
+        // `second`, `third` and `fourth`: the theme says at least that format.
+        bool format = false, second = false, third = false, fourth = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2" && value != L"3") return Fail(root, L"unsupported format " + value);
+                if (value != L"1" && value != L"2" && value != L"3" && value != L"4") return Fail(root, L"unsupported format " + value);
                 format = true;
-                third = value == L"3";
+                fourth = value == L"4";
+                third = fourth || value == L"3";
                 second = third || value == L"2";
             } else if (name == L"name") {
                 if (!IsLabel(value)) return Fail(root, L"a bad name");
@@ -135,7 +136,7 @@ public:
             }
         }
         if (!format || theme_->name.empty()) return Fail(root, L"<theme> needs format and name");
-        bool wallpaper = false, wake = false, music = false, greeting = false, credit = false;
+        bool wallpaper = false, wake = false, music = false, greeting = false, credit = false, material = false;
         for (const xml::Element &e : root.children) {
             if (e.name == L"credit") {
                 // Format 2 only, as <music> is: an AnimeLogon that does not know it says why.
@@ -164,6 +165,18 @@ public:
                 if (greeting) return Fail(e, L"<greeting> may come once");
                 greeting = true;
                 if (!GreetingElement(e)) return false;
+            } else if (e.name == L"material") {
+                // Format 4 only, as <music> is format 2 only.
+                if (!fourth) return Fail(e, L"<material> needs format 4");
+                if (material) return Fail(e, L"<material> may come once");
+                material = true;
+                if (!e.children.empty()) return Fail(e, L"<material> holds nothing");
+                for (const auto &[name, value] : e.attributes) {
+                    if (name != L"ref") return Fail(e, L"unknown attribute " + name + L" on <material>");
+                    if (!IsMaterialName(value)) return Fail(e, L"a bad material " + value);
+                    theme_->material = value;
+                }
+                if (theme_->material.empty()) return Fail(e, L"<material> needs a ref");
             } else if (e.name == L"component") {
                 if (theme_->components.size() >= kMaxInstances) return Fail(e, L"too many components");
                 // More than 8 say format 2 (theme.h), as music does.
@@ -514,6 +527,11 @@ bool Is13SetKey(const std::wstring &key) {
 
 bool IsLabel(const std::wstring &text) { return IsLine(text, kMaxLabel); }
 
+bool IsMaterialName(const std::wstring &name) {
+    return !name.empty() && name.size() <= 32 && name[0] >= L'a' && name[0] <= L'z' &&
+           std::all_of(name.begin(), name.end(), [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-'; });
+}
+
 bool IsCreditName(const std::wstring &text) { return IsLine(text, kMaxCreditName); }
 
 bool IsWorkshopId(const std::wstring &text) {
@@ -838,6 +856,7 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
     if (overrides.brightness) e.brightness = *overrides.brightness;
     if (overrides.blur) e.blur = *overrides.blur;
     if (overrides.crossfade) e.crossfade = *overrides.crossfade;
+    if (overrides.material) e.material = *overrides.material;
     if (overrides.music) {
         e.music = *overrides.music;
         e.musicNames.clear();
@@ -865,6 +884,10 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
         } else {
             e.components.push_back({id, *o.ref, o.visible.value_or(true), Migrated(*o.ref, o.values)});
         }
+    }
+    for (Instance &i : e.components) {
+        if (e.material.empty()) i.sets.erase(skin::kThemeMaterial);
+        else i.sets[skin::kThemeMaterial] = e.material;
     }
     const bool unsaid = !e.layers.empty() && e.layers.front().over == kOverUnsaid;
     if (unsaid) {
@@ -948,7 +971,9 @@ std::string Normalize(const Theme &theme) {
     const bool third = !theme.layers.empty() || std::any_of(theme.components.begin(), theme.components.end(), [](const Instance &i) {
         return std::any_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is13SetKey(set.first); });
     });
-    root.attributes = {{L"format", third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
+    // And what its plates are made of says format 4, which 1.3 answers the same way.
+    const bool fourth = !theme.material.empty();
+    root.attributes = {{L"format", fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;
@@ -998,6 +1023,12 @@ std::string Normalize(const Theme &theme) {
             m.attributes.emplace_back(L"crossfade", Format(L"%g", theme.musicCrossfade));
         root.children.push_back(std::move(m));
     }
+    if (fourth) {
+        xml::Element m;
+        m.name = L"material";
+        m.attributes = {{L"ref", theme.material}};
+        root.children.push_back(std::move(m));
+    }
     if (greeting) {
         xml::Element g;
         g.name = L"greeting";
@@ -1034,6 +1065,7 @@ std::string Normalize(const Theme &theme) {
         c.attributes = {{L"id", i.id}, {L"ref", i.ref}};
         if (!i.visible) c.attributes.emplace_back(L"visible", L"false");
         for (const auto &[key, value] : i.sets) {
+            if (key == skin::kThemeMaterial) continue;
             xml::Element set;
             set.name = L"set";
             set.attributes = {{L"key", key}, {L"value", value}};

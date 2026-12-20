@@ -56,6 +56,7 @@
 #include "events.h"
 #include "inputsink.h"
 #include "keyhook.h"
+#include "lockedturn.h"
 #include "lockgpu.h"
 #include "otherdisplays.h"
 #include "overlayexit.h"
@@ -129,6 +130,18 @@ constexpr DWORD kStillThereMs = 3000;
 // background -- may go without a step before the watchdog ends the process. Baking from a long
 // video on a slow disk takes a while.
 constexpr ULONGLONG kParkedWorkMs = 60000;
+// How often the frame loop looks at whether a time period of the rotation has begun or ended.
+constexpr ULONGLONG kTurnCheckMs = 5000;
+// How long after another theme came up the screen goes on listening to the output device, for what is
+// on it now to say whether it follows the sound.
+constexpr ULONGLONG kListenOnMs = 3000;
+// How long after nothing came of making another theme ready it is tried again.
+constexpr ULONGLONG kTurnAgainMs = 60000;
+// How long the picture that gives way stays whole, at most, for the new one to be there in full.
+constexpr double kTurnWholeSeconds = 1.5;
+// What one frame may move that fade on at most: after a frame that came late it goes on from where it was,
+// rather than jumping to its end.
+constexpr double kFadeStepMost = 0.05;
 
 // Whether anybody gave any input (a key, a click, a touch, the mouse moving) within `ms`.
 static bool InputWithin(DWORD ms) {
@@ -299,9 +312,12 @@ bool g_pointerUnsettled = false;
 SystemControl *g_pressSystem = nullptr;
 MediaControl *g_pressMedia = nullptr;
 // The link to the service for the components' backends while the screen is up, and for each instance
-// (ComponentLayer's index) the component it places and its id in its theme.
+// (ComponentLayer's index) the component it places, its id in its theme, and that theme.
 ServiceCalls *g_pressCalls = nullptr;
-std::vector<std::pair<std::wstring, std::wstring>> g_pressCallers;
+struct PressCaller {
+    std::wstring component, instance, theme;
+};
+std::vector<PressCaller> g_pressCallers;
 // What each key the components take does (<keys>), by virtual-key code: that of the first instance
 // that takes it, the primary display's theme's in its order first. The keyboard hook gives one
 // press of one of them to a component each time the screen comes up (keyhook.h).
@@ -315,7 +331,23 @@ animelogon::front::Screen *g_pressFronts = nullptr;
 WebWalls *g_webs = nullptr;
 UINT32 g_webPointer = 0;
 
+// The displays with a web wallpaper, and the theme each shows.
+std::vector<std::pair<RECT, std::wstring>> g_webThemes;
+// When somebody last pressed a component that has a script, or a web wallpaper, of each theme on this
+// screen: what they did there may be kept nowhere else (lockedturn.h).
+std::map<std::wstring, ULONGLONG> g_touched;
+
 WebWalls *Webs() { return g_overlay.woke ? nullptr : g_webs; }
+
+void TouchedScript(size_t instance) {
+    if (g_pressFronts && instance < g_pressCallers.size() && !g_pressFronts->Variables(instance).nil())
+        g_touched[g_pressCallers[instance].theme] = GetTickCount64();
+}
+
+void TouchedPage(POINT at) {
+    for (const auto &[display, theme] : g_webThemes)
+        if (PtInRect(&display, at)) g_touched[theme] = GetTickCount64();
+}
 
 // Whether `at` is where a pen or finger starts the swipe up that wakes the screen whatever is under
 // it: near the bottom edge of its display (press.h).
@@ -362,9 +394,11 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         // A function of the component's frontend script; its arguments may be someone's own words.
         if (!event) ALOG(L"components: %s -- the frontend script's %s", key ? L"a key" : L"a button", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
+        if (!event) TouchedScript(o.instance);
         if (g_pressFronts) g_pressFronts->Event(o.instance, o.call.function, o.call.args);
     } else if (!o.action.empty() && g_pressLayer && g_pressFronts && g_pressFronts->Bind(o.instance, o.action)) {
         // A slider on a variable of the frontend script: it shows the new value at once.
+        TouchedScript(o.instance);
         g_pressLayer->SetScript(o.instance, g_pressFronts->Variables(o.instance));
     } else if (!o.call.function.empty() && g_pressLayer) {
         // A call of the component's backend: what it does comes back as the component's store, and
@@ -373,7 +407,7 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         if (!event) ALOG(L"components: a button -- service.%s", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (g_pressCalls && o.instance < g_pressCallers.size()) {
-            g_pressCalls->Call(o.instance, o.button, g_pressCallers[o.instance].first, g_pressCallers[o.instance].second, o.call);
+            g_pressCalls->Call(o.instance, o.button, g_pressCallers[o.instance].component, g_pressCallers[o.instance].instance, o.call);
             g_pressLayer->SetPending(o.instance, g_pressCalls->Pending(o.instance));
         }
     } else if (!o.action.empty() && g_pressLayer) {
@@ -483,13 +517,16 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
         if (!o.wake) {
             flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the button has it
             g_pressDevice = press::Device::Mouse;
+            if (hit) TouchedScript(hit->instance);
             ActEvents();  // its on:pointerdown first
             Act(o, L"");
         }
     }
     // A press no component has goes to the web wallpaper under it, if it takes clicks there.
-    if (webs && !hit && (flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding() && webs->Down(at))
+    if (webs && !hit && (flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding() && webs->Down(at)) {
         flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the page has it
+        TouchedPage(at);
+    }
     if (flags & RI_MOUSE_LEFT_BUTTON_UP) {
         if (pressing) {
             const press::Outcome o = g_press.Up(press::Device::Mouse, at, hit);
@@ -501,8 +538,8 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
     }
     if (flags & RI_MOUSE_WHEEL) {
         const SHORT turned = (SHORT)input.data.mouse.usButtonData;
-        if (hit || !webs || !webs->Wheel(at, (float)turned / WHEEL_DELTA))
-            if (pressing) Act(g_press.Wheel(hit, turned), L"");
+        if (!hit && webs && webs->Wheel(at, (float)turned / WHEEL_DELTA)) TouchedPage(at);
+        else if (pressing) Act(g_press.Wheel(hit, turned), L"");
     }
     if (pressing && (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN))) g_press.Cancel();
     return false;
@@ -567,6 +604,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_pressDevice = device;
                     PointTo(&at);  // what it touched is entered first, as on a web page
                     const press::Outcome o = g_press.Down(device, at, hit, display, PreciseSeconds());
+                    if (!o.wake) TouchedScript(hit->instance);
                     ActEvents();
                     Act(o, L"");
                     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -577,6 +615,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (webs && !webs->Holding() && !g_press.Holding() && PointerAt(wp, &at, &device) && !SwipeStartsAt(at) &&
                 !PressableAt(at, nullptr) && webs->Down(at)) {
                 g_webPointer = GET_POINTERID_WPARAM(wp);
+                TouchedPage(at);
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
         }
@@ -754,6 +793,39 @@ bool LoadStill(Presenter &presenter) {
 // The theme list the logon screen moves through (rotation.h): one look, from the parked wait while
 // the session at the console is in use. A move made here comes before the next logon screen, and
 // the bake that follows it gives the agent the new sign-in picture to set while the desktop is up.
+// The lists of `settings` with the themes that are installed.
+animelogon::rotation::Lists InstalledOf(const animelogon::Settings &settings) {
+    return animelogon::rotation::Playable(settings, [](const std::wstring &id) {
+        if (id == L"default") return true;
+        animelogon::theme::Theme theme;
+        std::wstring why;
+        return animelogon::DiskStore().LoadTheme(id, &theme, &why);
+    });
+}
+
+// The same, looked at again once a minute or when settings.ini changes: reading every theme.xml at each
+// look would be most of the work.
+const animelogon::rotation::Lists &PlayableNow(const animelogon::Settings &settings) {
+    static animelogon::rotation::Lists playable;
+    static parkedplan::Stamp playableFor;
+    static ULONGLONG playableAt = 0;
+    const parkedplan::Stamp stamp = parkedplan::StampOf(animelogon::paths::SettingsPath());
+    if (!playableAt || stamp != playableFor || GetTickCount64() - playableAt > 60000) {
+        playable = InstalledOf(settings);
+        playableFor = stamp;
+        playableAt = GetTickCount64();
+    }
+    return playable;
+}
+
+// A number below `n`, for the shuffle. On any thread.
+size_t RandomBelow(size_t n) {
+    static std::mutex one;
+    static std::mt19937 random{std::random_device{}()};
+    std::lock_guard<std::mutex> hold(one);
+    return (size_t)(random() % n);
+}
+
 void TurnRotation() {
     const animelogon::Settings settings = animelogon::LoadSettings(false);
     // Turned on again, it starts from the theme in use (rotation.h): noted once when it is off.
@@ -768,45 +840,76 @@ void TurnRotation() {
         return;
     }
     paused = false;
-    // Which listed themes are installed, looked at again once a minute or when settings.ini changes:
-    // reading every theme.xml at each look would be most of the work.
-    static animelogon::rotation::Lists playable;
-    static parkedplan::Stamp playableFor;
-    static ULONGLONG playableAt = 0;
-    const parkedplan::Stamp stamp = parkedplan::StampOf(animelogon::paths::SettingsPath());
-    if (!playableAt || stamp != playableFor || GetTickCount64() - playableAt > 60000) {
-        playable = animelogon::rotation::Playable(settings, [](const std::wstring &id) {
-            if (id == L"default") return true;
-            animelogon::theme::Theme theme;
-            std::wstring why;
-            return animelogon::DiskStore().LoadTheme(id, &theme, &why);
-        });
-        playableFor = stamp;
-        playableAt = GetTickCount64();
-    }
     animelogon::rotation::State state;
     animelogon::rotation::Load(&state);
-    static std::mt19937 random{std::random_device{}()};
     bool moved = false;
-    if (!animelogon::rotation::Advance(settings, playable, animelogon::rotation::ClockNow(), &state, &moved,
-                                       [](size_t n) { return (size_t)(random() % n); }))
+    if (!animelogon::rotation::Advance(settings, PlayableNow(settings), animelogon::rotation::ClockNow(), &state, &moved, RandomBelow))
         return;
     const DWORD e = animelogon::rotation::Save(state);
     if (e != ERROR_SUCCESS) ALOG(L"rotation: rotation.ini could not be written (%lu)", e);
     else if (moved) ALOG(L"rotation: the logon screen now shows theme %s", animelogon::rotation::Shown(settings, state).c_str());
 }
 
-// Notes in shown.ini which theme this logon screen shows, for the greeting the signed-in person's
-// agent plays once they reach their desktop: the theme seen here, whatever the rotation does after.
-void NoteShown(const plan::Plan &plan) {
+// Which theme this logon screen shows, for the greeting the signed-in person's agent plays once they
+// reach their desktop: the theme seen here last, whatever the rotation does after. Noted in shown.ini.
+animelogon::shown::Shown ShownBy(const plan::Plan &plan) {
     animelogon::shown::Shown s;
     s.session = g_overlay.session;
     s.at = animelogon::rotation::Now();
     for (const plan::Display &d : plan.displays)
         if (d.primary || s.theme.empty()) s.theme = d.themeId;
+    return s;
+}
+
+void NoteShown(const animelogon::shown::Shown &s) {
     if (s.theme.empty()) return;
     const DWORD e = animelogon::shown::Save(s);
     if (e != ERROR_SUCCESS) ALOG(L"overlay: shown.ini could not be written (%lu)", e);
+}
+
+// What is written once the logon screen shows another time period's theme: where the rotation has got to,
+// then shown.ini and the sign-in background, which the agent has Windows draw behind the password box
+// within a second or two. On a thread of its own: the screen is fading from one theme to the other.
+struct TurnRecord {
+    HANDLE saved = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // rotation.ini is
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // all of it is
+    TurnRecord() = default;
+    TurnRecord(const TurnRecord &) = delete;
+    TurnRecord &operator=(const TurnRecord &) = delete;
+    ~TurnRecord() {
+        if (saved) CloseHandle(saved);
+        if (done) CloseHandle(done);
+    }
+};
+std::shared_ptr<TurnRecord> g_turnRecord;  // the latest
+
+bool RecordingTurn() { return g_turnRecord && g_turnRecord->done && WaitForSingleObject(g_turnRecord->done, 0) == WAIT_TIMEOUT; }
+
+void RecordTurn(const animelogon::rotation::State &state, const animelogon::shown::Shown &shown, bool bakes) {
+    const auto record = g_turnRecord = std::make_shared<TurnRecord>();
+    const auto write = [record, state, shown, bakes] {
+        const ULONGLONG began = GetTickCount64();
+        const DWORD e = animelogon::rotation::Save(state);
+        if (e != ERROR_SUCCESS) ALOG(L"rotation: rotation.ini could not be written (%lu)", e);
+        SetEvent(record->saved);
+        NoteShown(shown);
+        if (bakes) {
+            const bool baked = bake::Refresh();
+            ALOG(L"rotation: the sign-in background %s, %llu ms after the theme came up", baked ? L"follows" : L"was already the theme's",
+                 GetTickCount64() - began);
+        }
+        SetEvent(record->done);
+    };
+    try {
+        std::thread([write] {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            write();
+            if (SUCCEEDED(com)) CoUninitialize();
+        }).detach();
+    } catch (const std::system_error &) {
+        write();
+    }
 }
 
 // What settings.ini and rotation.ini look like together: the theme shown changes with either.
@@ -965,7 +1068,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // there is, which is what a lock would come up on, and again once the new one is drawn.
         g_stillsDisplay.Seen(g_overlay.displayOn || InputSinceDark(), GetTickCount64());
         // Nor while a still is being written, which bakes the background itself.
-        if (atDesktop && !g_momentStills.Busy() && GetTickCount64() - bakedAt > kBakeCheckMs) {
+        if (atDesktop && !g_momentStills.Busy() && !RecordingTurn() && GetTickCount64() - bakedAt > kBakeCheckMs) {
             // A step here that never returned would leave this process parked for good and no later
             // lock covered: it is timed, and the launcher starts a fresh overlay in its place.
             Watch(kParkedWorkMs, L"baking the sign-in background");
@@ -1108,6 +1211,95 @@ plan::Plan WindowedPlan(plan::Plan plan) {
     return plan;
 }
 
+// A video wallpaper loops as its theme says (looping.h); one that two themes show loops as the first
+// display's does. A scene's video loops with a cut.
+bool HasVideo(const plan::Wallpaper &w) {
+    return w.source == plan::Source::Video || (w.source == plan::Source::Scene && !w.videoPath.empty());
+}
+bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+    const bool scene = w.source == plan::Source::Scene;
+    return player.Open(scene ? w.videoPath : w.path, device, manager, scene ? 0.0 : w.crossfade);
+}
+
+// The theme of the time period now in force, made ready for a logon screen that shows another: which it
+// is, what the displays show then, and the videos of that. All of it takes a while -- every file is
+// checked, a video is opened up to its first frame -- and the screen goes on meanwhile, so it is done on a
+// thread of its own.
+struct Coming {
+    // What the screen shows as it is asked for: each display's place and theme, and the videos it has open.
+    struct On {
+        std::wstring monitor, theme;
+        RECT rect{}, canvas{};
+    };
+    std::vector<On> on;
+    std::set<std::wstring> playing;
+    bool windowed = false;
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> manager;
+
+    // What came of it, once `made`.
+    std::atomic<bool> made{false};
+    bool turned = false;  // a period has begun or ended: rotation.ini as it is then, and what the displays show
+    animelogon::rotation::State state;
+    plan::Plan plan;
+    animelogon::OtherDisplays others{};
+    bool fits = false;            // `plan` is for the displays the screen is on
+    std::vector<size_t> changes;  // those that show another theme in it
+    std::map<std::wstring, std::shared_ptr<VideoPlayer>> videos;
+    std::set<std::wstring> unplayable;
+};
+std::atomic<int> g_comings{0};  // threads at it
+
+void MakeReady(Coming &c) {
+    const animelogon::Settings settings = animelogon::LoadSettings(false);
+    animelogon::rotation::Load(&c.state);
+    bool moved = false;
+    if (!animelogon::rotation::TurnPeriod(settings, InstalledOf(settings), animelogon::rotation::ClockNow(), &c.state, &moved, RandomBelow))
+        return;
+    c.turned = true;
+    c.others = settings.otherDisplays;
+    c.plan = plan::Build(animelogon::rotation::WithShown(settings, c.state), animelogon::EnumerateMonitors(), animelogon::DiskStore());
+    if (c.windowed) c.plan = WindowedPlan(std::move(c.plan));
+    c.fits = c.plan.displays.size() == c.on.size();
+    for (size_t i = 0; c.fits && i < c.on.size(); ++i)
+        c.fits = c.plan.displays[i].monitorKey == c.on[i].monitor && EqualRect(&c.plan.displays[i].rect, &c.on[i].rect);
+    if (!c.fits) return;
+    for (size_t i = 0; i < c.on.size(); ++i)
+        if (c.plan.displays[i].themeId != c.on[i].theme || !EqualRect(&c.plan.displays[i].canvas, &c.on[i].canvas)) c.changes.push_back(i);
+    for (size_t i : c.changes) {
+        const plan::Wallpaper &w = c.plan.displays[i].wallpaper;
+        if (!HasVideo(w) || c.playing.count(w.id) || c.videos.count(w.id) || c.unplayable.count(w.id)) continue;
+        auto player = std::make_shared<VideoPlayer>();
+        if (!OpenVideo(*player, w, c.device.Get(), c.manager.Get())) {
+            c.unplayable.insert(w.id);
+            continue;
+        }
+        // Starting a decoder can keep the graphics card busy for a moment, which is not to fall into the fade.
+        player->Settle();
+        c.videos[w.id] = std::move(player);
+    }
+}
+
+// False when there is no thread for it.
+bool StartMaking(const std::shared_ptr<Coming> &coming) {
+    ++g_comings;
+    try {
+        std::thread([c = coming]() mutable {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            MakeReady(*c);
+            c->made.store(true);
+            c.reset();  // the last to hold it closes its videos, here too before COM goes
+            if (SUCCEEDED(com)) CoUninitialize();
+            --g_comings;
+        }).detach();
+        return true;
+    } catch (const std::system_error &) {
+        --g_comings;
+        return false;
+    }
+}
+
 // The frame loop stops here for good and never beats again, for testing what the watchdog does then
 // (--stall, --stall-gpu). With `gpu`, the graphics card is first given copies without end, more than
 // it can make, as one far behind would be: the thread then waits on the driver, and the card holds
@@ -1157,6 +1349,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     g_overlay.wallpaperLevel = 1.0f;
     g_overlay.wallpaperMute = false;
     g_music.SetLevel(1.0f);
+    g_touched.clear();
 
     // Timed from here: covering the screen, opening the videos and setting up the components may
     // take a while, but a step that never returns -- a decoder that never hands over its first
@@ -1178,6 +1371,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         return LiveEnd::Leave;
     }
 
+    // The screen before may have turned to another theme as it went: rotation.ini is to say so by now.
+    if (g_turnRecord && g_turnRecord->saved) WaitForSingleObject(g_turnRecord->saved, 2000);
     // settings.ini holds only ids and enums, never a path, so it is loaded without a trust
     // check. Resolving the themes checks every file they lead to -- theme.xml, wallpaper.ini,
     // the video, the image, component.xml -- before the SYSTEM decoder or reader touches it.
@@ -1194,6 +1389,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         else if (animelogon::machine::RestartSignInApplied() != before)
             ALOG(L"settings: restart_sign_in %s -- the policy follows it", settings.restartSignIn ? L"on" : L"off");
     }
+    // The rotation's lists and periods as the file has them, to see when another period comes into force.
+    animelogon::Settings listed = settings;
+    parkedplan::Stamp listedFor = parkedplan::StampOf(animelogon::paths::SettingsPath());
     // A theme list that moves after each logon screen counts this one -- noted once the screen is
     // covered, below.
     settings = animelogon::rotation::WithShown(std::move(settings));
@@ -1237,16 +1435,19 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     std::vector<const plan::Display *> shown;
     StaticCover staticCover;
     bool emergency = false;
+    const auto targetOf = [](const plan::Display &d) {
+        Presenter::Target t;
+        t.rect = d.rect;
+        t.canvas = d.canvas;
+        t.wallpaper = d.wallpaper;
+        t.showComponents = d.showComponents;
+        return t;
+    };
     auto targetPlan = [&] {
         targets.clear();
         shown.clear();
         for (const plan::Display &d : plan.displays) {
-            Presenter::Target t;
-            t.rect = d.rect;
-            t.canvas = d.canvas;
-            t.wallpaper = d.wallpaper;
-            t.showComponents = d.showComponents;
-            targets.push_back(t);
+            targets.push_back(targetOf(d));
             shown.push_back(&d);
         }
     };
@@ -1272,18 +1473,22 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // Videos by wallpaper id, each opened once however many displays show it.
     std::map<std::wstring, std::shared_ptr<VideoPlayer>> players;
     std::set<std::wstring> unplayable;
+    // Where on the videos' clock one starts that came while the screen was up; the others start at 0.
+    std::map<std::wstring, double> playsFrom;
+    const auto startOf = [&](const std::wstring &id) {
+        const auto it = playsFrom.find(id);
+        return it == playsFrom.end() ? 0.0 : it->second;
+    };
+    const auto wantsPlayer = [&](const plan::Wallpaper &w) {
+        return HasVideo(w) && !(w.source == plan::Source::Scene && scenes.Static(w.id)) && !players.count(w.id) && !unplayable.count(w.id);
+    };
     auto openPlayers = [&] {
         for (const Presenter::Target &t : targets) {
             const plan::Wallpaper &w = t.wallpaper;
-            if ((w.source != plan::Source::Video && (w.source != plan::Source::Scene || w.videoPath.empty())) || players.count(w.id) || unplayable.count(w.id)) continue;
-            if (w.source == plan::Source::Scene && scenes.Static(w.id)) continue;
+            if (!wantsPlayer(w)) continue;
             Beat();  // opening reads the first frame, which a stuck decoder may never hand over
             auto player = std::make_shared<VideoPlayer>();
-            // A video wallpaper loops as its theme says (looping.h); one that two themes show
-            // loops as the first display's does. A scene's video loops with a cut.
-            const double crossfade = w.source == plan::Source::Video ? w.crossfade : 0.0;
-            if (player->Open(w.source == plan::Source::Scene ? w.videoPath : w.path, presenter.device(), presenter.videoManager(),
-                             crossfade)) {
+            if (OpenVideo(*player, w, presenter.device(), presenter.videoManager())) {
                 players[w.id] = player;
             } else {
                 ALOG(L"overlay: %s could not be opened", w.id.c_str());
@@ -1301,7 +1506,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
 
     // Image wallpapers start reading at once, off this thread. One the device still holds from
     // an earlier appearance, its file unchanged, is ready now.
-    auto requestImages = [&] {
+    auto requestImagesOf = [&](const std::vector<Presenter::Target> &targets) {
         std::set<std::wstring> images;
         for (const Presenter::Target &t : targets)
             if ((t.wallpaper.source == plan::Source::Image || t.wallpaper.source == plan::Source::Scene ||
@@ -1319,8 +1524,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (t.wallpaper.Covering() && t.wallpaper.hasStillCover)
                 for (const std::wstring &cover : t.wallpaper.stillCovers)
                     if (images.insert(cover).second) presenter.RequestImage(cover, cover);
-        presenter.KeepImages(images);
+        return images;
     };
+    auto requestImages = [&] { presenter.KeepImages(requestImagesOf(targets)); };
     requestImages();
 
     // The screen is covered first, so that Windows' credential screen is never seen. A
@@ -1381,7 +1587,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 p = scenes.Picture(w,targets[i].canvas);
                 const auto it = players.find(w.id);
                 bool fresh = false;
-                if (it != players.end() && it->second->FrameAt(t,&held[i],&fresh,hold) && fresh) {
+                if (it != players.end() && it->second->FrameAt(std::max(0.0,t-startOf(w.id)),&held[i],&fresh,hold) && fresh) {
                     scenes.Video(w.id,presenter,held[i],it->second->width(),it->second->height());
                     if (moved) *moved = true;
                 }
@@ -1396,7 +1602,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             case plan::Source::Video: {
                 const auto it = players.find(w.id);
                 bool fresh = false;
-                if (it != players.end() && it->second->FrameAt(t, &held[i], &fresh, hold)) {
+                if (it != players.end() && it->second->FrameAt(std::max(0.0, t - startOf(w.id)), &held[i], &fresh, hold)) {
                     p.kind = Kind::Video;
                     p.frame = &held[i];
                     p.videoW = it->second->width();
@@ -1481,7 +1687,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // desktop is reached, for the greeting.
     Beat();
     animelogon::rotation::NoteScreen(settings);
-    if (!opt.windowed) NoteShown(plan);
+    if (!opt.windowed) NoteShown(ShownBy(plan));
     Beat();
     scenes.Begin();
     replaceUnplayable();
@@ -1497,11 +1703,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     }
     // A plugin's engine starts once the screen is covered: its first frame can be a while coming, and
     // its still stays up until then. On the ordinary desktop (--windowed) it would draw nothing.
-    if (!opt.windowed) {
+    const auto engineRate = [&] {
         const animelogon::data::Battery battery = animelogon::data::ReadBattery();
-        plugins.Begin(presenter.device(), presenter.primary(),
-                      animelogon::FrameRateNow(plan.render, battery.state == animelogon::data::BatteryState::Discharging, battery.saver),
-                      plan.render.quality, settings.audio.device);
+        return animelogon::FrameRateNow(plan.render, battery.state == animelogon::data::BatteryState::Discharging, battery.saver);
+    };
+    if (!opt.windowed) {
+        plugins.Begin(presenter.device(), presenter.primary(), engineRate(), plan.render.quality, settings.audio.device);
         Beat();
     }
 
@@ -1592,10 +1799,28 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         keyhook::Subscribe(keys);
         if (keys.any()) ALOG(L"components: %zu key(s) taken, one press each time the screen comes up", keys.count());
     };
+    // The instances of a theme that has given way to another, and is on no display any more, are over: their
+    // scripts get their last words, and the same theme coming back later starts them anew. Before
+    // setUpComponents sets up those of the theme that came.
+    auto retireComponents = [&](const std::set<std::wstring> &keys) {
+        std::vector<size_t> instances;
+        for (const std::wstring &key : keys) {
+            const auto it = byKey.find(key);
+            if (it == byKey.end()) continue;
+            if (it->second != kNone) instances.push_back(it->second);
+            byKey.erase(it);
+        }
+        if (instances.empty()) return;
+        for (size_t i : instances) g_press.Forget(i);
+        fronts.Leave(instances);
+        layer.Retire(instances);
+        ALOG(L"components: %zu instance(s) left the screen with their theme", instances.size());
+    };
     auto setUpComponents = [&] {
         bool any = false;
         for (const plan::Display *d : shown) any = any || !d->components.empty();
-        if (!any) return;
+        // With none to show, those there were are still to be taken off the displays.
+        if (!any && layerReady <= 0) return;
         if (!layerReady) {
             layerReady = layer.Init(presenter.device()) ? 1 : -1;
             // The components share the frame loop with everything else on the screen, the watchdog's
@@ -1692,7 +1917,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             for (const plan::Component &c : shown[i]->components) {
                 const auto it = byKey.find(c.key);
                 if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
-                g_pressCallers[it->second] = {c.component, c.instance};
+                g_pressCallers[it->second] = {c.component, c.instance, shown[i]->themeId};
                 if (animelogon::alc::HasBackend(c.format2->component()))
                     withBackends.push_back({c.component, c.instance, shown[i]->themeId, shown[i]->monitorKey, c.values, {}});
             }
@@ -1701,11 +1926,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             calls.Cover(at.signedIn, at.user, std::move(withBackends));
         }
         g_pressCalls = &calls;
+        // The components' buttons take presses while this screen is up, unless the settings say
+        // every press wakes it.
+        if (withComponents && settings.componentInput) {
+            g_pressPresenter = &presenter;
+            g_pressLayer = &layer;
+            g_pressFronts = &fronts;
+        }
     };
     Beat();
     setUpComponents();
-    // The components' buttons take presses while this screen is up, unless the settings say
-    // every press wakes it; never past this scope, which the layer outlives.
+    // Never past this scope, which the layer outlives.
     struct PressScope {
         ~PressScope() {
             g_pressPresenter = nullptr;
@@ -1721,23 +1952,26 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             g_press.Cancel();
         }
     } pressScope;
-    if (withComponents && settings.componentInput) {
-        g_pressPresenter = &presenter;
-        g_pressLayer = &layer;
-        g_pressFronts = &fronts;
-    }
     // The web wallpapers have the pointer, and the clicks their themes let them take, under the same
     // setting; never past this scope.
     struct WebInput {
         ~WebInput() {
             g_webs = nullptr;
             g_webPointer = 0;
+            g_webThemes.clear();
         }
     } webInput;
     webs.SetInput(settings.componentInput);
     if (settings.componentInput) g_webs = &webs;
     // A scene that follows the battery reads it without any components too.
-    const bool scenesFollow = std::any_of(plan.displays.begin(), plan.displays.end(), [](const plan::Display &d) { return (bool)d.wallpaper.follows; });
+    bool scenesFollow = false;
+    auto lookAtWallpapers = [&] {
+        scenesFollow = std::any_of(plan.displays.begin(), plan.displays.end(), [](const plan::Display &d) { return (bool)d.wallpaper.follows; });
+        g_webThemes.clear();
+        for (const plan::Display &d : plan.displays)
+            if (d.wallpaper.source == plan::Source::Web) g_webThemes.emplace_back(d.rect, d.themeId);
+    };
+    lookAtWallpapers();
     if ((withComponents || !webs.Empty() || scenesFollow) && feed.Poll(&snapshot)) {
         if (withComponents) layer.SetData(snapshot);
     }
@@ -1835,7 +2069,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // while its bands move (animelogon/audiocapture.h). It listens where the music plays: the output
     // chosen in the settings while it is there, else the signed-in person's.
     // A scene that follows the sound (audio.*) hears the same, as four smoothed measures.
-    const bool scenesListen = scenes.Listens();
+    bool scenesListen = scenes.Listens();
     // The components' spectra and a web wallpaper's page ask to hear what plays later, in the frame
     // loop (below).
     bool listening = scenesListen;
@@ -2038,6 +2272,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         const ULONGLONG began = GetTickCount64();
         Beat();
         std::wstring why;
+        // rotation.ini says which theme is up once the turn to it has been written.
+        if (g_turnRecord && g_turnRecord->saved) WaitForSingleObject(g_turnRecord->saved, 2000);
         const animelogon::Settings fresh = animelogon::rotation::LoadShown(&why);
         plan::Plan next = plan::Build(fresh, animelogon::EnumerateMonitors(), animelogon::DiskStore());
         // With no display at all the screen stays laid out for the displays it was made for, so
@@ -2050,6 +2286,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
              next.displays.size(), targets.size());
         for (const std::wstring &p : next.problems) ALOG(L"theme: %s", p.c_str());
         for (const plan::Display &d : next.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
+        const std::set<std::wstring> replaced = plan::Replaced(plan, next);
         plan = std::move(next);
         targetPlan();
         requestImages();
@@ -2069,6 +2306,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 ALOG(L"overlay: the sound track's wallpaper is on no display now -- its sound fades out");
             }
             Beat();
+            playsFrom.erase(it->first);
             it = players.erase(it);
         }
         held.assign(targets.size(), VideoPlayer::Frame{});
@@ -2082,6 +2320,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         replaceUnplayable();
         bindInput(presenter.primary());
         if (inputLost) return Relaid::Fallback;
+        retireComponents(replaced);
         setUpComponents();
         // Instances new to this layout come in at once, as those already up did long ago.
         componentsFading = withComponents;
@@ -2104,6 +2343,307 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         ALOG(L"overlay: laid out again in place on %zu display(s) in %llu ms -- the screen stayed covered", targets.size(),
              GetTickCount64() - began);
         return Relaid::Done;
+    };
+
+    // --- another time period's theme, while the screen is up ---------------------------------
+    // A period of the rotation begins or ends (rotation::TurnPeriod): its theme takes the place of the one
+    // before on this very screen, once that is in nobody's way (lockedturn.h). It is made ready first, off
+    // this thread, and then comes in from one frame to the next, under the picture there was, which fades
+    // out. The windows, the keyboard hook and raw input stay as they are throughout, and so does every
+    // display whose theme does not change: its wallpaper, its components and what their scripts hold.
+    const bool turns = !opt.windowed || !opt.sandbox.empty();  // a development run writes only in a sandbox
+    std::shared_ptr<Coming> coming;
+    std::vector<Presenter::Target> comingTargets;  // the displays that change, their images asked for
+    ULONGLONG turnLookAt = 0, comingReadyAt = 0, comingCheckAt = 0;
+    std::set<std::wstring> givingWay;                    // the themes the last one made ready was to replace
+    std::optional<animelogon::rotation::State> rotated;  // rotation.ini as it is
+    double turnedAt = 0.0, fadeAt = -1.0, faded = 0.0;   // when the theme came in; when the old picture's fade last moved, and how far it is
+    double coverDrawnAt = 0.0, coverGap = 0.0;           // when a frame of it was last drawn, and the longest wait for one, for the log
+    std::vector<std::shared_ptr<VideoPlayer>> parting;   // videos of the theme that went, still to be closed
+    bool musicDue = false;                               // the new theme's music, once the old one's has faded out
+    ULONGLONG listenLookAt = 0;                          // when to look whether anything still follows the sound
+
+    // Whether another period's theme is due: cheap enough for the frame loop, no theme being read.
+    auto periodDue = [&](animelogon::rotation::State *then) {
+        if (!rotated) {
+            rotated.emplace();
+            animelogon::rotation::Load(&*rotated);
+        }
+        if (const parkedplan::Stamp stamp = parkedplan::StampOf(animelogon::paths::SettingsPath()); stamp != listedFor) {
+            listed = animelogon::LoadSettings(false);
+            listedFor = stamp;
+        }
+        *then = *rotated;
+        bool moved = false;
+        return animelogon::rotation::TurnPeriod(listed, animelogon::rotation::Playable(listed, [](const std::wstring &) { return true; }),
+                                                animelogon::rotation::ClockNow(), then, &moved, [](size_t) { return (size_t)0; });
+    };
+    auto mayTurn = [&](const std::set<std::wstring> &themes) {
+        lockedturn::Input in;
+        const screen::Session s = screen::ReadSession(g_overlay.session);
+        in.locked = opt.windowed || (s.console && s.signedIn && s.locked);
+        in.woke = g_overlay.woke;
+        in.busy = relayoutAt || displaysGone || g_overlay.displaysChanged || GoingDown() || g_momentStills.Busy() || plugins.TakingStill() ||
+                  RecordingTurn() || presenter.Covered() || !parting.empty();
+        in.lit = g_overlay.displayOn;
+        LASTINPUTINFO li{sizeof(li), 0};
+        in.idleMs = GetLastInputInfo(&li) ? GetTickCount() - li.dwTime : 0;
+        in.upMs = GetTickCount64() - start;
+        in.holding = g_press.Holding() || webs.Holding();
+        in.waiting = calls.Waiting();
+        for (const std::wstring &theme : themes)
+            if (const auto it = g_touched.find(theme); it != g_touched.end()) {
+                const uint64_t ago = GetTickCount64() - it->second;
+                in.touchedMs = in.touchedMs ? std::min(*in.touchedMs, ago) : ago;
+            }
+        return lockedturn::May(in);
+    };
+    auto letComingGo = [&](const wchar_t *why) {
+        if (!coming) return;
+        ALOG(L"rotation: the theme made ready for this screen is let go of -- %s", why);
+        Beat();
+        coming.reset();
+        if (!comingTargets.empty()) requestImages();
+        comingTargets.clear();
+        comingReadyAt = 0;
+    };
+    // Whether every picture the new targets draw has been read, or cannot be.
+    auto imagesSettled = [&] {
+        const auto reading = [&](const std::wstring &id) { return presenter.ImageStatus(id) == Presenter::ImageState::Reading; };
+        for (const Presenter::Target &x : comingTargets) {
+            const plan::Wallpaper &w = x.wallpaper;
+            const bool still = w.source == plan::Source::Image || w.source == plan::Source::Scene || w.source == plan::Source::Plugin ||
+                               w.source == plan::Source::Web;
+            if (still && !presenter.HasStillParts(w) && reading(w.path)) return false;
+            for (const plan::Layer &l : w.layers)
+                if (!l.shape.empty() && reading(l.shape)) return false;
+            if (w.hasStillParts && std::any_of(w.stillParts.begin(), w.stillParts.end(), reading)) return false;
+            if (w.Covering() && w.hasStillCover && std::any_of(w.stillCovers.begin(), w.stillCovers.end(), reading)) return false;
+        }
+        return true;
+    };
+    // The music plays on when the new theme has the same.
+    auto sameMusic = [](const plan::Music &a, const plan::Wallpaper &wa, const plan::Music &b, const plan::Wallpaper &wb) {
+        if (!a.Plays() || !b.Plays()) return a.Plays() == b.Plays();
+        if (a.soundTrack != b.soundTrack || a.volume != b.volume) return false;
+        return a.soundTrack ? wa.id == wb.id && wa.values == wb.values : a.tracks == b.tracks && a.crossfade == b.crossfade;
+    };
+    // `coming` comes in, `t` on the videos' clock. With the display lit, the pictures it replaces are kept
+    // first, as they are at this moment, to fade out over it.
+    auto turnTo = [&](double t, bool lit) {
+        const ULONGLONG began = GetTickCount64();
+        // A scene's file and a plug-in's engine are read and checked here, as they are when a screen is
+        // prepared, and are given as long: hundreds of megabytes of them may come from a slow disk.
+        Watch(watchdog::kPrepareMs, L"turning to another theme");
+        const std::shared_ptr<Coming> next = std::move(coming);
+        coming.reset();
+        comingTargets.clear();
+        comingReadyAt = 0;
+        plan::Plan &after = next->plan;
+        std::vector<char> changes(targets.size(), 0);
+        for (size_t i : next->changes) changes[i] = 1;
+        // The primary display's theme says which displays the components are on, the others' included.
+        const bool moves = after.componentDisplays != plan.componentDisplays;
+        // Found already, the password box is where it was.
+        const bool placed = componentsPlaced && !moves;
+        if (lit) {
+            std::vector<size_t> which;
+            for (size_t i = 0; i < targets.size(); ++i)
+                if (changes[i] || moves) which.push_back(i);
+            bool ready = true, changed = false;
+            const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, nullptr, true);
+            if (!presenter.Hold(which, pictures)) ALOG(L"rotation: the picture before could not be kept -- it gives way with a cut");
+            turnedAt = PreciseSeconds();
+            fadeAt = -1.0;
+            faded = 0.0;
+            coverDrawnAt = turnedAt;
+            coverGap = 0.0;
+        }
+        for (const std::wstring &p : after.problems) ALOG(L"theme: %s", p.c_str());
+        for (size_t i : next->changes) ALOG(L"theme: %s", plan::Describe(after.displays[i]).c_str());
+
+        const std::set<std::wstring> replaced = plan::Replaced(plan, after);
+        const plan::Music musicBefore = plan.music;
+        const plan::Wallpaper firstBefore = plan.displays.front().wallpaper;
+        std::vector<Presenter::Target> nextTargets;
+        for (size_t i = 0; i < targets.size(); ++i) {
+            plan::Display &d = after.displays[i];
+            const bool shows = placed ? presenter.TakesComponents(i) : d.showComponents;
+            if (!changes[i]) d = std::move(plan.displays[i]);
+            d.showComponents = shows;
+            nextTargets.push_back(changes[i] ? targetOf(d) : targets[i]);
+            nextTargets.back().showComponents = shows;
+        }
+        plan = std::move(after);
+        targets = std::move(nextTargets);
+        shown.clear();
+        for (const plan::Display &d : plan.displays) shown.push_back(&d);
+        for (size_t i = 0; i < targets.size(); ++i)
+            if (changes[i]) {
+                held[i] = VideoPlayer::Frame{};
+                drawn[i] = Kind::Black;
+            }
+        presenter.SetTargets(targets);
+
+        // The wallpapers: each new one begins at its own beginning, each still shown goes on.
+        for (auto &[id, player] : next->videos) {
+            // One that failed earlier on this screen has been opened again since, and is given another chance.
+            unplayable.erase(id);
+            if (players.emplace(id, player).second) playsFrom[id] = t;
+        }
+        unplayable.insert(next->unplayable.begin(), next->unplayable.end());
+        scenes.Turn(presenter, plan, t);
+        Beat();
+        webs.Turn(plan);
+        Beat();
+        for (auto it = players.begin(); it != players.end();) {
+            const bool used = std::any_of(targets.begin(), targets.end(), [&](const Presenter::Target &x) {
+                return x.wallpaper.id == it->first && HasVideo(x.wallpaper) &&
+                       !(x.wallpaper.source == plan::Source::Scene && scenes.Static(it->first));
+            });
+            if (used) {
+                ++it;
+                continue;
+            }
+            // Closing one waits for its decoder: once the fade is over.
+            parting.push_back(std::move(it->second));
+            playsFrom.erase(it->first);
+            it = players.erase(it);
+        }
+        replaceUnplayable();
+        requestImages();
+        if (!opt.windowed) {
+            if (std::any_of(targets.begin(), targets.end(), [](const auto &x) { return x.wallpaper.source == plan::Source::Plugin; }))
+                audio.ExpectEngineSounds();
+            plugins.Turn(plan, presenter.device(), presenter.primary(), engineRate(), plan.render.quality, settings.audio.device);
+            g_pluginStills.Shown(plan);
+        }
+        Beat();
+
+        // The components: those of the theme that went are over, those that came start, and all are in at
+        // once, the fade being their way in.
+        retireComponents(replaced);
+        setUpComponents();
+        componentsFading = withComponents;
+        entranceHeld = false;
+        if (!placed) {
+            componentsStart();
+            placeComponents();
+        }
+        lookAtWallpapers();
+        if (!webs.Empty() && mediaGiven) feed.ReadPictures(true, false);
+        if (withComponents || !webs.Empty() || scenesFollow) {
+            if (feed.Poll(&snapshot) && withComponents) fronts.Data(snapshot);
+            if (withComponents) layer.SetData(snapshot);
+            if (!webs.Empty()) giveMedia();
+        }
+        Beat();
+
+        // The sound.
+        scenesListen = scenes.Listens();
+        if (scenesListen && !listening) {
+            listening = true;
+            capture.Start(listenTo);
+            ALOG(L"scene: a scene follows the sound, so the output device is listened to");
+        }
+        listenLookAt = GetTickCount64() + kListenOnMs;
+        if (!opt.windowed && !sameMusic(musicBefore, firstBefore, plan.music, targets.front().wallpaper)) {
+            audio.FadeOut(kFadeSeconds);
+            track.clear();
+            musicDue = plan.music.Plays();
+        }
+
+        // What somebody did on a theme that is gone went with it.
+        for (auto it = g_touched.begin(); it != g_touched.end();) {
+            const bool there = std::any_of(plan.displays.begin(), plan.displays.end(), [&](const plan::Display &d) { return d.themeId == it->first; });
+            it = there ? std::next(it) : g_touched.erase(it);
+        }
+        if (!opt.windowed) {
+            g_otherDisplays.Prepare(plan, next->others, WakeSeconds(plan));
+            g_momentStills.Keep(plan);
+        }
+        rotated = next->state;
+        RecordTurn(next->state, ShownBy(plan), !opt.windowed);
+        ALOG(L"rotation: another time period's theme took its place on %zu of %zu display(s) in %llu ms, %s", next->changes.size(),
+             targets.size(), GetTickCount64() - began, lit ? L"fading in" : L"in the dark");
+        Watch(watchdog::kLiveMs, L"showing the screen");
+    };
+    // Once a turn of the frame loop, after its picture was drawn.
+    auto tendTurn = [&](ULONGLONG now, double t) {
+        if (!turns || now < turnLookAt) return;
+        if (!coming) {
+            turnLookAt = now + kTurnCheckMs;
+            animelogon::rotation::State then;
+            if (!periodDue(&then)) return;
+            std::set<std::wstring> themes = givingWay;
+            if (themes.empty() && std::all_of(plan.displays.begin(), plan.displays.end(),
+                                              [&](const plan::Display &d) { return d.themeId == plan.displays.front().themeId; }))
+                themes.insert(plan.displays.front().themeId);
+            if (!mayTurn(themes)) return;
+            auto c = std::make_shared<Coming>();
+            for (const plan::Display &d : plan.displays) c->on.push_back({d.monitorKey, d.themeId, d.rect, d.canvas});
+            for (const auto &[id, player] : players) c->playing.insert(id);
+            c->windowed = opt.windowed;
+            c->device = presenter.device();
+            c->manager = presenter.videoManager();
+            if (!StartMaking(c)) {
+                turnLookAt = now + kTurnAgainMs;
+                return;
+            }
+            coming = std::move(c);
+            turnLookAt = 0;
+            ALOG(L"rotation: time period %d is in force now, %d before -- its theme is made ready for this screen", then.period, rotated->period);
+            return;
+        }
+        if (!coming->made.load()) return;
+        if (!coming->turned) {
+            letComingGo(L"none of the themes its time period names is installed");
+            turnLookAt = now + kTurnAgainMs;
+            return;
+        }
+        if (!coming->fits) {
+            // The screen is laid out for those first.
+            letComingGo(L"the displays are others now");
+            turnLookAt = now + kTurnCheckMs;
+            return;
+        }
+        if (coming->changes.empty()) {
+            // The same theme, or one no display takes from the rotation: only where the rotation is is noted.
+            ALOG(L"rotation: time period %d shows what is on the screen already", coming->state.period);
+            rotated = coming->state;
+            RecordTurn(coming->state, ShownBy(plan), false);
+            coming.reset();
+            return;
+        }
+        if (comingTargets.empty()) {
+            givingWay.clear();
+            for (size_t i : coming->changes) {
+                givingWay.insert(plan.displays[i].themeId);
+                comingTargets.push_back(targetOf(coming->plan.displays[i]));
+            }
+            requestImagesOf(comingTargets);
+            comingCheckAt = now;
+            return;
+        }
+        if (!imagesSettled()) return;
+        if (!comingReadyAt) comingReadyAt = now;
+        if (now - comingCheckAt >= kTurnCheckMs) {
+            comingCheckAt = now;
+            animelogon::rotation::State then;
+            if (!periodDue(&then) || then.period != coming->state.period) {
+                letComingGo(L"its time period is over");
+                return;
+            }
+        }
+        if (!mayTurn(givingWay)) {
+            if (now - comingReadyAt > lockedturn::kReadyMs) {
+                letComingGo(L"the screen is being used");
+                turnLookAt = now + kTurnCheckMs;
+            }
+            return;
+        }
+        turnTo(t, g_overlay.displayOn);
+        turnLookAt = now + kTurnCheckMs;
     };
 
     // What reached the glass on the first display, for the log.
@@ -2252,7 +2792,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         // A sound track that starts late -- an output device that appears seconds into the boot
         // screen -- starts from where the clock is.
         const double pictureClock = std::max(0.0, awake - clockStart - (stopped ? darkFor + (awake - darkSince) : darkFor));
-        audio.Tick(pictureClock);
+        audio.Tick(std::max(0.0, pictureClock - startOf(track)));
         {
             animelogon::data::Wallpaper w;
             w.volume = hasMusic() ? g_overlay.wallpaperLevel : -1.0f;
@@ -2338,6 +2878,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         // The spectra take the latest sound while the screen is lit, each no more often than its
         // component's cap (ComponentLayer::SetAudio); until the device is open they hear silence.
+        if (listenLookAt && now >= listenLookAt) {
+            // What followed it may have left with its theme.
+            listenLookAt = 0;
+            if (listening && !emergency && !scenesListen && !(withComponents && layer.Listens()) && !webs.Listens()) {
+                listening = false;
+                capture.Stop();
+                ALOG(L"spectrum: nothing on the screen follows the sound now -- the output device is let go of");
+            }
+        }
         if (listening && draw && !emergency) {
             float rate = 0.0f, ownRate = 0.0f;
             const bool device = capture.Latest(&samples, &rate);
@@ -2381,8 +2930,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
 
         // Once its sound track plays, the video follows the track's clock instead.
         double t = pictureClock, played = 0.0;
-        if (audio.TrackClock(&played)) t = follow.At(pictureClock, played);
+        if (audio.TrackClock(&played)) t = follow.At(pictureClock, startOf(track) + played);
         else follow.Let();
+        // Another theme's music comes in where its picture is, after the one before has faded out.
+        if (musicDue && !hushed && !g_overlay.woke && !emergency && !audio.Sounding()) {
+            musicDue = false;
+            startMusic(std::max(0.0, t - startOf(targets.front().wallpaper.id)));
+        }
 
         // A web wallpaper's sound leaves with the screen: its page ends once the wake is over.
         if (g_overlay.woke && !track.empty() && webs.Sounds(track)) {
@@ -2505,6 +3059,29 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (moved) videoPace.Shown(fpsCap, t);
             // Components moving on their own are drawn once a step of the fastest cap among them.
             const int componentRate = withComponents ? layer.MotionRate() : animelogon::kFpsStill;
+            // The picture of the theme that gave way, over the new one: whole until that is all there, its
+            // components laid out too and their scripts run, then fading out.
+            if (presenter.Covered()) {
+                if (fadeAt >= 0.0) {
+                    faded += std::clamp(shownAt - fadeAt, 0.0, kFadeStepMost);
+                    fadeAt = shownAt;
+                } else if ((ready && !(withComponents && (layer.Unseen(drawnInstances) || fronts.Starting(drawnInstances)))) ||
+                           shownAt - turnedAt >= kTurnWholeSeconds) {
+                    fadeAt = shownAt;
+                }
+                const float k = std::clamp((float)(faded / kFadeSeconds), 0.0f, 1.0f);
+                presenter.Cover(1.0f - k * k * (3.0f - 2.0f * k));
+                fresh = true;
+                const double at = PreciseSeconds();
+                if (coverDrawnAt > 0.0) coverGap = std::max(coverGap, at - coverDrawnAt);
+                coverDrawnAt = at;
+                if (!presenter.Covered())
+                    ALOG(L"rotation: the picture before had faded out %.0f ms after the theme came up, the longest gap between two frames %.1f ms",
+                         (at - turnedAt) * 1000.0, coverGap * 1000.0);
+            } else if (!parting.empty()) {
+                Beat();
+                parting.pop_back();
+            }
             const double wall = PreciseSeconds();
             fresh = componentGate.Due(componentRate, shownAt, componentRate != animelogon::kFpsStill) || fresh || changed;
             if (fresh) {
@@ -2543,6 +3120,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             }
         }
         if (!draw) {
+            // Nobody sees it fade.
+            if (presenter.Covered()) {
+                presenter.Cover(0.0f);
+                ALOG(L"rotation: the display went dark %.0f ms after the theme came up -- the picture before is gone with it",
+                     (PreciseSeconds() - turnedAt) * 1000.0);
+            }
+            if (!parting.empty()) parting.pop_back();
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
             plugins.Tick(false, onGlass);
             webs.Tick(false, animelogon::kFpsDisplay);
@@ -2608,6 +3192,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             }
         }
 
+        if (emergency || g_overlay.woke) letComingGo(emergency ? L"the graphics device was reset" : L"the screen is woken");
+        else if (!done) tendTurn(now, t);
+
         // The windows were laid out for displays that are no longer there.
         if (g_overlay.displaysChanged && emergency && !g_overlay.woke && !opt.windowed) {
             if (!staticAfterReset()) { end = LiveEnd::Leave; break; }
@@ -2661,6 +3248,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             const bool asBefore = !layoutNow.empty() && displaylayout::Same(layoutNow, madeFor);
             if (asBefore) displaysGone = false;
             const bool keep = asBefore && anyScene(plan);
+            if (!keep) letComingGo(L"the displays changed");
             const Relaid relaid = keep ? Relaid::Done : relayOut(t);
             if (keep) {
                 ALOG(L"overlay: the displays changed and are back as they were -- the wallpaper keeps going, the windows are put back over them");
@@ -2744,6 +3332,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // it ends instead, and the launcher starts a parked overlay in its place.
     Watch(watchdog::kLiveMs, L"closing the videos");
     players.clear();
+    parting.clear();
+    coming.reset();
     // What the components used -- the volume and brightness control, the machine and media feeds,
     // their front ends and calls -- goes as this returns, joining threads that may be waiting on
     // Windows (WMI, media sessions). Timed until then (Unwatch, above), more loosely.
@@ -2990,7 +3580,13 @@ int wmain(int argc, wchar_t **argv) {
         WTSUnRegisterSessionNotification(notify);
         DestroyWindow(notify);
     }
-    MFShutdown();
+    // A theme being made ready, or the sign-in background being baked, on a thread of its own: both use
+    // Media Foundation, which goes with this one. Not waited for long: the process can end under them.
+    const ULONGLONG until = GetTickCount64() + 2000;
+    while ((g_comings.load() || RecordingTurn()) && GetTickCount64() < until) Sleep(10);
+    const bool busy = g_comings.load() || RecordingTurn();
+    if (!busy) MFShutdown();
     ALOG(L"overlay: gone");
+    if (busy) TerminateProcess(GetCurrentProcess(), dismissed ? kExitDismissed : 0);
     return dismissed ? kExitDismissed : 0;
 }

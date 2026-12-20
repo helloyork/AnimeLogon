@@ -3,6 +3,7 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "animelogon/log.h"
@@ -105,22 +106,11 @@ void Plugins::Save() {
         healthText_ = std::move(text);
 }
 
-void Plugins::Prepare(const plan::Plan &plan) {
-    Load();
-    chosen_.reset();
+std::optional<Plugins::Chosen> Plugins::Choose(const plan::Plan &plan) {
     const plan::Display *at = nullptr;
     for (const plan::Display &d : plan.displays)
         if (d.wallpaper.source == plan::Source::Plugin && (!at || (d.primary && !at->primary))) at = &d;
-    if (!at) {
-        // A screen without it: a plugin that failed starts afresh when a theme shows it again.
-        std::wstring why;
-        if (!healthId_.empty() && secure::IsTrustedDirectory(paths::DataDir(), &why) && DeleteFileW(plugin::HealthPath().c_str()))
-            healthText_.clear();
-        healthId_.clear();
-        healthVersion_.clear();
-        failures_ = 0;
-        return;
-    }
+    if (!at) return std::nullopt;
     Chosen c;
     c.id = at->wallpaper.id;
     c.theme = at->themeId;
@@ -137,7 +127,22 @@ void Plugins::Prepare(const plan::Plan &plan) {
         if (d.wallpaper.Covering() && d.wallpaper.id == c.id) c.layers = (uint32_t)d.wallpaper.pluginLayers;
     if (at->wallpaper.Covering())
         for (const plan::Layer &l : at->wallpaper.layers) c.under |= 1u << l.channel;
-    chosen_ = std::move(c);
+    return c;
+}
+
+void Plugins::Prepare(const plan::Plan &plan) {
+    Load();
+    chosen_ = Choose(plan);
+    if (!chosen_) {
+        // A screen without it: a plugin that failed starts afresh when a theme shows it again.
+        std::wstring why;
+        if (!healthId_.empty() && secure::IsTrustedDirectory(paths::DataDir(), &why) && DeleteFileW(plugin::HealthPath().c_str()))
+            healthText_.clear();
+        healthId_.clear();
+        healthVersion_.clear();
+        failures_ = 0;
+        return;
+    }
     // Another plugin, or another version of it, starts with a clean slate.
     if (healthId_ != chosen_->id || healthVersion_ != chosen_->version) {
         failures_ = 0;
@@ -145,8 +150,45 @@ void Plugins::Prepare(const plan::Plan &plan) {
     }
 }
 
+bool Plugins::Turn(const plan::Plan &plan, ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality,
+                   const std::wstring &soundDevice) {
+    const std::optional<Chosen> next = Choose(plan);
+    if (!next && !chosen_) return false;
+    if (next && chosen_ && next->id == chosen_->id && next->version == chosen_->version && next->dir == chosen_->dir &&
+        next->theme == chosen_->theme && next->values == chosen_->values && next->primary == chosen_->primary && next->width == chosen_->width &&
+        next->height == chosen_->height && next->layers == chosen_->layers && next->under == chosen_->under)
+        return false;
+    JoinStill();
+    if (chosen_ && engine_.Started() && !partBy_) {
+        if (frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
+        // It played its lock as far as that went: what ends it is not its doing.
+        if (!failed_ && frames_) {
+            Clear();
+            Record(L"ended", L"another theme took its place");
+        }
+        if (starting_) {
+            engine_.Stop(0);
+        } else {
+            engine_.AskToStop();
+            partBy_ = GetTickCount64() + kPartMs;
+        }
+    }
+    starting_ = failed_ = away_ = leftAway_ = false;
+    fade_ = lastFrame_ = 0;
+    frames_ = 0;
+    Prepare(plan);
+    after_ = nullptr;
+    if (!chosen_) return true;
+    const Microsoft::WRL::ComPtr<ID3D11Device> on = device;
+    after_ = [this, on, insertAfter, fps, quality, soundDevice] { Begin(on.Get(), insertAfter, fps, quality, soundDevice); };
+    if (!partBy_) std::exchange(after_, nullptr)();
+    return true;
+}
+
 void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality, const std::wstring &soundDevice) {
     JoinStill();
+    partBy_ = 0;
+    after_ = nullptr;
     live_ = true;
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
@@ -288,6 +330,7 @@ void Plugins::Fail(const wchar_t *how, const std::wstring &why, bool counted) {
     if (failed_ || !chosen_) return;
     failed_ = true;
     starting_ = false;
+    after_ = nullptr;
     if (engine_.Started()) engine_.Stop(200);
     if (counted) Count();
     ALOG(L"plugin: %s stopped (%s) -- its still for the rest of this lock%s", chosen_->id.c_str(), why.c_str(),
@@ -311,6 +354,12 @@ void Plugins::Record(const wchar_t *how, const std::wstring &what) {
 void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, !starting_); }
 
 bool Plugins::Tick(bool displayOn, bool onGlass) {
+    if (live_ && partBy_) {
+        if (!engine_.Exited(nullptr) && GetTickCount64() < partBy_) return false;
+        engine_.Stop(0);
+        partBy_ = 0;
+        if (after_) std::exchange(after_, nullptr)();
+    }
     if (!live_ || failed_ || !engine_.Started()) return false;
     const ULONGLONG now = GetTickCount64();
     if (starting_ && !Arrived(now)) return failed_;
@@ -411,11 +460,12 @@ void Plugins::SetSoundLevel(float level, float voice) {
     engine_.SetVoiceLevel(voice);
 }
 
-bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Started() && !fade_; }
+bool Plugins::FirstFrameDue() const { return live_ && !failed_ && !partBy_ && engine_.Started() && !fade_; }
 
 bool Plugins::Drawing() const { return live_ && !failed_ && chosen_ && chosen_->primary && fade_ && engine_.Started(); }
 
 bool Plugins::Wake(Presenter &presenter) {
+    after_ = nullptr;  // none starts any more
     if (starting_) {
         starting_ = false;
         failed_ = true;  // the still, as far as the screen's own wake shows it
@@ -460,6 +510,12 @@ Plugins::Handover Plugins::Handing() {
 void Plugins::End(bool logonGone) {
     if (!live_) return;
     live_ = false;
+    if (partBy_) {
+        // Its lock ended already.
+        engine_.Stop(200);
+        partBy_ = 0;
+        after_ = nullptr;
+    }
     // A still being taken goes on into the library and the background before the screen's end does.
     JoinStill();
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
