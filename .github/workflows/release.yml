@@ -17,6 +17,11 @@ name: Release
 # identity signs. A rehearsal is not signed unless it is run with `sign` (-f sign=true): then it
 # waits for the same approval and signs with a test certificate, which Windows does not trust.
 #
+# That identity may always sign with the test certificate, but with the release certificate only on
+# the day of a release: its signer role on the release certificate profile is granted in the Azure
+# portal before the tag is pushed and removed once the run has finished. A tag pushed without it
+# fails at signing (403) and makes no release; grant the role, then re-run the failed job.
+#
 # Any step of a job that may ask GitHub for that token could sign with it. So the x64 job runs no
 # code from npm: the settings app's page, which npm packages build, comes ready made from the arm64
 # job, which may sign nothing. The actions are named by commit, since a tag can be moved.
