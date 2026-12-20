@@ -31,6 +31,14 @@
 
 基于该 Agent Skill 或内置组件制作的组件不要求采用 AnimeLogon 的许可证，可以出售。
 
+## 名称和 Logo
+
+AnimeLogon 的名称和 Logo 不在上述许可证的授权范围内。`res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 保留所有权利。
+
+- 可以使用名称和 Logo 指代 AnimeLogon，例如在文章、视频和教程中。
+- 可以随未修改的 AnimeLogon 一起分发。
+- 分发修改版时，必须更换名称和 Logo，且不得使人误认为是官方版本。
+
 ## 第三方软件
 
 | 文件夹 | 软件 | 许可证 | 用途 |

@@ -108,7 +108,7 @@ Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。�
 
 允许免费使用、修改和再分发 AnimeLogon，包括在公司内部使用。不得出售 AnimeLogon，也不得出售价值完全或实质上来自 AnimeLogon 的产品或服务。
 
-以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`skills/animelogon-plugins/`、`res/examples/` 和地点列表 `res/places/places.bin` 以外的所有文件：
+以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`skills/animelogon-plugins/`、`res/examples/`、地点列表 `res/places/places.bin`，以及 Logo 文件 `res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 以外的所有文件：
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
@@ -118,5 +118,7 @@ Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。�
 > License, v. 2.0.
 >
 > The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
+
+保留 AnimeLogon 名称和 Logo 的权利，允许的使用方式见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)。
 
 上述例外文件及第三方软件的许可条款见[许可证](documentation/licenses.zh-CN.md)。
