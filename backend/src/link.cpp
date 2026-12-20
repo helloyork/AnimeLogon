@@ -175,7 +175,9 @@ bool ServedByService(HANDLE pipe) {
 }
 
 HANDLE OpenServicePipe(const wchar_t *name) {
-    HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    // Whoever serves the pipe may learn who this is, not act as it: the overlay that opens it is SYSTEM.
+    HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     if (h == INVALID_HANDLE_VALUE) return nullptr;
     if (!ServedByService(h)) {
         CloseHandle(h);
