@@ -58,7 +58,9 @@ constexpr const char kRemoveEntry[] = R"PS(function Remove-Entry([string] $path,
             } elseif ($a -band 0x400) {
                 Remove-Item -LiteralPath $path -Force -ErrorAction Stop
             } elseif ($a -band 0x10) {
-                foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) { Remove-Entry $child.FullName $keep }
+                # Each child by the folder's path as given and its own name, as GetFileSystemEntries above
+                # gives it: FullName spells out a short (8.3) name in the path, which $keep would not match.
+                foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) { Remove-Entry ($path + '\' + $child.Name) $keep }
                 if (-not @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
             } else {
                 Remove-Item -LiteralPath $path -Force -ErrorAction Stop
@@ -130,8 +132,11 @@ if ($Purge -and -not $installed) {
     }
     # Its folder, %LOCALAPPDATA%\AnimeLogon, where this file was, but for a copy still named by that
     # record. A folder that is itself a link goes as a link.
-    $dir = Split-Path -Parent $PSCommandPath
-    Remove-Entry $dir $kept
+    # Both spelled out in full first, so that a short (8.3) name on one side and not the other cannot
+    # hide the copy from Remove-Entry.
+    $dir = (Get-Item -LiteralPath (Split-Path -Parent $PSCommandPath) -Force).FullName
+    if ($kept) { $k = Get-Item -LiteralPath $kept -Force -ErrorAction SilentlyContinue; if ($k) { $kept = $k.FullName } }
+    if ($dir) { Remove-Entry $dir $kept }
 }
 )PS";
 
