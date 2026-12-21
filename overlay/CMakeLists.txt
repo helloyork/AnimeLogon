@@ -9,6 +9,7 @@ animelogon_add_executable(overlay
         src/overlayinput.cpp
         src/overlayrotation.cpp
         src/overlaymusic.cpp
+        src/overlayparked.cpp
         src/presenter.cpp
         src/player.cpp
         src/audio.cpp
