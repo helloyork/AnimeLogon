@@ -126,9 +126,9 @@ constexpr size_t kMaxInstances = 64;
 constexpr size_t kMaxFormat1Instances = 8;
 constexpr size_t kMaxSets = 128;  // per instance
 constexpr size_t kMaxLayers = 8;        // with shapes
-constexpr size_t kMaxSceneLayers = 64;
+constexpr size_t kMaxSceneLayers = 64;  // of the wallpaper's scene, without: as many as it can have (scenegraph.h)
 // What a theme package names its wallpaper when that is an HDR still: a JPEG XR of its light in scRGB, half floats.
-constexpr const wchar_t *kHdrStillWallpaper = L"wallpaper.jxr";  // of the wallpaper's scene, without: as many as it can have (scenegraph.h)
+constexpr const wchar_t *kHdrStillWallpaper = L"wallpaper.jxr";
 
 enum class Form { Installed, Package };
 
