@@ -1572,6 +1572,14 @@ void LogFailure(const wchar_t *path, const Failure &f) {
 
 }  // namespace
 
+bool WriteSound(const Source &source, const std::wstring &wavPath, const std::atomic<bool> &cancel, std::wstring *error) {
+    Failure failure;
+    const bool written = WriteAudioWav(source, wavPath, cancel, &failure);
+    if (!failure.error.empty()) LogFailure(L"sound", failure);
+    if (error) *error = failure.error;
+    return written;
+}
+
 std::vector<std::wstring> HardwareEncoders() {
     std::vector<std::wstring> names;
     for (const EncoderInfo &e : EnumerateEncoders()) names.push_back(e.name);

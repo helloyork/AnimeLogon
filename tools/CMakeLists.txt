@@ -16,10 +16,11 @@ set(staging_sources
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/hdrimport.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 set(staging_libraries animelogon_common animelogon_render animelogon_scene_host animelogon_lua animelogon_web_host
-    mfplat mfreadwrite mfuuid ole32 d3d11 dxgi)
+    animelogon_video_host mfplat mfreadwrite mfuuid ole32 d3d11 dxgi)
 
 # The settings app's importer and exporter without its window, for testing them on a machine.
 add_executable(import_cli import_cli.cpp
@@ -148,10 +149,11 @@ add_executable(scene_preview scene_preview.cpp scene_live.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/hdrimport.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(scene_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
-target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua animelogon_web_host mfplat mfreadwrite
+target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua animelogon_web_host animelogon_video_host mfplat mfreadwrite
                       mfuuid ole32 d3d11 dxgi winmm windowscodecs)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)

@@ -8,6 +8,8 @@
 
 #include <windows.h>
 
+#include <atomic>
+#include <functional>
 #include <string>
 
 #include "animelogon/wallpaper.h"
@@ -20,9 +22,23 @@ struct Result {
     mp4copy::Facts facts;            // what CheckHdr found in the file written
 };
 
+struct Options {
+    // The mastering display and content light level known from elsewhere (the file an encoder made this one
+    // from), written where neither the container nor the stream says them. Its other fields are not used.
+    const mp4copy::Colour *known = nullptr;
+    // Checked between packets: set, the remuxing stops and nothing is left at `hdrMp4`.
+    const std::atomic<bool> *cancel = nullptr;
+    // 0..1 as the packets come, by their times against the length the container gives.
+    std::function<void(double)> progress;
+    // AV1 only: the size every frame has, where the encoder that made the file declared a padded one in the sequence
+    // header (hdrstream.h SetMaxFrameSize) -- a graphics card's encoder given 1080 lines says 1088. 0: as it says.
+    uint32_t frameWidth = 0, frameHeight = 0;
+};
+
 // Writes `hdrMp4` from `source` (a handle the caller keeps open). False with `why` when the source is not an
 // AV1 or VP9 video of 10 bits, 4:2:0, in BT.2020 colours with PQ or HLG, or video.exe cannot read it.
-bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why);
+bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why,
+           const Options &options = {});
 
 // The HDR10 metadata AV1 carries in its metadata OBUs (AV1 specification 5.8.3, 5.8.4), in mp4copy's units.
 // Exposed for the tests.

@@ -166,10 +166,11 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/h264.cpp
         ${config_src}/mp4copy.cpp ${config_src}/hdrstream.cpp
         ${config_src}/transcodeapart.cpp
+        ${config_src}/hdrimport.cpp ${config_src}/hdrstage.cpp
         ${config_src}/devices.cpp
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"
-    LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
+    LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_video_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
          crypt32 dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
 # steam/src for the app id the Steam helper is started with (appid.h) and the Workshop's age ratings (rating.h).
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)

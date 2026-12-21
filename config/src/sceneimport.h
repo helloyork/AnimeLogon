@@ -5,9 +5,11 @@
 namespace staging {
 // A video, staged into `dir` as the library keeps one: video.mp4, audio.wav when it has sound, and
 // wallpaper.ini, which `info` (optional) receives. Every video goes in this way, whether it was chosen by
-// itself, is a theme package's wallpaper or is part of a scene; store.cpp checks each of them again.
+// itself, is a theme package's wallpaper or is part of a scene; store.cpp checks each of them again. With `hdr`
+// -- a wallpaper the person brings in, not a scene's video -- an HDR video is staged as one instead
+// (hdrimport.h): hdr.mp4 and what this machine makes beside it, and wallpaper.ini saying so.
 Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name, const std::atomic<bool> &cancel,
-                  const Progress &progress, animelogon::WallpaperInfo *info = nullptr);
+                  const Progress &progress, animelogon::WallpaperInfo *info = nullptr, bool hdr = false);
 // What to tell the person about an archive that holds something larger than it may (package::Reader::TooLarge).
 std::wstring TooLarge(const animelogon::package::Reader::Oversized &what);
 // A refusal said in the interface language, and under it what the reader of a component's, a theme's or a

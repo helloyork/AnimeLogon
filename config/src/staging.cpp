@@ -40,6 +40,7 @@
 #include "animelogon/wallpaper.h"
 
 #include "fonts.h"
+#include "hdrimport.h"
 #include "transcode.h"
 #include "sceneimport.h"
 #include "webimport.h"
@@ -225,13 +226,13 @@ std::wstring PictureProblemOf(const std::wstring &source, image::Status status) 
 std::atomic<bool> g_apart{false};
 
 // The picture or video at `source` as a wallpaper in `dir`; `picture` says which it turned out
-// to be, and `hdr` whether it is an HDR still. A file whose extension names neither is a picture if
-// WIC can read it. A picture brighter than SDR white is kept as one (image::DecodeHdr); any other goes
-// the way an image wallpaper always has.
+// to be, `hdr` whether it is an HDR still and `hdrVideo` whether an HDR video. A file whose extension names
+// neither is a picture if WIC can read it. A picture brighter than SDR white is kept as one (image::DecodeHdr);
+// any other goes the way an image wallpaper always has. A video is staged as hdrimport.h says.
 Result StageWallpaper(const std::wstring &source, const std::wstring &dir, const std::wstring &name,
-                      const std::atomic<bool> &cancel, const Progress &progress, bool *picture, bool *hdr) {
+                      const std::atomic<bool> &cancel, const Progress &progress, bool *picture, bool *hdr, bool *hdrVideo) {
     *picture = LooksLikePicture(source);
-    *hdr = false;
+    *hdr = *hdrVideo = false;
     if (*picture || !OneOf(Extension(source), kVideoExtensions, ARRAYSIZE(kVideoExtensions))) {
         std::wstring why;
         {
@@ -260,12 +261,16 @@ Result StageWallpaper(const std::wstring &source, const std::wstring &dir, const
             return Error(PictureProblemOf(source, status));
         }
     }
-    return StageVideo(transcode::Source{source}, dir, name, cancel, progress);
+    WallpaperInfo info;
+    Result r = StageVideo(transcode::Source{source}, dir, name, cancel, progress, &info, true);
+    *hdrVideo = r.ok && HdrVideoOf(info) != HdrTransfer::None;
+    return r;
 }
 
 // The package name a staged wallpaper goes by: only its kind matters to the elevated side, and an
-// HDR still's makes the theme one of format 5 (theme.h).
-std::wstring PackageWallpaperName(const std::wstring &source, bool picture, bool hdr) {
+// HDR still's or HDR video's makes the theme one of format 5 (theme.h).
+std::wstring PackageWallpaperName(const std::wstring &source, bool picture, bool hdr, bool hdrVideo = false) {
+    if (hdrVideo) return theme::kHdrVideoWallpaper;
     if (hdr) return theme::kHdrStillWallpaper;
     if (!picture) return L"wallpaper.mp4";
     const std::wstring ext = Extension(source);
@@ -410,12 +415,14 @@ std::wstring TooLarge(const package::Reader::Oversized &what) {
 }
 
 Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
-                  const std::atomic<bool> &cancel, const Progress &progress, WallpaperInfo *info) {
-    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress)
+                  const std::atomic<bool> &cancel, const Progress &progress, WallpaperInfo *info, bool hdr) {
+    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress, L"", hdr)
+                                : hdr          ? hdrimport::Import(source, dir, name, cancel, progress)
                                                : transcode::Run(source, dir, name, cancel, progress);
     Result r;
     r.ok = t.ok;
     r.error = t.ok ? L"" : (t.error.empty() ? animelogon::i18n::Tr("transcode.error.failed") : t.error);
+    r.warning = t.warning;
     if (info) *info = t.info;
     return r;
 }
@@ -472,17 +479,17 @@ namespace {
 
 // The theme.xml of a new theme whose wallpaper is staged in dir\wallpaper\: it and the clock.
 Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const std::wstring &wallpaper, bool picture, const Origin &origin,
-                       const Progress &progress, bool hdr = false);
+                       const Progress &progress);
 
 }  // namespace
 
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &named, const Origin &origin) {
     const std::wstring name = ThemeName(named.empty() ? FileStem(source) : named);
-    bool picture = false, hdr = false;
-    Result r = StageWallpaper(source, dir + L"\\wallpaper", name, cancel, progress, &picture, &hdr);
+    bool picture = false, hdr = false, hdrVideo = false;
+    Result r = StageWallpaper(source, dir + L"\\wallpaper", name, cancel, progress, &picture, &hdr, &hdrVideo);
     if (!r.ok) return r;
-    const Result staged = StageMediaTheme(dir, name, PackageWallpaperName(source, picture, hdr), picture, origin, progress, hdr);
+    const Result staged = StageMediaTheme(dir, name, PackageWallpaperName(source, picture, hdr, hdrVideo), picture, origin, progress);
     if (!staged.ok) return staged;
     r.name = name;
     return r;
@@ -504,7 +511,7 @@ Result MediaOf(const image::Picture &picture, const std::wstring &source, const 
 namespace {
 
 Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const std::wstring &wallpaper, bool picture, const Origin &origin,
-                       const Progress &progress, bool hdr) {
+                       const Progress &progress) {
     Result r;
     r.ok = true;
     theme::Theme t;
@@ -513,9 +520,15 @@ Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const 
     t.wallpaper = wallpaper;
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
-    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
+    // The clock's colours, shadow and shade, for what of the wallpaper lies under it: an HDR wallpaper's are its
+    // SDR picture's, its still.bmp, or else an HDR video's SDR copy.
+    const std::wstring still = dir + L"\\wallpaper\\still.bmp", fallback = dir + L"\\wallpaper\\fallback.mp4";
+    const bool hdrVideo = wallpaper == theme::kHdrVideoWallpaper;
     const std::vector<animelogon::Picture> frames =
-        WallpaperFrames(dir + (hdr ? L"\\wallpaper\\still.bmp" : picture ? L"\\wallpaper\\image.bmp" : L"\\wallpaper\\video.mp4"), !picture);
+        GetFileAttributesW(still.c_str()) != INVALID_FILE_ATTRIBUTES && (hdrVideo || wallpaper == theme::kHdrStillWallpaper)
+            ? WallpaperFrames(still, false)
+        : hdrVideo ? WallpaperFrames(fallback, true)
+                   : WallpaperFrames(dir + (picture ? L"\\wallpaper\\image.bmp" : L"\\wallpaper\\video.mp4"), !picture);
     if (!frames.empty()) {
         animelogon::SkinPreview preview;
         autocolor::ForTheme(preview, &t, frames, autocolor::PrimaryShape(),
@@ -532,8 +545,8 @@ Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const 
 Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                  const Progress &progress, const std::wstring &named) {
     const std::wstring name = ThemeName(named.empty() ? FileStem(source) : named);
-    bool picture = false, hdr = false;
-    Result r = StageWallpaper(source, dir, name, cancel, progress, &picture, &hdr);
+    bool picture = false, hdr = false, hdrVideo = false;
+    Result r = StageWallpaper(source, dir, name, cancel, progress, &picture, &hdr, &hdrVideo);
     if (!r.ok) return r;
     if (progress) progress(1.0);
     r.name = name;
@@ -833,9 +846,25 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             ALOG(L"import: %s cannot be read in place", source.c_str());
             return Error(animelogon::i18n::Tr("package.error.video"));
         } else if (t.wallpaper == theme::kHdrVideoWallpaper) {
-            // An HDR video is not taken out of a package yet: refused, rather than read as a picture.
-            ALOG(L"import: %s holds an HDR video, which cannot be imported from a package yet", source.c_str());
-            return Error(animelogon::i18n::Tr("package.error.video"));
+            // An HDR video goes as one chosen on its own: video.exe, which reads its container in its sandbox, takes
+            // a file of its own, so it is taken out of the package first, beside the staging, and removed after.
+            // What this machine makes of it (still.bmp, fallback.mp4) is made here, never taken from the package.
+            const std::wstring packed = dir + L"\\wallpaper.hdr.mp4";
+            if (!reader.Extract(*wallpaper, packed, &why)) {
+                ALOG(L"import: %s %s %s", source.c_str(), t.wallpaper.c_str(), why.c_str());
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+            }
+            transcode::Source video;
+            video.path = packed;
+            video.name = theme::kHdrVideoWallpaper;
+            WallpaperInfo info;
+            r = StageVideo(video, wallpaperDir, t.name, cancel, progress, &info, true);
+            DeleteFileW(packed.c_str());
+            // Named an HDR video, it must be one: anything else is turned away rather than kept as SDR.
+            if (r.ok && HdrVideoOf(info) == HdrTransfer::None) {
+                ALOG(L"import: %s names %s, which is not an HDR video", source.c_str(), t.wallpaper.c_str());
+                return Error(animelogon::i18n::Tr("package.error.video"));
+            }
         } else {
             const bool read = reader.Read(*wallpaper, package::kMaxPictureBytes, &bytes, &why);
             // A picture brighter than SDR white is kept as an HDR still, and the theme then names it as one, so

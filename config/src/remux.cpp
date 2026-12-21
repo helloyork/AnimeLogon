@@ -251,9 +251,11 @@ bool ReadVideo(const InputFile &f, Video *v, std::wstring *why) {
     const Box *stsd = One(inStbl, Tag("stsd")), *stsz = One(inStbl, Tag("stsz")), *stsc = One(inStbl, Tag("stsc"));
     const Box *stco = One(inStbl, Tag("stco")), *co64 = One(inStbl, Tag("co64"));
     if (!stsd || !stsz || !stsc || !stco == !co64) return Fail(why, L"video.mp4's sample table is incomplete");
+    // H.264, or an HDR video's AV1 or VP9 (mp4copy.h CheckHdr).
+    const uint32_t sampleEntry = stsd->Bytes() >= 16 ? Be32(d + stsd->body + 12) : 0;
     if (stsd->Bytes() < 16 || !Be32(d + stsd->body + 4) ||
-        (Be32(d + stsd->body + 12) != Tag("avc1") && Be32(d + stsd->body + 12) != Tag("avc3")))
-        return Fail(why, L"video.mp4's track is not H.264");
+        (sampleEntry != Tag("avc1") && sampleEntry != Tag("avc3") && sampleEntry != Tag("av01") && sampleEntry != Tag("vp09")))
+        return Fail(why, L"video.mp4's track is not H.264, AV1 or VP9");
 
     // The times go; the movie's length and the track's id are needed for the sound's track.
     if (!ZeroTimes(m.data(), *mvhd, kMvhdBytes[0], kMvhdBytes[1]) || !ZeroTimes(m.data(), *tkhd, kTkhdBytes[0], kTkhdBytes[1]) ||
