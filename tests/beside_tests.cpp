@@ -183,7 +183,8 @@ TEST(AFileTakenFromTheFolderIsHeldAndIsTheOneExpected) {
 
 TEST(EveryProgramTakesSystemLibrariesFromSystem32) {
     for (const wchar_t *name : {L"launcher.exe", L"overlay.exe", L"animelogon.exe", L"scene.exe", L"backend.exe", L"fetcher.exe",
-                                L"frontend.exe", L"parser.exe", L"uninstall.exe", L"install.exe", L"web\\web.exe"}) {
+                                L"frontend.exe", L"parser.exe", L"uninstall.exe", L"install.exe", L"web\\web.exe",
+                                L"video\\video.exe"}) {
         bool guarded = false;
         const DWORD flags = ImportFlags(Program(name), &guarded);
         if (flags != LOAD_LIBRARY_SEARCH_SYSTEM32 || !guarded) std::printf("  %ls: %lx, %s\n", name, flags, guarded ? "guarded" : "not guarded");
@@ -211,4 +212,16 @@ TEST(WebExeLoadsNothingOutsideTheSandbox) {
     const std::string text = "not a library";
     WriteAll(dir.path / L"libcef.dll", Bytes(text.begin(), text.end()));
     CHECK(ExitCodeOf((dir.path / L"web.exe").wstring()) == 7);
+}
+
+// Outside its parent's sandbox video.exe ends before it loads FFmpeg's libraries beside it, whatever they are.
+TEST(VideoExeLoadsNothingOutsideTheSandbox) {
+    const Folder dir(L"al-video-");
+    std::error_code ec;
+    fs::copy_file(Program(L"video\\video.exe"), dir.path / L"video.exe", ec);
+    CHECK(!ec);
+    CHECK(ExitCodeOf((dir.path / L"video.exe").wstring()) == 5);
+    const std::string text = "not a library";
+    for (const wchar_t *name : {L"avutil-61.dll", L"avcodec-63.dll", L"avformat-63.dll"}) WriteAll(dir.path / name, Bytes(text.begin(), text.end()));
+    CHECK(ExitCodeOf((dir.path / L"video.exe").wstring()) == 5);
 }
