@@ -55,8 +55,8 @@ AnimeLogon 的名称和 Logo 不在上述许可证的授权范围内。`res/anim
 
 Chromium Embedded Framework 运行库不在本仓库中，在构建时下载（`ANIMELOGON_WEB_RUNTIME`），并安装在 `web\` 中。
 
-FFmpeg 库由 `vendor/ffmpeg/build.ps1` 从未经修改的 FFmpeg 9.1 源码（<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>）构建，构建配置写在该脚本中，并列于 [`vendor/ffmpeg/README.md`](../vendor/ffmpeg/README.md)。这些库以动态链接的 DLL 形式与 `video.exe` 放在一起，并附有 LGPL 2.1 文本，可替换为自行构建的版本。
+FFmpeg 库由 `vendor/ffmpeg/build.ps1` 从未经修改的 FFmpeg 9.1 源码（<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>）构建，构建配置写在该脚本中，并列于 [`vendor/ffmpeg/README.md`](../vendor/ffmpeg/README.md)。这些库以动态链接的 DLL 形式与 `video.exe` 一起放在 `video\` 中，可替换为自行构建的版本；LGPL 2.1 文本安装为 `licenses\FFmpeg.txt`。
 
 ## 随程序安装的声明
 
-第三方软件的许可证和声明安装在 AnimeLogon 的 `licenses` 文件夹中，可通过 AnimeLogon 设置中的「第三方声明」打开。其中包括 `GeoNames.txt`、`Examples.txt`、`CEF.txt`，以及 Chromium 的 `CREDITS.html`。
+第三方软件的许可证和声明安装在 AnimeLogon 的 `licenses` 文件夹中，可通过 AnimeLogon 设置中的「第三方声明」打开。其中包括 `GeoNames.txt`、`Examples.txt`、`FFmpeg.txt`、`CEF.txt`，以及 Chromium 的 `CREDITS.html`。

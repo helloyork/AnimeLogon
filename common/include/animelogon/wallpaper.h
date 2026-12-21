@@ -20,6 +20,17 @@
 // A web wallpaper (type = web) holds wallpaper.ini, web.pak (the folder it came from as one file,
 // webpak.h), settings.xml (its properties, websettings.h) and still.bmp, the picture shown before
 // and instead of the page. Its sha256 is that of web.pak.
+//
+// An HDR video is a video (type = video) whose wallpaper.ini also says `hdr = pq` or `hlg` and
+// `codec = av1` or `vp9`: its picture is hdr.mp4, an AV1 or VP9 stream of 10 bits in BT.2020 laid out
+// as the settings app writes one (config/src/mp4copy.h), with audio.wav beside it as for any video, and
+// its sha256 is that of hdr.mp4 followed by audio.wav. The file is not called video.mp4, so that an
+// AnimeLogon from before HDR videos does not find one and does not load the wallpaper, rather than hand
+// it to a decoder that cannot play it. Two files beside it are this machine's own and counted in no
+// hash: fallback.mp4, the same video tone mapped into SDR as an H.264 video.mp4 is laid out, which the
+// lock screen plays where the graphics card cannot decode hdr.mp4; and still.bmp, its first frame tone
+// mapped, which the settings app shows and the lock screen falls back to after that. Either may be
+// missing. The lock screen decodes hdr.mp4 in video.exe, in a sandbox (video/).
 #pragma once
 
 #include <cstdint>
@@ -31,6 +42,10 @@
 namespace animelogon {
 
 enum class WallpaperKind { Image, Video, Scene, Plugin, Web };
+// How an HDR video's picture encodes light (wallpaper.ini `hdr`); None for every other wallpaper.
+enum class HdrTransfer { None, Pq, Hlg };
+// What an HDR video's picture is coded with (wallpaper.ini `codec`).
+enum class HdrCodec { None, Av1, Vp9 };
 
 struct WallpaperInfo {
     std::wstring id;
@@ -45,6 +60,9 @@ struct WallpaperInfo {
     unsigned frameRateDen = 1;
     long long durationMs = 0;
     bool hasAudio = false;
+    // An HDR video: how its picture encodes light and what it is coded with; None for any other.
+    HdrTransfer hdr = HdrTransfer::None;
+    HdrCodec codec = HdrCodec::None;
     bool sceneVideo = false;
     int sceneTrialWidth = 0, sceneTrialHeight = 0;
     int sceneFps = 60, sceneScale = 100, sceneP95Us = 0;
@@ -66,7 +84,7 @@ struct WallpaperInfo {
     uint64_t webBytes = 0;
     std::wstring webOrigin;
     // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
-    // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml; for a web
+    // of video.mp4 (an HDR video's hdr.mp4) followed by those of audio.wav; for a plugin, of its plugin.xml; for a web
     // wallpaper, of its web.pak. The elevated
     // helper fills it in and uses it to find a wallpaper that is already installed. A plugin's is
     // also what plugin::CheckInstalled holds its plugin.xml to before the program starts. Empty when
@@ -78,6 +96,10 @@ struct WallpaperInfo {
     std::wstring scenePath;
     std::wstring pluginPath;  // a plugin's plugin.xml
     std::wstring webPakPath, webSettingsPath;  // a web wallpaper's web.pak and settings.xml
+    // An HDR video's hdr.mp4 (its `videoPath` stays empty, as nothing else plays it), and the two files of this
+    // machine beside it, fallback.mp4 and still.bmp, where they are there and administrators-only. Its still is
+    // its `imagePath` too, as a web wallpaper's is, for what shows a wallpaper as a picture.
+    std::wstring hdrPath, fallbackPath, stillPath;
     // A scene in the first scene format, which is no longer played: only its still picture is shown.
     bool sceneLegacy = false;
     uint64_t bytes = 0;                            // the payload on disk
@@ -108,7 +130,13 @@ std::wstring WallpaperInfoPath(const std::wstring &id);   // wallpaper.ini
 std::wstring WallpaperVideoPath(const std::wstring &id);  // video.mp4
 std::wstring WallpaperAudioPath(const std::wstring &id);  // audio.wav
 std::wstring WallpaperImagePath(const std::wstring &id);  // image.bmp
-std::wstring WallpaperStillPath(const std::wstring &id);  // still.bmp: a scene's, a web wallpaper's
+std::wstring WallpaperStillPath(const std::wstring &id);  // still.bmp: a scene's, a web wallpaper's, an HDR video's
+std::wstring WallpaperHdrPath(const std::wstring &id);       // hdr.mp4
+std::wstring WallpaperFallbackPath(const std::wstring &id);  // fallback.mp4
+
+// The video of a video wallpaper that Media Foundation plays: its video.mp4, or an HDR video's SDR copy,
+// fallback.mp4 -- empty where this machine has none.
+inline std::wstring SdrVideoPath(const WallpaperInfo &w) { return w.hdr != HdrTransfer::None ? w.fallbackPath : w.videoPath; }
 std::wstring WallpaperWebPakPath(const std::wstring &id);       // web.pak
 std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 
@@ -160,7 +188,8 @@ std::wstring UserPageStoragePath(const std::wstring &wallpaperId);
 
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
 // are required, and for a video also `frame_rate` and `duration_ms`; for a web wallpaper `web_entry`,
-// `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's.
+// `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's. `hdr`
+// and `codec` come together and only with a video, of 8192 pixels or fewer each way.
 // `why` says what was wrong.
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &info);
 bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstring *why = nullptr);

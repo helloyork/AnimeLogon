@@ -112,7 +112,7 @@ public:
         if (root.name != L"theme") return Fail(root, L"the root element must be <theme>");
         // A newer format first, as anything else in it may be new as well.
         for (const auto &[name, value] : root.attributes)
-            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 4) {
+            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 5) {
                 newer_ = true;
                 return Fail(root, L"format " + value + L" needs a newer AnimeLogon");
             }
@@ -120,9 +120,12 @@ public:
         bool format = false, second = false, third = false, fourth = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2" && value != L"3" && value != L"4") return Fail(root, L"unsupported format " + value);
+                if (value != L"1" && value != L"2" && value != L"3" && value != L"4" && value != L"5")
+                    return Fail(root, L"unsupported format " + value);
                 format = true;
-                fourth = value == L"4";
+                // Format 5 says no more than that the wallpaper is an HDR video (theme.h), and takes all of 4.
+                theme_->hdrWallpaper = value == L"5";
+                fourth = theme_->hdrWallpaper || value == L"4";
                 third = fourth || value == L"3";
                 second = third || value == L"2";
             } else if (name == L"name") {
@@ -973,7 +976,9 @@ std::string Normalize(const Theme &theme) {
     });
     // And what its plates are made of says format 4, which 1.3 answers the same way.
     const bool fourth = !theme.material.empty();
-    root.attributes = {{L"format", fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
+    // And an HDR video for a wallpaper says format 5, which AnimeLogon 1.4 and earlier answer the same way: they cannot
+    // play it.
+    root.attributes = {{L"format", theme.hdrWallpaper ? L"5" : fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;

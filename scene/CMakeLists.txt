@@ -9,12 +9,12 @@ target_include_directories(animelogon_lottie PUBLIC include PRIVATE src
 target_link_libraries(animelogon_lottie PUBLIC animelogon_common thorvg)
 target_include_directories(animelogon_scene_host PUBLIC include PRIVATE src)
 target_link_libraries(animelogon_scene_host PUBLIC animelogon_common d3d11 dxgi dxguid userenv)
-add_library(animelogon_scene_preview STATIC src/preview.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp)
+add_library(animelogon_scene_preview STATIC src/preview.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp ${PROJECT_SOURCE_DIR}/overlay/src/hdrvideo.cpp)
 target_include_directories(animelogon_scene_preview PUBLIC include PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src)
-target_link_libraries(animelogon_scene_preview PUBLIC animelogon_scene_host mf mfplat mfreadwrite mfuuid)
+target_link_libraries(animelogon_scene_preview PUBLIC animelogon_scene_host animelogon_video_host mf mfplat mfreadwrite mfuuid)
 include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
-animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl VS vs_5_0 g_preview_vs preview_video_vs.h)
-animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl PS ps_5_0 g_preview_ps preview_video_ps.h)
+animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl VS vs_5_0 g_preview_vs preview_video_vs.h ${PROJECT_SOURCE_DIR}/overlay/shaders/hdr.hlsli)
+animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl PS ps_5_0 g_preview_ps preview_video_ps.h ${PROJECT_SOURCE_DIR}/overlay/shaders/hdr.hlsli)
 animelogon_add_executable(scene SOURCES src/main.cpp src/childside.cpp src/liveupdates.cpp src/renderer.cpp src/contract.cpp src/effects.cpp src/particles.cpp src/import.cpp src/texencode.cpp
     DESCRIPTION "AnimeLogon Scene Renderer"
     LIBS d3d11 dxgi dxguid d3dcompiler winmm animelogon_lottie thorvg directxtex windowscodecs ole32)

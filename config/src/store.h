@@ -122,6 +122,9 @@ bool IsImportDir(const std::wstring &dir);
 // shape. Imported ids are 16 lowercase hex digits; built-ins ("default", "none", "clock")
 // cannot be written or removed. Neither can the bundled wallpaper (kBundledWallpaper), which
 // install.exe writes: committing under its id is kBadArgs, and removing it is kOk and does nothing.
+// An HDR video (wallpaper.h) is staged as wallpaper.ini, hdr.mp4 and audio.wav when it has sound, with
+// fallback.mp4 and still.bmp when this machine made them; hdr.mp4 is checked as mp4copy::CheckHdr checks it,
+// never decoded here.
 int CommitWallpaper(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also ends a plugin's program still running from the wallpaper's directory.
 int RemoveWallpaper(const Target &t, const std::wstring &id);

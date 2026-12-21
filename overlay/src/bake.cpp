@@ -298,7 +298,8 @@ bool Of(const plan::Display &primary, const std::wstring &preview) {
     static std::mutex one;
     std::lock_guard<std::mutex> hold(one);
     std::wstring why;
-    const plan::Wallpaper &wallpaper = primary.wallpaper;
+    // An HDR video's background is made from its still (plan::StillOf).
+    const plan::Wallpaper wallpaper = plan::StillOf(primary.wallpaper);
     const int windowW = primary.rect.right - primary.rect.left, windowH = primary.rect.bottom - primary.rect.top;
     if (windowW <= 0 || windowH <= 0) return false;
 

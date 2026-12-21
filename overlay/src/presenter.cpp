@@ -48,6 +48,10 @@ struct Params {
     float fullRange;  // the video's samples span 0-255
 
     float liveScale[2], liveOffset[2];
+    // An HDR video's frame (VideoPlayer::Frame::hdr), its brightest, and the display's Target (displaylight.h).
+    float hdr;
+    float sourcePeak;
+    float white, peak;
 };
 static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
 
@@ -801,7 +805,11 @@ bool Presenter::DrawLit(size_t i, const Picture &pic, float dim, float sdrWhite,
         }
     }
     // Everything as on an SDR display, values above SDR white kept; then into scRGB at the display's SDR white.
-    if (!Draw(i, pic, dim, c.texture.Get())) return false;
+    const displaylight::Light light = LightOf(i);
+    lit_ = displaylight::Target{sdrWhite, light.hdr ? light.peak : 0.0f};
+    const bool drawn = Draw(i, pic, dim, c.texture.Get());
+    lit_.reset();
+    if (!drawn) return false;
     ComPtr<ID3D11RenderTargetView> rtv;
     if (const HRESULT hr = device_->CreateRenderTargetView(to, nullptr, &rtv); FAILED(hr)) {
         if (IsLost(hr)) Lose(L"CreateRenderTargetView", hr);
@@ -1118,6 +1126,14 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
             p.uvMax[0] = pic.frame->uMax;
             p.uvMax[1] = pic.frame->vMax;
             p.fullRange = pic.frame->fullRange ? 1.0f : 0.0f;
+            if (pic.frame->hdr != VideoPlayer::kSdr) {
+                // Tone mapped for this display: into its SDR white and peak where it is HDR, into 203 nits otherwise.
+                const displaylight::Target to = lit_ ? *lit_ : displaylight::TargetOf(LightOf(i));
+                p.hdr = (float)pic.frame->hdr;
+                p.sourcePeak = pic.frame->sourcePeak;
+                p.white = to.white;
+                p.peak = to.peak;
+            }
             views[0] = pic.frame->luma;
             views[1] = pic.frame->chroma;
             if (pic.frame->from > 0.0f && pic.frame->fromLuma && pic.frame->fromChroma) {

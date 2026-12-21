@@ -81,7 +81,10 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 4 for a theme with a <material>, which AnimeLogon 1.3 and earlier do not read and say needs a newer
+// - `format` is 5 for a theme whose wallpaper is an HDR video (wallpaper.h WallpaperInfo::hdr), which AnimeLogon
+//   1.4 and earlier cannot play and say needs a newer AnimeLogon. Nothing in theme.xml says so: whoever writes
+//   it knows the wallpaper and sets Theme::hdrWallpaper, and Parse sets it from format 5.
+//   Otherwise 4 for a theme with a <material>, which AnimeLogon 1.3 and earlier do not read and say needs a newer
 //   AnimeLogon; otherwise 3 for a theme with a <layer>, which AnimeLogon 1.2 and earlier do not read and say needs a
 //   newer AnimeLogon; otherwise 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
 //   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
@@ -212,6 +215,9 @@ struct Theme {
     // The wallpaper's value that says, where it is "off", that its plugin's layers stand under the components
     // until the person puts them elsewhere (plugin.h <layers replaces>).
     std::wstring layersReplace;
+    // Its wallpaper is an HDR video, so that it says format 5: set from format 5 by Parse, and by whoever writes a
+    // theme whose wallpaper they know (the settings app's elevated helper, store.cpp) before Normalize.
+    bool hdrWallpaper = false;
 
     const Instance *Find(const std::wstring &instanceId) const;
     const Layer *FindLayer(const std::wstring &layerId) const;
@@ -219,7 +225,7 @@ struct Theme {
     std::vector<std::wstring> Stack() const;
 };
 
-// `newer` is set when the file is refused only because its format is newer than 4, so the
+// `newer` is set when the file is refused only because its format is newer than 5, so the
 // settings app can say that this theme needs a newer AnimeLogon.
 bool Parse(std::string_view utf8, Form form, Theme *theme, std::wstring *error, bool *newer = nullptr);
 // The theme as it is stored or packed: written afresh, so nothing unchecked survives. Sets are

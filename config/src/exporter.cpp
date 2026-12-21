@@ -158,6 +158,9 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         WallpaperInfo w;
         if (!store.LoadWallpaper(t.wallpaper, &w, &why))
             return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": " + why);
+        // A theme package has no form for an HDR video yet: it is not exported rather than exported without it.
+        if (w.hdr != HdrTransfer::None)
+            return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": an HDR video cannot be exported yet");
         takesLayers = TakesLayers(w);
         if (w.kind == WallpaperKind::Web) {
             // Its own archive (package.h .alweb): its web.pak as it is, and its settings with the

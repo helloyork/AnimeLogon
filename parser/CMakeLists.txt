@@ -76,7 +76,7 @@ set(parser_staging_sources
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp)
 
 # A console program, which alc reads and a person at a terminal too, with the windows of a windowed
 # one (per-monitor DPI, common controls 6) for the session's.

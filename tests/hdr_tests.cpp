@@ -1,0 +1,433 @@
+// HDR video wallpapers end to end, short of a display: wallpaper.ini's keys and theme.xml's format for them, the
+// packets of someone's AV1 or VP9 file laid out as an hdr.mp4 (config/src/hdrstage.h, demuxed by video.exe in its
+// sandbox), the elevated helper taking such a wallpaper and what this machine made beside it or refusing it, the
+// lock screen's plan giving way to the still, and, where the graphics card decodes the clips, their frames drawn
+// by the presenter for an SDR display and for an HDR one.
+#include <d3d11.h>
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/theme.h"
+#include "animelogon/wallpaper.h"
+#include "check.h"
+#include "commit.h"
+#include "containers.h"
+#include "h264_fixture.h"
+#include "hdrstage.h"
+#include "hdrstream.h"
+#include "mp4copy.h"
+#include "offscreen.h"
+#include "plan.h"
+#include "player.h"
+#include "scratch.h"
+#include "store.h"
+
+using Microsoft::WRL::ComPtr;
+using namespace animelogon;
+
+namespace {
+
+std::wstring Clip(const wchar_t *name) {
+    wchar_t clips[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) wcscpy_s(clips, ANIMELOGON_HDR_CLIPS_DIR);
+    std::wstring dir = clips;
+    std::replace(dir.begin(), dir.end(), L'/', L'\\');
+    return dir + L"\\" + name;
+}
+
+std::wstring TempDir() {
+    wchar_t temp[MAX_PATH + 1], longer[32768];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    std::wstring dir = n && n < ARRAYSIZE(longer) ? longer : temp;
+    while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+    return dir;
+}
+
+std::vector<uint8_t> ReadAll(const std::wstring &path) {
+    std::vector<uint8_t> bytes;
+    secure::ReadFileBytes(path, &bytes, 64u << 20);
+    return bytes;
+}
+
+bool Write(const std::wstring &path, const std::vector<uint8_t> &bytes) { return scratch::WriteFileBytes(path, bytes.data(), bytes.size()); }
+bool Write(const std::wstring &path, const std::string &bytes) { return scratch::WriteFileBytes(path, bytes.data(), bytes.size()); }
+
+// A test clip made an hdr.mp4 once, as hdr_stage makes one: empty where video.exe's sandbox cannot start here.
+struct Staged {
+    std::wstring path;
+    hdrstage::Result result;
+    bool ok = false;
+};
+const Staged &Remuxed(const wchar_t *clip) {
+    static std::vector<std::pair<std::wstring, Staged>> made;
+    for (const auto &[name, s] : made)
+        if (name == clip) return s;
+    LetContainersRead(paths::ModuleDir() + L"video");
+    Staged s;
+    s.path = TempDir() + L"\\animelogon-hdr-" + RandomHex(6) + L".mp4";
+    HANDLE f = CreateFileW(Clip(clip).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::wstring why;
+    s.ok = f != INVALID_HANDLE_VALUE && hdrstage::Remux(f, clip, s.path, &s.result, &why);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (!s.ok) std::printf("  %ls: %ls\n", clip, why.c_str());
+    made.emplace_back(clip, std::move(s));
+    return made.back().second;
+}
+
+// The elevated side's sandbox check fails where AppContainers cannot be made (some CI runners): then skipped.
+bool SandboxHere() {
+    const Staged &s = Remuxed(L"vp9-10bit.webm");
+    if (!s.ok) std::printf("  skipped: video.exe cannot demux here\n");
+    return s.ok;
+}
+
+std::wstring ImportDir(const std::wstring &scratch) {
+    const std::wstring dir = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+    paths::CreateDirectories(dir);
+    return dir;
+}
+
+bool Exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+}  // namespace
+
+TEST(HdrWallpaperInfoRoundTripsAndIsRefusedWhenItSaysTooLittleOrTooMuch) {
+    WallpaperInfo v;
+    v.kind = WallpaperKind::Video;
+    v.width = 3840, v.height = 2160;
+    v.frameRateNum = 60, v.frameRateDen = 1, v.durationMs = 5000;
+    v.hdr = HdrTransfer::Hlg;
+    v.codec = HdrCodec::Vp9;
+    const std::wstring text = SerializeWallpaperInfo(v);
+    CHECK(text.find(L"hdr = hlg") != std::wstring::npos && text.find(L"codec = vp9") != std::wstring::npos);
+    WallpaperInfo w;
+    std::wstring why;
+    CHECK(ParseWallpaperInfo(text, &w, &why) && w.hdr == HdrTransfer::Hlg && w.codec == HdrCodec::Vp9 && w.kind == WallpaperKind::Video);
+    v.hdr = HdrTransfer::Pq, v.codec = HdrCodec::Av1;
+    CHECK(ParseWallpaperInfo(SerializeWallpaperInfo(v), &w, &why) && w.hdr == HdrTransfer::Pq && w.codec == HdrCodec::Av1);
+    // An SDR video says neither.
+    v.hdr = HdrTransfer::None, v.codec = HdrCodec::None;
+    const std::wstring sdr = SerializeWallpaperInfo(v);
+    CHECK(sdr.find(L"hdr") == std::wstring::npos && sdr.find(L"codec") == std::wstring::npos);
+    CHECK(ParseWallpaperInfo(sdr, &w, &why) && w.hdr == HdrTransfer::None);
+
+    const std::wstring video = L"type = video\nwidth = 3840\nheight = 2160\nframe_rate = 60/1\nduration_ms = 5000\n";
+    CHECK(ParseWallpaperInfo(video + L"hdr = pq\ncodec = av1\n", &w, &why));
+    CHECK(!ParseWallpaperInfo(video + L"hdr = pq\n", &w, &why));                   // no codec
+    CHECK(!ParseWallpaperInfo(video + L"codec = av1\n", &w, &why));                // no transfer
+    CHECK(!ParseWallpaperInfo(video + L"hdr = hdr10\ncodec = av1\n", &w, &why));   // not a transfer
+    CHECK(!ParseWallpaperInfo(video + L"hdr = pq\ncodec = hevc\n", &w, &why));     // not a codec here
+    CHECK(!ParseWallpaperInfo(L"type = image\nwidth = 10\nheight = 10\nhdr = pq\ncodec = av1\n", &w, &why));
+    CHECK(!ParseWallpaperInfo(L"type = video\nwidth = 8194\nheight = 2160\nframe_rate = 60/1\nduration_ms = 5\nhdr = pq\ncodec = av1\n", &w, &why));
+    CHECK(WallpaperHdrPath(L"0123456789abcdef").find(L"\\wallpapers\\0123456789abcdef\\hdr.mp4") != std::wstring::npos);
+    CHECK(WallpaperFallbackPath(L"0123456789abcdef").find(L"\\wallpapers\\0123456789abcdef\\fallback.mp4") != std::wstring::npos);
+    // What Media Foundation is given of one: its SDR copy, never hdr.mp4.
+    w.hdr = HdrTransfer::Pq, w.videoPath.clear(), w.fallbackPath = L"x\\fallback.mp4";
+    CHECK(SdrVideoPath(w) == L"x\\fallback.mp4");
+}
+
+// A theme showing an HDR video is of format 5, which 1.4 (that knows 4 at most) reads as a newer theme's.
+TEST(AThemeShowingAnHdrVideoIsOfFormatFive) {
+    theme::Theme t;
+    t.name = L"HDR";
+    t.wallpaper = L"0123456789abcdef";
+    t.hdrWallpaper = true;
+    const std::string text = theme::Normalize(t);
+    CHECK(text.find("format=\"5\"") != std::string::npos);
+    theme::Theme again;
+    std::wstring why;
+    CHECK(theme::Parse(text, theme::Form::Installed, &again, &why) && again.hdrWallpaper);
+    t.hdrWallpaper = false;
+    CHECK(theme::Normalize(t).find("format=\"5\"") == std::string::npos);
+    std::string six = text;
+    six.replace(six.find("format=\"5\""), 10, "format=\"6\"");
+    CHECK(!theme::Parse(six, theme::Form::Installed, &again, &why));
+}
+
+TEST(Av1HdrMetadataIsReadInMp4Units) {
+    // max_cll 1000, max_fall 400.
+    const uint8_t cll[] = {1, 0x03, 0xE8, 0x01, 0x90};
+    mp4copy::Colour c;
+    CHECK(hdrstage::ReadAv1Metadata(cll, sizeof(cll), &c) && c.lightLevel && c.maxCll == 1000 && c.maxFall == 400);
+    // R(0.68, 0.32) G(0.265, 0.69) B(0.15, 0.06) WP(0.3127, 0.329), 1000 and 0.0001 nits; kept as mdcv keeps them, green first.
+    std::vector<uint8_t> mdcv = {2};
+    auto u16 = [&](double v) {
+        const unsigned x = (unsigned)std::lround(v * 65536);
+        mdcv.push_back((uint8_t)(x >> 8));
+        mdcv.push_back((uint8_t)x);
+    };
+    auto u32 = [&](uint32_t x) {
+        for (int s = 24; s >= 0; s -= 8) mdcv.push_back((uint8_t)(x >> s));
+    };
+    for (double v : {0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.329}) u16(v);
+    u32(1000u << 8);
+    u32((uint32_t)std::lround(0.0001 * 16384));
+    CHECK(hdrstage::ReadAv1Metadata(mdcv.data(), mdcv.size(), &c) && c.mastering);
+    CHECK(std::abs((int)c.display[0][0] - 13250) <= 1 && std::abs((int)c.display[2][0] - 34000) <= 1 && std::abs((int)c.white[1] - 16450) <= 1);
+    CHECK(c.maxLuminance == 10000000 && c.minLuminance == 1);
+    CHECK(!hdrstage::ReadAv1Metadata(mdcv.data(), 10, &c));
+    // Lengths as AV1 writes them.
+    std::vector<uint8_t> leb;
+    hdrstream::PutLeb128(300, &leb);
+    uint64_t back = 0;
+    size_t used = 0;
+    CHECK(leb.size() == 2 && hdrstream::ReadLeb128(leb.data(), leb.size(), &back, &used) && back == 300 && used == 2);
+}
+
+// Someone's AV1 and VP9 files become hdr.mp4s the elevated side's check takes, their pictures and colours kept.
+TEST(TheTestClipsBecomeHdrMp4sAsTheElevatedSideChecksThem) {
+    if (!SandboxHere()) return;
+    for (const wchar_t *clip : {L"av1-10bit.mp4", L"vp9-10bit.webm"}) {
+        const Staged &s = Remuxed(clip);
+        CHECK(s.ok);
+        if (!s.ok) continue;
+        const bool av1 = clip[0] == L'a';
+        const mp4copy::Facts &f = s.result.facts;
+        CHECK(f.codec == (av1 ? mp4copy::Codec::Av1 : mp4copy::Codec::Vp9) && f.width == 320 && f.height == 180 && f.pictures == 6);
+        CHECK(std::abs(f.seconds - 0.2) < 0.01 && f.colour.transfer == 16 && f.colour.primaries == 9 && !f.colour.fullRange);
+        // The AV1 clip's HDR10 metadata is in its bitstream; it is carried into mdcv and clli.
+        CHECK(f.colour.mastering == av1 && f.colour.lightLevel == av1);
+        if (av1) CHECK(f.colour.maxLuminance == 10000000 && f.colour.maxCll == 1000 && f.colour.maxFall == 400);
+        const WallpaperInfo &i = s.result.info;
+        CHECK(i.hdr == HdrTransfer::Pq && i.codec == (av1 ? HdrCodec::Av1 : HdrCodec::Vp9) && i.frameRateNum == 30 && i.frameRateDen == 1);
+        // Byte by byte, any change the check reads is refused: here a cut short file.
+        std::vector<uint8_t> bytes = ReadAll(s.path);
+        CHECK(!bytes.empty());
+        const std::wstring cut = s.path + L".cut.mp4";
+        bytes.resize(bytes.size() - 7);
+        CHECK(Write(cut, bytes));
+        HANDLE h = CreateFileW(cut.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        mp4copy::Facts facts;
+        std::wstring why;
+        CHECK(h != INVALID_HANDLE_VALUE && !mp4copy::CheckHdr(h, &facts, &why));
+        // Nor is an hdr.mp4 a video.mp4.
+        int w = 0, ht = 0;
+        CHECK(SetFilePointer(h, 0, nullptr, FILE_BEGIN) == 0 && !mp4copy::Check(h, &w, &ht, &why));
+        CloseHandle(h);
+        DeleteFileW(cut.c_str());
+    }
+    // A file that is not AV1 or VP9 is refused by the demuxing child's report, not read here.
+    const std::wstring junk = TempDir() + L"\\animelogon-hdr-junk-" + RandomHex(6) + L".mp4";
+    CHECK(Write(junk, std::string(4096, 'x')));
+    HANDLE f = CreateFileW(junk.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    hdrstage::Result r;
+    std::wstring why;
+    CHECK(f != INVALID_HANDLE_VALUE && !hdrstage::Remux(f, L"junk.mp4", junk + L".out.mp4", &r, &why) && !why.empty());
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    DeleteFileW(junk.c_str());
+    DeleteFileW((junk + L".out.mp4").c_str());
+}
+
+// --commit-wallpaper takes an HDR video as it is staged: hdr.mp4 hashed as the wallpaper, this machine's fallback.mp4
+// and still.bmp beside it when they are there and pass, and a theme showing it written as format 5. Anything that
+// does not agree with wallpaper.ini, or is not what it should be, is refused and nothing written.
+TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
+    if (!SandboxHere()) return;
+    const Staged &av1 = Remuxed(L"av1-10bit.mp4");
+    CHECK(av1.ok);
+    if (!av1.ok) return;
+    const std::vector<uint8_t> hdr = ReadAll(av1.path);
+    const std::wstring scratchDir = TempDir() + L"\\animelogon-hdr-store-" + RandomHex(6);
+    CreateDirectoryW(scratchDir.c_str(), nullptr);
+    scratch::PlainTarget t(scratchDir + L"\\data");
+    std::vector<uint8_t> bgra(320 * 180 * 4, 128);
+    const std::vector<uint8_t> still = bitmap::Build(320, 180, bgra.data(), bgra.size());
+    const std::vector<uint8_t> tiny = bitmap::Build(16, 9, bgra.data(), 16 * 9 * 4);
+    const std::vector<uint8_t> &fallback = h264fixture::VideoMp4(TempDir() + L"\\animelogon-hdr-fallback-" + RandomHex(6) + L".mp4");
+
+    const auto stage = [&](const WallpaperInfo &info, const std::vector<std::pair<std::wstring, std::vector<uint8_t>>> &files) {
+        const std::wstring dir = ImportDir(scratchDir);
+        CHECK(Write(dir + L"\\wallpaper.ini", ToUtf8(SerializeWallpaperInfo(info))));
+        for (const auto &[name, bytes] : files) CHECK(Write(dir + L"\\" + name, bytes));
+        return dir;
+    };
+    const WallpaperInfo good = av1.result.info;
+    int n = 0;
+    // Not the bundled wallpaper's id, which nothing imported takes.
+    const auto id = [&] { return Format(L"%016x", 0xa000 + ++n); };
+
+    // Alone, and with what this machine made of it.
+    std::wstring first = id();
+    CHECK(store::CommitWallpaper(t, first, stage(good, {{L"hdr.mp4", hdr}})) == commit::kOk);
+    const std::wstring entry = store::In(t, WallpaperDir(first));
+    CHECK(Exists(entry + L"\\hdr.mp4") && !Exists(entry + L"\\video.mp4") && !Exists(entry + L"\\still.bmp"));
+    WallpaperInfo installed;
+    std::wstring why;
+    CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(store::In(t, WallpaperInfoPath(first)), 1 << 16)), &installed, &why));
+    CHECK(installed.hdr == HdrTransfer::Pq && installed.codec == HdrCodec::Av1 && installed.sha256 == Sha256Of(hdr.data(), hdr.size()));
+    const std::wstring both = id();
+    CHECK(store::CommitWallpaper(t, both, stage(good, {{L"hdr.mp4", hdr}, {L"fallback.mp4", fallback}, {L"still.bmp", still}})) == commit::kOk);
+    CHECK(ReadAll(store::In(t, WallpaperDir(both)) + L"\\fallback.mp4") == fallback);
+    CHECK(ReadAll(store::In(t, WallpaperDir(both)) + L"\\still.bmp") == still);
+    // What this machine made is not part of what the wallpaper is.
+    WallpaperInfo second;
+    CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(store::In(t, WallpaperInfoPath(both)), 1 << 16)), &second, &why));
+    CHECK(second.sha256 == installed.sha256);
+
+    // Refused, and nothing written.
+    WallpaperInfo hlg = good;
+    hlg.hdr = HdrTransfer::Hlg;
+    WallpaperInfo vp9 = good;
+    vp9.codec = HdrCodec::Vp9;
+    WallpaperInfo larger = good;
+    larger.width = 640;
+    WallpaperInfo sound = good;
+    sound.hasAudio = true;
+    std::vector<uint8_t> cut = hdr;
+    cut.resize(cut.size() / 2);
+    for (const std::wstring &dir : {stage(hlg, {{L"hdr.mp4", hdr}}),                                     // its light is PQ
+                                    stage(vp9, {{L"hdr.mp4", hdr}}),                                     // it is AV1
+                                    stage(larger, {{L"hdr.mp4", hdr}}),                                  // of another size
+                                    stage(sound, {{L"hdr.mp4", hdr}}),                                   // no audio.wav
+                                    stage(good, {{L"hdr.mp4", cut}}),                                    // not whole
+                                    stage(good, {{L"video.mp4", fallback}}),                             // no hdr.mp4
+                                    stage(good, {{L"hdr.mp4", hdr}, {L"video.mp4", fallback}}),          // what else is there
+                                    stage(good, {{L"hdr.mp4", hdr}, {L"fallback.mp4", hdr}}),            // an SDR copy that is not H.264
+                                    stage(good, {{L"hdr.mp4", hdr}, {L"still.bmp", tiny}}),             // a still of another size
+                                    stage(good, {{L"hdr.mp4", fallback}})}) {                            // H.264 as hdr.mp4
+        const std::wstring refused = id();
+        CHECK(store::CommitWallpaper(t, refused, dir) == commit::kFailed);
+        CHECK(!Exists(store::In(t, WallpaperDir(refused))));
+    }
+
+    // A theme showing it is written as format 5 whatever the staging said; one showing a picture is not.
+    const auto commitTheme = [&](const std::wstring &wallpaper, bool claims) {
+        const std::wstring dir = ImportDir(scratchDir);
+        theme::Theme th;
+        th.name = L"HDR";
+        th.author = L"Tester";
+        th.wallpaper = wallpaper;
+        th.hdrWallpaper = claims;
+        CHECK(Write(dir + L"\\theme.xml", theme::Normalize(th)));
+        const std::wstring themeId = Format(L"%016x", 0x1000 + ++n);
+        CHECK(store::CommitTheme(t, themeId, dir) == commit::kOk);
+        return scratch::ReadText(store::In(t, ThemeFilePath(themeId)), 1 << 20);
+    };
+    CHECK(commitTheme(first, false).find("format=\"5\"") != std::string::npos);
+    CHECK(commitTheme(L"default", true).find("format=\"5\"") == std::string::npos);
+    secure::RemoveTree(scratchDir);
+}
+
+// Where video.exe cannot play an HDR video, the lock screen shows its still, as an image; failing that the
+// built-in wallpaper. The sign-in background and other displays' stills are made from the still too.
+TEST(AnHdrVideoThatCannotPlayGivesWayToItsStillThenToTheBuiltInWallpaper) {
+    plan::Wallpaper w;
+    w.source = plan::Source::Video;
+    w.id = L"0123456789abcdef";
+    w.path = L"x\\hdr.mp4";
+    w.hdr = 1;
+    w.hdrStill = L"x\\still.bmp";
+    w.fallbackVideo = L"x\\fallback.mp4";
+    w.audioPath = L"x\\audio.wav";
+    std::vector<plan::Wallpaper> shown{w, w};
+    CHECK(plan::ShowBuiltInInstead(&shown, w.id).size() == 2);
+    CHECK(shown[0].source == plan::Source::Image && shown[0].path == L"x\\still.bmp" && shown[0].id == w.id && !shown[0].hdr);
+    CHECK(shown[0].audioPath.empty());
+    CHECK(plan::ShowBuiltInInstead(&shown, w.id).size() == 2 && shown[1].source == plan::Source::Gradient);
+    // Without a still, straight to the built-in one.
+    plan::Wallpaper bare = w;
+    bare.hdrStill.clear();
+    shown = {bare};
+    CHECK(plan::ShowBuiltInInstead(&shown, w.id).size() == 1 && shown[0].source == plan::Source::Gradient);
+
+    const plan::Wallpaper still = plan::StillOf(w);
+    CHECK(still.source == plan::Source::Image && still.path == L"x\\still.bmp" && !still.hdr);
+    const plan::Wallpaper copy = plan::StillOf(bare);
+    CHECK(copy.source == plan::Source::Video && copy.path == L"x\\fallback.mp4" && !copy.hdr);
+    plan::Wallpaper sdr = w;
+    sdr.hdr = 0;
+    CHECK(plan::StillOf(sdr).path == L"x\\hdr.mp4");
+}
+
+// The clips' frames as the lock screen draws them, where the graphics card decodes them: on an SDR display tone mapped
+// into SDR white (a picture, neither black nor all white), and on an HDR display brighter than SDR white where the
+// source is. And a loop crossfades, the end of each time round played by a second video.exe.
+TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
+    if (!SandboxHere()) return;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (const wchar_t *clip : {L"av1-10bit.mp4", L"vp9-10bit.webm"}) {
+        const Staged &s = Remuxed(clip);
+        if (!s.ok) continue;
+        plan::Plan p;
+        plan::Display d;
+        d.rect = d.canvas = {0, 0, 640, 360};
+        d.primary = true;
+        d.wallpaper.source = plan::Source::Video;
+        d.wallpaper.id = L"0123456789abcdef";
+        d.wallpaper.path = s.path;
+        d.wallpaper.hdr = 1;
+        p.displays = {d};
+        offscreen::Screen screen;
+        std::wstring why;
+        if (!screen.Open(p, Settings{}, RegionalFormat{}, &why)) {
+            std::printf("  skipped %ls: %ls\n", clip, why.c_str());
+            continue;
+        }
+        Picture sdr;
+        CHECK(screen.Draw(0, 640, 360, &sdr) && sdr.bgra.size() == 640 * 360 * 4);
+        double sum = 0;
+        size_t white = 0;
+        std::set<uint32_t> colours;
+        for (size_t i = 0; i + 3 < sdr.bgra.size(); i += 4) {
+            const uint8_t b = sdr.bgra[i], g = sdr.bgra[i + 1], r = sdr.bgra[i + 2];
+            sum += (r + g + b) / 3.0;
+            white += r == 255 && g == 255 && b == 255;
+            colours.insert((uint32_t)r << 16 | g << 8 | b);
+        }
+        const double mean = sum / (640 * 360);
+        std::printf("  %ls on SDR: mean %.1f, %zu colours, %.1f%% white\n", clip, mean, colours.size(), white * 100.0 / (640 * 360));
+        CHECK(mean > 20 && mean < 235 && colours.size() > 200 && white * 2 < 640 * 360);
+
+        std::vector<float> lit;
+        CHECK(screen.DrawLit(0, 640, 360, 200.0f, &lit) && lit.size() == 640 * 360 * 4);
+        float brightest = 0;
+        for (size_t i = 0; i < lit.size(); ++i)
+            if (i % 4 != 3) brightest = std::max(brightest, lit[i]);
+        std::printf("  %ls on HDR at 200 nits: brightest %.0f nits\n", clip, brightest * 80.0f);
+        // Past SDR white, as far as the source goes: with the display's peak unknown it is not compressed, and a BT.2020
+        // colour converted to BT.709 may have a channel past the source's brightest.
+        CHECK(brightest * 80.0f > 400.0f);
+    }
+
+    // A loop of 0.2 s crossfades over two frames.
+    ComPtr<ID3D11Device> device;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    const Staged &s = Remuxed(L"vp9-10bit.webm");
+    if (s.ok && SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels,
+                                            (UINT)std::size(levels), D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        VideoPlayer player;
+        std::wstring why;
+        if (player.OpenHdr(s.path, device.Get(), 1.0, VideoPlayer::kPq, 5000, &why)) {
+            CHECK(player.hdr() && player.width() == 320 && std::abs(player.crossfadeSeconds() - 2 / 30.0) < 0.002);
+            bool blended = false;
+            double latest = 0;
+            for (int i = 0; i < 600 && latest < 0.5; ++i) {
+                VideoPlayer::Frame f;
+                bool changed = false;
+                if (player.FrameAt(i / 120.0, &f, &changed, false)) {
+                    CHECK(f.hdr == VideoPlayer::kPq && f.luma && f.chroma);
+                    latest = std::max(latest, f.time);
+                    blended = blended || (f.from > 0.0f && f.fromLuma);
+                }
+                Sleep(2);
+            }
+            CHECK(!player.failed() && latest >= 0.4 && blended);
+        } else {
+            std::printf("  skipped the loop: %ls\n", why.c_str());
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}

@@ -310,7 +310,7 @@ TEST(LayersStandAmongTheComponentsOfAThemeXml) {
     // A theme of a later format is for a newer AnimeLogon.
     theme::Theme later;
     bool newer = false;
-    CHECK(!theme::Parse(Xml(Clock("a"), "5"), theme::Form::Installed, &later, nullptr, &newer) && newer);
+    CHECK(!theme::Parse(Xml(Clock("a"), "6"), theme::Form::Installed, &later, nullptr, &newer) && newer);
 }
 
 TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {

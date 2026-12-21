@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +24,9 @@ struct Options {
     // read-only copy of the handle, and the caller keeps its own.
     HANDLE file = nullptr;
     bool loop = false;
+    // What each time round plays, in seconds of the stream (videoprotocol.h step 4); `to` 0 for its end.
+    // SetRange changes it later.
+    double from = 0, to = 0;
     // The child's job memory limit. FFmpeg's demuxer and the decoder's state; the frames are on the card.
     unsigned long long memory = 512ull * 1024 * 1024;
 };
@@ -59,6 +63,8 @@ public:
     bool Acquire(DWORD ms, ID3D11Texture2D **texture, ipc::Frame *frame);
     // Gives the texture Acquire returned back to the child, for a later frame.
     void Release();
+    // What each time round plays from now on (Options::from, Options::to).
+    void SetRange(double from, double to);
     bool Ended() const;
 
     DWORD ExitCode() const;      // STILL_ACTIVE while the child runs
@@ -72,6 +78,14 @@ private:
     struct State;
     std::unique_ptr<State> s_;
 };
+
+// The packets of the video in `file` (a handle the caller keeps), demuxed by video.exe beside this program
+// in its sandbox, with no graphics card (videoprotocol.h, kDemux): `stream` gets what its container says of
+// it once, before the first packet; `packet` each packet, the configuration first (ipc::kPacketConfig), in the
+// file's order. Nothing either is given has been checked: it is someone else's file, read by the child. Either
+// returning false stops it. False with `why` when it failed or was stopped.
+bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &stream,
+           const std::function<bool(const ipc::Packet &, const uint8_t *data)> &packet, std::wstring *why);
 
 // The first frame's look, for a tool or a test: a P010 frame as the card's staging copy of it lays it
 // out (the luma plane, then the interleaved chroma plane `pitch` bytes a row), turned into 8-bit sRGB

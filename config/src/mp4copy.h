@@ -9,6 +9,10 @@
 // creation and modification time 0, and nothing from the clock or the machine: the same pictures
 // always give the same bytes. A file of 4 GB or more is not written.
 //
+// An HDR video's hdr.mp4 (wallpaper.h) is laid out the same way, its one sample entry av01 with av1C or vp09 with
+// vpcC, then colr (nclx), and mdcv and clli where the source said them; its ftyp names its codec's brand. Its
+// samples are temporal units of OBUs or VP9 frames (hdrstream.h), never reordered, so it has no ctts.
+//
 // Times: Media Foundation gives each picture its presentation time. The pictures' decoding times
 // are those presentation times in increasing order, so the first is decoded at 0; where pictures
 // are reordered, each is presented that much later than it is decoded (ctts), so the first picture
@@ -24,6 +28,21 @@
 
 namespace mp4copy {
 
+enum class Codec { H264, Av1, Vp9 };
+
+// What an HDR video's sample entry says of its colours, beside its configuration: colr's, as H.273 codes them,
+// and the mastering display (mdcv) and content light level (clli) as those boxes store them, when known.
+struct Colour {
+    uint32_t primaries = 9, transfer = 16, matrix = 9;  // BT.2020, PQ, BT.2020 non-constant luminance
+    bool fullRange = false;
+    bool mastering = false;
+    uint16_t display[3][2]{};  // green, blue, red, x then y, in units of 0.00002
+    uint16_t white[2]{};
+    uint32_t maxLuminance = 0, minLuminance = 0;  // units of 0.0001 cd/m2
+    bool lightLevel = false;
+    uint16_t maxCll = 0, maxFall = 0;  // cd/m2
+};
+
 class Writer {
 public:
     Writer() = default;
@@ -31,12 +50,14 @@ public:
     Writer &operator=(const Writer &) = delete;
     ~Writer();  // a file not finished is deleted
 
-    bool Open(const std::wstring &path);
+    bool Open(const std::wstring &path, Codec codec = Codec::H264);
     // One picture, as h264::Stream::AccessUnit gives it, at `time` (100 ns units) lasting `length`
     // (0 when not known); `sync` when decoding may start at it.
     bool Add(const std::vector<uint8_t> &picture, LONGLONG time, LONGLONG length, bool sync);
     // Writes the moov and closes the file. `avcC` is h264::Stream::AvcC().
     bool Finish(const std::vector<uint8_t> &avcC, int width, int height, std::wstring *why);
+    // The same for an AV1 or VP9 file: `config` is av1C's or vpcC's contents (hdrstream.h ConfigRecord).
+    bool FinishHdr(const std::vector<uint8_t> &config, const Colour &colour, int width, int height, std::wstring *why);
 
     size_t Pictures() const { return sizes_.size(); }
     uint64_t Bytes() const { return bytes_; }
@@ -44,7 +65,10 @@ public:
     LONGLONG Duration() const { return duration_; }
 
 private:
+    bool Write(const std::vector<uint8_t> &entry, int width, int height, std::wstring *why);
+
     std::wstring path_;
+    Codec codec_ = Codec::H264;
     HANDLE h_ = INVALID_HANDLE_VALUE;
     uint64_t bytes_ = 0;  // the pictures' bytes together
     std::vector<uint32_t> sizes_;
@@ -61,6 +85,20 @@ private:
 // elevated side, which takes nothing on trust from the user's side (store.cpp). Gives the picture's
 // size. Moves the file position: rewind before reading the file again.
 bool Check(HANDLE file, int *width, int *height, std::wstring *why);
+
+// What CheckHdr found in an hdr.mp4.
+struct Facts {
+    Codec codec = Codec::H264;
+    int width = 0, height = 0;
+    Colour colour;
+    size_t pictures = 0;
+    double seconds = 0;  // the track's length
+};
+// Whether `file` is an hdr.mp4 exactly as Writer lays one out, box by box and field by field, with every
+// sample passing hdrstream's check for its codec (the first a key frame, every sync point one), its colours
+// BT.2020 with PQ or HLG, of 8192 pixels or fewer each way, at no more than 61 pictures a second. For the
+// elevated side, as Check is. Moves the file position.
+bool CheckHdr(HANDLE file, Facts *facts, std::wstring *why);
 
 // The decoding and presentation times of pictures given their presentation times in decoding
 // order, at `timescale` ticks per second, as Writer stores them: decoding times increasing from 0,

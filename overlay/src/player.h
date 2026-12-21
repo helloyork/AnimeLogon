@@ -7,6 +7,9 @@
 // decoder of the same file -- opened in the background, so that the first frame is not kept
 // waiting -- plays the part cut off, from there to the file's end, under the start of the next
 // time round. Only while the two overlap does FrameAt hand back both.
+//
+// An HDR video (OpenHdr) is played by video.exe instead (hdrvideo.h), which this player hands everything on to;
+// its frames are P010, 10 bits in each 16, PQ or HLG in BT.2020 (Frame::hdr).
 #pragma once
 
 #include <windows.h>
@@ -23,9 +26,14 @@
 #include <thread>
 #include <vector>
 
+class HdrVideo;
+
 class VideoPlayer {
 public:
-    VideoPlayer() = default;
+    // Frame::hdr: how the frame encodes light.
+    static constexpr int kSdr = 0, kPq = 1, kHlg = 2;
+
+    VideoPlayer();
     ~VideoPlayer();
     VideoPlayer(const VideoPlayer &) = delete;
     VideoPlayer &operator=(const VideoPlayer &) = delete;
@@ -35,12 +43,17 @@ public:
     // A file that does not say how long it is loops with a cut.
     bool Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
               double crossfadeSeconds = 0.0);
+    // An HDR video's hdr.mp4, in video.exe (hdrvideo.h), waiting up to `waitMs` for its first frame; `transfer`
+    // (kPq or kHlg) is what wallpaper.ini says. False with `why`, which says how video.exe ended.
+    bool OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
     void Close();
     // Waits until the decoder of the end of each time round, which Open starts on a thread of its own, is
     // there too. By the one thread that has the player, before another draws from it.
     void Settle() {
         if (opener_.joinable()) opener_.join();
     }
+    // Whether it plays an HDR video (OpenHdr).
+    bool hdr() const { return hdr_ != nullptr; }
 
     struct Frame {
         ID3D11ShaderResourceView *luma = nullptr;
@@ -58,6 +71,10 @@ public:
         float fromUMax = 1.0f, fromVMax = 1.0f;
         double fromTime = 0;
         bool fullRange = false;  // samples span 0-255, not 16-235
+        // kSdr: NV12, BT.709. kPq or kHlg: P010 (10 bits in the top of each 16), BT.2020, light so encoded, its
+        // brightest `sourcePeak` nits, which video.hlsl tone maps for the display.
+        int hdr = kSdr;
+        float sourcePeak = 0.0f;
     };
 
     // The newest decoded frame due at `t` (seconds since playback began, never wrapping), and in
@@ -70,18 +87,18 @@ public:
     // more often than the wallpaper does not move the video on (videocap.h).
     bool FrameAt(double t, Frame *frame, bool *changed, bool hold = false);
 
-    int width() const { return displayW_; }
-    int height() const { return displayH_; }
-    bool hardware() const { return hardware_; }
-    double frameSeconds() const { return frameSeconds_; }
+    int width() const;
+    int height() const;
+    bool hardware() const { return hdr_ || hardware_; }
+    double frameSeconds() const;
     // How long the file says it is, in seconds: one loop, which its sound track is looped to as
     // well (audio.h). 0 when it does not say.
-    double durationSeconds() const { return duration_; }
+    double durationSeconds() const;
     // The crossfade the loop got (Open), 0 for a cut: what its sound track is to crossfade over too.
-    double crossfadeSeconds() const { return crossfade_; }
+    double crossfadeSeconds() const;
     // True once decoding has stopped for good; failure() then says why, for the log.
-    bool failed() const { return failed_.load(); }
-    std::wstring failure() const { return failed() ? failure_ : std::wstring(); }
+    bool failed() const;
+    std::wstring failure() const;
 
 private:
     struct Slot {
@@ -130,6 +147,7 @@ private:
     // On the decoding thread: logs `why` and stops for good.
     void Fail(const std::wstring &why);
 
+    std::unique_ptr<HdrVideo> hdr_;
     std::wstring path_;
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

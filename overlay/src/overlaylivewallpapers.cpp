@@ -32,8 +32,24 @@ plan::Plan WindowedPlan(plan::Plan plan) {
 bool HasVideo(const plan::Wallpaper &w) {
     return w.source == plan::Source::Video || (w.source == plan::Source::Scene && !w.videoPath.empty());
 }
+// An HDR video is played by video.exe; where it cannot be -- no hardware decoder for it, no FFmpeg, a crash --
+// this machine's SDR copy, fallback.mp4, is played instead when there is one. Failing both, the caller shows
+// the still or the built-in wallpaper (plan::ShowBuiltInInstead).
 bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
     const bool scene = w.source == plan::Source::Scene;
+    if (!scene && w.hdr) {
+        // video.exe reads the file's headers and its first frame in some 250 ms; past this something is wrong.
+        constexpr DWORD kHdrOpenMs = 3000;
+        std::wstring why;
+        if (player.OpenHdr(w.path, device, w.crossfade, w.hdr, kHdrOpenMs, &why)) return true;
+        if (!w.fallbackVideo.empty() && player.Open(w.fallbackVideo, device, manager, w.crossfade)) {
+            ALOG(L"overlay: HDR video %s cannot be played here (%s) -- playing this machine's SDR copy of it", w.id.c_str(), why.c_str());
+            return true;
+        }
+        ALOG(L"overlay: HDR video %s cannot be played here (%s)%s", w.id.c_str(), why.c_str(),
+             w.fallbackVideo.empty() ? L", and this machine has no SDR copy of it" : L", nor can this machine's SDR copy of it");
+        return false;
+    }
     return player.Open(scene ? w.videoPath : w.path, device, manager, scene ? 0.0 : w.crossfade);
 }
 
@@ -64,12 +80,15 @@ void Appearance::fallBack(std::wstring id, const std::wstring &reason) {
     for (size_t i = 0; i < targets.size(); ++i) now[i] = targets[i].wallpaper;
     const std::vector<size_t> changed = plan::ShowBuiltInInstead(&now, id);
     if (changed.empty()) return;
-    ALOG(L"overlay: wallpaper %s cannot be shown (%s) -- showing the built-in wallpaper on %zu display(s)",
-         id.c_str(), reason.c_str(), changed.size());
+    const bool still = now[changed.front()].source == plan::Source::Image;
+    ALOG(L"overlay: wallpaper %s cannot be shown (%s) -- showing %s on %zu display(s)", id.c_str(), reason.c_str(),
+         still ? L"its still" : L"the built-in wallpaper", changed.size());
     for (size_t i : changed) {
         targets[i].wallpaper = now[i];
         presenter.SetWallpaper(i, now[i]);
     }
+    // An HDR video's still is read as any image wallpaper is; should it fail, it gives way in turn.
+    if (still) requestImages();
 }
 
 double Appearance::startOf(const std::wstring &id) {
@@ -282,6 +301,17 @@ bool Appearance::replaceFailed() {
         }
         if (presenter.DeviceLost()) return false;
         const std::wstring id = it->first, why = it->second->failure();
+        // An HDR video that stops: this machine's SDR copy of it, where there is one, plays on.
+        const auto shows = std::find_if(targets.begin(), targets.end(), [&](const auto &t) { return t.wallpaper.id == id; });
+        if (it->second->hdr() && shows != targets.end() && !shows->wallpaper.fallbackVideo.empty()) {
+            auto copy = std::make_shared<VideoPlayer>();
+            if (copy->Open(shows->wallpaper.fallbackVideo, presenter.device(), presenter.videoManager(), shows->wallpaper.crossfade)) {
+                ALOG(L"overlay: HDR video %s stopped (%s) -- playing this machine's SDR copy of it", id.c_str(), why.c_str());
+                it->second = std::move(copy);
+                ++it;
+                continue;
+            }
+        }
         it = players.erase(it);
         unplayable.insert(id);
         if (id == track) {

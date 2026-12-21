@@ -17,6 +17,7 @@ animelogon_add_executable(overlay
         src/overlayliveframe.cpp
         src/presenter.cpp
         src/player.cpp
+        src/hdrvideo.cpp
         src/audio.cpp
         src/screen.cpp
         src/keyhook.cpp
@@ -47,11 +48,13 @@ animelogon_add_executable(overlay
         src/servicecalls.cpp
         src/screenoff.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
-    LIBS animelogon_render animelogon_scene_host animelogon_web_host animelogon_backend_link animelogon_frontend_link d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
+    LIBS animelogon_render animelogon_scene_host animelogon_web_host animelogon_video_host animelogon_backend_link animelogon_frontend_link d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
          wtsapi32 shcore runtimeobject pdh iphlpapi ws2_32)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders.cmake)
 animelogon_overlay_shaders(overlay)
+# HDR video wallpapers are decoded by video.exe, in video\ beside the overlay.
+add_dependencies(overlay video)
 # For testing on displays without HDR, such as a virtual machine's: every display is drawn through the HDR
 # composition at an SDR white of 80 nits (src/displaylight.h). Never set for a release.
 option(ANIMELOGON_TEST_HDR "Build an overlay that takes every display for HDR (testing only)" OFF)

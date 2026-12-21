@@ -64,8 +64,10 @@ const std::vector<Picture> &Host::FramesOf(const std::wstring &ref) {
     } else if (ref != kNoWallpaper) {
         for (const WallpaperInfo &w : library_.wallpapers())
             if (w.id == ref && !w.builtIn)
-                frames = w.kind == WallpaperKind::Video ? staging::WallpaperFrames(w.videoPath, true)
-                                                        : staging::WallpaperFrames(w.imagePath, false);
+                // An HDR video's: its still, or its SDR copy's frames.
+                frames = w.kind == WallpaperKind::Video && (w.hdr == HdrTransfer::None || w.imagePath.empty())
+                             ? staging::WallpaperFrames(SdrVideoPath(w), true)
+                             : staging::WallpaperFrames(w.imagePath, false);
     }
     if (frames_.size() >= 4) frames_.erase(frames_.begin());
     frames_.emplace_back(ref, std::move(frames));

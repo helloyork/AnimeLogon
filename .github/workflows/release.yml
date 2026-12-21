@@ -120,6 +120,7 @@ jobs:
             build/arm64/bin/Release/WebView2Loader.dll
             build/arm64/bin/Release/uninstall.exe
             build/arm64/bin/Release/web/
+            build/arm64/bin/Release/video/
             build/arm64/bin/Release/*.pdb
             build/arm64/app/web/
           retention-days: 1
@@ -230,7 +231,7 @@ jobs:
           Copy-Item build/x64/bin/Release/install.exe (Join-Path $dist "AnimeLogon-$env:VERSION-setup.exe") -ErrorAction Stop
           foreach ($arch in @{ name = 'x64'; from = 'build/x64/bin/Release' }, @{ name = 'arm64'; from = 'arm64-artifact/bin/Release' }) {
             $to = (New-Item -ItemType Directory -Force "symbols/$($arch.name)").FullName
-            Copy-Item "$($arch.from)/*.pdb", "$($arch.from)/web/*.pdb" $to -ErrorAction Stop
+            Copy-Item "$($arch.from)/*.pdb", "$($arch.from)/web/*.pdb", "$($arch.from)/video/*.pdb" $to -ErrorAction Stop
           }
           Compress-Archive -Path symbols/* -DestinationPath (Join-Path $dist "AnimeLogon-$env:VERSION-symbols.zip") -ErrorAction Stop
           Get-ChildItem $dist -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object {

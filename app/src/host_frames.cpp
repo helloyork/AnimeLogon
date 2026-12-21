@@ -33,7 +33,7 @@ namespace {
 // Whether `ref` names an installed video wallpaper.
 bool IsVideo(const Library &library, const std::wstring &ref) {
     for (const WallpaperInfo &w : library.wallpapers())
-        if (w.id == ref && !w.builtIn) return w.kind == WallpaperKind::Video;
+        if (w.id == ref && !w.builtIn) return w.kind == WallpaperKind::Video && !SdrVideoPath(w).empty();
     return false;
 }
 

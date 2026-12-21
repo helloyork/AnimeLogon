@@ -6,11 +6,15 @@
 // Nothing is decoded on the processor. FFmpeg reads the container and the stream's headers here, and
 // Direct3D 11 video decoding on the card does the rest; a card that cannot decode the stream ends
 // this program with kNoHardware before a frame is decoded.
+//
+// Told to demux (ipc::kDemux), it decodes nothing at all and needs no card: it hands the stream's packets
+// back through a pipe, so that someone else's container is only ever parsed here, in the sandbox.
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -228,13 +232,104 @@ struct Decoder {
             if (r < 0 && r != AVERROR(EAGAIN)) return r;
         }
     }
-    // Back to the first frame.
-    bool Rewind() {
+    // Back to the key frame at or before `seconds` of the stream (its start for 0).
+    bool Rewind(double seconds = 0) {
         draining = false;
         avcodec_flush_buffers(codec);
-        return av_seek_frame(format, index, 0, AVSEEK_FLAG_BACKWARD) >= 0 || avformat_seek_file(format, index, INT64_MIN, 0, 0, 0) >= 0;
+        const AVStream *s = format->streams[index];
+        int64_t at = seconds > 0 ? (int64_t)(seconds / av_q2d(s->time_base)) : 0;
+        if (s->start_time != AV_NOPTS_VALUE) at += s->start_time;
+        return av_seek_frame(format, index, at, AVSEEK_FLAG_BACKWARD) >= 0 || avformat_seek_file(format, index, INT64_MIN, at, at, 0) >= 0;
     }
 };
+
+// Where a frame is in the stream, in seconds from its start.
+double SecondsOf(const AVFrame *frame, const AVStream *stream) {
+    const int64_t pts = frame->best_effort_timestamp != AV_NOPTS_VALUE ? frame->best_effort_timestamp : frame->pts;
+    if (pts == AV_NOPTS_VALUE) return 0;
+    return (pts - (stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0)) * av_q2d(stream->time_base);
+}
+
+// A frame this close to a time round's bound counts as on it: the bounds are frame times, rounded.
+constexpr double kBoundSlack = 0.001;
+
+bool WriteAll(HANDLE pipe, const void *data, size_t size) {
+    const auto *p = static_cast<const uint8_t *>(data);
+    while (size) {
+        DWORD wrote = 0;
+        if (!WriteFile(pipe, p, (DWORD)std::min<size_t>(size, 1u << 20), &wrote, nullptr) || !wrote) return false;
+        p += wrote;
+        size -= wrote;
+    }
+    return true;
+}
+
+bool WritePacket(HANDLE pipe, uint32_t flags, int64_t pts, int64_t dts, const uint8_t *data, size_t size) {
+    ipc::Packet p;
+    p.bytes = (uint32_t)size;
+    p.flags = flags;
+    p.pts = pts;
+    p.dts = dts;
+    return WriteAll(pipe, &p, sizeof(p)) && (!size || WriteAll(pipe, data, size));
+}
+
+// The stream as its container describes it, for demuxing: nothing is decoded, so the colours, mastering
+// display and light level are the container's alone.
+void DescribeContainer(const AVStream *stream, ipc::Stream *s) {
+    const AVCodecParameters *par = stream->codecpar;
+    AVFrame none{};
+    none.color_primaries = AVCOL_PRI_UNSPECIFIED;
+    none.color_trc = AVCOL_TRC_UNSPECIFIED;
+    none.colorspace = AVCOL_SPC_UNSPECIFIED;
+    none.color_range = AVCOL_RANGE_UNSPECIFIED;
+    Describe(&none, par, s);
+    s->width = par->width > 0 ? (uint32_t)par->width : 0;
+    s->height = par->height > 0 ? (uint32_t)par->height : 0;
+}
+
+// Demuxing (videoprotocol.h): the stream's packets into `pipe`, as they come.
+int Demux(Decoder &dec, const ipc::Command *command, HANDLE pipe) {
+    AVStream *stream = dec.format->streams[dec.index];
+    const AVCodecParameters *par = stream->codecpar;
+    ipc::Stream info;
+    info.codec = par->codec_id == AV_CODEC_ID_AV1 ? ipc::kAv1 : par->codec_id == AV_CODEC_ID_VP9 ? ipc::kVp9 : 0;
+    if (!info.codec) return Fail(ipc::kUnsupported, L"the video is neither AV1 nor VP9");
+    DescribeContainer(stream, &info);
+    const AVRational rate = stream->avg_frame_rate.den && stream->avg_frame_rate.num ? stream->avg_frame_rate : stream->r_frame_rate;
+    info.frameRate = rate.den && rate.num > 0 ? av_q2d(rate) : 0;
+    if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0) info.duration = stream->duration * av_q2d(stream->time_base);
+    else if (dec.format->duration > 0) info.duration = dec.format->duration / (double)AV_TIME_BASE;
+    info.timeBase[0] = stream->time_base.num;
+    info.timeBase[1] = stream->time_base.den;
+    swprintf_s(info.decoder, L"%hs", avcodec_get_name(par->codec_id));
+    g_status->stream = info;
+    InterlockedExchange(&g_status->state, ipc::kOpened);
+    if (par->extradata_size < 0 || (uint32_t)par->extradata_size > ipc::kMaxPacketBytes)
+        return Fail(ipc::kUnsupported, L"the stream's configuration is too large");
+    if (!WritePacket(pipe, ipc::kPacketConfig, ipc::kNoTime, ipc::kNoTime, par->extradata, (size_t)par->extradata_size))
+        return Fail(ipc::kFailed, L"the packets cannot be handed over");
+    dec.packet = av_packet_alloc();
+    if (!dec.packet) return Fail(ipc::kFailed, L"out of memory");
+    for (;;) {
+        if (command->stop) return ipc::kDone;
+        const int r = av_read_frame(dec.format, dec.packet);
+        if (r == AVERROR_EOF) break;
+        if (r < 0) return FailAv(ipc::kFailed, L"the file cannot be read", r);
+        if (dec.packet->stream_index == dec.index) {
+            if ((uint32_t)dec.packet->size > ipc::kMaxPacketBytes) return Fail(ipc::kUnsupported, L"a packet is too large");
+            const uint32_t flags = (dec.packet->flags & AV_PKT_FLAG_KEY) ? ipc::kPacketKey : 0;
+            const int64_t pts = dec.packet->pts != AV_NOPTS_VALUE ? dec.packet->pts : ipc::kNoTime;
+            const int64_t dts = dec.packet->dts != AV_NOPTS_VALUE ? dec.packet->dts : ipc::kNoTime;
+            if (!WritePacket(pipe, flags, pts, dts, dec.packet->data, (size_t)dec.packet->size))
+                return Fail(ipc::kFailed, L"the packets cannot be handed over");
+            InterlockedIncrement(&g_status->frames);
+        }
+        av_packet_unref(dec.packet);
+    }
+    if (!WritePacket(pipe, ipc::kPacketEnd, ipc::kNoTime, ipc::kNoTime, nullptr, 0)) return Fail(ipc::kFailed, L"the packets cannot be handed over");
+    InterlockedExchange(&g_status->state, ipc::kEnded);
+    return ipc::kDone;
+}
 
 double Milliseconds(LARGE_INTEGER from) {
     LARGE_INTEGER now{}, frequency{};
@@ -243,25 +338,53 @@ double Milliseconds(LARGE_INTEGER from) {
     return (now.QuadPart - from.QuadPart) * 1000.0 / frequency.QuadPart;
 }
 
+// The container and the stream's headers, read through the parent's handle: kDone, or an exit code. No
+// avformat_find_stream_info: it would decode frames on the processor to learn what the first decoded frame
+// says anyway.
+int OpenContainer(Decoder &dec, Input &input) {
+    constexpr int kBuffer = 64 * 1024;
+    auto *buffer = static_cast<unsigned char *>(av_malloc(kBuffer));
+    dec.io = buffer ? avio_alloc_context(buffer, kBuffer, 0, &input, ReadInput, nullptr, SeekInput) : nullptr;
+    dec.format = avformat_alloc_context();
+    if (!dec.io || !dec.format) {
+        if (!dec.io) av_free(buffer);
+        return Fail(ipc::kFailed, L"out of memory");
+    }
+    dec.format->pb = dec.io;
+    dec.format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    const int r = avformat_open_input(&dec.format, "", nullptr, nullptr);
+    if (r < 0) return FailAv(ipc::kUnsupported, L"not an MP4, WebM or Matroska file FFmpeg here reads", r);
+    dec.index = av_find_best_stream(dec.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (dec.index < 0) return Fail(ipc::kUnsupported, L"the file has no video stream");
+    return ipc::kDone;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
     // Outside its parent's sandbox nothing beside this program is loaded: the libraries in another
     // folder could be anyone's.
     if (!Sandboxed()) return ipc::kNotSandboxed;
-    if (argc != 4) return ipc::kBadArguments;
-    HANDLE handles[3]{};
-    for (int i = 0; i < 3; ++i) handles[i] = reinterpret_cast<HANDLE>(_wcstoui64(argv[i + 1], nullptr, 10));
+    if (argc != 4 && argc != 5) return ipc::kBadArguments;
+    HANDLE handles[4]{};
+    for (int i = 0; i + 1 < argc; ++i) handles[i] = reinterpret_cast<HANDLE>(_wcstoui64(argv[i + 1], nullptr, 10));
     const auto *command = static_cast<const ipc::Command *>(MapViewOfFile(handles[0], FILE_MAP_READ, 0, 0, sizeof(ipc::Command)));
     g_status = static_cast<ipc::Status *>(MapViewOfFile(handles[1], FILE_MAP_WRITE, 0, 0, sizeof(ipc::Status)));
     if (!command || !g_status) return ipc::kNoMapping;
     if (command->version != ipc::kVersion) return Fail(ipc::kBadCommand, L"a command of another version");
+    const bool demux = command->flags & ipc::kDemux;
+    if (demux != (argc == 5)) return Fail(ipc::kBadCommand, L"a pipe for packets comes with demuxing, and only with it");
     Input input{handles[2]};
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(input.file, &size) || size.QuadPart <= 0) return Fail(ipc::kFailed, L"the video cannot be read");
     input.size = size.QuadPart;
     if (!LoadFfmpeg()) return Fail(ipc::kNoFfmpeg, L"FFmpeg's libraries are missing beside video.exe", HRESULT_FROM_WIN32(GetLastError()));
     av_log_set_callback(Said);
+    if (demux) {
+        Decoder dec;
+        const int r = OpenContainer(dec, input);
+        return r != ipc::kDone ? r : Demux(dec, command, handles[3]);
+    }
 
     // The parent's card, by its LUID. A card that is no hardware (WARP) decodes nothing.
     ComPtr<IDXGIFactory1> factory;
@@ -288,23 +411,9 @@ int wmain(int argc, wchar_t **argv) {
                                    (UINT)std::size(levels), D3D11_SDK_VERSION, &device, nullptr, &context);
     if (FAILED(hr)) return Fail(ipc::kNoHardware, L"the card makes no device with video decoding (" + std::wstring(ad.Description) + L")", hr);
 
-    // The container and the stream's headers. No avformat_find_stream_info: it would decode frames on
-    // the processor to learn what the first decoded frame says anyway.
     Decoder dec;
-    constexpr int kBuffer = 64 * 1024;
-    auto *buffer = static_cast<unsigned char *>(av_malloc(kBuffer));
-    dec.io = buffer ? avio_alloc_context(buffer, kBuffer, 0, &input, ReadInput, nullptr, SeekInput) : nullptr;
-    dec.format = avformat_alloc_context();
-    if (!dec.io || !dec.format) {
-        if (!dec.io) av_free(buffer);
-        return Fail(ipc::kFailed, L"out of memory");
-    }
-    dec.format->pb = dec.io;
-    dec.format->flags |= AVFMT_FLAG_CUSTOM_IO;
-    int r = avformat_open_input(&dec.format, "", nullptr, nullptr);
-    if (r < 0) return FailAv(ipc::kUnsupported, L"not an MP4, WebM or Matroska file FFmpeg here reads", r);
-    dec.index = av_find_best_stream(dec.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    if (dec.index < 0) return Fail(ipc::kUnsupported, L"the file has no video stream");
+    int r = OpenContainer(dec, input);
+    if (r != ipc::kDone) return r;
     AVStream *stream = dec.format->streams[dec.index];
     const AVCodecParameters *par = stream->codecpar;
     ipc::Stream info;
@@ -383,7 +492,43 @@ int wmain(int argc, wchar_t **argv) {
 
     LONG64 number = 0;
     uint32_t loop = 0;
+    // Each time round starts at `from` (videoprotocol.h step 4): the first one too, which the first frame,
+    // decoded above to describe the stream, may come before.
+    if (command->from > 0) {
+        av_frame_unref(dec.frame);
+        if (!dec.Rewind(command->from)) return Fail(ipc::kFailed, L"the video cannot be started where it was asked to");
+        r = dec.Next();
+        if (r <= 0) return r == 0 ? Fail(ipc::kFailed, L"the video has no frame where it was asked to start") : FailAv(ipc::kFailed, L"a frame cannot be decoded", r);
+    }
     for (;;) {
+        if (command->stop) return ipc::kDone;
+        const double from = command->from, to = command->to;
+        const double seconds = SecondsOf(dec.frame, stream);
+        // Past the time round's end: the end of the stream, as far as this time round goes.
+        if (to > 0 && seconds >= to - kBoundSlack) {
+            av_frame_unref(dec.frame);
+            r = 0;
+        } else if (seconds < from - kBoundSlack) {
+            // Before its start: decoded, as the frames after it need, but not handed over.
+            av_frame_unref(dec.frame);
+            r = dec.Next();
+            if (r < 0) return FailAv(ipc::kFailed, L"a frame cannot be decoded", r);
+            if (r > 0) continue;
+        } else {
+            r = 1;
+        }
+        if (r == 0) {
+            if (!(command->flags & ipc::kLoop)) {
+                InterlockedExchange(&g_status->state, ipc::kEnded);
+                return ipc::kDone;
+            }
+            if (!dec.Rewind(command->from)) return Fail(ipc::kFailed, L"the video cannot start again");
+            ++loop;
+            r = dec.Next();
+            if (r == 0) return Fail(ipc::kFailed, L"the video has no frame the second time");
+            if (r < 0) return FailAv(ipc::kFailed, L"a frame cannot be decoded", r);
+            continue;
+        }
         const auto *source = reinterpret_cast<ID3D11Texture2D *>(dec.frame->data[0]);
         const UINT slice = (UINT)reinterpret_cast<intptr_t>(dec.frame->data[1]);
         if (dec.frame->format != AV_PIX_FMT_D3D11 || !source) return Fail(ipc::kFailed, L"a frame was not decoded by the card");
@@ -404,8 +549,7 @@ int wmain(int argc, wchar_t **argv) {
         d3d->unlock(d3d->lock_ctx);
         ipc::Frame &frame = g_status->slot[i];
         frame.number = number;
-        const int64_t pts = dec.frame->best_effort_timestamp != AV_NOPTS_VALUE ? dec.frame->best_effort_timestamp : dec.frame->pts;
-        frame.seconds = pts != AV_NOPTS_VALUE ? pts * av_q2d(stream->time_base) : 0;
+        frame.seconds = seconds;
         frame.loop = loop;
         frame.milliseconds = (float)(decoding + Milliseconds(began));
         if (FAILED(hr = mutexes[i]->ReleaseSync(1))) return Fail(ipc::kFailed, L"the shared frame could not be given", hr);
@@ -415,17 +559,18 @@ int wmain(int argc, wchar_t **argv) {
 
         QueryPerformanceCounter(&began);
         r = dec.Next();
-        if (r == 0 && (command->flags & ipc::kLoop)) {
-            if (!dec.Rewind()) return Fail(ipc::kFailed, L"the video cannot start again");
+        if (r == 0) {
+            // The end of the stream: the top of the loop starts the next time round, or ends.
+            if (!(command->flags & ipc::kLoop)) {
+                InterlockedExchange(&g_status->state, ipc::kEnded);
+                return ipc::kDone;
+            }
+            if (!dec.Rewind(command->from)) return Fail(ipc::kFailed, L"the video cannot start again");
             ++loop;
             r = dec.Next();
             if (r == 0) return Fail(ipc::kFailed, L"the video has no frame the second time");
         }
         decoding = Milliseconds(began);
-        if (r == 0) {
-            InterlockedExchange(&g_status->state, ipc::kEnded);
-            return ipc::kDone;
-        }
         if (r < 0) return FailAv(ipc::kFailed, L"a frame cannot be decoded", r);
     }
 }

@@ -549,8 +549,8 @@ DWORD RemovePrograms(const std::wstring &dir, bool *queued) {
         // Still there after a successful delete: queued for the next restart.
         if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) *queued = true;
     }
-    // Whatever version put what in it.
-    for (const wchar_t *folder : {L"\\licenses", L"\\examples"}) {
+    // Whatever version put what in it; and video.exe's folder, emptied above.
+    for (const wchar_t *folder : {L"\\licenses", L"\\examples", L"\\video"}) {
         const DWORD e = RemoveInstalled(dir + folder, {}, queued);
         if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
     }
@@ -974,6 +974,9 @@ Report Install(const Target &target, const InstallOptions &options) {
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\frontend.exe",false);
     // And web.exe, from the library's drive's folder when there is one.
     if (e == ERROR_SUCCESS && !target.folder.empty()) e = SceneReadAccess(target.folder,true);
+    // video.exe, which decodes HDR video wallpapers in a zero-capability sandbox and loads FFmpeg's
+    // libraries from beside itself.
+    if (e == ERROR_SUCCESS) e = ContainersReadTree(targetDir + L"\\video");
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
 
     // The runtime's libraries mapped once now, the slow first time, rather than on the logon screen.

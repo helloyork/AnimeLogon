@@ -1,10 +1,11 @@
 // What the parent and video.exe share. video.exe decodes one AV1 or VP9 video of 10 bits on the
 // parent's graphics card and hands its frames back through two textures the parent made.
 //
-// video.exe <command> <status> <file> -- three inheritable handles, as decimal numbers:
+// video.exe <command> <status> <file> [<packets>] -- inheritable handles, as decimal numbers:
 //   command  a file mapping of one Command, which the child may only read;
 //   status   a file mapping of one Status, which the child writes;
-//   file     the video, opened by the parent, which the child may only read.
+//   file     the video, opened by the parent, which the child may only read;
+//   packets  only when Command::flags has kDemux: a pipe the child writes the stream's packets into.
 //
 // The exchange, in order:
 //  1. The child checks that it runs in its sandbox, loads FFmpeg from its own folder, opens the
@@ -20,6 +21,18 @@
 //     write that texture again: until then the child waits, so the parent sets the pace.
 //  4. At the end of the stream the child starts again from the beginning when Command::flags has
 //     kLoop, and otherwise sets kEnded and leaves. It leaves when Command::stop is set.
+//     Command::from and Command::to, which the parent may change at any time, narrow what is played each
+//     time round: from the key frame before `from`, frames before it decoded but not handed over, to the
+//     first frame at or past `to`, which ends the time round instead of the end of the stream. Frame::seconds
+//     still counts from the stream's start.
+//
+// Demuxing instead (Command::flags has kDemux), for the settings app, which lays the video out again in a
+// file of its own (config/src/mp4copy.h) without parsing someone else's container itself: the child reads
+// the file's headers as in step 1, without any graphics card, writes Status::stream as the container says
+// it (frames are never decoded: `bitDepth` and `hardware` stay 0) and sets kOpened; then writes into the
+// pipe a Packet of kPacketConfig with the stream's codec configuration (Matroska's CodecPrivate, MP4's
+// av1C or vpcC), each packet of the stream in the file's order, and a last Packet of kPacketEnd; sets
+// kEnded and leaves. The parent believes none of it before checking it.
 //
 // The parent and video.exe are installed together; the child refuses a command of another version.
 #pragma once
@@ -30,7 +43,7 @@
 
 namespace animelogon::video::ipc {
 
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 // video.exe's exit codes. Every one but kDone, kBadArguments, kNoMapping and kNotSandboxed comes
 // with Status::error saying more.
@@ -45,7 +58,8 @@ constexpr int kNoHardware = 7;    // the graphics card does not decode this stre
 constexpr int kUnsupported = 8;   // not an AV1 or VP9 video of 10 bits 4:2:0 in MP4, WebM or Matroska
 
 // Command::flags.
-constexpr uint32_t kLoop = 1;  // play again from the beginning at the end
+constexpr uint32_t kLoop = 1;   // play again from the beginning at the end
+constexpr uint32_t kDemux = 2;  // hand back the stream's packets instead of decoding them
 
 // The largest frame either side accepts, in pixels each way.
 constexpr uint32_t kMaxSide = 8192;
@@ -58,6 +72,8 @@ struct Command {
     volatile LONG texturesReady = 0;
     uint64_t textures[2]{};
     volatile LONG stop = 0;
+    // What each time round plays, in seconds of the stream (step 4); `to` 0 for its end.
+    volatile double from = 0, to = 0;
 };
 
 // Codes as ITU-T H.273 (ISO/IEC 23091-2) numbers them, which is how FFmpeg's AVColorPrimaries,
@@ -81,6 +97,7 @@ struct Stream {
     uint32_t primaries = kUnspecified, transfer = kUnspecified, matrix = kUnspecified, range = kRangeUnspecified;
     double frameRate = 0;  // frames a second, as the container gives it; 0 when it does not
     double duration = 0;   // seconds; 0 when unknown
+    int32_t timeBase[2]{};  // what a Packet's times count in: numerator, denominator
     // SMPTE ST 2086 mastering display: red, green, blue and white point as CIE 1931 x, y, and the
     // luminance in candelas per square metre. Only when `mastering` is 1.
     uint32_t mastering = 0;
@@ -104,6 +121,16 @@ struct Frame {
     uint32_t loop = 0;        // how many times the stream had ended before it
     float milliseconds = 0;   // the child's own time for it: reading, decoding and the copy, not the wait
 };
+
+// One record in the demuxing pipe, followed by `bytes` bytes.
+struct Packet {
+    uint32_t bytes = 0;
+    uint32_t flags = 0;
+    int64_t pts = 0, dts = 0;  // in Stream::timeBase; kNoTime when the container gives none
+};
+constexpr uint32_t kPacketKey = 1, kPacketConfig = 2, kPacketEnd = 4;
+constexpr int64_t kNoTime = INT64_MIN;
+constexpr uint32_t kMaxPacketBytes = 64u << 20;
 
 struct Status {
     volatile LONG state = kStarting;

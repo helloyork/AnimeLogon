@@ -25,6 +25,71 @@ bool Fail(std::wstring *why, const std::wstring &s) {
 
 bool Finite(float v) { return std::isfinite(v); }
 
+// The shared memory, the child and what it is handed, for Host and Demux alike.
+struct Child {
+    sandbox::Process process;
+    HANDLE commandMap = nullptr, statusMap = nullptr, file = nullptr;
+    ipc::Command *command = nullptr;
+    const ipc::Status *status = nullptr;
+
+    ~Child() {
+        if (command) InterlockedExchange(&command->stop, 1);
+        process.End(1000);
+        if (command) UnmapViewOfFile(command);
+        if (status) UnmapViewOfFile(status);
+        for (HANDLE h : {commandMap, statusMap, file})
+            if (h) CloseHandle(h);
+    }
+
+    // Makes the memory, lets `fill` write the command, and starts video.exe beside this program with the
+    // command to read only, the status to write, the video to read only and `extra` (the demuxing pipe).
+    bool Start(HANDLE video, HANDLE extra, const std::function<void(ipc::Command &)> &fill, unsigned long long memory, std::wstring *why) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sandbox::SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr))
+            return Fail(why, L"cannot protect the video decoder's memory");
+        SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
+        commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
+        statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Status), nullptr);
+        LocalFree(sd);
+        if (commandMap) command = static_cast<ipc::Command *>(MapViewOfFile(commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
+        if (statusMap) status = static_cast<const ipc::Status *>(MapViewOfFile(statusMap, FILE_MAP_READ, 0, 0, sizeof(ipc::Status)));
+        if (!command || !status) return Fail(why, L"cannot make the video decoder's memory");
+        *command = ipc::Command{};
+        fill(*command);
+        HANDLE readOnly = nullptr;
+        DuplicateHandle(GetCurrentProcess(), commandMap, GetCurrentProcess(), &readOnly, FILE_MAP_READ, TRUE, 0);
+        DuplicateHandle(GetCurrentProcess(), video, GetCurrentProcess(), &file, FILE_GENERIC_READ, TRUE, 0);
+        if (!readOnly || !file) {
+            if (readOnly) CloseHandle(readOnly);
+            return Fail(why, L"cannot hand the video to the decoder");
+        }
+        std::vector<HANDLE> handles{readOnly, statusMap, file};
+        if (extra) handles.push_back(extra);
+        sandbox::Options o;
+        o.program = paths::ModuleDir() + L"video\\video.exe";
+        for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
+        o.inherit = handles;
+        o.memory = memory;
+        o.profile = L"AnimeLogon.Video";
+        o.displayName = L"AnimeLogon Video";
+        o.description = L"Isolated video decoder";
+        o.stationPrefix = L"AnimeLogonVideo";
+        o.desktopPrefix = L"Decoder";
+        const bool started = process.Start(o, why);
+        // The child has its own copies now; the parent keeps the file's for as long as the child runs, so
+        // that nobody can write it in between (OpenPlainFile keeps writers out while a handle is open).
+        CloseHandle(readOnly);
+        return started;
+    }
+
+    std::wstring Error() const {
+        wchar_t text[std::size(ipc::Status{}.error)];
+        memcpy(text, status->error, sizeof(text));
+        text[std::size(text) - 1] = 0;
+        return text;
+    }
+};
+
 }  // namespace
 
 bool Acceptable(const ipc::Stream &s, std::wstring *why) {
@@ -66,10 +131,7 @@ std::wstring ExitMeaning(DWORD code) {
 }
 
 struct Host::State {
-    sandbox::Process child;
-    HANDLE commandMap = nullptr, statusMap = nullptr, file = nullptr;
-    ipc::Command *command = nullptr;
-    const ipc::Status *status = nullptr;
+    Child child;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11Texture2D> texture[2];
     ComPtr<IDXGIKeyedMutex> mutex[2];
@@ -85,15 +147,11 @@ struct Host::State {
 
     ~State() {
         if (held >= 0) mutex[held]->ReleaseSync(0);
-        if (command) InterlockedExchange(&command->stop, 1);
-        child.End(1000);
-        if (command) UnmapViewOfFile(command);
-        if (status) UnmapViewOfFile(status);
-        for (HANDLE h : {commandMap, statusMap, file, shared[0], shared[1]})
+        for (HANDLE h : shared)
             if (h) CloseHandle(h);
     }
-    bool ChildEnded() const { return stopped || child.ExitCode() != STILL_ACTIVE; }
-    DWORD Code() const { return stopped ? exitCode : child.ExitCode(); }
+    bool ChildEnded() const { return stopped || child.process.ExitCode() != STILL_ACTIVE; }
+    DWORD Code() const { return stopped ? exitCode : child.process.ExitCode(); }
 
     // Step 2 of the exchange: the textures, in the child's process too.
     bool HandOver(std::wstring *why) {
@@ -117,12 +175,12 @@ struct Host::State {
                  SUCCEEDED(resource->CreateSharedHandle(&sa, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &shared[i])) &&
                  SUCCEEDED(texture[i].As(&mutex[i]));
             HANDLE theirs = nullptr;
-            ok = ok && DuplicateHandle(GetCurrentProcess(), shared[i], child.process(), &theirs, 0, FALSE, DUPLICATE_SAME_ACCESS);
-            if (ok) command->textures[i] = reinterpret_cast<uintptr_t>(theirs);
+            ok = ok && DuplicateHandle(GetCurrentProcess(), shared[i], child.process.process(), &theirs, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            if (ok) child.command->textures[i] = reinterpret_cast<uintptr_t>(theirs);
             if (!ok) Fail(why, L"cannot make the shared video textures (" + std::to_wstring(stream.width) + L"x" + std::to_wstring(stream.height) + L" P010)");
         }
         LocalFree(sd);
-        if (ok) InterlockedExchange(&command->texturesReady, 1);
+        if (ok) InterlockedExchange(&child.command->texturesReady, 1);
         return ok;
     }
 };
@@ -140,45 +198,14 @@ bool Host::Start(ID3D11Device *device, const Options &options, std::wstring *why
     DXGI_ADAPTER_DESC ad{};
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad)))
         return Fail(why, L"cannot identify the video adapter");
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sandbox::SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr))
-        return Fail(why, L"cannot protect the video decoder's memory");
-    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
-    s->commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
-    s->statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Status), nullptr);
-    LocalFree(sd);
-    if (s->commandMap) s->command = static_cast<ipc::Command *>(MapViewOfFile(s->commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
-    if (s->statusMap) s->status = static_cast<const ipc::Status *>(MapViewOfFile(s->statusMap, FILE_MAP_READ, 0, 0, sizeof(ipc::Status)));
-    if (!s->command || !s->status) return Fail(why, L"cannot make the video decoder's memory");
-    *s->command = ipc::Command{};
-    s->command->adapter = ad.AdapterLuid;
-    s->command->flags = options.loop ? ipc::kLoop : 0;
-    // What the child is given: the command to read only, the status to write, the video to read only.
-    HANDLE command = nullptr, file = nullptr;
-    DuplicateHandle(GetCurrentProcess(), s->commandMap, GetCurrentProcess(), &command, FILE_MAP_READ, TRUE, 0);
-    DuplicateHandle(GetCurrentProcess(), options.file, GetCurrentProcess(), &file, FILE_GENERIC_READ, TRUE, 0);
-    s->file = file;
-    std::vector<HANDLE> handles{command, s->statusMap, file};
-    if (!command || !file) {
-        if (command) CloseHandle(command);
-        return Fail(why, L"cannot hand the video to the decoder");
-    }
-    sandbox::Options o;
-    o.program = paths::ModuleDir() + L"video\\video.exe";
-    for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
-    o.inherit = handles;
-    o.memory = options.memory;
-    o.profile = L"AnimeLogon.Video";
-    o.displayName = L"AnimeLogon Video";
-    o.description = L"Isolated video decoder";
-    o.stationPrefix = L"AnimeLogonVideo";
-    o.desktopPrefix = L"Decoder";
-    const bool started = s->child.Start(o, why);
-    // The child has its own copies now; the parent keeps the file's for as long as the child runs, so
-    // that nobody can write it in between (OpenPlainFile keeps writers out while a handle is open).
-    CloseHandle(command);
-    if (!started) return false;
-    ALOG(L"video: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", s->child.id(), options.memory >> 20);
+    const auto fill = [&](ipc::Command &c) {
+        c.adapter = ad.AdapterLuid;
+        c.flags = options.loop ? ipc::kLoop : 0;
+        c.from = options.from;
+        c.to = options.to;
+    };
+    if (!s->child.Start(options.file, nullptr, fill, options.memory, why)) return false;
+    ALOG(L"video: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", s->child.process.id(), options.memory >> 20);
     s_ = std::move(s);
     return true;
 }
@@ -188,7 +215,7 @@ Host::Step Host::Open(std::wstring *why) {
     State &s = *s_;
     if (s.opened) return Step::Opened;
     if (s.failed) return Step::Failed;
-    const LONG state = s.status->state;
+    const LONG state = s.child.status->state;
     if (state == ipc::kFailedState || (state == ipc::kStarting && s.ChildEnded())) {
         s.failed = true;
         // The exit code is the reason when the child ended before saying anything.
@@ -197,11 +224,11 @@ Host::Step Host::Open(std::wstring *why) {
     }
     if (state == ipc::kStarting) return Step::Waiting;
     // Copied before it is looked at: the child could still be writing what it should not.
-    s.stream = s.status->stream;
+    s.stream = s.child.status->stream;
     s.stream.decoder[std::size(s.stream.decoder) - 1] = 0;
     if (!Acceptable(s.stream, why) || !s.HandOver(why)) {
         s.failed = true;
-        InterlockedExchange(&s.command->stop, 1);
+        InterlockedExchange(&s.child.command->stop, 1);
         return Step::Failed;
     }
     s.opened = true;
@@ -227,7 +254,7 @@ bool Host::Acquire(DWORD ms, ID3D11Texture2D **texture, ipc::Frame *frame) {
     }
     s.held = i;
     ++s.taken;
-    if (frame) *frame = s.status->slot[i];
+    if (frame) *frame = s.child.status->slot[i];
     if (texture) {
         *texture = s.texture[i].Get();
         (*texture)->AddRef();
@@ -241,32 +268,104 @@ void Host::Release() {
     s_->held = -1;
 }
 
-bool Host::Ended() const { return s_ && s_->status->state == ipc::kEnded; }
+void Host::SetRange(double from, double to) {
+    if (!s_) return;
+    s_->child.command->from = from;
+    s_->child.command->to = to;
+}
+
+bool Host::Ended() const { return s_ && s_->child.status->state == ipc::kEnded; }
 
 DWORD Host::ExitCode() const { return s_ ? s_->Code() : STILL_ACTIVE; }
 
-std::wstring Host::Error() const {
-    if (!s_) return {};
-    wchar_t text[std::size(ipc::Status{}.error)];
-    memcpy(text, s_->status->error, sizeof(text));
-    text[std::size(text) - 1] = 0;
-    return text;
-}
+std::wstring Host::Error() const { return s_ ? s_->child.Error() : std::wstring(); }
 
-DWORD Host::ProcessId() const { return s_ ? s_->child.id() : 0; }
+DWORD Host::ProcessId() const { return s_ ? s_->child.process.id() : 0; }
 
-unsigned long long Host::PeakMemory() const { return !s_ ? 0 : s_->stopped ? s_->peak : s_->child.PeakMemory(); }
+unsigned long long Host::PeakMemory() const { return !s_ ? 0 : s_->stopped ? s_->peak : s_->child.process.PeakMemory(); }
 
 void Host::Stop(DWORD ms) {
     if (!s_ || s_->stopped) return;
     State &s = *s_;
     if (s.held >= 0) Release();
-    InterlockedExchange(&s.command->stop, 1);
-    if (s.child.process()) WaitForSingleObject(s.child.process(), ms);
-    s.exitCode = s.child.ExitCode();
-    s.peak = s.child.PeakMemory();
-    s.child.End(0);
+    InterlockedExchange(&s.child.command->stop, 1);
+    if (s.child.process.process()) WaitForSingleObject(s.child.process.process(), ms);
+    s.exitCode = s.child.process.ExitCode();
+    s.peak = s.child.process.PeakMemory();
+    s.child.process.End(0);
     s.stopped = true;
+}
+
+bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &onStream,
+           const std::function<bool(const ipc::Packet &, const uint8_t *data)> &onPacket, std::wstring *why) {
+    if (!file || file == INVALID_HANDLE_VALUE) return Fail(why, L"no video");
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE read = nullptr, write = nullptr;
+    if (!CreatePipe(&read, &write, &sa, 1 << 20)) return Fail(why, L"cannot make the pipe for the packets");
+    // Only the child's end is inherited.
+    SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+    Child child;
+    const bool started = child.Start(file, write, [](ipc::Command &c) { c.flags = ipc::kDemux; }, 512ull << 20, why);
+    // The child holds its own copy now: once it ends, reading finds the pipe's end.
+    CloseHandle(write);
+    if (!started) {
+        CloseHandle(read);
+        return false;
+    }
+    auto readAll = [&](void *to, size_t size) {
+        auto *p = static_cast<uint8_t *>(to);
+        while (size) {
+            DWORD got = 0;
+            if (!ReadFile(read, p, (DWORD)std::min<size_t>(size, 1u << 20), &got, nullptr) || !got) return false;
+            p += got;
+            size -= got;
+        }
+        return true;
+    };
+    std::wstring failure;
+    bool streamGiven = false, ended = false;
+    std::vector<uint8_t> data;
+    for (;;) {
+        ipc::Packet p;
+        if (!readAll(&p, sizeof(p))) break;
+        if (p.bytes > ipc::kMaxPacketBytes || (p.flags & ~(ipc::kPacketKey | ipc::kPacketConfig | ipc::kPacketEnd))) {
+            failure = L"the decoder handed back a packet that cannot be one";
+            break;
+        }
+        data.resize(p.bytes);
+        if (p.bytes && !readAll(data.data(), data.size())) break;
+        if (!streamGiven) {
+            // The child wrote the stream before its first packet; copied before it is looked at.
+            if (child.status->state < ipc::kOpened || !(p.flags & ipc::kPacketConfig)) {
+                failure = L"the decoder handed back packets before it said what the stream is";
+                break;
+            }
+            ipc::Stream stream = child.status->stream;
+            stream.decoder[std::size(stream.decoder) - 1] = 0;
+            streamGiven = true;
+            if (!onStream(stream)) {
+                failure = L"stopped";
+                break;
+            }
+        }
+        if (p.flags & ipc::kPacketEnd) {
+            ended = true;
+            break;
+        }
+        if (!onPacket(p, data.data())) {
+            failure = L"stopped";
+            break;
+        }
+    }
+    CloseHandle(read);
+    if (child.process.process()) WaitForSingleObject(child.process.process(), ended ? 5000 : 1000);
+    const DWORD code = child.process.ExitCode();
+    if (!failure.empty()) return Fail(why, failure);
+    if (!ended || code != ipc::kDone) {
+        const std::wstring said = child.Error();
+        return Fail(why, L"video.exe " + ExitMeaning(code) + (said.empty() ? L"" : L": " + said));
+    }
+    return true;
 }
 
 }  // namespace animelogon::video

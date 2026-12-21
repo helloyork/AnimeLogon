@@ -199,7 +199,7 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
@@ -239,7 +239,7 @@ target_sources(animelogon_tests PRIVATE export_sound_tests.cpp ${PROJECT_SOURCE_
 
 # The overlay's video player decoding clips made by the test, in software on a WARP device and,
 # where there is one, on a hardware device with video support.
-target_sources(animelogon_tests PRIVATE player_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp)
+target_sources(animelogon_tests PRIVATE player_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp ${PROJECT_SOURCE_DIR}/overlay/src/hdrvideo.cpp)
 target_link_libraries(animelogon_tests PRIVATE d3d11)
 
 # The new settings app's library and its messages, and what the icon in the notification area
@@ -423,6 +423,9 @@ target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/o
 # An HDR display's composition: its values in scRGB at the display's SDR white and back, and HDR sources brought
 # within what either kind of display shows (overlay/src/displaylight.h).
 target_sources(animelogon_tests PRIVATE displaylight_tests.cpp)
+# HDR video wallpapers end to end short of a display: their formats, a clip laid out as hdr.mp4, the elevated
+# helper taking one, and their frames drawn by the presenter for either kind of display.
+target_sources(animelogon_tests PRIVATE hdr_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 # A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
 # removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).

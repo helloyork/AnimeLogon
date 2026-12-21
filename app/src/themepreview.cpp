@@ -375,16 +375,20 @@ public:
         if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Plugin)
             return *error = Error("preview.error.plugin"), false;
 
-        // The wallpaper: a video plays; anything else is placed once.
-        if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Video) {
-            if (!main_.Open(theme_.wallpaper->videoPath)) {
-                ALOG(L"preview: the video %s cannot be read", theme_.wallpaper->videoPath.c_str());
+        // The wallpaper: a video plays; anything else is placed once. An HDR video plays as its SDR copy where this
+        // machine made one, and is shown as its still otherwise: Media Foundation cannot read hdr.mp4.
+        const std::wstring video = theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Video
+                                       ? SdrVideoPath(*theme_.wallpaper)
+                                       : std::wstring();
+        if (!video.empty()) {
+            if (!main_.Open(video)) {
+                ALOG(L"preview: the video %s cannot be read", video.c_str());
                 return *error = Error("preview.error.video"), false;
             }
             video_ = true;
             loop_ = main_.duration();
             crossfade_ = looping::CrossfadeSeconds(theme_.crossfade, loop_, main_.FrameSeconds());
-            if (crossfade_ > 0.0 && !tail_.Open(theme_.wallpaper->videoPath)) crossfade_ = 0.0;
+            if (crossfade_ > 0.0 && !tail_.Open(video)) crossfade_ = 0.0;
             factor_ = FactorFor(main_.width(), main_.height(), theme_.fit, width_, height_);
         } else if (!Still(error)) {
             return false;

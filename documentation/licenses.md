@@ -65,10 +65,11 @@ The Chromium Embedded Framework runtime is not part of this repository. It is do
 The FFmpeg libraries are built from the unmodified FFmpeg 9.1 source
 (<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>) by `vendor/ffmpeg/build.ps1`, which holds the configuration;
 [`vendor/ffmpeg/README.md`](../vendor/ffmpeg/README.md) lists it. They are dynamically linked DLLs beside
-`video.exe`, with the text of the LGPL 2.1, and can be replaced by a build of your own.
+`video.exe` in `video\`, and can be replaced by a build of your own; the text of the LGPL 2.1 is installed as
+`licenses\FFmpeg.txt`.
 
 ## Installed notices
 
 The licenses and notices of third-party software are installed in the `licenses` folder of AnimeLogon.
 **Third-party notices** in AnimeLogon's settings opens the folder. Notices include `GeoNames.txt`,
-`Examples.txt`, `CEF.txt` and, for Chromium, `CREDITS.html`.
+`Examples.txt`, `FFmpeg.txt`, `CEF.txt` and, for Chromium, `CREDITS.html`.

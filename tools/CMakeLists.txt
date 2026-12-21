@@ -1,6 +1,6 @@
 # Developer tools; not installed.
 add_executable(transcode_cli transcode_cli.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp)
 animelogon_locales_rc(tool_locales)
 target_sources(transcode_cli PRIVATE ${tool_locales})
 target_link_libraries(transcode_cli PRIVATE animelogon_common mfplat mfreadwrite mfuuid ole32)
@@ -14,7 +14,7 @@ set(staging_sources
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
@@ -40,6 +40,7 @@ add_executable(lock_picture lock_picture.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/picture.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/plan.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/hdrvideo.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/scenes.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/wallhealth.cpp
@@ -54,7 +55,7 @@ add_executable(lock_picture lock_picture.cpp
     ${tool_locales})
 animelogon_overlay_shaders(lock_picture)
 target_include_directories(lock_picture PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
-target_link_libraries(lock_picture PRIVATE animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mfplat mfreadwrite
+target_link_libraries(lock_picture PRIVATE animelogon_render animelogon_scene_host animelogon_video_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mfplat mfreadwrite
     mfuuid ole32)
 
 add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
@@ -110,7 +111,7 @@ add_test(NAME plugin_examples COMMAND parser check ${PROJECT_SOURCE_DIR}/tests/p
 # written (skills/animelogon-scenes).
 # Sounds are decoded by the importer's own transcoder.
 add_executable(scene_check scene_check.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp)
 target_include_directories(scene_check PRIVATE ${PROJECT_SOURCE_DIR}/scene/src ${PROJECT_SOURCE_DIR}/config/src)
 target_link_libraries(scene_check PRIVATE animelogon_common d3dcompiler mfplat mfreadwrite mfuuid ole32 delayimp)
 target_sources(scene_check PRIVATE ${tool_locales})
@@ -145,7 +146,7 @@ add_executable(scene_preview scene_preview.cpp scene_live.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
@@ -179,3 +180,10 @@ add_executable(video_probe video_probe.cpp)
 target_include_directories(video_probe PRIVATE ${PROJECT_SOURCE_DIR}/tests)
 target_link_libraries(video_probe PRIVATE animelogon_video_host ole32 windowscodecs)
 add_dependencies(video_probe video)
+
+# Makes a staged HDR video wallpaper from an AV1 or VP9 file (hdr_stage.cpp), until the settings app imports them.
+add_executable(hdr_stage hdr_stage.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp ${tool_locales})
+target_include_directories(hdr_stage PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+target_link_libraries(hdr_stage PRIVATE animelogon_common animelogon_video_host d3d11 mfplat mfreadwrite mfuuid ole32)
+add_dependencies(hdr_stage video)

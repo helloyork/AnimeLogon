@@ -341,6 +341,9 @@ private:
     bool visible_ = false;
     float opacity_ = -1.0f;
     std::map<size_t, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> before_;  // the pictures Hold kept, by target
+    // While DrawLit draws: the display's Target (displaylight.h) at the SDR white it was given, which an HDR
+    // video's frames are tone mapped for in place of LightOf's.
+    std::optional<displaylight::Target> lit_;
     float beforeShows_ = 1.0f;                                                   // how much of them still shows
     bool lost_ = false;
     HRESULT removed_ = S_OK;

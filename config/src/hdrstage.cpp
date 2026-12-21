@@ -1,0 +1,262 @@
+#include "hdrstage.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "animelogon/text.h"
+#include "animelogon/videohost.h"
+#include "hdrstream.h"
+
+namespace hdrstage {
+namespace {
+
+namespace ipc = animelogon::video::ipc;
+using namespace hdrstream;
+
+bool Fail(std::wstring *why, const std::wstring &s) {
+    if (why) *why = s;
+    return false;
+}
+
+uint32_t Be(const uint8_t *p, int n) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; ++i) v = (v << 8) | p[i];
+    return v;
+}
+
+uint16_t Units(float v, float scale) { return (uint16_t)std::clamp(std::lround(v * scale), 0l, 65535l); }
+
+// The frame rate as wallpaper.ini keeps it: whole, or NTSC's thousandths, or to a thousandth.
+void Rate(double fps, unsigned *num, unsigned *den) {
+    *num = 0;
+    *den = 1;
+    if (!(fps > 0) || fps > 1000) return;
+    const double whole = std::round(fps), ntsc = std::round(fps * 1.001);
+    if (std::abs(fps - whole) < 0.001) *num = (unsigned)whole;
+    else if (std::abs(fps - ntsc * 1000.0 / 1001.0) < 0.001) *num = (unsigned)(ntsc * 1000), *den = 1001;
+    else *num = (unsigned)std::lround(fps * 1000), *den = 1000;
+}
+
+}  // namespace
+
+bool ReadAv1Metadata(const uint8_t *payload, size_t size, mp4copy::Colour *c) {
+    uint64_t type = 0;
+    size_t used = 0;
+    if (!ReadLeb128(payload, size, &type, &used)) return false;
+    const uint8_t *p = payload + used;
+    const size_t left = size - used;
+    if (type == 1) {  // METADATA_TYPE_HDR_CLL
+        if (left < 4) return false;
+        c->lightLevel = true;
+        c->maxCll = (uint16_t)Be(p, 2);
+        c->maxFall = (uint16_t)Be(p + 2, 2);
+        return true;
+    }
+    if (type == 2) {  // METADATA_TYPE_HDR_MDCV: red, green, blue, white as 0.16; luminance 24.8 and 18.14
+        if (left < 24) return false;
+        // mp4copy keeps them as mdcv does: green, blue, red, in units of 0.00002.
+        const int order[3] = {1, 2, 0};
+        for (int i = 0; i < 3; ++i) {
+            const uint8_t *at = p + 4 * order[i];
+            c->display[i][0] = Units(Be(at, 2) / 65536.0f, 50000.0f);
+            c->display[i][1] = Units(Be(at + 2, 2) / 65536.0f, 50000.0f);
+        }
+        c->white[0] = Units(Be(p + 12, 2) / 65536.0f, 50000.0f);
+        c->white[1] = Units(Be(p + 14, 2) / 65536.0f, 50000.0f);
+        c->maxLuminance = (uint32_t)std::llround(Be(p + 16, 4) / 256.0 * 10000.0);
+        c->minLuminance = (uint32_t)std::llround(Be(p + 20, 4) / 16384.0 * 10000.0);
+        c->mastering = true;
+        return true;
+    }
+    return false;
+}
+
+bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why) {
+    ipc::Stream stream;
+    bool haveStream = false;
+    std::vector<uint8_t> extra;  // the container's codec configuration
+    mp4copy::Writer writer;
+    std::wstring problem;
+    // AV1: the sequence header the file runs on, as written, and what it says.
+    av1::SequenceHeader seq;
+    std::vector<uint8_t> seqObu;
+    bool seqFromConfig = false;  // taken from the container's configuration, which gives way to the stream's own
+    // VP9: the first key frame's size and range.
+    vp9::Frame first;
+    bool haveFirst = false;
+    mp4copy::Colour colour;
+    bool colourFromStream = false;
+    int64_t firstTime = ipc::kNoTime;
+    size_t pictures = 0;
+    double tick = 0;  // 100 ns units per time base unit
+
+    const auto onStream = [&](const ipc::Stream &s) {
+        stream = s;
+        haveStream = true;
+        if (s.codec != ipc::kAv1 && s.codec != ipc::kVp9) return Fail(&problem, L"the video is neither AV1 nor VP9");
+        if (!s.width || !s.height || s.width > 8192 || s.height > 8192 || (s.width | s.height) & 1)
+            return Fail(&problem, L"the frame size is not an even one up to 8192 each way");
+        if (s.timeBase[0] <= 0 || s.timeBase[1] <= 0) return Fail(&problem, L"the container gives no time base");
+        tick = (double)s.timeBase[0] * 1e7 / (double)s.timeBase[1];
+        if (s.transfer != ipc::kTransferPq && s.transfer != ipc::kTransferHlg && s.transfer != ipc::kUnspecified)
+            return Fail(&problem, L"the video's light is encoded neither with PQ nor with HLG");
+        colour.transfer = s.transfer == ipc::kTransferHlg ? 18 : 16;
+        colour.fullRange = s.range == ipc::kRangeFull;
+        if (s.mastering) {
+            const int order[3] = {1, 2, 0};
+            for (int i = 0; i < 3; ++i) {
+                colour.display[i][0] = Units(s.display[order[i]][0], 50000.0f);
+                colour.display[i][1] = Units(s.display[order[i]][1], 50000.0f);
+            }
+            colour.white[0] = Units(s.white[0], 50000.0f);
+            colour.white[1] = Units(s.white[1], 50000.0f);
+            colour.maxLuminance = (uint32_t)std::llround(s.maxLuminance * 10000.0);
+            colour.minLuminance = (uint32_t)std::llround(s.minLuminance * 10000.0);
+            colour.mastering = true;
+            colourFromStream = true;
+        }
+        if (s.lightLevel) {
+            colour.lightLevel = true;
+            colour.maxCll = (uint16_t)std::min<uint32_t>(s.maxCll, 65535);
+            colour.maxFall = (uint16_t)std::min<uint32_t>(s.maxFall, 65535);
+        }
+        if (!writer.Open(hdrMp4, s.codec == ipc::kAv1 ? mp4copy::Codec::Av1 : mp4copy::Codec::Vp9))
+            return Fail(&problem, L"cannot write " + hdrMp4);
+        return true;
+    };
+
+    // AV1: the packet's OBUs as a sample is written, the sequence header first on a key frame.
+    const auto av1Sample = [&](const uint8_t *data, size_t size, std::vector<uint8_t> *sample, bool *key) {
+        std::vector<av1::Obu> obus;
+        if (!av1::Split(data, size, false, &obus, &problem)) return false;
+        std::vector<uint8_t> rest;
+        const av1::Obu *frame = nullptr;
+        for (const av1::Obu &o : obus) {
+            if (o.type == av1::kTemporalDelimiter || o.type == av1::kPadding || o.type == av1::kTileList) continue;
+            if (o.type == av1::kSequenceHeader) {
+                std::vector<uint8_t> written;
+                av1::Append(o, &written);
+                if (seqObu.empty() || (seqFromConfig && !pictures && written != seqObu)) {
+                    seqFromConfig = false;
+                    if (!av1::ParseSequenceHeader(o.payload, o.payloadBytes, &seq, &problem) || !av1::Acceptable(seq, &problem)) return false;
+                    seqObu = written;
+                } else if (written != seqObu) {
+                    return Fail(&problem, L"the video changes its sequence header part way");
+                }
+                continue;
+            }
+            if (o.type == av1::kMetadata && !colourFromStream) ReadAv1Metadata(o.payload, o.payloadBytes, &colour);
+            if (!frame && (o.type == av1::kFrameHeader || o.type == av1::kFrame)) frame = &o;
+            av1::Append(o, &rest);
+        }
+        if (seqObu.empty()) return Fail(&problem, L"the video has no sequence header before its first frame");
+        if (!frame) return Fail(&problem, L"a packet holds no frame");
+        *key = av1::ShownKeyFrame(seq, *frame);
+        sample->clear();
+        if (*key) sample->insert(sample->end(), seqObu.begin(), seqObu.end());
+        sample->insert(sample->end(), rest.begin(), rest.end());
+        bool checkedKey = false;
+        if (!av1::CheckSample(sample->data(), sample->size(), seq, seqObu, &checkedKey, &problem)) return false;
+        return checkedKey == *key || Fail(&problem, L"a key frame could not be told apart");
+    };
+
+    const auto onPacket = [&](const ipc::Packet &p, const uint8_t *data) {
+        if (p.flags & ipc::kPacketConfig) {
+            extra.assign(data, data + p.bytes);
+            // AV1 in MP4 or Matroska: av1C, whose OBUs after its first four bytes hold the sequence header.
+            if (stream.codec == ipc::kAv1 && extra.size() > 4 && (extra[0] & 0x80)) {
+                std::vector<av1::Obu> obus;
+                std::wstring ignored;
+                if (av1::Split(extra.data() + 4, extra.size() - 4, false, &obus, &ignored))
+                    for (const av1::Obu &o : obus)
+                        if (o.type == av1::kSequenceHeader && seqObu.empty()) {
+                            if (!av1::ParseSequenceHeader(o.payload, o.payloadBytes, &seq, &problem) || !av1::Acceptable(seq, &problem))
+                                return false;
+                            av1::Append(o, &seqObu);
+                            seqFromConfig = true;
+                        }
+            }
+            return true;
+        }
+        if (!p.bytes) return true;
+        std::vector<uint8_t> sample;
+        bool key = false;
+        if (stream.codec == ipc::kAv1) {
+            if (!av1Sample(data, p.bytes, &sample, &key)) return false;
+        } else {
+            std::vector<std::pair<const uint8_t *, size_t>> frames;
+            if (!vp9::SplitSuperframe(data, p.bytes, &frames, &problem) || frames.empty()) return false;
+            vp9::Frame f;
+            if (!vp9::ParseFrame(frames.front().first, frames.front().second, &f, &problem)) return false;
+            if (!haveFirst) {
+                if (!f.key) return Fail(&problem, L"the video does not start with a key frame");
+                first = f;
+                haveFirst = true;
+            }
+            if (!vp9::CheckSample(data, p.bytes, first.width, first.height, first.fullRange, &key, &problem)) return false;
+            sample.assign(data, data + p.bytes);
+        }
+        if (!pictures && !key) return Fail(&problem, L"the video does not start with a key frame");
+        const int64_t at = p.pts != ipc::kNoTime ? p.pts : p.dts;
+        LONGLONG time = 0;
+        if (at == ipc::kNoTime) {
+            if (!(stream.frameRate > 0)) return Fail(&problem, L"a packet has no time and the container no frame rate");
+            time = (LONGLONG)std::llround(pictures * 1e7 / stream.frameRate);
+        } else {
+            if (firstTime == ipc::kNoTime) firstTime = at;
+            time = (LONGLONG)std::llround((double)(at - firstTime) * tick);
+        }
+        const LONGLONG length = stream.frameRate > 0 ? (LONGLONG)std::llround(1e7 / stream.frameRate) : 0;
+        if (!writer.Add(sample, time, length, key)) return Fail(&problem, L"cannot write " + hdrMp4);
+        ++pictures;
+        return true;
+    };
+
+    std::wstring demuxed;
+    if (!animelogon::video::Demux(source, onStream, onPacket, &demuxed))
+        return Fail(why, !problem.empty() ? problem : demuxed);
+    if (!haveStream || !pictures) return Fail(why, L"the video has no pictures");
+
+    std::vector<uint8_t> config;
+    if (stream.codec == ipc::kAv1) {
+        if (seq.colourDescription) {
+            if (seq.transfer == 18) colour.transfer = 18;
+            else if (seq.transfer == 16) colour.transfer = 16;
+            colour.fullRange = seq.fullRange;
+        }
+        config = av1::ConfigRecord(seq, seqObu);
+    } else {
+        colour.fullRange = first.fullRange;
+        const uint32_t level = vp9::Level(stream.width, stream.height, stream.frameRate > 0 ? stream.frameRate : 30.0);
+        if (!level) return Fail(why, L"the video is beyond every VP9 level");
+        config = vp9::ConfigRecord(level, colour.fullRange, colour.primaries, colour.transfer, colour.matrix);
+    }
+    if (!writer.FinishHdr(config, colour, (int)stream.width, (int)stream.height, why)) return false;
+
+    // Read back as the elevated side will read it.
+    HANDLE written = CreateFileW(hdrMp4.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (written == INVALID_HANDLE_VALUE) return Fail(why, L"cannot read " + hdrMp4 + L" back");
+    const bool checked = mp4copy::CheckHdr(written, &result->facts, why);
+    CloseHandle(written);
+    if (!checked) return false;
+
+    animelogon::WallpaperInfo &info = result->info;
+    info = animelogon::WallpaperInfo{};
+    info.kind = animelogon::WallpaperKind::Video;
+    info.name = sourceName.substr(0, sourceName.find_last_of(L'.'));
+    info.sourceName = sourceName;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    info.importedAt = animelogon::Format(L"%04u-%02u-%02uT%02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    info.width = result->facts.width;
+    info.height = result->facts.height;
+    Rate(stream.frameRate > 0 ? stream.frameRate : result->facts.pictures / std::max(result->facts.seconds, 1e-3), &info.frameRateNum,
+         &info.frameRateDen);
+    info.durationMs = (long long)std::llround(result->facts.seconds * 1000.0);
+    info.hdr = result->facts.colour.transfer == 18 ? animelogon::HdrTransfer::Hlg : animelogon::HdrTransfer::Pq;
+    info.codec = result->facts.codec == mp4copy::Codec::Av1 ? animelogon::HdrCodec::Av1 : animelogon::HdrCodec::Vp9;
+    return true;
+}
+
+}  // namespace hdrstage
