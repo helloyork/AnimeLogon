@@ -97,6 +97,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_effects.cpp
         src/host_feed.cpp
         src/host_frames.cpp
+        src/host_lock.cpp
         src/host_page.cpp
         src/host_presets.cpp
         src/host_preview.cpp
@@ -180,7 +181,7 @@ set_source_files_properties(src/locksession.cpp ${PROJECT_SOURCE_DIR}/overlay/sr
                             PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 # The lock-screen preview reads the machine and its network for format 2 components with the logon
 # screen's own reader (machinefeed.h), only while its theme's components read them.
-set_source_files_properties(src/host.cpp ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
+set_source_files_properties(src/host.cpp src/host_lock.cpp ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
                             ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
                             PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 add_dependencies(app app_web)
