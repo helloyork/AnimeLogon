@@ -13,7 +13,7 @@ body:
         - 登录界面（输入密码或 PIN）
         - 设置程序
         - 安装、更新或卸载
-        - 组件或插件开发
+        - 组件开发
         - 其他
     validations:
       required: true
@@ -28,7 +28,6 @@ body:
         - 网页
         - 动态画面（场景）
         - Shittim 插件
-        - 其他插件
         - 与壁纸无关
         - 不确定
     validations:

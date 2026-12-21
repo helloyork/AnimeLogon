@@ -102,10 +102,9 @@ add_test(NAME component_reference COMMAND parser reference --check ${component_s
 add_test(NAME component_css_reference COMMAND parser reference --css --check ${component_skill}/reference/css.md)
 add_test(NAME component_builtins COMMAND parser builtin --check)
 
-# The plugin skill's example manifest is one AnimeLogon accepts (skills/animelogon-plugins), checked by
-# the parser, which checks, lists and packs plugins as it does components.
-set(plugin_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-plugins)
-add_test(NAME plugin_examples COMMAND parser check ${plugin_skill}/examples/plugin.xml)
+# A whole plugin manifest is one AnimeLogon accepts, checked by the parser, which checks, lists and
+# packs plugins as it does components.
+add_test(NAME plugin_examples COMMAND parser check ${PROJECT_SOURCE_DIR}/tests/plugin/plugin.xml)
 
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
 # written (skills/animelogon-scenes).

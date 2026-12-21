@@ -15,7 +15,7 @@ body:
         - Shittim plug-in
         - Settings app
         - AnimeLogon Editor
-        - Component or plug-in development
+        - Component development
         - Other
     validations:
       required: true

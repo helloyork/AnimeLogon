@@ -132,7 +132,7 @@ jobs:
       - name: Release alc-v${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          notes="alc $VERSION, the command line for developing AnimeLogon components, theme packages and plugins. It needs AnimeLogon 1.1 or later on the computer.
+          notes="alc $VERSION, the command line for developing AnimeLogon components and theme packages. It needs AnimeLogon 1.1 or later on the computer.
 
           Install it in PowerShell: \`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex\`. Update it with \`alc update\`. Where GitHub is out of reach, set \`ALC_MIRROR\` to a mirror holding the files of the release alc-latest."
           if [ "$PRERELEASE" != "true" ]; then

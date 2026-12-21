@@ -119,7 +119,6 @@ animelogon.exe call <命名空间> <操作> -
 | `hello` | 输出支持的协议版本、AnimeLogon 版本和支持的格式。支持插件时（AnimeLogon 1.2 及更高版本）包含 `formats.plugin`，包含语言服务器时输出 `"lsp": true`。 |
 | `check <路径>...` | 按导入规则验证组件（`.xml`、文件夹、`component.alc` 或 `.alcomp`）、主题包（文件夹、`theme.xml` 或 `.altheme`）和插件（文件夹、`plugin.xml` 或 `.alplugin`）。忽略文件夹中名称以点开头的内容。每条诊断包含级别、文件和行号，`component.alc` 的语法错误还包含列号。 |
 | `pack <文件夹> <输出>` | 验证文件夹并打包为 `.alcomp`、`.altheme` 或 `.alplugin`。输出可重现：相同文件夹的打包结果逐字节一致。 |
-| `files <文件夹>` | 输出 `plugin.xml` 的 `<files>` 元素：文件夹中除 `plugin.xml` 外的所有文件及其大小和 SHA-256。 |
 | `dev <文件夹> [--scratch <目录>] ...` | 启动开发会话，包含组件窗口和面板。见[开发会话](#开发会话)。 |
 | `shot <文件夹> <out.png> [--seconds <n>] [--wait <n>] ...` | 不显示窗口，运行会话数秒后保存图像。组件包含 `<fetch>` 时，最多再等待 `--wait` 秒（默认 15），直到每个 `<fetch>` 的首次请求结束。 |
 | `lsp` | 在标准输入和输出上运行语言服务器（Language Server Protocol）：诊断、快速修复、补全、悬停说明、签名提示、定义、引用、重命名、格式化和大纲。 |

@@ -23,6 +23,10 @@ Changes merged into the develop branch for the next release.
 
 - When the page is locked, opening it in a window without administrator rights asks for an administrator's approval and then opens the page in the same window. The settings app no longer closes and opens again with administrator rights.
 
+### For creators
+
+- The documentation for making plug-ins (the `animelogon-plugins` skill and the plug-in references) has been removed. Installing and using plug-ins does not change.
+
 ### Fixed
 
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.

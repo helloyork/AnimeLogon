@@ -15,7 +15,7 @@ body:
         - Shittim 插件
         - 设置程序
         - AnimeLogon Editor
-        - 组件或插件开发
+        - 组件开发
         - 其他
     validations:
       required: true
