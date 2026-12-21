@@ -57,6 +57,14 @@ DWORD AskServiceToRestore();
 // is held until about when Microsoft Defender is running (5 s in a measured VM), and every service of
 // the groups after this one would be held with it.
 const wchar_t *ServiceGroup(const std::wstring &launcherPath);
+// Who may do what with the service, set on it by every install: SYSTEM and Administrators everything;
+// interactive and authenticated users only read its configuration, state, dependents and
+// permissions (CC LC SW LO RC). Windows' default also lets interactive users send it a control of
+// its own, and kServiceControlRestore puts the lock screen back and stops keeping Windows' lock
+// screen off. Only an administrator's switch-off and uninstall send it, and nothing unelevated
+// starts or stops the service.
+constexpr const wchar_t *kServiceSddl =
+    L"D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;AU)";
 DWORD InstallService(const std::wstring &launcherPath);
 DWORD RemoveService();
 DWORD StartLauncherService();

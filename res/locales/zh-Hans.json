@@ -372,6 +372,8 @@
   "capability.sounds.detail": "在锁屏界面和登录前的界面播放音效。仅在设置中开启「组件音效」时播放。",
 
   "check.folder.detail": "必须是 {root} 中的文件夹，或其他本地磁盘根目录下的 AnimeLogon 文件夹。",
+  "check.folder.link": "{dir} 是指向其他位置的链接，AnimeLogon 无法保护该位置的程序。请选择其他文件夹。",
+  "check.folder.open": "管理员以外的账户可以更改 {dir}，AnimeLogon 无法保护该位置的程序。请选择其他文件夹。",
   "check.folder.title": "安装位置不可用",
   "check.h264.detail": "Windows N 和 KN 版本不含该解码器。请在「设置 > 应用 > 可选功能」中添加「媒体功能包」，然后重新检查。",
   "check.h264.title": "缺少 H.264 视频解码器",

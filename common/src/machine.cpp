@@ -1,5 +1,7 @@
 #include "animelogon/machine.h"
 
+#include <sddl.h>
+
 #include <vector>
 
 #include "animelogon/log.h"
@@ -367,6 +369,14 @@ const wchar_t *ServiceGroup(const std::wstring &launcherPath) {
     return towupper(launcherPath[0]) == towupper(windows[0]) ? L"ProfSvc_Group" : L"";
 }
 
+static DWORD SetServicePermissions(SC_HANDLE svc) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kServiceSddl, SDDL_REVISION_1, &sd, nullptr)) return GetLastError();
+    const DWORD e = SetServiceObjectSecurity(svc, DACL_SECURITY_INFORMATION, sd) ? ERROR_SUCCESS : GetLastError();
+    LocalFree(sd);
+    return e;
+}
+
 DWORD InstallService(const std::wstring &launcherPath) {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT);
     if (!scm) return GetLastError();
@@ -384,6 +394,9 @@ DWORD InstallService(const std::wstring &launcherPath) {
                              nullptr, nullptr);
         if (!svc) e = GetLastError();
     }
+    // Every install sets them, an update's included: a service an earlier version registered has
+    // Windows' default permissions.
+    if (svc && e == ERROR_SUCCESS) e = SetServicePermissions(svc);
     if (svc) {
         // In the language the installer was run in: services.msc shows it as written.
         std::wstring text = i18n::Tr("service.description");

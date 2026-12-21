@@ -49,14 +49,19 @@ bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why);
 // For telling whether the program at the other end of a pipe is the same person's.
 std::wstring ProcessUser(HANDLE process);
 
-// Elevated callers only. Creates `dir` (and parents) or takes it back, then applies `sddl`.
-// A directory someone else could change is emptied first, without following links -- with
-// kImportDirSddl, which lets Users add to it, every time.
+// Elevated callers only. Creates `dir` (and parents) with `sddl` from the start, or keeps the
+// directory there when only administrators hold it already and applies `sddl` to it. One that
+// somebody else made or may change is never reused: it is renamed aside through its handle and
+// deleted with what is in it, without following links, and a new one is made -- with
+// kImportDirSddl, which lets Users add to it, every time. A name taken again each time it is
+// cleared fails after a few rounds.
 DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl = kDirSddl);
 
 // Adds a Users read+write ACE to an existing file, so the unelevated settings app can edit
 // it. For settings.ini only, which holds ids and enums the SYSTEM side never treats as a
-// path, so IsTrusted is deliberately not asked of it.
+// path, so IsTrusted is deliberately not asked of it. The file is opened without following a
+// link and changed through that handle, and only when it is a plain file with one name that
+// SYSTEM, Administrators or TrustedInstaller owns; ERROR_ACCESS_DENIED otherwise.
 DWORD GrantUsersWrite(const std::wstring &file);
 
 // Writes `bytes` to `file` through a new administrators-only file in the same directory,
@@ -73,8 +78,18 @@ HANDLE OpenPlainFile(const std::wstring &path, std::wstring *why);
 DWORD CopyInto(HANDLE source, const std::wstring &file,
                const std::function<bool(uint64_t done, uint64_t total)> &progress = {});
 
-// Deletes `dir` and everything under it without following links.
+// Deletes `dir` and everything under it without following links. Only `dir` is looked up by its
+// path; each entry under it is opened by its own name relative to its directory's handle, so a
+// directory swapped for a link meanwhile is not followed, and a link -- a junction, a symbolic link,
+// any reparse point -- is deleted as a link, never what it leads to.
 DWORD RemoveTree(const std::wstring &dir);
+
+// Opens the directory `dir`, not following it if it is a link, when administrators hold it: it is
+// a directory, not a reparse point, SYSTEM, Administrators or TrustedInstaller own it, and no other
+// account may delete or rename it, delete what is in it or change its permissions. Others may still
+// add to it (as %ProgramData% lets them). The handle does not share delete, so while it is open the
+// name cannot be renamed away and replaced. INVALID_HANDLE_VALUE, with `why`, when not.
+HANDLE OpenHeldDirectory(const std::wstring &dir, std::wstring *why);
 
 // Reads a whole file, refusing reparse points and anything larger than `limit`.
 bool ReadFileBytes(const std::wstring &file, std::vector<uint8_t> *bytes, size_t limit);

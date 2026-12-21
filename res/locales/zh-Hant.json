@@ -372,6 +372,8 @@
   "capability.sounds.detail": "在鎖定畫面和登入前的畫面播放音效。僅在設定中開啟「元件音效」時播放。",
 
   "check.folder.detail": "必須是 {root} 中的資料夾，或其他本機磁碟根目錄下的 AnimeLogon 資料夾。",
+  "check.folder.link": "{dir} 是指向其他位置的連結，AnimeLogon 無法保護該位置的程式。請選擇其他資料夾。",
+  "check.folder.open": "系統管理員以外的帳戶可以變更 {dir}，AnimeLogon 無法保護該位置的程式。請選擇其他資料夾。",
   "check.folder.title": "無法使用此安裝位置",
   "check.h264.detail": "Windows N 和 KN 版本不含此解碼器。請在「設定 > 應用程式 > 選用功能」中新增「媒體功能套件」，然後重新檢查。",
   "check.h264.title": "缺少 H.264 視訊解碼器",
