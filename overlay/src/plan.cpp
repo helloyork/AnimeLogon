@@ -145,6 +145,10 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.pluginLayers = (int)info.pluginLayers.size();
         for (Layer &l : w.layers)
             l.channel = (int)(std::find(info.pluginLayers.begin(), info.pluginLayers.end(), l.node) - info.pluginLayers.begin());
+        // A layer of a node the plug-in has not is none of this wallpaper's. Whoever draws takes a channel as
+        // an index among the plug-in's layers, so one past them does not leave here, whatever let it in.
+        w.layers.erase(std::remove_if(w.layers.begin(), w.layers.end(), [&](const Layer &l) { return l.channel < 0 || l.channel >= w.pluginLayers; }),
+                       w.layers.end());
         // The still the plugin came with has none: the components wait for the engine's frames then.
         if (w.path == w.ownStill) w.stillCovers = animelogon::PluginStillCovers(w.path, info.pluginLayers.size());
         w.hasStillCover = !w.stillCovers.empty() && std::all_of(w.stillCovers.begin(), w.stillCovers.end(), [&](const std::wstring &c) { return store.HasPicture(c); });

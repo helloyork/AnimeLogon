@@ -847,3 +847,17 @@ TEST(PlanDrawsTheStillOfASceneThatPlacesByTheDisplayForEachShape) {
     p = plan::Build(plain, two, store);
     CHECK(p.displays[1].wallpaper.ownStill.empty() && !p.displays[1].wallpaper.stillFramed && p.displays[1].wallpaper.stillWidth == 1920);
 }
+
+// settings.ini is any account's to write and what cannot be read in it goes into the machine's log, which the
+// lock screen's program writes: a key that is not one is shown cut short, with nothing in it that would end the
+// line it is written on.
+TEST(SettingsShowABadKeyShortAndOnOneLine) {
+    std::vector<std::wstring> problems;
+    ParseSettings(L"theme = default\n" + std::wstring(5000, L'k') + L" = 1\nfo\ro\x2028x = 1\naudio\x7 = on\naudio_volume\x1b[2J = 400\n", &problems);
+    CHECK(problems.size() == 4);
+    for (const std::wstring &p : problems) {
+        CHECK(p.size() < 200);
+        CHECK(std::none_of(p.begin(), p.end(), [](wchar_t c) { return c < 0x20 || c == 0x7F || c == 0x2028; }));
+    }
+    CHECK(problems.size() == 4 && problems[0].find(L"kkk...'") != std::wstring::npos && problems[1].find(L"'fo?o?x'") != std::wstring::npos);
+}
