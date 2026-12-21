@@ -48,11 +48,14 @@ AnimeLogon 的名称和 Logo 不在上述许可证的授权范围内。`res/anim
 | [`vendor/lua`](../vendor/lua/SOURCE.md) | Lua 5.4.9 | MIT | `backend.exe` 和 `frontend.exe` 中的组件脚本；设置程序中的脚本验证 |
 | [`vendor/yoga`](../vendor/yoga/SOURCE.md) | Yoga 3.2.2 | MIT | 格式 2 组件的布局 |
 | [`vendor/cef`](../vendor/cef/README.md) | Chromium Embedded Framework：头文件和 C++ 包装层 | BSD 3-Clause | `web.exe` 中的网页壁纸 |
+| [`vendor/ffmpeg`](../vendor/ffmpeg/README.md) | FFmpeg 9.1：libavcodec、libavformat 和 libavutil，仅包含 AV1 和 VP9 解码器 | [LGPL 2.1 或更高版本](../vendor/ffmpeg/COPYING.LGPLv2.1) | `video.exe` 中 HDR 视频壁纸的解码 |
 | [`vendor/psl`](../vendor/psl/SOURCE.md) | Public Suffix List | MPL 2.0 | 验证组件网络条目中的通配符 |
 | [`render/shaders/lens.hlsl`](../render/shaders/lens.hlsl) | 参照 [liquid-glass](https://github.com/bilalgursen/liquid-glass) 的公式 | [MIT](../render/shaders/liquid-glass.LICENSE.txt) | 液态玻璃材质的折射 |
 | npm 包 | React、Fluent UI 等 | MIT 等 | 设置程序的界面。构建时生成包含许可证文本的列表。 |
 
 Chromium Embedded Framework 运行库不在本仓库中，在构建时下载（`ANIMELOGON_WEB_RUNTIME`），并安装在 `web\` 中。
+
+FFmpeg 库由 `vendor/ffmpeg/build.ps1` 从未经修改的 FFmpeg 9.1 源码（<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>）构建，构建配置写在该脚本中，并列于 [`vendor/ffmpeg/README.md`](../vendor/ffmpeg/README.md)。这些库以动态链接的 DLL 形式与 `video.exe` 放在一起，并附有 LGPL 2.1 文本，可替换为自行构建的版本。
 
 ## 随程序安装的声明
 
