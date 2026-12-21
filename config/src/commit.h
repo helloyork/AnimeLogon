@@ -21,7 +21,9 @@
 //                                    a plugin is removed with --remove-wallpaper
 //   --switch-on, --switch-off        turn the logon screen overlay on or off
 //   --lock-feed, --unlock-feed       lock the Feed page, so that the settings app opens it only
-//                                    with an administrator's rights, or unlock it
+//                                    once an administrator approves, or unlock it. Locking a page
+//                                    that is locked changes nothing: the window asks for that
+//                                    approval by running --lock-feed (app/src/host_feed.cpp)
 //   --retry-wallpaper <id>           let the logon screen try a scene, web wallpaper or plugin again
 //                                    that it stopped after failing on locks in a row: its failures in
 //                                    scene-health.ini (animelogon/wallhealth.h), or plugin-health.ini
@@ -35,7 +37,8 @@
 //   --serve <token>                  stay, elevated, for the window that started this: run each
 //                                    command line it sends down the pipe <token> names, and answer
 //                                    with the exit code that command line would have had; leave
-//                                    when the window closes the pipe. <token> is 32 lowercase hex
+//                                    when the window closes the pipe or its process ends, whichever
+//                                    is first. <token> is 32 lowercase hex
 //                                    digits. It is never one of several commands on a line. It
 //                                    stays only for a window of its own account; for another's it
 //                                    answers one command line and leaves. It never installs a
@@ -135,12 +138,16 @@ bool IsToken(const std::wstring &token);
 // The pipe `token` names: on this machine only.
 std::wstring PipeName(const std::wstring &token);
 
+// Who may open the pipe: SYSTEM and administrators, and its owner (the window's account) nothing
+// beyond that, not even the right to read or change this list that an owner otherwise has.
+constexpr const wchar_t *kPipeSddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;;;;OW)";
+
 // The window's end of a new pipe for the token, opened for overlapped I/O. Only SYSTEM and an
 // elevated administrator may open the other end: the person's other programs, though they run as
 // the window does, cannot pose as its helper. INVALID_HANDLE_VALUE when the name is taken.
 HANDLE Listen(const std::wstring &token);
-// The helper's end of the pipe the token names, opened so that the window may learn who it is but
-// never act as it. INVALID_HANDLE_VALUE when it cannot be opened.
+// The helper's end of the pipe the token names, opened for overlapped I/O so that the window may
+// learn who it is but never act as it. INVALID_HANDLE_VALUE when it cannot be opened.
 HANDLE Dial(const std::wstring &token);
 
 // The helper's first words down `pipe` (its end), once it has made sure of its window: whether it
@@ -154,10 +161,12 @@ bool AwaitGreeting(HANDLE pipe, HANDLE helper, unsigned long ms, bool *stays);
 // when it could not be sent or no answer came: the helper has gone, or `helper`, its process (or
 // whatever else stands for it), was signalled first.
 bool Ask(HANDLE pipe, HANDLE helper, const std::wstring &line, int *code);
-// Answers each command line that comes down `pipe` (the helper's end) with `run`, one after
-// another, until the other end is closed, or after `most` of them when that is not 0. A message too
-// long to be a command line is answered kBadArgs, and counts.
-void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run, unsigned most = 0);
+// Answers each command line that comes down `pipe` (the helper's end, as Dial opens it) with `run`,
+// one after another, until the other end is closed, or after `most` of them when that is not 0. A
+// message too long to be a command line is answered kBadArgs, and counts. With `window`, the
+// window's process (or whatever else stands for it), it also stops as soon as that is signalled,
+// even with the other end still open, and runs nothing that comes after.
+void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run, unsigned most = 0, HANDLE window = nullptr);
 
 }  // namespace wire
 

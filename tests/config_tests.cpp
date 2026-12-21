@@ -1350,7 +1350,9 @@ long Finish(HANDLE pipe, OVERLAPPED *ov) {
 
 // The pipe a window makes for its helper has a name nobody else can take while it lasts, and only
 // SYSTEM or an elevated administrator may open its other end: the person's other programs, running
-// as the window does, cannot pose as the helper.
+// as the window does, cannot pose as the helper. Nor, though the window's account owns the pipe, may
+// they rewrite who can: an entry for OWNER RIGHTS that grants nothing takes the owner's implied
+// rights to read and change the list away.
 TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
     using namespace commit::wire;
     const std::wstring token = RandomHex(16);
@@ -1368,7 +1370,7 @@ TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
     BOOL present = FALSE, defaulted = FALSE;
     CHECK(GetKernelObjectSecurity(pipe, DACL_SECURITY_INFORMATION, sd.data(), (DWORD)sd.size(), &needed) &&
           GetSecurityDescriptorDacl(sd.data(), &present, &dacl, &defaulted) && present);
-    bool system = false, admins = false, other = false;
+    bool system = false, admins = false, owner = false, other = false;
     for (DWORD i = 0; dacl && i < dacl->AceCount; ++i) {
         ACE_HEADER *ace = nullptr;
         if (!GetAce(dacl, i, (void **)&ace)) continue;
@@ -1376,12 +1378,14 @@ TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
             other = true;
             continue;
         }
+        const ACCESS_MASK mask = ((ACCESS_ALLOWED_ACE *)ace)->Mask;
         PSID sid = &((ACCESS_ALLOWED_ACE *)ace)->SidStart;
         if (IsWellKnownSid(sid, WinLocalSystemSid)) system = true;
         else if (IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) admins = true;
+        else if (IsWellKnownSid(sid, WinCreatorOwnerRightsSid) && mask == 0) owner = true;
         else other = true;
     }
-    CHECK(dacl && system && admins && !other);
+    CHECK(dacl && system && admins && owner && !other);
     if (!machine::IsElevated()) {
         CHECK(Dial(token) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
     } else {
@@ -1472,6 +1476,53 @@ TEST(TheWindowNoticesItsHelperHasGone) {
     CHECK(!Ask(window, nullptr, L"--switch-off", &code) && code == -1);
     CloseHandle(gone);
     CloseHandle(window);
+}
+
+// The helper lasts as long as its window's process, not as long as the window's end of the pipe:
+// another program of the window's account that took a copy of that end, and keeps it open after the
+// window has ended, finds the helper gone, and nothing it writes is run.
+TEST(TheHelperLeavesWhenItsWindowEnds) {
+    using namespace commit::wire;
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring first = store::In(t, ThemeDir(L"0123456789abcdef")), second = store::In(t, ThemeDir(L"fedcba9876543210"));
+    for (const std::wstring &dir : {first, second}) CHECK(paths::CreateDirectories(dir) && WriteAll(dir + L"\\theme.xml", "<theme/>", 8));
+    // A process stands for the window: one of the system's own, held suspended until it is ended here.
+    wchar_t system[MAX_PATH];
+    CHECK(GetSystemDirectoryW(system, ARRAYSIZE(system)));
+    std::wstring line = L"\"" + std::wstring(system) + L"\\cmd.exe\" /c exit";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION standIn{};
+    CHECK(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, system, &si, &standIn));
+    const std::wstring token = RandomHex(16);
+    HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+    CHECK(window != INVALID_HANDLE_VALUE && helperEnd != INVALID_HANDLE_VALUE);
+    struct Serving {
+        HANDLE pipe, window;
+        PlainTarget *t;
+    } serving{helperEnd, standIn.hProcess, &t};
+    HANDLE helper = CreateThread(
+        nullptr, 0,
+        [](void *p) -> DWORD {
+            auto *s = static_cast<Serving *>(p);
+            commit::wire::Answer(s->pipe, [s](const std::wstring &line) { return commit::ServeLine(line, *s->t); }, 0, s->window);
+            return 0;
+        },
+        &serving, 0, nullptr);
+    int code = -1;
+    CHECK(Ask(window, helper, L"--remove-theme 0123456789abcdef", &code) && code == commit::kOk && !Exists(first));
+    // Still waiting for the next line, with the pipe open at both ends: the window's process ends.
+    CHECK(WaitForSingleObject(helper, 200) == WAIT_TIMEOUT);
+    CHECK(TerminateProcess(standIn.hProcess, 0) && WaitForSingleObject(standIn.hProcess, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0);
+    code = -1;
+    CHECK(!Ask(window, helper, L"--remove-theme fedcba9876543210", &code) && code == -1 && Exists(second));
+    CloseHandle(helper);
+    CloseHandle(helperEnd);
+    CloseHandle(window);
+    CloseHandle(standIn.hThread);
+    CloseHandle(standIn.hProcess);
+    secure::RemoveTree(scratch);
 }
 
 // The helper stays only for a window of its own account. A standard user's window whose helper runs
