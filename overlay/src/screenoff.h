@@ -1,5 +1,5 @@
 // Takes everything this process puts on the screen off it, without the threads that own it -- for
-// the watchdog, which runs when the main thread is stuck (overlay.cpp).
+// the watchdog, which runs when the main thread is stuck (overlaywatchdog.cpp).
 //
 // A process ended with TerminateProcess leaves the glass only as Windows takes it apart, and its main
 // thread, stuck inside the graphics driver, goes only when that wait returns: in a virtual machine the

@@ -448,7 +448,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const [woke, setWoke] = useState(false);
   // A plugin's program, woken, draws the sign-in screen from its next frames on. Until the first of
   // them is up, the lock screen stays as it was, as the logon screen keeps its own windows until the
-  // program says it has taken the screen over (overlay.cpp holdFade): giving way at once showed the
+  // program says it has taken the screen over (overlayliveframe.cpp holdFade): giving way at once showed the
   // bare sketch for a moment before the program's wake played over it. After as long as the logon
   // screen waits (plugins.h kHandoverMs), it gives way all the same.
   const [handed, setHanded] = useState(false);

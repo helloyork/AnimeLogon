@@ -1,0 +1,83 @@
+// The parent's side of video.exe, which decodes an AV1 or VP9 video of 10 bits (an HDR wallpaper) with
+// FFmpeg on the parent's graphics card, inside the sandbox (sandbox.h), and hands each frame back as a
+// texture of DXGI_FORMAT_P010 the parent made (videoprotocol.h has the exchange).
+//
+// Only the graphics card decodes: on one that cannot decode the stream the child ends with
+// ipc::kNoHardware, and the parent shows something else.
+#pragma once
+
+#include <d3d11.h>
+#include <windows.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "animelogon/videoprotocol.h"
+
+namespace animelogon::video {
+
+struct Options {
+    // The video, opened by the parent for reading (secure::OpenPlainFile); Start gives the child a
+    // read-only copy of the handle, and the caller keeps its own.
+    HANDLE file = nullptr;
+    bool loop = false;
+    // The child's job memory limit. FFmpeg's demuxer and the decoder's state; the frames are on the card.
+    unsigned long long memory = 512ull * 1024 * 1024;
+};
+
+// Whether what the child says of its stream may be believed and used: a known codec of 10 bits,
+// decoded by the card, an even size from 2 x 2 to ipc::kMaxSide each way, finite numbers. The
+// parent makes textures of that size only when it is.
+bool Acceptable(const ipc::Stream &stream, std::wstring *why);
+
+// What an exit code of video.exe means, in a few words for a log.
+std::wstring ExitMeaning(DWORD code);
+
+class Host {
+public:
+    Host();
+    ~Host();
+    Host(const Host &) = delete;
+    Host &operator=(const Host &) = delete;
+
+    // Starts video.exe beside this program on `device`'s adapter. False with `why` when it could not
+    // be started; whether the video can be played is only known once Open has answered.
+    bool Start(ID3D11Device *device, const Options &options, std::wstring *why);
+
+    // Non-blocking. Waiting until the child has read the stream; then, once, makes the two textures,
+    // hands them over and says Opened; Failed when the child ended or said it failed (ExitCode, Error).
+    enum class Step { Waiting, Opened, Failed };
+    Step Open(std::wstring *why);
+    // The stream, once Open has said Opened.
+    const ipc::Stream &Stream() const;
+
+    // The next frame, in order, waiting up to `ms` for it: the texture holding it (the caller may copy
+    // from it and sample it until Release) and what the child said of it. False when it is not there
+    // yet, or the child has ended (Ended() then says whether it simply came to the end).
+    bool Acquire(DWORD ms, ID3D11Texture2D **texture, ipc::Frame *frame);
+    // Gives the texture Acquire returned back to the child, for a later frame.
+    void Release();
+    bool Ended() const;
+
+    DWORD ExitCode() const;      // STILL_ACTIVE while the child runs
+    std::wstring Error() const;  // what the child said went wrong, if it said
+    DWORD ProcessId() const;
+    unsigned long long PeakMemory() const;
+    // Asks the child to stop, waits up to `ms`, and ends it if it has not.
+    void Stop(DWORD ms = 1000);
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
+
+// The first frame's look, for a tool or a test: a P010 frame as the card's staging copy of it lays it
+// out (the luma plane, then the interleaved chroma plane `pitch` bytes a row), turned into 8-bit sRGB
+// BGRA. PQ and HLG are tone mapped from `peak` cd/m2 (the mastering display's, or 1000 when unknown)
+// to an SDR white of 203; BT.2020 colours are converted to BT.709 and clipped. Good enough to see a
+// picture, not a reference.
+std::vector<uint8_t> PreviewBgra(const uint8_t *p010, size_t pitch, int width, int height, const ipc::Stream &stream);
+
+}  // namespace animelogon::video

@@ -54,12 +54,18 @@ The AnimeLogon name and logo are not licensed under the licenses above. All righ
 | [`vendor/lua`](../vendor/lua/SOURCE.md) | Lua 5.4.9 | MIT | Component scripts in `backend.exe` and `frontend.exe`; script validation in the settings app |
 | [`vendor/yoga`](../vendor/yoga/SOURCE.md) | Yoga 3.2.2 | MIT | Layout of format 2 components |
 | [`vendor/cef`](../vendor/cef/README.md) | Chromium Embedded Framework: headers and C++ wrapper | BSD 3-Clause | Web wallpapers in `web.exe` |
+| [`vendor/ffmpeg`](../vendor/ffmpeg/README.md) | FFmpeg 9.1: libavcodec, libavformat and libavutil, with the AV1 and VP9 decoders only | [LGPL 2.1 or later](../vendor/ffmpeg/COPYING.LGPLv2.1) | Decoding of HDR video wallpapers in `video.exe` |
 | [`vendor/psl`](../vendor/psl/SOURCE.md) | Public Suffix List | MPL 2.0 | Validation of wildcards in the network entries of components |
 | [`render/shaders/lens.hlsl`](../render/shaders/lens.hlsl) | Formulas after [liquid-glass](https://github.com/bilalgursen/liquid-glass) | [MIT](../render/shaders/liquid-glass.LICENSE.txt) | Refraction of the liquid glass material |
 | npm packages | React, Fluent UI and others | MIT and others | Page of the settings app. The build generates the list with license texts. |
 
 The Chromium Embedded Framework runtime is not part of this repository. It is downloaded during the build
 (`ANIMELOGON_WEB_RUNTIME`) and installed in `web\`.
+
+The FFmpeg libraries are built from the unmodified FFmpeg 9.1 source
+(<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>) by `vendor/ffmpeg/build.ps1`, which holds the configuration;
+[`vendor/ffmpeg/README.md`](../vendor/ffmpeg/README.md) lists it. They are dynamically linked DLLs beside
+`video.exe`, with the text of the LGPL 2.1, and can be replaced by a build of your own.
 
 ## Installed notices
 
