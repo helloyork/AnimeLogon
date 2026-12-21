@@ -721,6 +721,24 @@ std::wstring TargetRefusal(const Target &target) {
     if (!paths::IsPlainAbsolute(target.programs) || !paths::IsWithin(target.programs, root) || target.programs.size() <= root.size() ||
         (!target.folder.empty() && (!library::IsDriveFolder(target.folder) || target.folder[0] == drives::SystemLetter())))
         return Tr("check.folder.detail", {{L"root", root}});
+    // Being inside Program Files is not enough when a directory between it and the install directory
+    // was made by somebody else (--dir names any folder in it): each one already there, the install
+    // directory included, must be administrators' alone and not a link, as a fresh AnimeLogon folder
+    // in Program Files is. One not there yet is made by the installer inside the last one that is.
+    for (std::wstring at = target.programs; at.size() > root.size(); at.erase(at.find_last_of(L'\\'))) {
+        const DWORD attributes = GetFileAttributesW(at.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
+            continue;
+        std::wstring why;
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            ALOG(L"install: %s is a link", at.c_str());
+            return Tr("check.folder.link", {{L"dir", at}});
+        }
+        if (!secure::IsTrustedDirectory(at, &why)) {
+            ALOG(L"install: %s %s", at.c_str(), why.c_str());
+            return Tr("check.folder.open", {{L"dir", at}});
+        }
+    }
     return target.folder.empty() ? L"" : RefusalText(library::Judge(drives::Probe(target.folder[0])));
 }
 
