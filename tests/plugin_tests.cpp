@@ -1361,6 +1361,30 @@ TEST(PluginSignatureVouches) {
     for (const std::wstring &sha : plugin::Maintainer().known) CHECK(sha.size() == 64);
 }
 
+TEST(PluginMaintainerKeyIsTheOneMade) {
+    // The key the build trusts is the one plugin_sign printed when it was made, byte for byte, and
+    // Windows takes it as a P-256 point: a slip in copying it would leave no plugin vouched for.
+    const plugin::Trust &trust = plugin::Maintainer();
+    CHECK(trust.keys.size() == 1);
+    for (const plugin::Key &k : trust.keys) {
+        uint8_t xy[64];
+        memcpy(xy, k.x, 32);
+        memcpy(xy + 32, k.y, 32);
+        CHECK(Sha256Of(xy, sizeof xy) == L"86c7a949bdcee7f0d6a121cb4a9e2536db42742847416825f641e4aaf2632a73");
+        BCRYPT_ALG_HANDLE alg = nullptr;
+        CHECK(BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0)));
+        std::vector<uint8_t> blob(sizeof(BCRYPT_ECCKEY_BLOB) + 64);
+        auto *head = reinterpret_cast<BCRYPT_ECCKEY_BLOB *>(blob.data());
+        head->dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+        head->cbKey = 32;
+        memcpy(blob.data() + sizeof(BCRYPT_ECCKEY_BLOB), xy, 64);
+        BCRYPT_KEY_HANDLE key = nullptr;
+        CHECK(BCRYPT_SUCCESS(BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key, blob.data(), static_cast<ULONG>(blob.size()), 0)));
+        if (key) BCryptDestroyKey(key);
+        if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    }
+}
+
 TEST(PluginInstalledIsHeldToItsSignatureWhenAsked) {
     const std::wstring scratch = ScratchDir();
     paths::UseSandbox(scratch + L"\\");
