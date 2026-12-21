@@ -52,6 +52,12 @@ animelogon_add_executable(overlay
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/shaders/shaders.cmake)
 animelogon_overlay_shaders(overlay)
+# For testing on displays without HDR, such as a virtual machine's: every display is drawn through the HDR
+# composition at an SDR white of 80 nits (src/displaylight.h). Never set for a release.
+option(ANIMELOGON_TEST_HDR "Build an overlay that takes every display for HDR (testing only)" OFF)
+if(ANIMELOGON_TEST_HDR)
+    target_compile_definitions(overlay PRIVATE ANIMELOGON_TEST_HDR)
+endif()
 
 animelogon_add_executable(launcher
     SOURCES src/launcher.cpp src/livedata.cpp src/winlogonwatch.cpp src/componentdata.cpp src/backendservice.cpp
