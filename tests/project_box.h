@@ -157,7 +157,8 @@ struct Page {
         w.elevated = [this](const std::wstring &args) {
             asked.push_back(args);
             if (meanwhile) meanwhile();
-            return answer >= 0 ? answer : commit::RunLine(args, scratch::PlainTarget(paths::DataDir()));
+            return answer >= 0 ? answer
+                               : commit::RunLine(args, scratch::PlainTarget(paths::DataDir()), commit::AccountsOf(GetCurrentProcess()));
         };
         w.save = [this] { return library.Save(); };
         return w;
