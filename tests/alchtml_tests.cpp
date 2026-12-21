@@ -485,3 +485,22 @@ TEST(alchtml_a_spectrums_stroke_is_its_lines_width) {
     CHECK(Fails(L"<div><spectrum stroke=\"2\"/></div>\n", L"stroke"));  // past its 1 em
     CHECK(Compile(L"<div><chart values=\"1 2 3\" stroke-width=\"0.06\" fill-opacity=\"0.3\"/></div>\n") != nullptr);
 }
+
+// Lengths that are each a number and together are none -- a padding and a margin of percentages so large
+// that one comes to infinity and the other to its opposite -- have no layout: that panel is not drawn, and
+// the others of the component are.
+TEST(alchtml_a_layout_that_comes_to_no_number_is_not_drawn) {
+    Canvas canvas;
+    CHECK(canvas.Show(L"<div anchor=\"top-left\" size=\"10\" style=\"width: 4rem\"><div class=\"none\">"
+                      L"<div style=\"width: 2rem; height: 1rem; background: #ff0000\"></div></div></div>"
+                      L"<div anchor=\"bottom-right\" size=\"10\"><div style=\"width: 2rem; height: 1rem; background: #00ff00\"></div></div>"
+                      L"<style>.none { padding-top: 3e38%; margin-top: -3e38% }</style>"));
+    const std::vector<uint8_t> px = canvas.Draw();
+    CHECK(!px.empty());
+    CHECK(Where(px, Red).count == 0 && Where(px, Green).count > 1000);
+    // Numerals past what a number holds are the largest it holds, and a length that comes to none is nothing.
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><div class=\"far\"></div></div>"
+                      L"<style>.far { width: 2rem; height: 1rem; background: #00ff00; margin-left: calc(1e39px - 1e39px);"
+                      L" border-radius: 1e999px }</style>"));
+    CHECK(Where(canvas.Draw(), Green).count > 1000);
+}

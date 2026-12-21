@@ -549,6 +549,15 @@ struct Sources {
 constexpr size_t kMaxFilled = 16 * 1024;
 constexpr int kMaxFills = 1024;
 
+// How far one calc() (or min(), max(), clamp()) may go: the parentheses and functions inside one another, and the
+// values in all of it. A value with a calc() past either is refused like any other the property cannot take. A
+// calc() is kept as a tree and everything done with it goes as deep as the tree does, so without these a long
+// enough one would use up the stack of whichever program reads the sheet.
+constexpr int kMaxCalcDepth = 32;
+constexpr int kMaxCalcValues = 256;
+// How many color-mix() may be inside one another, for the same reason.
+constexpr int kMaxMixDepth = 8;
+
 // The element's computed style. `parent` is its parent's (null for a panel, which inherits from
 // InitialStyle); `top` marks a panel, whose display is blockified and text-align follows `anchorColumn`
 // (0 left, 1 centre, 2 right) unless written. `invalid`, if given, gets each declaration that did

@@ -362,6 +362,10 @@ bool MakeCssReference(std::wstring *out, std::vector<std::wstring> *missing) {
          L" characters, and filling one value in replaces at most " + std::to_wstring(css::kMaxFills) +
          L" `var()`, those in the custom properties it reads included. Past either, the value is invalid when computed, as one "
          L"whose `var()` names no property: a property takes its inherited or initial value, a custom property has none.\n";
+    s += L"- One `calc()`, `min()`, `max()` or `clamp()` nests at most " + std::to_wstring(css::kMaxCalcDepth) +
+         L" deep, parentheses included, and holds at most " + std::to_wstring(css::kMaxCalcValues) +
+         L" values; `color-mix()` nests at most " + std::to_wstring(css::kMaxMixDepth) +
+         L" deep. A value past these is refused, as one that does not read.\n";
     s += L"- Styling all the elements of one evaluation has a bound on its work (each selector tried at each element, each "
          L"element a combinator looks at, each declaration applied, custom properties and filled-in values all count). Once "
          L"it is reached, the sheet and the elements' own styles no longer apply, and the elements left have only what they "

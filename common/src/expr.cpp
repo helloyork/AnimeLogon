@@ -292,6 +292,18 @@ private:
 
     int Add(Node node) {
         if (nodes_->size() >= kMaxNodes) return Fail(L"the expression is too long");
+        // How many nodes there are from this one down to the deepest under it. A run of operators that bind to
+        // the left (a + b + c ...) and a run of .name or [key] are read in a loop, so depth_ does not see them,
+        // yet each makes the tree one deeper, and working an expression out goes as deep as its tree.
+        int height = 1;
+        const auto under = [&](int index) {
+            if (index >= 0 && static_cast<size_t>(index) < heights_.size()) height = std::max(height, heights_[index] + 1);
+        };
+        under(node.a);
+        under(node.b);
+        for (int item : node.items) under(item);
+        if (height > kMaxHeight) return Fail(L"the expression is too long a chain: put part of it in parentheses");
+        heights_.push_back(height);
         nodes_->push_back(std::move(node));
         return static_cast<int>(nodes_->size()) - 1;
     }
@@ -672,6 +684,7 @@ private:
     std::wstring_view source_;
     Mode mode_;
     std::vector<Node> *nodes_;
+    std::vector<int> heights_;  // of each node in nodes_ (Add)
     Token token_;
     size_t position_ = 0;
     int depth_ = 0;

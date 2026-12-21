@@ -28,11 +28,13 @@ Changes merged into the develop branch for the next release.
 ### For creators
 
 - The documentation for making plug-ins (the `animelogon-plugins` skill and the plug-in references) has been removed. Installing and using plug-ins does not change.
+- Components have three more limits, which a normal component comes nowhere near: one `calc()`, `min()`, `max()` or `clamp()` nests at most 32 deep and holds at most 256 values, `color-mix()` nests at most 8 deep, and one expression chains at most 256 operations one after another (`a + b + c + …`) unless part of the chain is in parentheses. A component past them is refused with the line that goes past them.
 
 ### Fixed
 
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
 - The log no longer names the function of a component that a key press led to.
+- A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, the second is drawn, and in the third only that panel is not drawn.
 
 ## 1.4.0
 

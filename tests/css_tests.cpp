@@ -101,6 +101,41 @@ TEST(css_reads_values_as_css_does) {
     CHECK(!IsValue(L"width", L"calc(1em+2px)", &why));
 }
 
+// A calc() is kept as a tree that reading it, working it out and letting it go all follow to the bottom, and a
+// color-mix() inside another is read from inside its reading: each stops at a depth, whatever the sheet writes,
+// instead of using up the stack.
+TEST(css_bounds_how_deep_a_value_goes) {
+    std::wstring why;
+    CHECK(IsValue(L"width", Repeat(L"calc(", 20) + L"1em" + Repeat(L")", 20)));
+    CHECK(!IsValue(L"width", Repeat(L"calc(", 40) + L"1em" + Repeat(L")", 40), &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"calc(" + Repeat(L"(", 200000) + L"1em" + Repeat(L")", 200000) + L")", &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"width", Repeat(L"min(", 200000) + L"1em" + Repeat(L")", 200000), &why) && why.find(L"deeply") != std::wstring::npos);
+    // A sum or a product is as deep a tree as it is long.
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 200) + L")"));
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 300) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 200000) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"opacity", L"calc(1" + Repeat(L" * 1", 200000) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"min(" + Repeat(L"1em, ", 200000) + L"1em)", &why) && why.find(L"too many") != std::wstring::npos);
+    // As far as each may go, and one further.
+    CHECK(IsValue(L"width", Repeat(L"calc(", kMaxCalcDepth) + L"1em" + Repeat(L")", kMaxCalcDepth)));
+    CHECK(!IsValue(L"width", Repeat(L"calc(", kMaxCalcDepth + 1) + L"1em" + Repeat(L")", kMaxCalcDepth + 1)));
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", kMaxCalcValues - 1) + L")"));
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", kMaxCalcValues) + L")"));
+    CHECK(IsValue(L"color", Repeat(L"color-mix(in srgb, ", kMaxMixDepth) + L"red" + Repeat(L", blue)", kMaxMixDepth)));
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", kMaxMixDepth + 1) + L"red" + Repeat(L", blue)", kMaxMixDepth + 1)));
+    // Each calc() of a value is counted for itself.
+    const std::wstring sum = L"calc(1em" + Repeat(L" + 1px", 200) + L")";
+    CHECK(IsValue(L"margin", sum + L" " + sum + L" " + sum + L" " + sum));
+    CHECK(IsValue(L"color", Repeat(L"color-mix(in srgb, ", 6) + L"red" + Repeat(L", blue)", 6)));
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", 12) + L"red" + Repeat(L", blue)", 12), &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", 100000) + L"red" + Repeat(L", blue)", 100000), &why) &&
+          why.find(L"deeply") != std::wstring::npos);
+    // The same in a sheet, which is where a component writes them.
+    CHECK(Refusal(L".a { width: calc(" + Repeat(L"(", 200000) + L"1em" + Repeat(L")", 200000) + L") }").find(L"deeply") != std::wstring::npos);
+    CHECK(Refusal(L".a { color: " + Repeat(L"color-mix(in srgb, ", 100000) + L"red" + Repeat(L", blue)", 100000) + L" }").find(L"deeply") !=
+          std::wstring::npos);
+}
+
 TEST(css_refuses_what_it_does_not_support_where_it_is_written) {
     int line = 0;
     CHECK(Refusal(L".a { color: red }\n.b { float: left }", &line).find(L"float") != std::wstring::npos && line == 2);

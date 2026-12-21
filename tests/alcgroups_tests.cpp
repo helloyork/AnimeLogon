@@ -882,6 +882,19 @@ TEST(AlcGroupsAPlateFollowsTheMaterialOfItsTheme) {
         CHECK(alc::EffectiveText(*edge, {{key, L"light"}}, *edges) == L"light");
         CHECK(alc::IsValue(*edges, alc::EffectiveText(*edge, liquid, *edges)));
     }
+    // A shape written to follow a plate's fill, its own or another's, takes no material and ends: asking what the
+    // shape is does not ask for the theme's material again.
+    for (const wchar_t *shaped : {L"<backdrop opacity=\"1\" shape={Settings.backdrop.fill} fill=\"acrylic\"/>",
+                                  L"<backdrop opacity=\"1\" without=\"shape\" shape={Settings.backdrop.fill} fill=\"acrylic\"/>",
+                                  L"<backdrop opacity=\"1\" shape={Settings.other.fill} fill=\"acrylic\"/>"
+                                  L"<backdrop id=\"other\" opacity=\"1\" shape={Settings.backdrop.fill} fill=\"acrylic\"/>"}) {
+        const auto looped = of(shaped);
+        CHECK(looped != nullptr);
+        if (!looped) continue;
+        CHECK(has(looped, liquid) == L"acrylic" && !follows(looped, liquid));
+        CHECK(has(looped, {{key, L"liquid"}, {L"backdrop.shape", L"plate"}}) == L"liquid" || !looped->FindSetting(L"backdrop.shape"));
+        CHECK(!Render(looped, liquid).panels.empty());
+    }
     // The component takes the theme's material among its values, and a material only.
     skin::Skin skin;
     skin.format2 = plate;

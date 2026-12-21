@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cfloat>
 #include <cmath>
+#include <exception>
 #include <functional>
 #include <map>
 #include <utility>
@@ -343,19 +344,28 @@ public:
 
     // Lays out the panel's boxes; false when nothing reads.
     Item *Run(const skin::Box &root, float available) {
-        root_ = Element(root, true);
-        if (!root_) return nullptr;
-        // A panel without a width of its own is as wide as what it holds, laid out on as few lines as
-        // it takes (as an absolutely positioned box whose width is auto, at its widest): one wider
-        // than the display is drawn smaller as a whole (BuildBoxes) rather than wrapped. A width it
-        // writes in percent is of the room between its margins.
-        const float owner = root.style.width.kind == Length::Kind::Auto || available <= 0 ? YGUndefined : available;
-        YGNodeCalculateLayout(root_->node, owner, YGUndefined, YGDirectionLTR);
-        // Lengths that add a percentage to something else (calc(100% - 2em)) are known only now
-        // that what they are percentages of is: set them and lay out again.
-        if (Resolve(*root_, nullptr)) YGNodeCalculateLayout(root_->node, owner, YGUndefined, YGDirectionLTR);
-        Place(*root_, 0.0f, 0.0f);
-        return root_.get();
+        // Yoga throws where a size it worked out is no number: styles can write lengths that are each a number
+        // and together are not (a padding and a margin of percentages so large that one comes to infinity
+        // and the other to its opposite). Such a panel has no layout, like one that holds nothing that reads,
+        // and is not drawn; nothing above here expects an exception, which would end the program.
+        try {
+            root_ = Element(root, true);
+            if (!root_) return nullptr;
+            // A panel without a width of its own is as wide as what it holds, laid out on as few lines as
+            // it takes (as an absolutely positioned box whose width is auto, at its widest): one wider
+            // than the display is drawn smaller as a whole (BuildBoxes) rather than wrapped. A width it
+            // writes in percent is of the room between its margins.
+            const float owner = root.style.width.kind == Length::Kind::Auto || available <= 0 ? YGUndefined : available;
+            YGNodeCalculateLayout(root_->node, owner, YGUndefined, YGDirectionLTR);
+            // Lengths that add a percentage to something else (calc(100% - 2em)) are known only now
+            // that what they are percentages of is: set them and lay out again.
+            if (Resolve(*root_, nullptr)) YGNodeCalculateLayout(root_->node, owner, YGUndefined, YGDirectionLTR);
+            Place(*root_, 0.0f, 0.0f);
+            return root_.get();
+        } catch (const std::exception &) {
+            root_.reset();
+            return nullptr;
+        }
     }
 
     const Units &units() const { return u_; }
@@ -3584,9 +3594,13 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         if (cut.right > cut.left && cut.bottom > cut.top) ink = cut;
     }
     const float offsetX = std::round(border - ink.left), offsetY = std::round(border - ink.top);
-    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)std::ceil(ink.right - ink.left + 2 * border), (UINT32)std::ceil(ink.bottom - ink.top + 2 * border));
+    // What the panel covers may have come out as no number, or as larger than any bitmap is: neither is made a
+    // whole number of pixels, and the panel is then not drawn.
+    const float wide = std::ceil(ink.right - ink.left + 2 * border), tall = std::ceil(ink.bottom - ink.top + 2 * border);
+    if (!(wide >= 1.0f && wide <= 65536.0f && tall >= 1.0f && tall <= 65536.0f)) return false;
+    const D2D1_SIZE_U size = D2D1::SizeU((UINT32)wide, (UINT32)tall);
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (size.width == 0 || size.height == 0 || FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.text))) return false;
+    if (FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.text))) return false;
     const D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(offsetX, offsetY);
     auto image = [this](const std::wstring &asset, float scale) { return Drawn(asset, scale); };
     auto own = [this](const std::wstring &asset) { return NaturalSize(asset); };
