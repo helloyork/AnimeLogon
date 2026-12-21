@@ -2,7 +2,9 @@
 
 #include <windows.h>
 #include <knownfolders.h>
+#include <mmdeviceapi.h>
 #include <shlobj.h>
+#include <wrl/client.h>
 
 #include <cmath>
 #include <string>
@@ -26,6 +28,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/instance.h"
 #include "animelogon/live.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/log.h"
 #include "animelogon/mediasessions.h"
@@ -287,6 +290,31 @@ private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
 };
 
+// This person's default output (animelogon/liveoutput.h): the endpoint id Windows gives them for
+// eRender and eConsole, empty when they have none. Asked here, in their own process and as them, so
+// that the lock screen, which runs as SYSTEM, never has to take on their identity to ask. One
+// enumerator is kept, and made again when asking it fails (the audio service restarted).
+class DefaultOutput {
+public:
+    std::wstring Now() {
+        if (!en_ && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&en_))))
+            return {};
+        Microsoft::WRL::ComPtr<IMMDevice> device;
+        const HRESULT hr = en_->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+        LPWSTR id = nullptr;
+        if (FAILED(hr) || FAILED(device->GetId(&id)) || !id) {
+            if (hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) en_.Reset();  // not merely no output at all
+            return {};
+        }
+        std::wstring out = id;
+        CoTaskMemFree(id);
+        return out;
+    }
+
+private:
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en_;
+};
+
 // Carries out what the lock screen asked of what plays, with Windows' media controls, on the session
 // it shows (Picker): true when the app took it.
 bool Carry(const GlobalSystemMediaTransportControlsSession &session, const alc::MediaAction &a) {
@@ -438,6 +466,11 @@ int RunAgent() {
     SessionReader sessionReader;
     sessiondata::SessionData sessionNow;
     bool sessionSent = false;
+    // This person's default output, looked at each tick and sent as it changes and again after the
+    // link broke, so that it is current when the screen is locked (liveoutput.h).
+    DefaultOutput defaultOutput;
+    std::wstring outputNow;
+    bool outputSent = false;
     ALOG(L"agent: started");
     for (;;) {
         // The sign-in background: the person's lock screen picture follows the theme shown.
@@ -561,6 +594,22 @@ int RunAgent() {
                 ALOG(L"agent: cannot reach the service");
                 connected = false;
                 sessionSent = false;
+            }
+        }
+        live::Output output;
+        output.device = defaultOutput.Now();
+        if (!live::IsEndpointId(output.device)) output.device.clear();
+        if (!connected) {
+            outputSent = false;
+        } else if (!outputSent || output.device != outputNow) {
+            if (pipe.Send(live::SerializeOutput(output, false))) {
+                ALOG(L"agent: sent the default output: %s", output.device.empty() ? L"none" : output.device.c_str());
+                outputSent = true;
+                outputNow = output.device;
+            } else {
+                ALOG(L"agent: cannot reach the service");
+                connected = false;
+                outputSent = false;
             }
         }
         // Until the next tick, what the lock screen asks: everything it has asked by now, carried out in
