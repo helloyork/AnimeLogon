@@ -109,6 +109,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_rig.cpp
         src/host_stage.cpp
         src/host_steam.cpp
+        src/host_themes.cpp
         src/library.cpp
         src/livepanels.cpp
         src/livestage.cpp
