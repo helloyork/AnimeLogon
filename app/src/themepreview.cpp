@@ -67,7 +67,7 @@ constexpr WORD kHour = 10, kMinute = 8;
 // The clip shows the components coming in and then this long with everything in place, and lasts
 // from kClipMin to kClipMax seconds.
 constexpr double kClipAfter = 4.0, kClipMin = 6.0, kClipMax = 12.0;
-// The sound comes in as the logon screen brings it in (overlay.cpp kFadeSeconds), and goes out over
+// The sound comes in as the logon screen brings it in (overlaylive.h kFadeSeconds), and goes out over
 // the clip's last half second rather than stopping short.
 constexpr double kSoundIn = 0.5, kSoundOut = 0.5;
 // The cover's components are drawn this long after they came up, so that what eases or comes in on

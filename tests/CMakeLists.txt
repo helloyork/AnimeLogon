@@ -63,6 +63,11 @@ target_sources(animelogon_tests PRIVATE webwalls_tests.cpp ${PROJECT_SOURCE_DIR}
                                         ${PROJECT_SOURCE_DIR}/overlay/src/wallhealth.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_web_host)
 add_dependencies(animelogon_tests web)
+# HDR video wallpapers: video.exe in its sandbox and the parent's side.
+target_sources(animelogon_tests PRIVATE video_tests.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_HDR_CLIPS_DIR=L\"${PROJECT_SOURCE_DIR}/tests/media\"")
+target_link_libraries(animelogon_tests PRIVATE animelogon_video_host)
+add_dependencies(animelogon_tests video)
 # Scene textures: the file format, and the encoder the sandboxed renderer runs at import, on WARP.
 target_sources(animelogon_tests PRIVATE texture_tests.cpp ${PROJECT_SOURCE_DIR}/scene/src/texencode.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/scene/src)

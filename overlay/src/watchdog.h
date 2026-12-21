@@ -1,5 +1,5 @@
 // The overlay's watchdog: the rule that decides the main thread is stuck. No threads here, so it
-// is tested directly; overlay.cpp runs it on a thread of its own every half second.
+// is tested directly; overlaywatchdog.cpp runs it on a thread of its own every half second.
 //
 // The main thread beats (writes the tick count) at every step while it is timed. A thread that
 // has not beaten for longer than its limit is stuck, and the process is ended so the screen goes

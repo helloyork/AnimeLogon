@@ -1,6 +1,6 @@
 // How an overlay's ending went, as the launcher sees it from outside (launcher.cpp).
 //
-// The overlay's watchdog takes the screen off and ends its own process (overlay.cpp, screenoff.h),
+// The overlay's watchdog takes the screen off and ends its own process (overlaywatchdog.cpp, screenoff.h),
 // after which nothing of the overlay runs to say what happens next. Windows still has to let its
 // threads go -- one waiting inside the graphics driver goes only when that wait returns -- and then
 // its memory and handles, which on a graphics card far behind took 10 and 29 s in a virtual machine.

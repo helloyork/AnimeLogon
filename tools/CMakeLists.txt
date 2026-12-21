@@ -172,3 +172,10 @@ animelogon_add_executable(setup_preview WIN32 LOCALES
 set_target_properties(setup_preview PROPERTIES WIN32_EXECUTABLE OFF)
 # The installer's list of what it installs (installer/CMakeLists.txt).
 target_include_directories(setup_preview PRIVATE ${ANIMELOGON_PAYLOAD_INCLUDE})
+
+# video.exe's parent on this machine: the sandboxed HDR video decoder started, frames taken and timed,
+# the first one written as a PNG.
+add_executable(video_probe video_probe.cpp)
+target_include_directories(video_probe PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+target_link_libraries(video_probe PRIVATE animelogon_video_host ole32 windowscodecs)
+add_dependencies(video_probe video)
