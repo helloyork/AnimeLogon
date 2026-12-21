@@ -10,6 +10,11 @@ animelogon_add_executable(overlay
         src/overlayrotation.cpp
         src/overlaymusic.cpp
         src/overlayparked.cpp
+        src/overlaylive.cpp
+        src/overlaylivewallpapers.cpp
+        src/overlaylivecomponents.cpp
+        src/overlayliveturn.cpp
+        src/overlayliveframe.cpp
         src/presenter.cpp
         src/player.cpp
         src/audio.cpp
