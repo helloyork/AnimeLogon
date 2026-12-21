@@ -97,6 +97,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_effects.cpp
         src/host_feed.cpp
         src/host_frames.cpp
+        src/host_import.cpp
         src/host_lock.cpp
         src/host_page.cpp
         src/host_presets.cpp
