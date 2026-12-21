@@ -1,4 +1,7 @@
+// The settings window (host.h): its life cycle and its window messages, and what the icon asks of it.
+// The rest of Host is in host_*.cpp; what those files share is in host_shared.h.
 #include "host.h"
+#include "host_shared.h"
 #include "sceneimport.h"
 #include "webimport.h"
 
@@ -83,67 +86,19 @@ namespace app {
 
 namespace {
 
-constexpr wchar_t kOrigin[] = L"https://animelogon.invalid/";
 // The wallpaper store, read-only, so the page can play a video wallpaper itself.
 constexpr wchar_t kWallpaperHost[] = L"wallpapers.animelogon.invalid";
-constexpr UINT kImportProgress = WM_APP + 10;
-constexpr UINT kImportDone = WM_APP + 11;
-constexpr UINT kPageMessage = WM_APP + 12;
-constexpr UINT kWorkshopFound = WM_APP + 13;
-constexpr UINT kReveal = WM_APP + 14;  // the icon asked: the window comes forward
-constexpr UINT kReread = WM_APP + 15;  // the icon changed settings.ini
-constexpr UINT kExportDone = WM_APP + 17;
-constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
-constexpr UINT kDiagnosticsDone = WM_APP + 22;
-constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
-constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
-constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has its answer (updates.h)
-constexpr UINT kDiscoverDone = WM_APP + 26;  // discover.json has been read, or could not be (updates.h)
+
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
-// The window's timers: the one that lets go of idle scene previews, the one that reads the
-// displays again once a change of them has settled (Windows says so several times in a row), and
-// the one that posts held messages again once no change waits for its prompt (Host::Hold), and
-// the one that closes the window when the page has not answered that it may close (WM_CLOSE), and the
-// one that starts the browser again when the app's last one was still closing (StartBrowser).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3, kCloseTimer = 4, kBrowserTimer = 5;
-// How long that one may take to close.
-constexpr ULONGLONG kBrowserWaitMs = 10000;
 
-// A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
-// play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
-std::wstring WorkshopHost(size_t folder) { return L"r" + std::to_wstring(folder) + L".workshop.animelogon.invalid"; }
+// How long the browser of the app's last start, still closing, is waited for (StartBrowser).
+constexpr ULONGLONG kBrowserWaitMs = 10000;
 
 // A command line for the elevated helper is kept short; installing more packages than fit on one
 // takes another line, on the same helper and with no further prompt.
 constexpr size_t kMaxElevatedArgs = 2000;
-
-// A file dialog's list of filters, as OPENFILENAME takes it: each name, then its patterns.
-std::wstring Filters(std::initializer_list<std::pair<std::wstring, const wchar_t *>> entries) {
-    std::wstring out;
-    for (const auto &[name, patterns] : entries) {
-        out += name;
-        out += L'\0';
-        out += patterns;
-        out += L'\0';
-    }
-    out += L'\0';
-    return out;
-}
-
-// The same, for the types of what is imported (importable.h), named in the page's language.
-std::wstring FiltersOf(const std::vector<importable::Filter> &entries) {
-    std::wstring out;
-    for (const importable::Filter &f : entries) {
-        out += i18n::Tr(f.name);
-        out += L'\0';
-        out += f.patterns;
-        out += L'\0';
-    }
-    out += L'\0';
-    return out;
-}
 
 // What each kind takes, as the page lists it: extensions without the dot.
 template <size_t N>
@@ -151,21 +106,6 @@ void Extensions(json::Writer &w, const wchar_t *key, const wchar_t *const (&exte
     w.Key(key).BeginArray();
     for (const wchar_t *e : extensions) w.String(e);
     w.EndArray();
-}
-
-std::wstring PickFile(HWND owner, const wchar_t *filter, const wchar_t *extension, bool save,
-                      const std::wstring &suggested) {
-    wchar_t buf[MAX_PATH * 4] = L"";
-    wcsncpy_s(buf, suggested.c_str(), _TRUNCATE);
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter;
-    ofn.lpstrFile = buf;
-    ofn.nMaxFile = ARRAYSIZE(buf);
-    ofn.lpstrDefExt = extension;
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    return (save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn)) ? std::wstring(buf) : std::wstring();
 }
 
 // Files picked to open, any number at once: each one's full path, none when nothing was picked.
@@ -188,23 +128,11 @@ std::vector<std::wstring> PickFiles(HWND owner, const wchar_t *filter) {
     return paths;
 }
 
-// A name as a file name: the characters Windows does not allow become underscores.
-std::wstring FileNameFor(const std::wstring &name) {
-    std::wstring out;
-    for (wchar_t c : name) out += (c < 0x20 || wcschr(L"\\/:*?\"<>|", c)) ? L'_' : c;
-    return out.empty() ? i18n::Tr("theme.file_name") : out;
-}
-
 std::wstring FileStem(const std::wstring &path) {
     const size_t slash = path.find_last_of(L"\\/");
     std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
     const size_t dot = name.find_last_of(L'.');
     return dot == std::wstring::npos ? name : name.substr(0, dot);
-}
-
-bool EndsWith(const std::wstring &text, const wchar_t *suffix) {
-    const size_t n = wcslen(suffix);
-    return text.size() >= n && _wcsicmp(text.c_str() + text.size() - n, suffix) == 0;
 }
 
 // The entries of themes\ by id, loadable or not.
@@ -220,38 +148,12 @@ std::set<std::wstring> InstalledThemeIds() {
     return ids;
 }
 
-bool WriteBytes(const std::wstring &path, const std::string &bytes) {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD wrote = 0;
-    const bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
-    return CloseHandle(h) && ok;
-}
-
 // Whether apps are set to dark in Settings > Personalisation > Colours.
 bool AppsDark() {
     DWORD light = 1, size = sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
     return light == 0;
-}
-
-// One query parameter of a request's URI, or empty.
-std::wstring Param(const std::wstring &query, const wchar_t *name) {
-    const std::wstring key = std::wstring(name) + L"=";
-    size_t at = 0;
-    while (at < query.size()) {
-        size_t end = query.find(L'&', at);
-        if (end == std::wstring::npos) end = query.size();
-        if (query.compare(at, key.size(), key) == 0) return query.substr(at + key.size(), end - at - key.size());
-        at = end + 1;
-    }
-    return L"";
-}
-
-UINT ParamSize(const std::wstring &query, const wchar_t *name, UINT fallback, UINT most) {
-    const UINT v = (UINT)wcstoul(Param(query, name).c_str(), nullptr, 10);
-    return v ? std::min(v, most) : fallback;
 }
 
 // Whether `ref` names an installed video wallpaper.
@@ -267,12 +169,6 @@ bool IsPlugin(const Library &library, const std::wstring &ref) {
     return false;
 }
 
-bool IsWeb(const Library &library, const std::wstring &ref) {
-    for (const WallpaperInfo &w : library.wallpapers())
-        if (w.id == ref) return w.kind == WallpaperKind::Web;
-    return false;
-}
-
 // What the clock says now, in the words the logon screen will use.
 std::wstring ClockNow(const ClockStyle &style) {
     SYSTEMTIME now{};
@@ -283,41 +179,6 @@ std::wstring ClockNow(const ClockStyle &style) {
     if (!ampm.empty()) text += L" " + ampm;
     if (!date.empty()) text += L" · " + date;
     return text;
-}
-
-// The name Windows' sign-in screen shows for the person running this window: their full name
-// when the account has one, else the account name.
-std::wstring AccountName() {
-    wchar_t name[256];
-    ULONG size = ARRAYSIZE(name);
-    if (GetUserNameExW(NameDisplay, name, &size) && name[0]) return name;
-    DWORD plain = ARRAYSIZE(name);
-    return GetUserNameW(name, &plain) ? name : L"";
-}
-
-// The file of their account picture as the sign-in screen draws it (192 px), or empty when they
-// have none and Windows draws its default one.
-std::wstring AccountPicture() {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return L"";
-    BYTE buffer[256];
-    DWORD size = 0;
-    std::wstring sid;
-    if (GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &size)) {
-        wchar_t *text = nullptr;
-        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer)->User.Sid, &text)) {
-            sid = text;
-            LocalFree(text);
-        }
-    }
-    CloseHandle(token);
-    if (sid.empty()) return L"";
-    wchar_t file[MAX_PATH];
-    DWORD bytes = sizeof(file);
-    const std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\" + sid;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"Image192", RRF_RT_REG_SZ, nullptr, file, &bytes) != ERROR_SUCCESS)
-        return L"";
-    return GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES ? L"" : file;
 }
 
 // Where the window was when it was last closed, so that it opens there again: per person, and apart
@@ -433,46 +294,6 @@ std::vector<MonitorInfo> SandboxDisplays() {
     return list;
 }
 
-// How a tilted panel is seen (tilt.h View), in the picture's pixels: its plane (a, b, d, e, g, h), the middle
-// that is told about, how far it is moved.
-void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
-    if (!tilt) return;
-    w.Key(L"tilt").BeginArray();
-    const tilt::Plane &p = tilt->plane;
-    for (const double v : {p.a, p.b, p.d, p.e, p.g, p.h, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
-    w.EndArray();
-}
-
-// One piece of a component's glass for the page (pictures.h Glass), in the picture's pixels: its
-// instance, its box and corners, how visible it is, its filter as CSS, and its bevel's width, bend and split.
-void WriteGlass(json::Writer &w, const Glass &g) {
-    w.BeginObject().Member(L"instance", g.instance).Member(L"screen", (int)g.screen);
-    w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
-    w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
-    w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
-    if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
-    WriteTilt(w, g.tilt);
-    if (g.lens) w.Key(L"lens").BeginArray().Number((double)g.lens.width).Number((double)g.lens.bend).Number((double)g.lens.split).EndArray();
-    w.Member(L"filter", g.filter).EndObject();
-}
-
-// What covers the components the page draws itself, by instance (Host::Covers); nothing when nothing does.
-void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &covers) {
-    if (covers.empty()) return;
-    w.Key(L"covers").BeginObject();
-    for (const auto &[instance, address] : covers) w.Member(instance, address);
-    w.EndObject();
-}
-
-// Where the wallpaper is divided at its layers (parts.h): into how many `pieces` over the lowest part, and how many of
-// them lie under each component that is shown, its place in `levels`.
-void WriteLevels(json::Writer &w, const Division &division, const theme::Theme &t) {
-    w.Member(L"pieces", (int)division.cuts.size()).Key(L"levels").BeginObject();
-    for (size_t n = 0; division.any() && n < t.components.size(); ++n)
-        if (t.components[n].visible) w.Member(t.components[n].id, (int)division.LevelOf(n));
-    w.EndObject();
-}
-
 // What a picture of one component over nothing is to be laid over the page's wallpaper with, as a header
 // (X-Part-Blend: CSS's mix-blend-mode), where that is not as any picture is.
 std::wstring BlendHeader(skin::Blend blend) {
@@ -493,6 +314,158 @@ std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT hei
 }
 
 }  // namespace
+
+// Declared in host_shared.h, which says what each does.
+namespace hostshared {
+
+std::wstring WorkshopHost(size_t folder) { return L"r" + std::to_wstring(folder) + L".workshop.animelogon.invalid"; }
+
+std::wstring Filters(std::initializer_list<std::pair<std::wstring, const wchar_t *>> entries) {
+    std::wstring out;
+    for (const auto &[name, patterns] : entries) {
+        out += name;
+        out += L'\0';
+        out += patterns;
+        out += L'\0';
+    }
+    out += L'\0';
+    return out;
+}
+
+std::wstring FiltersOf(const std::vector<importable::Filter> &entries) {
+    std::wstring out;
+    for (const importable::Filter &f : entries) {
+        out += i18n::Tr(f.name);
+        out += L'\0';
+        out += f.patterns;
+        out += L'\0';
+    }
+    out += L'\0';
+    return out;
+}
+
+std::wstring PickFile(HWND owner, const wchar_t *filter, const wchar_t *extension, bool save,
+                      const std::wstring &suggested) {
+    wchar_t buf[MAX_PATH * 4] = L"";
+    wcsncpy_s(buf, suggested.c_str(), _TRUNCATE);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = ARRAYSIZE(buf);
+    ofn.lpstrDefExt = extension;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return (save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn)) ? std::wstring(buf) : std::wstring();
+}
+
+std::wstring FileNameFor(const std::wstring &name) {
+    std::wstring out;
+    for (wchar_t c : name) out += (c < 0x20 || wcschr(L"\\/:*?\"<>|", c)) ? L'_' : c;
+    return out.empty() ? i18n::Tr("theme.file_name") : out;
+}
+
+bool EndsWith(const std::wstring &text, const wchar_t *suffix) {
+    const size_t n = wcslen(suffix);
+    return text.size() >= n && _wcsicmp(text.c_str() + text.size() - n, suffix) == 0;
+}
+
+bool WriteBytes(const std::wstring &path, const std::string &bytes) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+    return CloseHandle(h) && ok;
+}
+
+std::wstring Param(const std::wstring &query, const wchar_t *name) {
+    const std::wstring key = std::wstring(name) + L"=";
+    size_t at = 0;
+    while (at < query.size()) {
+        size_t end = query.find(L'&', at);
+        if (end == std::wstring::npos) end = query.size();
+        if (query.compare(at, key.size(), key) == 0) return query.substr(at + key.size(), end - at - key.size());
+        at = end + 1;
+    }
+    return L"";
+}
+
+UINT ParamSize(const std::wstring &query, const wchar_t *name, UINT fallback, UINT most) {
+    const UINT v = (UINT)wcstoul(Param(query, name).c_str(), nullptr, 10);
+    return v ? std::min(v, most) : fallback;
+}
+
+bool IsWeb(const Library &library, const std::wstring &ref) {
+    for (const WallpaperInfo &w : library.wallpapers())
+        if (w.id == ref) return w.kind == WallpaperKind::Web;
+    return false;
+}
+
+std::wstring AccountName() {
+    wchar_t name[256];
+    ULONG size = ARRAYSIZE(name);
+    if (GetUserNameExW(NameDisplay, name, &size) && name[0]) return name;
+    DWORD plain = ARRAYSIZE(name);
+    return GetUserNameW(name, &plain) ? name : L"";
+}
+
+std::wstring AccountPicture() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return L"";
+    BYTE buffer[256];
+    DWORD size = 0;
+    std::wstring sid;
+    if (GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &size)) {
+        wchar_t *text = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer)->User.Sid, &text)) {
+            sid = text;
+            LocalFree(text);
+        }
+    }
+    CloseHandle(token);
+    if (sid.empty()) return L"";
+    wchar_t file[MAX_PATH];
+    DWORD bytes = sizeof(file);
+    const std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\" + sid;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), L"Image192", RRF_RT_REG_SZ, nullptr, file, &bytes) != ERROR_SUCCESS)
+        return L"";
+    return GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES ? L"" : file;
+}
+
+void WriteTilt(json::Writer &w, const std::optional<tilt::View> &tilt) {
+    if (!tilt) return;
+    w.Key(L"tilt").BeginArray();
+    const tilt::Plane &p = tilt->plane;
+    for (const double v : {p.a, p.b, p.d, p.e, p.g, p.h, tilt->middle.x, tilt->middle.y, tilt->shift.x, tilt->shift.y}) w.Number(v);
+    w.EndArray();
+}
+
+void WriteGlass(json::Writer &w, const Glass &g) {
+    w.BeginObject().Member(L"instance", g.instance).Member(L"screen", (int)g.screen);
+    w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
+    w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
+    w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
+    if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
+    WriteTilt(w, g.tilt);
+    if (g.lens) w.Key(L"lens").BeginArray().Number((double)g.lens.width).Number((double)g.lens.bend).Number((double)g.lens.split).EndArray();
+    w.Member(L"filter", g.filter).EndObject();
+}
+
+void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &covers) {
+    if (covers.empty()) return;
+    w.Key(L"covers").BeginObject();
+    for (const auto &[instance, address] : covers) w.Member(instance, address);
+    w.EndObject();
+}
+
+void WriteLevels(json::Writer &w, const Division &division, const theme::Theme &t) {
+    w.Member(L"pieces", (int)division.cuts.size()).Key(L"levels").BeginObject();
+    for (size_t n = 0; division.any() && n < t.components.size(); ++n)
+        if (t.components[n].visible) w.Member(t.components[n].id, (int)division.LevelOf(n));
+    w.EndObject();
+}
+
+}  // namespace hostshared
 
 std::vector<MonitorInfo> Host::Displays() {
     std::vector<MonitorInfo> made = SandboxDisplays();
@@ -1893,9 +1866,6 @@ int Numbers(const std::wstring &text, int *out, int most) {
 
 // A length in ten-thousandths of `whole` pixels, in pixels.
 int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
-
-// SharedFrame's: the body is JSON saying where in the shared memory the frame is.
-constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
 
 // The header a request for a picture carries when the page takes a large body through shared memory
 // (Host::ShareMemory), and how large a body goes so: below it, a response's body passes quickly enough.
