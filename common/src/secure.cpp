@@ -579,40 +579,6 @@ bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why) {
     return ok;
 }
 
-HANDLE OpenHeldDirectory(const std::wstring &dir, std::wstring *why) {
-    // No FILE_SHARE_DELETE: renaming the directory away needs DELETE on it, which this handle shuts out.
-    HANDLE d = CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (d == INVALID_HANDLE_VALUE) {
-        const DWORD e = GetLastError();
-        *why = IsMissing(e) ? std::wstring(L"does not exist") : L"cannot be opened (" + std::to_wstring(e) + L")";
-        SetLastError(e);
-        return INVALID_HANDLE_VALUE;
-    }
-    BY_HANDLE_FILE_INFORMATION fi{};
-    PSID owner = nullptr;
-    PACL dacl = nullptr;
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    std::wstring who;
-    bool ok = false;
-    if (!GetFileInformationByHandle(d, &fi)) *why = L"attributes unreadable (" + std::to_wstring(GetLastError()) + L")";
-    else if (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) *why = L"is a reparse point";
-    else if (!(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) *why = L"is not a directory";
-    else if (const DWORD e = GetSecurityInfo(d, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
-                                             nullptr, &dacl, nullptr, &sd);
-             e != ERROR_SUCCESS)
-        *why = L"security unreadable (" + std::to_wstring(e) + L")";
-    else if (!IsAdminClass(owner)) *why = L"is owned by " + SidText(owner);
-    else if (GrantsOutside(dacl, DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD | GENERIC_ALL, &who))
-        *why = L"lets " + who + L" delete or rename it, or change its permissions";
-    else ok = true;
-    if (sd) LocalFree(sd);
-    if (ok) return d;
-    CloseHandle(d);
-    SetLastError(ERROR_ACCESS_DENIED);
-    return INVALID_HANDLE_VALUE;
-}
-
 std::wstring ProcessUser(HANDLE process) {
     HANDLE token = nullptr;
     if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return {};

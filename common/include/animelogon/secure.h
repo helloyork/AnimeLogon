@@ -84,13 +84,6 @@ DWORD CopyInto(HANDLE source, const std::wstring &file,
 // any reparse point -- is deleted as a link, never what it leads to.
 DWORD RemoveTree(const std::wstring &dir);
 
-// Opens the directory `dir`, not following it if it is a link, when administrators hold it: it is
-// a directory, not a reparse point, SYSTEM, Administrators or TrustedInstaller own it, and no other
-// account may delete or rename it, delete what is in it or change its permissions. Others may still
-// add to it (as %ProgramData% lets them). The handle does not share delete, so while it is open the
-// name cannot be renamed away and replaced. INVALID_HANDLE_VALUE, with `why`, when not.
-HANDLE OpenHeldDirectory(const std::wstring &dir, std::wstring *why);
-
 // --- Writing into a folder somebody else controls, never through a link ------------------------
 //
 // For an elevated caller writing where another account may make, rename or replace names (its own

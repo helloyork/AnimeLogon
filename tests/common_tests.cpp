@@ -406,9 +406,6 @@ TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
     CHECK(after != INVALID_HANDLE_VALUE && !SameFile(before, after));
     CHECK(GetFileAttributesW((dir + L"\\planted.txt").c_str()) == INVALID_FILE_ATTRIBUTES);
     std::wstring why;
-    HANDLE held = secure::OpenHeldDirectory(dir, &why);
-    CHECK(held != INVALID_HANDLE_VALUE);
-    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
     CHECK(secure::IsTrustedDirectory(dir, &why));
     // Nothing set aside is left beside it, and what the junction in it led to is untouched.
     WIN32_FIND_DATAW f;
