@@ -441,11 +441,13 @@ private:
     // One of a component's secrets, written or emptied; the page never gets a value back.
     void FeedSecret(const json::Value &m);
     void FeedLock(bool locked);
-    // Opens this window again with an administrator's rights, at the Feed page, and closes this one;
-    // tells the page when it does not (cancelled at the prompt, or busy).
-    void FeedOpenElevated();
+    // Asks an administrator to approve opening the locked Feed page in this window, on the elevated
+    // helper's prompt; tells the page whether it may (declined, not approved, or busy: it may not).
+    void FeedApprove();
     void SendFeedGate(bool opened);
     bool FeedLocked() const;
+    // Whether this window opens the Feed page though it is locked: a sandbox's, one run elevated, or
+    // one an administrator approved it in (feedApproved_).
     bool FeedElevated() const;
     // Gives the previews (skin::UsePreviewStores) the stores in feedCache_.
     void UseFeedStores();
@@ -1098,6 +1100,8 @@ private:
     std::unique_ptr<steam::Client> steam_;
     // The components' stores the previews draw with (host_feed.cpp).
     feeddata::Cache feedCache_;
+    // An administrator has approved opening the locked Feed page in this window (FeedApprove).
+    bool feedApproved_ = false;
     std::map<long long, SteamRequest> steamWaiting_;
     std::wstring steamState_;                     // the last status: ok, not_running...
     bool steamItemsAsked_ = false, steamItemsAgain_ = false;

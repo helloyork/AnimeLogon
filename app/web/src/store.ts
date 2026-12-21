@@ -552,8 +552,8 @@ export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
 export function setTab(tab: Tab) {
   // The Editor has none of the other pages: they come up in the first window.
   if (EDITOR && tab !== 'mine') return send('showMain', { what: tab });
-  // The Feed page, locked by an administrator, opens only in a window with an administrator's
-  // rights: this one asks to open itself again with them, and stays where it is if that is refused.
+  // The Feed page, locked by an administrator, opens only once an administrator approves: the
+  // native side asks, and this window stays where it is if that is declined (feedGate).
   if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });

@@ -1,7 +1,11 @@
 // What the installer registers so that a double click on an .altheme file opens AnimeLogon, and
 // what the uninstaller takes away, against HKLM\Software\Classes kept in memory; and how the settings
-// app reads its command line, the file to import among it.
+// app reads its command line, the file to import among it, and what it does with its environment when
+// it runs elevated.
 #include "check.h"
+
+#include <windows.h>
+#include <shellapi.h>
 
 #include <cwctype>
 #include <iterator>
@@ -11,6 +15,7 @@
 
 #include "arguments.h"
 #include "assoc.h"
+#include "unelevated.h"
 
 namespace {
 
@@ -305,7 +310,7 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--editor", L"--show", L"lock"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--editor", L"--tray"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--editor", L"D:\\a.altheme"}, &a) == app::Role::Unrecognized);
-    // The window opening itself again with an administrator's rights, at the locked Feed page.
+    // A window started with an administrator's rights starting itself again without them, after it.
     CHECK(Read({L"--show", L"feed"}, &a) == app::Role::App && a.show == L"feed" && !a.after);
     CHECK(Read({L"--show", L"feed", L"--after", L"4242"}, &a) == app::Role::App && a.show == L"feed" && a.after == 4242);
     CHECK(Read({L"--after", L"4242", L"--sandbox", L"D:\\box"}, &a) == app::Role::App && a.after == 4242);
@@ -313,4 +318,71 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--after", L"12x"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--after"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--after", L"1", L"--after", L"2"}, &a) == app::Role::Unrecognized);
+}
+
+namespace {
+
+// A command line as the program started with it reads it back, after its name.
+std::vector<std::wstring> ArgsOfLine(const std::wstring &line) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW((L"\"C:\\Program Files\\AnimeLogon\\animelogon.exe\" " + line).c_str(), &argc);
+    std::vector<std::wstring> args = argv ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>();
+    if (argv) LocalFree(argv);
+    return args;
+}
+
+}  // namespace
+
+// Started with an administrator's rights, the window starts itself again without them: with each of
+// its arguments as they were, spaces, quotes and trailing backslashes too, and --after it, which keeps
+// the process started from doing the same again.
+TEST(AppStartedAgainKeepsItsArguments) {
+    const std::vector<std::vector<std::wstring>> lines = {
+        {},
+        {L"--show", L"feed:0123456789abcdef:default"},
+        {L"C:\\Users\\a b\\Downloads\\Rain \"night\".altheme"},
+        {L"--sandbox", L"D:\\tmp\\my box\\", L"--editor", L"--theme", L"0123456789abcdef"},
+        {L"--sandbox", L"D:\\box", L"D:\\x y\\Todo.alcomp"},
+        {L""},
+    };
+    for (const std::vector<std::wstring> &args : lines) {
+        app::Arguments before, after;
+        const app::Role role = Read(args, &before);
+        CHECK(role == app::Role::App && !before.after);
+        const std::wstring line = app::StartAgainLine(args, 4242);
+        std::vector<std::wstring> back = ArgsOfLine(line);
+        CHECK(back.size() == args.size() + 2 && back[back.size() - 2] == L"--after" && back.back() == L"4242");
+        CHECK(std::vector<std::wstring>(back.begin(), back.begin() + (std::ptrdiff_t)args.size()) == args);
+        CHECK(Read(back, &after) == app::Role::App && after.after == 4242);
+        CHECK(after.open == before.open && after.show == before.show && after.dir == before.dir && after.sandbox == before.sandbox &&
+              after.editor == before.editor && after.theme == before.theme && after.tray == before.tray);
+    }
+    // Started again once already: --after twice is not a command line the window takes.
+    app::Arguments again;
+    CHECK(Read(ArgsOfLine(app::StartAgainLine({L"--after", L"4242"}, 4343)), &again) == app::Role::Unrecognized);
+}
+
+// A window that goes on elevated after all starts its browser without any WEBVIEW2_* variable, in
+// whatever case it is written: those choose the browser that runs and the arguments it is given, and
+// an elevated process takes them from the person's own environment. Other variables stay.
+TEST(AnElevatedWindowForgetsTheBrowsersVariables) {
+    const auto has = [](const wchar_t *name) { return GetEnvironmentVariableW(name, nullptr, 0) != 0; };
+    CHECK(SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--remote-debugging-port=9222"));
+    CHECK(SetEnvironmentVariableW(L"webview2_browser_executable_folder", L"C:\\Users\\Public\\browser"));
+    CHECK(SetEnvironmentVariableW(L"WEBVIEW2", L"kept"));
+    CHECK(SetEnvironmentVariableW(L"ANIMELOGON_TEST_WEBVIEW2_", L"kept"));
+    const std::vector<std::wstring> gone = app::unelevated::ForgetBrowserVariables();
+    const auto named = [&](const wchar_t *name) {
+        for (const std::wstring &g : gone)
+            if (_wcsicmp(g.c_str(), name) == 0) return true;
+        return false;
+    };
+    CHECK(named(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") && named(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"));
+    CHECK(!has(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") && !has(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"));
+    for (const std::wstring &g : gone) CHECK(_wcsnicmp(g.c_str(), L"WEBVIEW2_", 9) == 0 && !has(g.c_str()));
+    CHECK(has(L"WEBVIEW2") && has(L"ANIMELOGON_TEST_WEBVIEW2_") && has(L"PATH"));
+    // Nothing left to take: nothing is.
+    CHECK(app::unelevated::ForgetBrowserVariables().empty());
+    SetEnvironmentVariableW(L"WEBVIEW2", nullptr);
+    SetEnvironmentVariableW(L"ANIMELOGON_TEST_WEBVIEW2_", nullptr);
 }

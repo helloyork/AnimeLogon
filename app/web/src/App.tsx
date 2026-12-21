@@ -72,7 +72,7 @@ function PageButton({ tab, name }: { tab: Tab; name: Key }) {
   const s = useStore();
   return (
     <button type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
-      {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
+      {/* Locked by an administrator, the Feed page opens only once an administrator approves. */}
       {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
       {t(name)}
     </button>
