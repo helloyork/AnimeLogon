@@ -24,7 +24,6 @@
 |---|---|
 | `skills/animelogon-components/`，包括其中的示例 | [MIT](../skills/animelogon-components/LICENSE) |
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
-| `skills/animelogon-plugins/` | [MIT](../skills/animelogon-plugins/LICENSE) |
 | 内置组件的源码 `common/components/*.alc` | AnimeLogon 的许可证，或组件 Agent Skill 的 MIT 许可证 |
 | `res/places/places.bin`，地点设置使用的地点列表 | [CC BY 4.0](../res/places/NOTICE.txt)，基于 [GeoNames](https://www.geonames.org/) 的数据 |
 | `res/examples/`，Editor 的示例 | [CC0 1.0](../res/examples/NOTICE.txt)，照片作者为 Brigitta Schneiter、CangemiY 和 Gabriel Santiago |
