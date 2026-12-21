@@ -217,7 +217,10 @@ void InstallWizard::OnClick(int id) {
         OpenAsDesktopUser(target.programs + L"\\animelogon.exe");
         Close(0);
         break;
-    case kLogs: ShellExecuteW(Hwnd(), L"open", animelogon::paths::LogDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+    // Through Explorer, as the person at the desktop, like every other window this program opens:
+    // a folder window this elevated process opened itself would browse, and open what it lists,
+    // as an administrator.
+    case kLogs: OpenAsDesktopUser(animelogon::paths::LogDir()); break;
     case kFinish: Close(0); break;
     case kCancel:
     case kClose: OnCloseRequest(); break;
