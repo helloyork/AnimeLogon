@@ -52,7 +52,7 @@ export interface Environment {
   gpuAuto: string;
   gpuWindows: 'none' | 'power_saving' | 'high_performance';
   // The Feed page: locked by an administrator (feed/FeedPage.tsx), and whether this window may open
-  // it anyway (it has an administrator's rights, or is a sandbox's).
+  // it without asking (an administrator approved it here, it runs elevated, or it is a sandbox's).
   feedLocked: boolean;
   elevated: boolean;
 }

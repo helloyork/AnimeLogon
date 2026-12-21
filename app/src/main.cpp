@@ -15,6 +15,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/instance.h"
 #include "animelogon/log.h"
+#include "animelogon/machine.h"
 #include "animelogon/paths.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
@@ -29,6 +30,7 @@
 #include "themepreview.h"
 #include "tray.h"
 #include "transcode.h"
+#include "unelevated.h"
 #include "webpreview.h"
 
 using namespace animelogon;
@@ -71,6 +73,11 @@ bool PrepareSandbox(const std::wstring &dir) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
+    // Every role, the elevated helper's among them, loads what it loads later by name from System32
+    // only, never from the folder it runs from or the current one. The DLLs it imports already come
+    // from there (/DEPENDENTLOADFLAG, cmake/AnimeLogon.cmake); the one it loads from its own folder,
+    // WebView2Loader.dll, is loaded by its full path (beside.h).
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const std::vector<std::wstring> args = argv ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>();
@@ -103,6 +110,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     case app::Role::App:
         break;
     }
+    // The window, or the Editor, started with an administrator's rights: it starts again as the person
+    // at the desktop, with the same arguments, and leaves (unelevated.h). Once started that way
+    // (--after), or with nothing to start it again through, it goes on elevated, but without the
+    // WEBVIEW2_* variables of its environment, which would otherwise choose its browser and the
+    // arguments it runs with. The icon has no browser.
+    if (!a.tray && machine::IsElevated()) {
+        wchar_t self[MAX_PATH * 2];
+        const DWORD n = GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+        if (!a.after && n && n < ARRAYSIZE(self) && !app::unelevated::ShellIsElevated() &&
+            app::unelevated::StartAsDesktopUser(self, app::StartAgainLine(args, GetCurrentProcessId())))
+            return 0;
+        app::unelevated::ForgetBrowserVariables();
+    }
     if (a.sandbox && !PrepareSandbox(a.dir)) return 2;
     // The language of the window or the icon and of everything they say: the person's choice, the
     // machine's, or Windows'. After the sandbox is known, which keeps a choice of its own.
@@ -111,7 +131,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     if (!a.open.empty()) a.open = FullPath(a.open);
 
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
-    // The window this one takes over from closes as it starts it; this one comes up once it is gone.
+    // The elevated process that started this one again leaves as it does; this one comes up once it is gone.
     if (a.after) {
         if (HANDLE before = OpenProcess(SYNCHRONIZE, FALSE, a.after)) {
             WaitForSingleObject(before, 15000);

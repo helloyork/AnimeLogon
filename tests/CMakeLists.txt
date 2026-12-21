@@ -367,7 +367,8 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_checker alc_project)
 # What the installer registers so that .altheme files open in AnimeLogon, against a registry in
 # memory, and the settings app's reading of its command line.
 target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/assoc.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/unelevated.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
 # The stills of scenes that follow the time of day, drawn over as the scenes come to look otherwise.

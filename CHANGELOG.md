@@ -15,6 +15,14 @@ Changes merged into the develop branch for the next release.
 - AnimeLogon's programs no longer load other programs' files that were placed in their folder. If the program that draws the lock screen has been replaced or altered, it is not started, and Windows' own lock screen is shown. Installing AnimeLogon again repairs it.
 - Released versions install and start only plug-ins signed by AnimeLogon's maintainer. Plug-ins released before this version keep working, and can still be installed. Any other plug-in is refused when it is installed; one already installed shows only its still picture. Before installing a signed plug-in, the confirmation shows a verified publisher, and still asks you to confirm what the plug-in can do. Builds made from the source accept any plug-in, as before.
 
+### Settings app
+
+- When the settings app or the Editor is started with **Run as administrator**, it starts again without administrator rights.
+
+### Component data
+
+- When the page is locked, opening it in a window without administrator rights asks for an administrator's approval and then opens the page in the same window. The settings app no longer closes and opens again with administrator rights.
+
 ### Fixed
 
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
