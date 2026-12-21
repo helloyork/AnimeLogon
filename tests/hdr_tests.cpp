@@ -347,6 +347,9 @@ TEST(AnHdrVideoThatCannotPlayGivesWayToItsStillThenToTheBuiltInWallpaper) {
     CHECK(still.source == plan::Source::Image && still.path == L"x\\still.bmp" && !still.hdr);
     const plan::Wallpaper copy = plan::StillOf(bare);
     CHECK(copy.source == plan::Source::Video && copy.path == L"x\\fallback.mp4" && !copy.hdr);
+    plan::Wallpaper nothing = bare;
+    nothing.fallbackVideo.clear();
+    CHECK(plan::StillOf(nothing).source == plan::Source::Gradient);
     plan::Wallpaper sdr = w;
     sdr.hdr = 0;
     CHECK(plan::StillOf(sdr).path == L"x\\hdr.mp4");

@@ -312,8 +312,13 @@ Wallpaper StillOf(const Wallpaper &w) {
     if (!w.hdrStill.empty()) {
         still.source = Source::Image;
         still.path = w.hdrStill;
-    } else {
+    } else if (!w.fallbackVideo.empty()) {
         still.path = w.fallbackVideo;
+    } else {
+        // Nothing this machine can read: the built-in wallpaper, as the screen gives way to.
+        still.source = Source::Gradient;
+        still.id = animelogon::kDefaultWallpaper;
+        still.path.clear();
     }
     still.hdr = 0;
     still.hdrStill.clear();

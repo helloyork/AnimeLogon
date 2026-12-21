@@ -831,7 +831,7 @@ TEST(ImportPackageChecksAndStages) {
                .empty());
     CHECK(!error(Package(PackageTheme(L"default", {}), {{"wallpaper.png", L"", png}})).empty());
     // A newer format asks for a newer AnimeLogon.
-    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"5\" name=\"Later\"/>")}};
+    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"6\" name=\"Later\"/>")}};
     std::vector<uint8_t> newerZip;
     package::WriteToMemory(newer, &newerZip, nullptr);
     CHECK(error(newerZip).find(L"新版") != std::wstring::npos);

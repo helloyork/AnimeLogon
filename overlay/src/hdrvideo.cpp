@@ -77,11 +77,6 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
     device_ = device;
     device_->GetImmediateContext(&context_);
     transfer_ = transfer;
-    UINT support = 0;
-    if (FAILED(device_->CheckFormatSupport(DXGI_FORMAT_P010, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)) {
-        if (why) *why = L"the graphics card cannot draw from P010 textures";
-        return false;
-    }
     main_ = std::make_unique<Source>();
     if (!Start(*main_, 0, 0, why)) return false;
     // The child reads the headers and decodes the first frame: some 250 ms, or it ends at once where the
@@ -100,6 +95,12 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
             return false;
         }
         Sleep(5);
+    }
+    // After video.exe's word: a card that decodes the video at all draws from what it decodes into.
+    UINT support = 0;
+    if (FAILED(device_->CheckFormatSupport(DXGI_FORMAT_P010, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)) {
+        if (why) *why = L"the graphics card cannot draw from P010 textures";
+        return false;
     }
     const ipc::Stream &s = main_->host.Stream();
     width_ = (int)s.width;

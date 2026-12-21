@@ -228,7 +228,8 @@ std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std:
 
 // What a picture of wallpaper `w` that does not move -- the sign-in background, another display's still -- is
 // made from. An HDR video's is its still.bmp, as an image wallpaper's image is; without one, this machine's SDR
-// copy's first frame; Media Foundation cannot read hdr.mp4. Any other wallpaper is its own.
+// copy's first frame; without either, the built-in wallpaper. Media Foundation cannot read hdr.mp4. Any other
+// wallpaper is its own.
 Wallpaper StillOf(const Wallpaper &w);
 
 // The instances (Component::key) that go as `next` takes the place of `now`: those on a display that shows
