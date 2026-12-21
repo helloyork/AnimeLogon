@@ -264,7 +264,8 @@ bool CheckVideo(HANDLE video, int *width, int *height, std::wstring *why) {
     return Fail(why, problem.empty() ? L"video.mp4 cannot be read" : problem);
 }
 
-// Whether `file` is present in `dir`, not a link nor a directory.
+// Whether anything named `file` is in `dir`: what to expect there. HoldsExactly then refuses it if it is a link
+// or a directory.
 bool HasStaged(const std::wstring &dir, const wchar_t *file) {
     const DWORD a = GetFileAttributesW((dir + L"\\" + file).c_str());
     return a != INVALID_FILE_ATTRIBUTES;
