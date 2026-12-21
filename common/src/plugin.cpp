@@ -1114,6 +1114,16 @@ bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *w
     return true;
 }
 
+bool CheckArchiveHandle(HANDLE file, Checked *out, std::wstring *why, const Trust &trust) {
+    Checked c;
+    c.reader = std::make_unique<package::Reader>();
+    std::wstring reason;
+    if (!c.reader->OpenPluginHandle(file, &reason)) return Fail(why, reason);
+    if (!CheckOpened(&c, why, trust)) return false;
+    *out = std::move(c);
+    return true;
+}
+
 std::wstring LocalPath(const std::wstring &dir, std::string_view path) {
     std::wstring out = dir + L"\\";
     for (char c : path) out += c == '/' ? L'\\' : (wchar_t)(unsigned char)c;
@@ -1173,19 +1183,30 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs, int *ended) {
     if (dir.empty()) return true;
     const std::wstring prefix = dir + L"\\";
     // A program a plugin started runs as SYSTEM, whose processes an elevated administrator opens to
-    // end only with this privilege; SYSTEM itself needs none. Turned on for this process from here on,
-    // as the elevated helper and the uninstaller end only programs of their own library with it.
-    {
+    // end only with this privilege; SYSTEM itself needs none. Turned on only while this runs, and put
+    // back as it was when it returns: nothing else the elevated helper or the uninstaller does is done
+    // with it.
+    struct Debugging {
         HANDLE token = nullptr;
-        if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+        TOKEN_PRIVILEGES before{};  // what was changed, as it was: nothing when it was on already
+        Debugging() {
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+                token = nullptr;
+                return;
+            }
             TOKEN_PRIVILEGES tp{};
             tp.PrivilegeCount = 1;
             tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-            if (LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid))
-                AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr);
-            CloseHandle(token);
+            DWORD size = 0;
+            if (!LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid) ||
+                !AdjustTokenPrivileges(token, FALSE, &tp, sizeof(before), &before, &size))
+                before.PrivilegeCount = 0;
         }
-    }
+        ~Debugging() {
+            if (token && before.PrivilegeCount) AdjustTokenPrivileges(token, FALSE, &before, 0, nullptr, nullptr);
+            if (token) CloseHandle(token);
+        }
+    } debugging;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     std::vector<HANDLE> ending;

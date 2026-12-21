@@ -29,10 +29,11 @@
 //                                    scene-health.ini (animelogon/wallhealth.h), or plugin-health.ini
 //                                    and plugin-runs.ini (animelogon/plugin.h), are forgotten
 //
-// <dir> is an import directory (store::IsImportDir). One command line may hold several
-// commands one after another, so that one prompt covers, for example, removing a theme together
-// with the wallpaper and components only it used. Every command is checked before any runs;
-// they then run in order, and the first failure stops the rest.
+// <dir> is an import directory (store::IsImportDir), and the account's that asked for the command:
+// the window's, or that of the program that started the one-time child (StagedBy). One command line
+// may hold several commands one after another, so that one prompt covers, for example, removing a
+// theme together with the wallpaper and components only it used. Every command is checked before any
+// runs; they then run in order, and the first failure stops the rest.
 //
 //   --serve <token>                  stay, elevated, for the window that started this: run each
 //                                    command line it sends down the pipe <token> names, and answer
@@ -86,8 +87,11 @@ int Execute(const Command &command, const store::Target &target);
 int Run(const std::vector<std::wstring> &args);
 
 // One command line, as the arguments after the program name (`args` of RunElevated), parsed and
-// executed against `target` in order: kOk, or the first failure's code.
-int RunLine(const std::wstring &line, const store::Target &target);
+// executed against `target` in order: kOk, or the first failure's code. `accounts` are those of the
+// program that asked (AccountsOf): an import directory the line names that is not theirs (StagedBy)
+// is refused with kBadArgs, before anything runs. Empty when who asked could not be read: then the
+// import directories are not checked, and the log says so.
+int RunLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts);
 
 // Whether a command line installs a plugin (--commit-plugin, alone or among other commands).
 bool InstallsPlugin(const std::wstring &line);
@@ -96,11 +100,23 @@ bool InstallsPlugin(const std::wstring &line);
 // installs a plugin is refused with kBadArgs, nothing in it run. The window never sends one; a line
 // written into the pipe by any other program of the window's account must not install a program
 // that runs as SYSTEM.
-int ServeLine(const std::wstring &line, const store::Target &target);
+int ServeLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts);
 
 // Whether the elevated helper stays for its window: only when the two run as the same account, each
 // given as a SID string (secure::ProcessUser). An account that could not be read ("") matches none.
 bool StaysFor(const std::wstring &helperAccount, const std::wstring &windowAccount);
+
+// Who the directories a process makes belong to, as SID strings: its account, and the owner its token
+// gives what it makes when that is another (Administrators, for an elevated administrator). `process`
+// needs PROCESS_QUERY_LIMITED_INFORMATION; empty when its token cannot be read, as an administrator
+// who typed a password for a standard user cannot read that user's (secure::ProcessUser).
+std::vector<std::wstring> AccountsOf(HANDLE process);
+
+// Whether `dir` is a directory, not a link, owned by one of `accounts`. The elevated side reads what
+// an import directory holds with rights the account that asked may not have; one it did not make,
+// such as another account's in that account's profile, is not taken. False, saying why, otherwise,
+// and when `accounts` is empty.
+bool StagedBy(const std::wstring &dir, const std::vector<std::wstring> &accounts, std::wstring *why = nullptr);
 
 // An argument as CommandLineToArgvW reads it back: quoted when it has spaces or quotes.
 std::wstring Quote(const std::wstring &arg);

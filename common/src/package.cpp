@@ -678,20 +678,39 @@ bool Reader::OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why) {
     return OpenMemory(std::move(bytes), why);
 }
 
+bool Reader::OpenPluginHandle(HANDLE file, std::wstring *why) {
+    plugin_ = true;
+    return OpenHandle(file, why);
+}
+
 bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
+    // Others may read it too, but no one may change it while it is open.
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                    nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        Close();
+        compressed_ = false;
+        tooLarge_ = {};
+        refusedTheme_.clear();
+        if (why) *why = Format(L"cannot be opened (%lu)", error);
+        return false;
+    }
+    return OpenHandle(file, why);
+}
+
+bool Reader::OpenHandle(HANDLE file, std::wstring *why) {
     Close();
     compressed_ = false;
     tooLarge_ = {};
     refusedTheme_.clear();
     std::wstring local;
     if (!why) why = &local;
-    // Others may read it too, but no one may change it while it is open.
-    file_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
-                        nullptr);
-    if (file_ == INVALID_HANDLE_VALUE) {
-        *why = Format(L"cannot be opened (%lu)", GetLastError());
+    if (file == INVALID_HANDLE_VALUE || !file) {
+        *why = L"cannot be opened";
         return false;
     }
+    file_ = file;
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(file_, &size)) {
         *why = Format(L"size unreadable (%lu)", GetLastError());

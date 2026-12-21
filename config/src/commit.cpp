@@ -1,10 +1,12 @@
 #include "commit.h"
 
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -102,9 +104,35 @@ std::vector<std::wstring> ArgsOf(const std::wstring &line) {
     return list;
 }
 
+// The import directories a parsed command names.
+std::vector<std::wstring> DirsOf(const Command &c) {
+    std::vector<std::wstring> dirs;
+    for (const Spec &s : kSpecs)
+        if (c.name == s.name)
+            for (size_t i = 0; i < s.args.size() && i < c.args.size(); ++i)
+                if (s.args[i] == Arg::Dir) dirs.push_back(c.args[i]);
+    return dirs;
+}
+
 // Runs parsed commands in order against `target`, each logged after `label`; the first failure
-// stops the rest.
-int RunCommands(const std::vector<Command> &commands, const store::Target &target, const wchar_t *label) {
+// stops the rest. Before any runs, every import directory they name must be one the account that
+// asked made (`accounts`, StagedBy): what it holds is read here with rights that account may not
+// have, such as to another account's profile. Empty `accounts`: who asked could not be read (a
+// standard user's window, whose helper runs as the administrator who typed a password, may not be
+// opened by it), and that is said in the log instead.
+int RunCommands(const std::vector<Command> &commands, const store::Target &target, const std::vector<std::wstring> &accounts,
+                const wchar_t *label) {
+    for (const Command &c : commands)
+        for (const std::wstring &dir : DirsOf(c)) {
+            std::wstring why;
+            if (accounts.empty()) {
+                ALOG(L"%s: %s %s -- the account that asked cannot be read, so whose directory it is is not checked", label,
+                     c.name.c_str(), dir.c_str());
+            } else if (!StagedBy(dir, accounts, &why)) {
+                ALOG(L"%s: %s %s -- refused: %s", label, c.name.c_str(), dir.c_str(), why.c_str());
+                return kBadArgs;
+            }
+        }
     for (const Command &c : commands) {
         const int code = Execute(c, target);
         ALOG(L"%s: %s -> %d", label, c.name.c_str(), code);
@@ -216,8 +244,11 @@ static int Serve(const std::wstring &token, DWORD window) {
     else
         ALOG(L"commit: window %lu runs as %s, this helper as %s -- one command line, then this helper leaves", window,
              theirs.empty() ? L"an account this helper cannot read" : theirs.c_str(), mine.c_str());
+    // Whose the import directories it names must be: the window's.
+    const std::vector<std::wstring> accounts = process && StartedBeforeThis(process) ? AccountsOf(process) : std::vector<std::wstring>();
     if (wire::Greet(pipe, stays))
-        wire::Answer(pipe, [](const std::wstring &line) { return ServeLine(line, store::Disk()); }, stays ? 0 : 1, process);
+        wire::Answer(pipe, [&accounts](const std::wstring &line) { return ServeLine(line, store::Disk(), accounts); }, stays ? 0 : 1,
+                     process);
     const bool ended = process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
     if (process) CloseHandle(process);
     CloseHandle(pipe);
@@ -249,17 +280,27 @@ int Run(const std::vector<std::wstring> &args) {
         ALOG(L"commit: not running with administrator rights");
         return kNotElevated;
     }
-    if (!serve) return RunCommands(commands, store::Disk(), L"commit");
+    if (!serve) {
+        // The import directories named must be the account's that asked: the program that started
+        // this one, while it runs. One that has ended, or whose id another process has since, cannot
+        // be read (RunCommands).
+        std::vector<std::wstring> accounts;
+        if (HANDLE asker = parent ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent) : nullptr) {
+            if (StartedBeforeThis(asker)) accounts = AccountsOf(asker);
+            CloseHandle(asker);
+        }
+        return RunCommands(commands, store::Disk(), accounts, L"commit");
+    }
     return Serve(args[1], parent);
 }
 
-int RunLine(const std::wstring &line, const store::Target &target) {
+int RunLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts) {
     std::vector<Command> commands;
     if (Parse(ArgsOf(line), &commands) != kOk) {
         ALOG(L"commit: bad arguments");
         return kBadArgs;
     }
-    return RunCommands(commands, target, L"commit");
+    return RunCommands(commands, target, accounts, L"commit");
 }
 
 bool InstallsPlugin(const std::wstring &line) {
@@ -269,16 +310,69 @@ bool InstallsPlugin(const std::wstring &line) {
     return false;
 }
 
-int ServeLine(const std::wstring &line, const store::Target &target) {
+int ServeLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts) {
     if (InstallsPlugin(line)) {
         ALOG(L"commit: %s came down the window's pipe -- refused, a plugin is installed only on a prompt of its own", kCommitPlugin);
         return kBadArgs;
     }
-    return RunLine(line, target);
+    return RunLine(line, target, accounts);
 }
 
 bool StaysFor(const std::wstring &helperAccount, const std::wstring &windowAccount) {
     return !helperAccount.empty() && helperAccount == windowAccount;
+}
+
+std::vector<std::wstring> AccountsOf(HANDLE process) {
+    std::vector<std::wstring> accounts;
+    HANDLE token = nullptr;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return accounts;
+    // Its user first, then the owner it gives what it makes, when that is another.
+    for (const TOKEN_INFORMATION_CLASS which : {TokenUser, TokenOwner}) {
+        DWORD size = 0;
+        GetTokenInformation(token, which, nullptr, 0, &size);
+        std::vector<uint8_t> info(size);
+        PSID sid = nullptr;
+        if (size && GetTokenInformation(token, which, info.data(), size, &size))
+            sid = which == TokenUser ? reinterpret_cast<TOKEN_USER *>(info.data())->User.Sid : reinterpret_cast<TOKEN_OWNER *>(info.data())->Owner;
+        wchar_t *text = nullptr;
+        if (!sid || !ConvertSidToStringSidW(sid, &text)) break;
+        if (std::find(accounts.begin(), accounts.end(), text) == accounts.end()) accounts.push_back(text);
+        LocalFree(text);
+    }
+    CloseHandle(token);
+    return accounts;
+}
+
+bool StagedBy(const std::wstring &dir, const std::vector<std::wstring> &accounts, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    // The directory itself: a link in its place is not followed, and is refused below.
+    const HANDLE h = CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        *why = Format(L"it cannot be opened (%lu)", GetLastError());
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION fi{};
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    wchar_t *text = nullptr;
+    bool ok = false;
+    if (!GetFileInformationByHandle(h, &fi))
+        *why = Format(L"its attributes cannot be read (%lu)", GetLastError());
+    else if (!(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        *why = L"it is not a directory";
+    else if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS ||
+             !owner || !ConvertSidToStringSidW(owner, &text))
+        *why = L"its owner cannot be read";
+    else if (std::find(accounts.begin(), accounts.end(), text) == accounts.end())
+        *why = std::wstring(L"it is owned by ") + text + L", not by the account that asked";
+    else
+        ok = true;
+    if (text) LocalFree(text);
+    if (sd) LocalFree(sd);
+    CloseHandle(h);
+    return ok;
 }
 
 Route RouteFor(const std::wstring &args, bool helperRefused) {
@@ -311,7 +405,7 @@ static int RunInSandbox(const std::wstring &args) {
     if (Parse(ArgsOf(args), &commands) != kOk) return kBadArgs;
     for (const Command &c : commands)
         if (c.name == L"--switch-on" || c.name == L"--switch-off") return kFailed;
-    return RunCommands(commands, scratch::PlainTarget(paths::DataDir()), L"commit (sandbox)");
+    return RunCommands(commands, scratch::PlainTarget(paths::DataDir()), AccountsOf(GetCurrentProcess()), L"commit (sandbox)");
 }
 
 namespace {
