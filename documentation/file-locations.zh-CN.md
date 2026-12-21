@@ -81,6 +81,7 @@
 | 位置 | 内容 |
 |---|---|
 | `%LOCALAPPDATA%\AnimeLogon\import\` 或 `<盘符>:\AnimeLogon\Import\` | 准备中的导入内容。后者用于网页壁纸和主题包，每个账户使用单独的文件夹，其他账户无法打开或列出。每次安装时清空。 |
+| `%LOCALAPPDATA%\AnimeLogon\restore-lock-screen.ps1` | 卸载 AnimeLogon 时，为仍需恢复锁屏图片的账户写入；如果选择删除主题和设置，也为仍留有 AnimeLogon 数据的账户写入。在该账户下次登录时以该账户身份运行一次，并首先删除自身。账户的 `AppData`、`AppData\Local` 或 `AnimeLogon` 文件夹是链接时不写入。 |
 
 ## 开发
 

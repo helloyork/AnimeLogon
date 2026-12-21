@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "animelogon/log.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 
 namespace animelogon::lockrestore {
@@ -14,11 +15,17 @@ constexpr const wchar_t *kProfileList = L"SOFTWARE\\Microsoft\\Windows NT\\Curre
 constexpr const wchar_t *kRecordKey = L"Software\\AnimeLogon\\LockScreen";
 constexpr const wchar_t *kRunOnceKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
 constexpr const wchar_t *kRunOnceValue = L"AnimeLogon.RestoreLockScreen";
-// Where the step's script waits in the account's own settings, read by the RunOnce command.
-constexpr const wchar_t *kStepKey = L"Software\\AnimeLogon\\RestoreStep";
-constexpr const wchar_t *kStepValue = L"Script";
 
 constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
+
+// The script's head: what it is, and its one parameter, which PowerShell takes only before anything else.
+constexpr const char kScriptHead[] = R"PS(# AnimeLogon was removed from this computer. This puts back the lock screen picture this account
+# had before AnimeLogon set one, and Windows Spotlight if it was on. It runs once, at sign-in, as this
+# account, from its RunOnce key, and deletes itself first. With -Purge (AnimeLogon was removed with
+# its themes and settings) it also deletes what AnimeLogon left in this account: its settings, its
+# folder and the profiles of its sandboxes.
+param([switch] $Purge)
+)PS";
 
 // Deletes a file or a folder with what is in it, as the account running it. A link -- a junction, a
 // symbolic link, any reparse point -- goes as a link, never what it leads to: [IO.File]::GetAttributes
@@ -40,16 +47,11 @@ constexpr const char kRemoveEntry[] = R"PS(function Remove-Entry([string] $path)
 }
 )PS";
 
-// Runs as the account, once, at its sign-in, after the line that sets $Purge (StepText). Windows deletes
-// the RunOnce value before running it.
-constexpr const char kScript[] = R"PS(# AnimeLogon was removed from this computer. This puts back the lock screen picture this account
-# had before AnimeLogon set one, and Windows Spotlight if it was on. It runs once, at sign-in, as this
-# account, from its RunOnce key, which reads it from HKCU\Software\AnimeLogon\RestoreStep. With $Purge
-# (AnimeLogon was removed with its themes and settings) it also deletes what AnimeLogon left in this
-# account: its settings, its folder and the profiles of its sandboxes.
-$ErrorActionPreference = 'SilentlyContinue'
-# This copy of the script goes first, so that none of it stays whatever happens below.
-Remove-Item -LiteralPath 'HKCU:\Software\AnimeLogon\RestoreStep' -Recurse -Force
+// Runs as the account, once, at its sign-in, after the head and Remove-Entry. Windows deletes the RunOnce
+// value before running it.
+constexpr const char kScriptBody[] = R"PS($ErrorActionPreference = 'SilentlyContinue'
+# This file goes first, so that none of it stays whatever happens below.
+Remove-Entry $PSCommandPath
 $record = 'HKCU:\Software\AnimeLogon\LockScreen'
 $r = Get-ItemProperty -Path $record
 # Installed again since: the record, and everything else, stays for that install.
@@ -105,9 +107,9 @@ if ($Purge -and -not $installed) {
     } else {
         Remove-Item -Path $key -Recurse -Force
     }
-    # Its folder, %LOCALAPPDATA%\AnimeLogon, but for a copy still named by that record. A folder
-    # that is itself a link goes as a link.
-    $dir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AnimeLogon'
+    # Its folder, %LOCALAPPDATA%\AnimeLogon, where this file was, but for a copy still named by that
+    # record. A folder that is itself a link goes as a link.
+    $dir = Split-Path -Parent $PSCommandPath
     $top = 0
     try { $top = [int][IO.File]::GetAttributes($dir) } catch {}
     if ($kept -and ($top -band 0x10) -and -not ($top -band 0x400)) {
@@ -244,30 +246,84 @@ LSTATUS SetString(HKEY root, const wchar_t *key, const wchar_t *name, const std:
 
 }  // namespace
 
-std::string Script() { return std::string(kRemoveEntry) + kScript; }
+std::string Script() { return std::string(kScriptHead) + kRemoveEntry + kScriptBody; }
 
 const char *RemoveEntryFunction() { return kRemoveEntry; }
 
-std::wstring StepText(bool purge) {
-    std::wstring text = purge ? L"$Purge = $true\n" : L"$Purge = $false\n";
-    for (const char c : Script()) text += (wchar_t)(unsigned char)c;
-    return text;
-}
-
-std::wstring Command() {
+std::wstring CommandFor(const std::wstring &scriptPath, bool purge) {
     wchar_t system[MAX_PATH];
     const UINT n = GetSystemDirectoryW(system, MAX_PATH);
     const std::wstring dir = n && n < MAX_PATH ? std::wstring(system, n) : std::wstring(L"C:\\Windows\\System32");
-    // -Command, not -File: no script file anywhere. Execution policy governs script files only.
     return L"\"" + dir + L"\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden "
-           L"-Command \"iex (Get-ItemProperty -LiteralPath 'HKCU:\\" + kStepKey + L"')." + kStepValue + L"\"";
+           L"-ExecutionPolicy Bypass -File \"" + scriptPath + L"\"" + (purge ? L" -Purge" : L"");
+}
+
+DWORD PlaceStep(const std::wstring &profile, bool purge, const std::function<DWORD(const std::wstring &command)> &schedule,
+                std::wstring *why) {
+    // The profile folder itself is in a folder the account cannot change (C:\Users); everything below it
+    // is the account's own, and each is opened by its name relative to the one above.
+    const wchar_t *const folders[] = {L"AppData", L"Local", L"AnimeLogon"};
+    std::vector<HANDLE> held;  // the profile folder, then each below it: held until the end
+    std::wstring at = profile, w;
+    DWORD e = ERROR_SUCCESS;
+    HANDLE h = secure::OpenPlainDirectory(profile, &w);
+    if (h == INVALID_HANDLE_VALUE) {
+        e = GetLastError();
+        *why = profile + L" " + w;
+    } else {
+        held.push_back(h);
+    }
+    bool made = false;  // AnimeLogon, made here
+    for (const wchar_t *folder : folders) {
+        if (e != ERROR_SUCCESS) break;
+        at += L"\\";
+        at += folder;
+        const bool last = folder == folders[ARRAYSIZE(folders) - 1];
+        h = secure::OpenPlainDirectoryIn(held.back(), folder, last, last ? &made : nullptr, &w);
+        if (h == INVALID_HANDLE_VALUE) {
+            e = GetLastError();
+            *why = at + L" " + w;
+        } else {
+            held.push_back(h);
+        }
+    }
+    const std::wstring path = at + L"\\" + kScriptName;
+    // Whatever has the script's name there goes as it is, and the script is made new, never opened.
+    if (e == ERROR_SUCCESS && (e = secure::DeleteEntryIn(held.back(), kScriptName, &w)) != ERROR_SUCCESS)
+        *why = path + L" " + w;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    if (e == ERROR_SUCCESS) {
+        file = secure::CreateFileIn(held.back(), kScriptName);
+        if (file == INVALID_HANDLE_VALUE) {
+            e = GetLastError();
+            *why = path + (e == ERROR_FILE_EXISTS ? std::wstring(L" was made again before the script could be")
+                                                 : L" cannot be made (" + std::to_wstring(e) + L")");
+        }
+    }
+    if (e == ERROR_SUCCESS) {
+        const std::string script = Script();
+        DWORD wrote = 0;
+        if (!WriteFile(file, script.data(), (DWORD)script.size(), &wrote, nullptr) || wrote != script.size() || !FlushFileBuffers(file)) {
+            e = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
+            *why = path + L" cannot be written (" + std::to_wstring(e) + L")";
+        }
+    }
+    if (e == ERROR_SUCCESS && (e = schedule(CommandFor(path, purge))) != ERROR_SUCCESS)
+        *why = L"its RunOnce value cannot be written (" + std::to_wstring(e) + L")";
+    // Nothing is left of a step that is not scheduled: the file goes, and the folder if it was made here.
+    if (file != INVALID_HANDLE_VALUE) {
+        if (e != ERROR_SUCCESS) secure::DeleteOpen(file);
+        CloseHandle(file);
+    }
+    if (e != ERROR_SUCCESS && made && held.size() == ARRAYSIZE(folders) + 1) secure::DeleteOpen(held.back());
+    for (auto it = held.rbegin(); it != held.rend(); ++it) CloseHandle(*it);
+    return e;
 }
 
 int ScheduleForAccounts(int *unreachable, bool purge) {
     *unreachable = 0;
     HKEY list = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kProfileList, 0, KEY_READ | KEY_WOW64_64KEY, &list) != ERROR_SUCCESS) return 0;
-    const std::wstring step = StepText(purge), command = Command();
     int scheduled = 0;
     wchar_t name[256];
     for (DWORD i = 0;; ++i) {
@@ -293,25 +349,28 @@ int ScheduleForAccounts(int *unreachable, bool purge) {
         const bool hasKey = RegOpenKeyExW(hive.root(), kUserKey, 0, KEY_READ, &own) == ERROR_SUCCESS;
         if (own) RegCloseKey(own);
         // Anything of AnimeLogon's left: the AppContainer profiles of its sandboxes, which only the
-        // account can delete and which are not looked for here, may be among it. The account's folder
-        // is the account's own: only whether it is there is asked, nothing in it is opened from here.
+        // account can delete and which are not looked for here, may be among it. Whether the account's
+        // folder is there is only asked here; nothing in it is deleted from here.
         const bool left = purge && (hasKey || Exists(profile + L"\\AppData\\Local\\AnimeLogon"));
         if (!waiting && !left) continue;  // nothing of AnimeLogon's set, or already put back
         if (left) {
             ClearAccount(hive.root(), waiting);
             ALOG(L"uninstall: AnimeLogon's settings in %s deleted; its folder goes at its next sign-in", sid.c_str());
         }
-        // The script into the account's own settings, and the command that runs it from there into its
-        // RunOnce: no file is written into the profile, which the account could have made a link.
-        LSTATUS e = SetString(hive.root(), kStepKey, kStepValue, step);
-        if (e == ERROR_SUCCESS) e = SetString(hive.root(), kRunOnceKey, kRunOnceValue, command);
+        // The script into the account's %LOCALAPPDATA%\AnimeLogon, never through a link, and while it is
+        // held there, the command that runs it into the account's RunOnce. An account whose way there is
+        // not plain gets neither.
+        std::wstring why;
+        const DWORD e = PlaceStep(profile, purge, [&](const std::wstring &command) {
+            return (DWORD)SetString(hive.root(), kRunOnceKey, kRunOnceValue, command);
+        }, &why);
         if (e == ERROR_SUCCESS) {
             ++scheduled;
             if (waiting) ALOG(L"lock screen: %s gets its own picture back at its next sign-in", sid.c_str());
             else ALOG(L"uninstall: the rest of what AnimeLogon left in %s goes at its next sign-in", sid.c_str());
         } else {
             ++*unreachable;
-            ALOG(L"lock screen: %s cannot be given its one-time step (%ld)", sid.c_str(), e);
+            ALOG(L"lock screen: %s is given no one-time step: %s (%lu)", sid.c_str(), why.c_str(), e);
         }
     }
     RegCloseKey(list);

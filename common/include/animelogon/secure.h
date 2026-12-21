@@ -91,6 +91,37 @@ DWORD RemoveTree(const std::wstring &dir);
 // name cannot be renamed away and replaced. INVALID_HANDLE_VALUE, with `why`, when not.
 HANDLE OpenHeldDirectory(const std::wstring &dir, std::wstring *why);
 
+// --- Writing into a folder somebody else controls, never through a link ------------------------
+//
+// For an elevated caller writing where another account may make, rename or replace names (its own
+// profile, %ProgramData%). Each directory is opened once and held: by its path only at the top, every
+// name below relative to its parent's handle, never followed if it is a link, and each handle has
+// FILE_LIST_DIRECTORY and does not share delete -- so while it is open nobody can open that directory to
+// rename or delete it, and what was checked is what is written into. The callers' own rights decide what
+// they may do (no backup intent): an account's denial stands.
+
+// Opens the directory `dir` by its path, refusing a reparse point (a junction, a symbolic link) or
+// anything that is not a directory: INVALID_HANDLE_VALUE with the last error set and `why`. Whoever owns it.
+HANDLE OpenPlainDirectory(const std::wstring &dir, std::wstring *why);
+
+// The same for `name` (one name, no separators) in the directory `parent` is open on, opened relative to
+// that handle. With `create` it is made when missing, with the security it inherits, and `*created` says
+// so; the handle then also has DELETE, to take it away again (DeleteOpen) while it is empty.
+HANDLE OpenPlainDirectoryIn(HANDLE parent, const std::wstring &name, bool create, bool *created, std::wstring *why);
+
+// A new file `name` in the directory `dir` is open on, made relative to that handle with FILE_CREATE: an
+// entry already there, a link included, is never opened (ERROR_FILE_EXISTS). Open for writing and
+// deleting, shared with nobody; the security it inherits.
+HANDLE CreateFileIn(HANDLE dir, const std::wstring &name);
+
+// Deletes the entry `name` in the directory `dir` is open on as it is: a link -- a junction, a symbolic
+// link -- as the link, never what it leads to; a file with several names loses this one only. A directory
+// that is no link is not deleted (ERROR_DIRECTORY_NOT_SUPPORTED). ERROR_SUCCESS when there is none.
+DWORD DeleteEntryIn(HANDLE dir, const std::wstring &name, std::wstring *why);
+
+// Deletes what `h` is open on, opened with DELETE (a directory only when it is empty).
+DWORD DeleteOpen(HANDLE h);
+
 // Reads a whole file, refusing reparse points and anything larger than `limit`.
 bool ReadFileBytes(const std::wstring &file, std::vector<uint8_t> *bytes, size_t limit);
 // The same from an open handle, from its current position to the end.

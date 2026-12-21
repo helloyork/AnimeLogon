@@ -15,7 +15,7 @@ Changes merged into the develop branch for the next release.
 - AnimeLogon's programs no longer load other programs' files that were placed in their folder. If the program that draws the lock screen has been replaced or altered, it is not started, and Windows' own lock screen is shown. Installing AnimeLogon again repairs it.
 - Released versions install and start only plug-ins signed by AnimeLogon's maintainer. Plug-ins released before this version keep working, and can still be installed. Any other plug-in is refused when it is installed; one already installed shows only its still picture. Before installing a signed plug-in, the confirmation shows a verified publisher, and still asks you to confirm what the plug-in can do. Builds made from the source accept any plug-in, as before.
 - Setup no longer installs into a folder inside Program Files that accounts other than administrators can change, or that is a link to another location.
-- Uninstalling with **Also delete my themes, wallpapers and settings** now removes each account's AnimeLogon folder (`%LOCALAPPDATA%\AnimeLogon`) when that account next signs in, rather than emptying it during the uninstall. Its settings are still removed at once.
+- Uninstalling no longer writes through a link in another account's folders: the file that restores an account's lock screen picture at its next sign-in is written into its `%LOCALAPPDATA%\AnimeLogon` only when neither that folder nor `AppData` or `AppData\Local` is a link, and otherwise not at all. With **Also delete my themes, wallpapers and settings**, each account now removes its own AnimeLogon folder when it next signs in, rather than the uninstall emptying it; its settings are still removed at once.
 
 ### Settings app
 

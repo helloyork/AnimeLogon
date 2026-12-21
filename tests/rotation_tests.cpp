@@ -3,12 +3,17 @@
 #include "check.h"
 
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <wincrypt.h>
 
+#include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 
 #include "animelogon/lockrestore.h"
+#include "animelogon/machine.h"
 #include "animelogon/paths.h"
 #include "animelogon/rotation.h"
 #include "animelogon/secure.h"
@@ -730,38 +735,43 @@ TEST(SignInHandOffIsCheckedAndNamedByKey) {
     CHECK(signin::Parse("format=1\nkey=k\nimage=0123456789abcdef.png\n", &back) && back.theme.empty());
 }
 
-TEST(LockScreenRestoreStepIsPlainAndShort) {
+TEST(LockScreenRestoreScriptIsAPlainFileThatGoesFirst) {
     // The script every account still holding one of AnimeLogon's pictures runs once at sign-in.
-    const std::string script = animelogon::lockrestore::Script();
+    const std::string script = lockrestore::Script();
     bool ascii = true;
     for (unsigned char c : script) ascii = ascii && (c == '\n' || (c >= 0x20 && c < 0x7F));
     CHECK(ascii);
     CHECK(script.find("SetImageFileAsync") != std::string::npos);
     CHECK(script.find("HKLM:\\SOFTWARE\\AnimeLogon") != std::string::npos);  // left alone when installed again
-    // It is no file: its one copy, in the account's own settings, goes before anything else.
-    CHECK(script.find("PSCommandPath") == std::string::npos);
-    const size_t own = script.find("Remove-Item -LiteralPath 'HKCU:\\Software\\AnimeLogon\\RestoreStep' -Recurse -Force");
+    // A script file taking -Purge: nothing but comments before its param block, which PowerShell requires first.
+    const size_t param = script.find("param([switch] $Purge)\n");
+    CHECK(param != std::string::npos);
+    for (size_t at = 0; at < param; at = script.find('\n', at) + 1) CHECK(script[at] == '#');
+    CHECK(script.find(lockrestore::RemoveEntryFunction()) == param + std::strlen("param([switch] $Purge)\n"));
+    // Nothing is read from the registry to run: no copy of it is kept anywhere but the file.
+    CHECK(script.find("RestoreStep") == std::string::npos && script.find("iex") == std::string::npos &&
+          script.find("Invoke-Expression") == std::string::npos);
+    // The file goes before anything else it does.
+    const size_t own = script.find("Remove-Entry $PSCommandPath");
     CHECK(own != std::string::npos && own < script.find("$record ="));
-    // With $Purge it also takes AnimeLogon's sandboxes, settings and folder out of the account, and
+    // With -Purge it also takes AnimeLogon's sandboxes, settings and folder out of the account, and
     // only while AnimeLogon is not installed again.
-    CHECK(script.find("param(") == std::string::npos);
     CHECK(script.find("DeleteAppContainerProfile") != std::string::npos);
     CHECK(script.find("-like 'animelogon.*'") != std::string::npos);
     CHECK(script.find("if ($Purge -and -not $installed)") != std::string::npos);
-    // The folder is found as the account's own and deleted by Remove-Entry, which never follows a link.
-    CHECK(script.rfind(animelogon::lockrestore::RemoveEntryFunction(), 0) == 0);
-    CHECK(script.find("Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AnimeLogon'") != std::string::npos);
+    // The folder is the one the file was in, deleted by Remove-Entry, which never follows a link.
+    CHECK(script.find("$dir = Split-Path -Parent $PSCommandPath") != std::string::npos);
     CHECK(script.find("Remove-Entry $dir") != std::string::npos && script.find("Remove-Item -LiteralPath $dir") == std::string::npos);
-    // What goes into the account's settings: the purge choice, then the script.
-    const std::wstring step = animelogon::lockrestore::StepText(false), purged = animelogon::lockrestore::StepText(true);
-    CHECK(step == L"$Purge = $false\n" + FromUtf8(script) && purged == L"$Purge = $true\n" + FromUtf8(script));
-    // RunOnce takes command lines up to 260 characters: the command only reads the script from the
-    // account's settings, and names no file.
-    const std::wstring command = animelogon::lockrestore::Command();
-    CHECK(command.size() < 230);
-    CHECK(command.find(L"\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden -Command "
-                       L"\"iex (Get-ItemProperty -LiteralPath 'HKCU:\\Software\\AnimeLogon\\RestoreStep').Script\"") != std::wstring::npos);
-    CHECK(command.find(L"-File") == std::wstring::npos && command.find(L"\\Users\\") == std::wstring::npos);
+    // The RunOnce command: the same as up to version 1.4.0.
+    const std::wstring path = L"C:\\Users\\someone\\AppData\\Local\\AnimeLogon\\restore-lock-screen.ps1";
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring command = L"\"" + std::wstring(system) +
+                                 L"\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden "
+                                 L"-ExecutionPolicy Bypass -File \"" + path + L"\"";
+    CHECK(lockrestore::CommandFor(path) == command);
+    CHECK(lockrestore::CommandFor(path, true) == command + L" -Purge");
+    CHECK(command.size() < 260);  // what RunOnce takes
 }
 
 namespace {
@@ -829,4 +839,241 @@ TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
     CHECK(secure::ReadFileBytes(canary, &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
     CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
     CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+}
+
+namespace {
+
+// A scratch profile folder for PlaceStep: <box>\profile\AppData\Local, and <box>\outside with a canary in
+// it, which no link may lead the script into.
+struct ScratchProfile {
+    std::wstring box, profile, local, folder, script, outside, canary;
+    ScratchProfile() {
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        box = std::wstring(temp) + L"place-step-" + std::to_wstring(GetCurrentProcessId());
+        secure::RemoveTree(box);
+        profile = box + L"\\profile";
+        local = profile + L"\\AppData\\Local";
+        folder = local + L"\\AnimeLogon";
+        script = folder + L"\\" + lockrestore::kScriptName;
+        outside = box + L"\\outside";
+        canary = outside + L"\\canary.txt";
+        paths::CreateDirectories(local);
+        paths::CreateDirectories(outside);
+        PutSmall(canary, "still here");
+    }
+    ~ScratchProfile() { secure::RemoveTree(box); }
+};
+
+std::string Text(const std::wstring &file) {
+    std::vector<uint8_t> bytes;
+    return secure::ReadFileBytes(file, &bytes, 1 << 20) ? std::string(bytes.begin(), bytes.end()) : std::string("[unreadable]");
+}
+
+bool Missing(const std::wstring &path) { return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES; }
+
+// The names in `dir`, but "." and "..".
+std::set<std::wstring> Names(const std::wstring &dir) {
+    std::set<std::wstring> names;
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return names;
+    do {
+        if (wcscmp(f.cFileName, L".") && wcscmp(f.cFileName, L"..")) names.insert(f.cFileName);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    return names;
+}
+
+DWORD LinkCount(const std::wstring &file) {
+    HANDLE h = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION fi{};
+    const bool ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &fi);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return ok ? fi.nNumberOfLinks : 0;
+}
+
+// The owner of `path` (not followed if it is a link) and its DACL, as SDDL; whether every entry of the
+// DACL was inherited from the folder above (and the DACL is not protected from that).
+std::wstring SecurityText(const std::wstring &path, bool *inherited) {
+    HANDLE h = CreateFileW(path.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    *inherited = false;
+    if (h == INVALID_HANDLE_VALUE) return L"?";
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    PACL dacl = nullptr;
+    std::wstring out = L"?";
+    if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &sd) ==
+        ERROR_SUCCESS) {
+        wchar_t *text = nullptr;
+        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                                                 &text, nullptr) && text) {
+            out = text;
+            LocalFree(text);
+        }
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        ACL_SIZE_INFORMATION info{};
+        *inherited = dacl && GetSecurityDescriptorControl(sd, &control, &revision) && !(control & SE_DACL_PROTECTED) &&
+                     GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation) && info.AceCount > 0;
+        for (DWORD i = 0; *inherited && i < info.AceCount; ++i) {
+            ACE_HEADER *ace = nullptr;
+            *inherited = GetAce(dacl, i, reinterpret_cast<void **>(&ace)) && (ace->AceFlags & INHERITED_ACE);
+        }
+        LocalFree(sd);
+    }
+    CloseHandle(h);
+    return out;
+}
+
+// The owner this process gives what it makes, as "O:<sid>".
+std::wstring DefaultOwnerText() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return L"?";
+    std::vector<uint8_t> buffer(256);
+    DWORD size = 0;
+    std::wstring out = L"?";
+    wchar_t *text = nullptr;
+    if (GetTokenInformation(token, TokenOwner, buffer.data(), (DWORD)buffer.size(), &size) &&
+        ConvertSidToStringSidW(reinterpret_cast<TOKEN_OWNER *>(buffer.data())->Owner, &text) && text) {
+        out = L"O:" + std::wstring(text);
+        LocalFree(text);
+    }
+    CloseHandle(token);
+    return out;
+}
+
+// SDDL writes well-known SIDs by their letters.
+bool OwnedAs(const std::wstring &sddl, const std::wstring &owner) {
+    if (sddl.rfind(owner, 0) == 0) return true;
+    return owner == L"O:S-1-5-32-544" ? sddl.rfind(L"O:BA", 0) == 0 : owner == L"O:S-1-5-18" && sddl.rfind(L"O:SY", 0) == 0;
+}
+
+}  // namespace
+
+// The one-time step is written as a file into the account's %LOCALAPPDATA%\AnimeLogon, made when it is
+// missing, and handed to `schedule` while every folder on the way is held: none of them can be renamed
+// away meanwhile. It is owned as this process makes things and takes the folder's own permissions, so
+// the account can read it and delete it, and the folder, as the scripts up to version 1.4.0 let it. An earlier
+// script there is replaced. A step whose RunOnce value cannot be written leaves nothing behind.
+TEST(RestoreScriptIsPlacedInTheAccountsOwnFolder) {
+    const ScratchProfile p;
+    const std::string script = lockrestore::Script();
+    int calls = 0;
+    std::wstring given, why;
+    bool renamed = false;
+    DWORD e = lockrestore::PlaceStep(p.profile, false, [&](const std::wstring &command) {
+        ++calls;
+        given = command;
+        // Written and there while the RunOnce value is, held so that nobody else can open it meanwhile.
+        CHECK(!Missing(p.script) && Text(p.script) == "[unreadable]");
+        // Held: nobody can open a folder on the way to rename it.
+        for (const std::wstring &dir : {p.folder, p.local, p.profile + L"\\AppData", p.profile}) {
+            renamed = renamed || MoveFileW(dir.c_str(), (dir + L".away").c_str());
+            CHECK(GetLastError() == ERROR_SHARING_VIOLATION);
+        }
+        return (DWORD)ERROR_SUCCESS;
+    }, &why);
+    CHECK(e == ERROR_SUCCESS && calls == 1 && !renamed);
+    CHECK(given == lockrestore::CommandFor(p.script, false));
+    CHECK(Text(p.script) == script && LinkCount(p.script) == 1);
+    bool inherited = false;
+    const std::wstring folderSecurity = SecurityText(p.folder, &inherited);
+    CHECK(OwnedAs(folderSecurity, DefaultOwnerText()) && inherited);
+    const std::wstring fileSecurity = SecurityText(p.script, &inherited);
+    CHECK(OwnedAs(fileSecurity, DefaultOwnerText()) && inherited);
+    if (machine::IsElevated()) std::printf("  (elevated: folder made %ls, script %ls)\n", folderSecurity.c_str(), fileSecurity.c_str());
+
+    // Again, with the purge: the earlier script goes and a new one takes its place.
+    CHECK(PutSmall(p.folder + L"\\agent.log", "the account's own"));
+    e = lockrestore::PlaceStep(p.profile, true, [&](const std::wstring &command) {
+        given = command;
+        return (DWORD)ERROR_SUCCESS;
+    }, &why);
+    CHECK(e == ERROR_SUCCESS && given == lockrestore::CommandFor(p.script, true) && Text(p.script) == script);
+
+    // The RunOnce value cannot be written: the script goes, the folder that was there stays as it was.
+    e = lockrestore::PlaceStep(p.profile, false, [&](const std::wstring &) { return (DWORD)ERROR_ACCESS_DENIED; }, &why);
+    CHECK(e == ERROR_ACCESS_DENIED && !why.empty());
+    CHECK(Missing(p.script) && Names(p.folder) == std::set<std::wstring>{L"agent.log"});
+
+    // ... and a folder made for the script goes with it.
+    CHECK(secure::RemoveTree(p.folder) == ERROR_SUCCESS);
+    e = lockrestore::PlaceStep(p.profile, false, [&](const std::wstring &) {
+        CHECK(!Missing(p.script));
+        return (DWORD)ERROR_WRITE_FAULT;
+    }, &why);
+    CHECK(e == ERROR_WRITE_FAULT && Missing(p.folder) && Names(p.local).empty());
+}
+
+// A link the account made anywhere on the way -- its profile folder, AppData, Local or AnimeLogon -- or a
+// file where a folder belongs, or a folder somebody holds open to rename: nothing is written, through the
+// link or anywhere, and the step is not scheduled. A link or a second name where the script goes is
+// deleted as it is, and the script made new: what the link led to is not written.
+TEST(RestoreScriptIsNeverWrittenThroughALink) {
+    const ScratchProfile p;
+    const std::string script = lockrestore::Script();
+    const std::set<std::wstring> outsideBefore = Names(p.outside);
+    int calls = 0;
+    std::wstring why;
+    auto place = [&] {
+        why.clear();
+        return lockrestore::PlaceStep(p.profile, false, [&](const std::wstring &) {
+            ++calls;
+            return (DWORD)ERROR_SUCCESS;
+        }, &why);
+    };
+    auto untouched = [&] { return Names(p.outside) == outsideBefore && Text(p.canary) == "still here" && LinkCount(p.canary) == 1; };
+
+    // AnimeLogon is a junction.
+    CHECK(MakeJunction(p.folder, p.outside));
+    CHECK(place() == ERROR_REPARSE_POINT_ENCOUNTERED && calls == 0 && untouched() && why.find(p.folder) == 0);
+    CHECK(!Missing(p.folder));  // the account's link is left alone
+    CHECK(RemoveDirectoryW(p.folder.c_str()));
+    // AnimeLogon is a file.
+    CHECK(PutSmall(p.folder, "not a folder"));
+    CHECK(place() == ERROR_DIRECTORY && calls == 0 && untouched() && Text(p.folder) == "not a folder");
+    CHECK(DeleteFileW(p.folder.c_str()));
+    // AnimeLogon is a symbolic link to a folder, where this account may make one.
+    if (CreateSymbolicLinkW(p.folder.c_str(), p.outside.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        CHECK(place() == ERROR_REPARSE_POINT_ENCOUNTERED && calls == 0 && untouched());
+        CHECK(RemoveDirectoryW(p.folder.c_str()));
+    }
+
+    // Local is a junction (the real one moved aside); then AppData; then the profile folder itself.
+    const std::wstring appData = p.profile + L"\\AppData";
+    for (const std::wstring &dir : {p.local, appData, p.profile}) {
+        CHECK(MoveFileW(dir.c_str(), (dir + L".real").c_str()) && MakeJunction(dir, p.outside));
+        CHECK(place() == ERROR_REPARSE_POINT_ENCOUNTERED && calls == 0 && untouched() && why.find(dir) == 0);
+        CHECK(RemoveDirectoryW(dir.c_str()) && MoveFileW((dir + L".real").c_str(), dir.c_str()));
+    }
+    CHECK(Missing(p.folder));  // made nowhere
+
+    // Local held open by somebody who could rename it: it is not used.
+    HANDLE renaming = CreateFileW(p.local.c_str(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    CHECK(renaming != INVALID_HANDLE_VALUE);
+    CHECK(place() == ERROR_SHARING_VIOLATION && calls == 0 && Missing(p.folder));
+    if (renaming != INVALID_HANDLE_VALUE) CloseHandle(renaming);
+
+    // Where the script goes: a second name of the canary, a junction, a symbolic link to the canary.
+    CHECK(CreateDirectoryW(p.folder.c_str(), nullptr));
+    CHECK(CreateHardLinkW(p.script.c_str(), p.canary.c_str(), nullptr) && LinkCount(p.canary) == 2);
+    CHECK(place() == ERROR_SUCCESS && calls == 1 && untouched());
+    CHECK(Text(p.script) == script && LinkCount(p.script) == 1);
+    CHECK(DeleteFileW(p.script.c_str()) && MakeJunction(p.script, p.outside));
+    CHECK(place() == ERROR_SUCCESS && calls == 2 && untouched());
+    CHECK(Text(p.script) == script && !(GetFileAttributesW(p.script.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
+    CHECK(DeleteFileW(p.script.c_str()));
+    int expected = 2;
+    if (CreateSymbolicLinkW(p.script.c_str(), p.canary.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        CHECK(place() == ERROR_SUCCESS && calls == ++expected && untouched() && Text(p.script) == script);
+        CHECK(DeleteFileW(p.script.c_str()));
+    } else {
+        std::printf("  (symbolic links not made here: the junction and the hard link stood in)\n");
+    }
+    // A real folder where the script goes is the account's: left, and no step.
+    CHECK(CreateDirectoryW(p.script.c_str(), nullptr) && PutSmall(p.script + L"\\inside.txt", "x"));
+    CHECK(place() == ERROR_DIRECTORY_NOT_SUPPORTED && calls == expected && Text(p.script + L"\\inside.txt") == "x");
 }

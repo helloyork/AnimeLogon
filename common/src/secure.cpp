@@ -182,6 +182,11 @@ bool IsMissing(DWORD e) { return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NO
 // RootDirectory), never by a path, and with FILE_OPEN_REPARSE_POINT, so a link is the entry itself:
 // it is deleted as a link and what it leads to is never opened.
 
+constexpr ULONG kOpenReparsePoint = 0x00200000;  // FILE_OPEN_REPARSE_POINT
+constexpr ULONG kOpenForBackup = 0x00004000;     // FILE_OPEN_FOR_BACKUP_INTENT
+constexpr ULONG kNonDirectoryFile = 0x00000040;  // FILE_NON_DIRECTORY_FILE
+constexpr ULONG kCreateNew = 2;                  // FILE_CREATE
+
 using NtCreateFileCall = NTSTATUS(NTAPI *)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
                                            ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 using NtSetInformationFileCall = NTSTATUS(NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
@@ -206,35 +211,52 @@ const NtCalls &Nt() {
     return calls;
 }
 
-// Opens `name` -- one name, no separators -- in the directory `parent` is open on, without following
-// it if it is a link. An empty `name` opens `parent`'s own object again, with `access`. Elevated
-// callers holding the backup and restore privileges are not stopped by the entry's permissions.
-// INVALID_HANDLE_VALUE with the last error set when it cannot be opened.
-HANDLE OpenIn(HANDLE parent, const std::wstring &name, ACCESS_MASK access, ULONG options = 0) {
+// NtCreateFile on `name`, relative to `root` when it is not null (then `name` is one name) or an NT path
+// ("\??\C:\..."), never following it if it is a link. `disposition` is FILE_OPEN or FILE_CREATE.
+// INVALID_HANDLE_VALUE with the last error set when it cannot be opened or made.
+HANDLE NtOpen(HANDLE root, const std::wstring &name, ACCESS_MASK access, ULONG share, ULONG disposition, ULONG options,
+              ULONG attributes = 0) {
     const NtCalls &nt = Nt();
     if (!nt.create || !nt.error) {
         SetLastError(ERROR_PROC_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
-    if (name.size() > 255 || name.find_first_of(L"\\/") != std::wstring::npos || name == L"." || name == L"..") {
-        SetLastError(ERROR_INVALID_NAME);
+    if (name.size() > 32000) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return INVALID_HANDLE_VALUE;
     }
     UNICODE_STRING u{};
     u.Length = u.MaximumLength = (USHORT)(name.size() * sizeof(wchar_t));
     u.Buffer = const_cast<PWSTR>(name.c_str());
     OBJECT_ATTRIBUTES oa{};
-    InitializeObjectAttributes(&oa, &u, OBJ_CASE_INSENSITIVE, parent, nullptr);
+    InitializeObjectAttributes(&oa, &u, OBJ_CASE_INSENSITIVE, root, nullptr);
     IO_STATUS_BLOCK io{};
     HANDLE h = nullptr;
-    constexpr ULONG kOpenReparsePoint = 0x00200000, kOpenForBackup = 0x00004000;  // FILE_OPEN_REPARSE_POINT, FILE_OPEN_FOR_BACKUP_INTENT
-    const NTSTATUS s = nt.create(&h, access | SYNCHRONIZE, &oa, &io, nullptr, 0, kShareAll, FILE_OPEN,
-                                 options | kOpenReparsePoint | kOpenForBackup | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
+    const NTSTATUS s = nt.create(&h, access | SYNCHRONIZE, &oa, &io, nullptr, attributes, share, disposition,
+                                 options | kOpenReparsePoint | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
     if (s < 0) {
         SetLastError(nt.error(s));
         return INVALID_HANDLE_VALUE;
     }
     return h;
+}
+
+// NtOpen for `name` -- one name, no separators -- in the directory `parent` is open on. An empty `name`
+// opens `parent`'s own object again.
+HANDLE CreateIn(HANDLE parent, const std::wstring &name, ACCESS_MASK access, ULONG share, ULONG disposition, ULONG options,
+                ULONG attributes = 0) {
+    if (name.size() > 255 || name.find_first_of(L"\\/") != std::wstring::npos || name == L"." || name == L"..") {
+        SetLastError(ERROR_INVALID_NAME);
+        return INVALID_HANDLE_VALUE;
+    }
+    return NtOpen(parent, name, access, share, disposition, options, attributes);
+}
+
+// Opens `name` in the directory `parent` is open on, without following it if it is a link, sharing
+// everything. Elevated callers holding the backup and restore privileges are not stopped by the
+// entry's permissions.
+HANDLE OpenIn(HANDLE parent, const std::wstring &name, ACCESS_MASK access, ULONG options = 0) {
+    return CreateIn(parent, name, access, kShareAll, FILE_OPEN, options | kOpenForBackup);
 }
 
 // The names in the directory `dir` is open on (with FILE_LIST_DIRECTORY), but "." and "..".
@@ -832,6 +854,129 @@ DWORD RemoveTree(const std::wstring &dir) {
     CloseHandle(h);
     return e;
 }
+
+namespace {
+
+// What a held directory is opened with. FILE_LIST_DIRECTORY (and FILE_TRAVERSE) take part in share
+// checks, so a handle with them that leaves out FILE_SHARE_DELETE keeps anybody from opening the
+// directory with DELETE -- to rename or delete it -- while it is open; rights that take no part in share
+// checks (READ_CONTROL, FILE_READ_ATTRIBUTES) would hold nothing.
+constexpr ACCESS_MASK kHoldDirectory = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES;
+constexpr ULONG kShareHold = FILE_SHARE_READ | FILE_SHARE_WRITE;
+
+// A directory that is no link: ERROR_SUCCESS, or the error and why not.
+DWORD PlainDirectoryOpen(HANDLE h, std::wstring *why) {
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag))) {
+        const DWORD e = GetLastError();
+        *why = L"attributes unreadable (" + std::to_wstring(e) + L")";
+        return e;
+    }
+    if (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        *why = L"is a link (a reparse point)";
+        return ERROR_REPARSE_POINT_ENCOUNTERED;
+    }
+    if (!(tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        *why = L"is not a directory";
+        return ERROR_DIRECTORY;
+    }
+    return ERROR_SUCCESS;
+}
+
+std::wstring Unopened(DWORD e) {
+    if (IsMissing(e)) return L"does not exist";
+    if (e == ERROR_DIRECTORY) return L"is not a directory";
+    if (e == ERROR_SHARING_VIOLATION) return L"is in use (32)";
+    return L"cannot be opened (" + std::to_wstring(e) + L")";
+}
+
+}  // namespace
+
+HANDLE OpenPlainDirectory(const std::wstring &dir, std::wstring *why) {
+    if (!paths::IsPlainAbsolute(dir)) {
+        *why = L"is not a plain absolute path";
+        SetLastError(ERROR_BAD_PATHNAME);
+        return INVALID_HANDLE_VALUE;
+    }
+    // An NT path, not CreateFileW's: a directory opened that way would carry backup intent.
+    HANDLE d = NtOpen(nullptr, L"\\??\\" + dir, kHoldDirectory, kShareHold, FILE_OPEN, FILE_DIRECTORY_FILE);
+    if (d == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        *why = Unopened(e);
+        SetLastError(e);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (const DWORD e = PlainDirectoryOpen(d, why)) {
+        CloseHandle(d);
+        SetLastError(e);
+        return INVALID_HANDLE_VALUE;
+    }
+    return d;
+}
+
+HANDLE OpenPlainDirectoryIn(HANDLE parent, const std::wstring &name, bool create, bool *created, std::wstring *why) {
+    if (created) *created = false;
+    // Two rounds: a name made by somebody else between finding it missing and making it is opened as it is.
+    for (int round = 0; round < 2; ++round) {
+        HANDLE d = CreateIn(parent, name, kHoldDirectory, kShareHold, FILE_OPEN, FILE_DIRECTORY_FILE);
+        bool made = false;
+        if (d == INVALID_HANDLE_VALUE && create && IsMissing(GetLastError())) {
+            d = CreateIn(parent, name, kHoldDirectory | DELETE, kShareHold, kCreateNew, FILE_DIRECTORY_FILE);
+            if (d == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ALREADY_EXISTS) continue;
+            made = d != INVALID_HANDLE_VALUE;
+        }
+        if (d == INVALID_HANDLE_VALUE) {
+            const DWORD e = GetLastError();
+            *why = Unopened(e);
+            SetLastError(e);
+            return INVALID_HANDLE_VALUE;
+        }
+        if (const DWORD e = PlainDirectoryOpen(d, why)) {
+            if (made) DeleteByHandle(d);
+            CloseHandle(d);
+            SetLastError(e);
+            return INVALID_HANDLE_VALUE;
+        }
+        if (created) *created = made;
+        return d;
+    }
+    *why = L"was made and taken away again meanwhile";
+    SetLastError(ERROR_ALREADY_EXISTS);
+    return INVALID_HANDLE_VALUE;
+}
+
+HANDLE CreateFileIn(HANDLE dir, const std::wstring &name) {
+    HANDLE f = CreateIn(dir, name, FILE_GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, 0, kCreateNew, kNonDirectoryFile,
+                        FILE_ATTRIBUTE_NORMAL);
+    if (f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ALREADY_EXISTS) SetLastError(ERROR_FILE_EXISTS);
+    return f;
+}
+
+DWORD DeleteEntryIn(HANDLE dir, const std::wstring &name, std::wstring *why) {
+    HANDLE h = CreateIn(dir, name, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, kShareAll, FILE_OPEN, 0);
+    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED)
+        h = CreateIn(dir, name, DELETE | FILE_READ_ATTRIBUTES, kShareAll, FILE_OPEN, 0);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        if (IsMissing(e)) return ERROR_SUCCESS;
+        *why = Unopened(e);
+        return e;
+    }
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    DWORD e = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) ? ERROR_SUCCESS : GetLastError();
+    if (e != ERROR_SUCCESS) {
+        *why = L"attributes unreadable (" + std::to_wstring(e) + L")";
+    } else if ((tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        *why = L"is a directory";
+        e = ERROR_DIRECTORY_NOT_SUPPORTED;
+    } else if ((e = DeleteByHandle(h)) != ERROR_SUCCESS) {
+        *why = L"cannot be deleted (" + std::to_wstring(e) + L")";
+    }
+    CloseHandle(h);
+    return e;
+}
+
+DWORD DeleteOpen(HANDLE h) { return DeleteByHandle(h); }
 
 bool ReadHandleBytes(HANDLE h, std::vector<uint8_t> *bytes, size_t limit) {
     LARGE_INTEGER size{}, at{}, zero{};
