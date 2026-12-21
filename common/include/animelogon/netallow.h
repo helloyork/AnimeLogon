@@ -99,6 +99,12 @@ bool IsLocalHost(const std::wstring &host, bool ip, bool ipv6);
 // Whether an address, as text (four decimal parts, or IPv6 without brackets), is private, loopback,
 // link-local, shared (100.64.0.0/10) or unspecified.
 bool IsLocalAddress(const std::wstring &address);
+// Whether the connection a request for a name of the internet at `port` goes over leads into the local
+// network instead: `address` and `reached` are its far end. A name's addresses are its owner's to change
+// from one moment to the next, so what it led to when it was looked up says nothing of where the
+// connection is then made. A connection to another port is not to the name at all but to the person's
+// proxy, which may well stand in the local network, and is not this.
+bool LeadsIntoLocalNetwork(const std::wstring &address, int reached, int port);
 // Whether a host as read above is this computer: localhost, or the address 127.0.0.1 or ::1 however
 // it is spelt. No other name is, whatever it leads to.
 bool IsLoopbackHost(const std::wstring &host, bool ip);

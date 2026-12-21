@@ -35,6 +35,7 @@ Changes merged into the develop branch for the next release.
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
 - The log no longer names the function of a component that a key press led to.
 - A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, the second is drawn, and in the third only that panel is not drawn.
+- A component's request for an address on the internet is not sent when its connection turns out to lead into the local network.
 
 ## 1.4.0
 
