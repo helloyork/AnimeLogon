@@ -334,6 +334,8 @@ void Host::FinishImport() {
                     edited = library_.SetWallpaper(id, &rechosen);
                 }
                 Toast(i18n::Tr("msg.imported_wallpaper", {{L"name", r.name}}));
+                // What the person should know about what came in (a picture taken in as SDR, say).
+                if (!r.warning.empty()) Problem(r.warning);
             } else if (code == commit::kDeclined) {
                 Toast(i18n::Tr("msg.import_cancelled"));
             } else {

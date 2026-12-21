@@ -63,6 +63,10 @@ struct Wallpaper {
     // video.mp4 or image.bmp, found administrators-only by LoadWallpaper; a scene's still: still.bmp,
     // or `ownStill` once the overlay has drawn it. Images are held on the device by it.
     std::wstring path;
+    // An HDR still's image.dds (hdrstill.h), which a display in HDR draws in the place of `path`, its SDR picture;
+    // and the brightest it holds, nits. Empty and 0 for any other wallpaper.
+    std::wstring hdrPath;
+    int hdrPeak = 0;
     int width = 0, height = 0;  // the picture's own size, as wallpaper.ini has it
     std::wstring audioPath;  // a video's audio.wav, when it has sound
     std::wstring sceneDir, videoPath;

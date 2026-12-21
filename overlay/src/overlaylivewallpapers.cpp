@@ -113,6 +113,12 @@ std::set<std::wstring> Appearance::requestImagesOf(const std::vector<Presenter::
              t.wallpaper.source == plan::Source::Plugin || t.wallpaper.source == plan::Source::Web) &&
             !presenter.HasStillParts(t.wallpaper) && images.insert(t.wallpaper.path).second)
             presenter.RequestImage(t.wallpaper.path, t.wallpaper.path, t.wallpaper.coverGain, t.wallpaper.coverOffset);
+    // An HDR still's own file, which displays in HDR draw: read with its SDR picture while one may be in HDR, and kept
+    // with it in any case.
+    for (const Presenter::Target &t : of)
+        if (t.wallpaper.source == plan::Source::Image && !t.wallpaper.hdrPath.empty() && images.insert(t.wallpaper.hdrPath).second &&
+            presenter.MayShowHdr(of))
+            presenter.RequestHdr(t.wallpaper.hdrPath);
     for (const Presenter::Target &t : of)
         for (const plan::Layer &l : t.wallpaper.layers)
             if (!l.shape.empty() && images.insert(l.shape).second) presenter.RequestShape(l);
@@ -174,7 +180,7 @@ std::vector<Presenter::Picture> Appearance::compose(double t, bool *ready, bool 
         }
         case plan::Source::Image: {
             std::wstring failure;
-            const Presenter::ImageState state = presenter.ImageStatus(w.path, &failure);
+            const Presenter::ImageState state = presenter.WallpaperStatus(w, &failure);
             if (state == Presenter::ImageState::Reading) {
                 *ready = false;
             } else {

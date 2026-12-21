@@ -7,6 +7,7 @@
 
 #include "animelogon/background.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/secure.h"
 
 namespace picture {
@@ -70,6 +71,31 @@ bool ReadImage(const std::wstring &path, Image *out, std::wstring *why) {
         image.bgra.resize((size_t)image.width * image.height * 4);
         ok = ReadExactly(h, image.bgra.data(), image.bgra.size());
         if (!ok) *why = L"image.bmp could not be read";
+    }
+    CloseHandle(h);
+    if (ok) *out = std::move(image);
+    return ok;
+}
+
+bool ReadHdr(const std::wstring &path, Image *out, std::wstring *why) {
+    std::wstring reason;
+    // As ReadImage opens image.bmp.
+    const HANDLE h = animelogon::secure::OpenPlainFile(path, &reason);
+    if (h == INVALID_HANDLE_VALUE) {
+        *why = L"image.dds " + reason;
+        return false;
+    }
+    LARGE_INTEGER size{};
+    uint8_t header[animelogon::hdrstill::kHeaderBytes];
+    Image image;
+    bool ok = GetFileSizeEx(h, &size) && ReadExactly(h, header, sizeof(header)) &&
+              animelogon::hdrstill::ReadSize(header, sizeof(header), (uint64_t)size.QuadPart, &image.width, &image.height);
+    if (!ok) {
+        *why = L"image.dds is not an HDR still";
+    } else {
+        image.bgra.resize((size_t)image.width * image.height * 4);
+        ok = ReadExactly(h, image.bgra.data(), image.bgra.size());
+        if (!ok) *why = L"image.dds could not be read";
     }
     CloseHandle(h);
     if (ok) *out = std::move(image);

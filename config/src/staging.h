@@ -87,7 +87,9 @@ bool LooksLikePicture(const std::wstring &path);
 std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVideo, bool video);
 
 // A video or a picture as a new theme, staged for --commit-package: the wallpaper normalised
-// into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp), and a theme.xml
+// into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp, or one brighter than SDR
+// white to image.dds and still.bmp, hdrstill.h; a HEIF or AVIF picture that says it is HDR but that
+// Windows decodes only as SDR comes in as SDR with a warning), and a theme.xml
 // that places it and the clock, named `name` (cut to a theme name's length) or, without one,
 // after the file. The clock starts with colours, a shadow and a shade chosen for what of the
 // wallpaper lies under it on the primary display (autocolor.h). `origin` gives the theme its author

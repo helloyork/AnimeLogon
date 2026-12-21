@@ -64,6 +64,35 @@ Status Normalize(const std::wstring &path, Picture *out, std::wstring *why);
 // The same for a file already in memory.
 Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why);
 
+// An HDR picture as an image wallpaper keeps it (hdrstill.h): its pixels in the 32-bit words image.dds holds,
+// BT.2020 PQ code values, rows top to bottom.
+struct HdrPicture {
+    int width = 0;
+    int height = 0;
+    std::vector<uint32_t> pixels;
+};
+
+// The light of a picture brighter than SDR white: one whose decoder hands its pixels over as floating or
+// fixed-point numbers -- linear scRGB, as a JPEG XR that Windows saves of an HDR screen holds them -- or as the
+// HDR10 signal itself, with any colour past 1.0 in scRGB. Taken as Normalize takes a picture: its first frame,
+// flattened over black, scaled down (by area, nothing overshooting) within bitmap.h's limits and turned upright;
+// past BT.2020 and 10,000 nits it is held there. `hdr` is set false, with Ok and `out` empty, for any other
+// picture -- one of eight bits, or of floats that never pass SDR white -- which Normalize then takes as before.
+// The refusals are Normalize's.
+Status DecodeHdr(const std::wstring &path, HdrPicture *out, bool *hdr, std::wstring *why);
+Status DecodeHdrBytes(const uint8_t *bytes, size_t size, HdrPicture *out, bool *hdr, std::wstring *why);
+
+// Whether a HEIF or AVIF file says its light is HDR (an nclx colour box whose transfer is PQ or HLG): Windows'
+// HEIF Image Extensions hand such a picture over only brought within SDR, which DecodeHdr then takes for one.
+// Reads no more than the first 1 MiB of the file.
+bool SaysHdr(const std::wstring &path);
+bool SaysHdrBytes(const uint8_t *bytes, size_t size);
+
+// An HDR still's image.dds (all of it) as a JPEG XR of its light in linear scRGB, 64-bit RGBA half floats,
+// encoded without loss of what half floats hold: what a theme package carries (theme.h kHdrStillWallpaper), and
+// DecodeHdr reads back to within a code of the same pixels.
+bool EncodeHdrJxr(const uint8_t *file, size_t bytes, std::vector<uint8_t> *jxr, std::wstring *why);
+
 // A component's image (alc.h), decoded the same way but keeping its transparency: `out` is
 // premultiplied BGRA (each colour already weighted by its alpha), scaled down so its longer side
 // is at most `maxSide`. A frame of more than `maxPixels` pixels is refused before it is decoded (a

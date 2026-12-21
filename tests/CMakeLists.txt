@@ -423,6 +423,8 @@ target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/o
 # An HDR display's composition: its values in scRGB at the display's SDR white and back, and HDR sources brought
 # within what either kind of display shows (overlay/src/displaylight.h).
 target_sources(animelogon_tests PRIVATE displaylight_tests.cpp)
+# HDR stills: image.dds, telling HDR pictures from SDR ones, the package form, and the elevated side's checks.
+target_sources(animelogon_tests PRIVATE hdrstill_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 # A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
 # removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).

@@ -12,6 +12,7 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
@@ -204,6 +205,13 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         } else if (w.kind == WallpaperKind::Video) {
             wallpaperFile = L"wallpaper.mp4";
             if (!VideoOf(w, workDir, &wallpaper.file, error)) return false;
+        } else if (!w.hdr.empty()) {
+            // An HDR still goes as its light, which the importer keeps as it came: the package says format 5.
+            wallpaperFile = theme::kHdrStillWallpaper;
+            std::vector<uint8_t> dds;
+            if (!secure::ReadFileBytes(w.hdrPath, &dds, hdrstill::kHeaderBytes + (size_t)bitmap::kMaxLongSide * bitmap::kMaxShortSide * 4) ||
+                !image::EncodeHdrJxr(dds.data(), dds.size(), &wallpaper.bytes, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.picture"), L"wallpaper " + t.wallpaper + L": " + (why.empty() ? L"image.dds cannot be read" : why));
         } else {
             wallpaperFile = L"wallpaper.png";
             if (!PngOf(w, &wallpaper.bytes, &why))

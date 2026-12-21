@@ -113,6 +113,9 @@ public:
             info->imagePath = store::In(t_, WallpaperStillPath(id));
             info->webPakPath = store::In(t_, WallpaperWebPakPath(id));
             info->webSettingsPath = store::In(t_, WallpaperWebSettingsPath(id));
+        } else if (info->kind == WallpaperKind::Image && !info->hdr.empty()) {
+            info->hdrPath = store::In(t_, WallpaperHdrImagePath(id));
+            info->imagePath = store::In(t_, WallpaperStillPath(id));
         } else if (info->kind == WallpaperKind::Image) info->imagePath = store::In(t_, WallpaperImagePath(id));
         else info->videoPath = store::In(t_, WallpaperVideoPath(id));
         if ((info->kind == WallpaperKind::Video || info->sceneVideo) && info->hasAudio) info->audioPath = store::In(t_, WallpaperAudioPath(id));

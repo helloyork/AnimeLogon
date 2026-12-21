@@ -23,6 +23,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/layers.h"
 #include "animelogon/package.h"
@@ -1191,6 +1192,68 @@ TEST(AThemeLooksTheSameThroughTheHdrComposition) {
                 // SDR content reaches SDR white and no further: scRGB's white / 80.
                 CHECK(brightest <= white / 80.0f * 1.001f);
             }
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// An HDR still keeps its light on a display in HDR: the scRGB of its nits, past SDR white, whatever the display's SDR
+// white; an SDR display shows its SDR picture.
+TEST(AnHdrStillKeepsItsLightOnADisplayInHdr) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const int w = 64, h = 32;
+        // 40 nits on the left, 320 on the right.
+        std::vector<float> rgba((size_t)w * h * 4);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (int c = 0; c < 4; ++c) rgba[((size_t)y * w + x) * 4 + c] = c == 3 ? 1.0f : x < w / 2 ? 0.5f : 4.0f;
+        const std::vector<uint8_t> dds = hdrstill::Build(w, h, rgba.data(), rgba.size());
+        WallpaperInfo info;
+        info.id = NewWallpaperId();
+        info.kind = WallpaperKind::Image;
+        info.name = info.sourceName = L"night.jxr";
+        info.importedAt = L"2026-12-21T12:00:00";
+        info.width = w;
+        info.height = h;
+        info.hdr = L"pq";
+        info.hdrPeak = hdrstill::Peak(dds.data(), dds.size());
+        info.sha256 = Sha256Of(dds.data(), dds.size());
+        const std::vector<uint8_t> sdr = hdrstill::ToSdr(dds.data(), dds.size(), info.hdrPeak);
+        paths::CreateDirectories(WallpaperDir(info.id));
+        Write(WallpaperHdrImagePath(info.id), dds);
+        Write(WallpaperStillPath(info.id), bitmap::Build(w, h, sdr.data(), sdr.size()));
+        Write(WallpaperInfoPath(info.id), ToUtf8(SerializeWallpaperInfo(info)));
+        Settings s;
+        s.theme = box.Theme(Parsed(Xml("", "3", ToUtf8(info.id).c_str())));
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, w, h})};
+        // On an SDR display, its SDR picture.
+        Picture expected;
+        expected.width = w;
+        expected.height = h;
+        expected.bgra = sdr;
+        CHECK(Apart(Locked(s, one, 0), expected) <= 1);
+
+        const plan::Plan plan = plan::Build(s, one, DiskStore());
+        CHECK(plan.displays.size() == 1 && plan.displays[0].wallpaper.hdrPath == WallpaperHdrImagePath(info.id) &&
+              plan.displays[0].wallpaper.path == WallpaperStillPath(info.id));
+        offscreen::Screen screen;
+        std::wstring why;
+        CHECK(screen.Open(plan, s, app::UserFormat(), &why));
+        for (const float white : {80.0f, 200.0f, 480.0f}) {
+            std::vector<float> lit;
+            // The first asks for the still, which is read aside; until then its SDR picture shows.
+            CHECK(screen.DrawLit(0, w, h, white, &lit));
+            for (int i = 0; i < 5000 && screen.presenter().ImageStatus(WallpaperHdrImagePath(info.id)) == Presenter::ImageState::Reading; ++i) Sleep(1);
+            CHECK(screen.DrawLit(0, w, h, white, &lit) && lit.size() == (size_t)w * h * 4);
+            if (lit.size() != (size_t)w * h * 4) continue;
+            for (const auto &[x, nits] : {std::pair<int, float>{8, 40.0f}, std::pair<int, float>{56, 320.0f}})
+                for (int c = 0; c < 3; ++c) {
+                    const float got = lit[((size_t)(h / 2) * w + x) * 4 + c];
+                    if (std::fabs(got - nits / 80.0f) > nits / 80.0f * 0.02f) std::printf("  white %g: %g nits came out as %g nits\n", white, nits, got * 80.0f);
+                    CHECK(std::fabs(got - nits / 80.0f) <= nits / 80.0f * 0.02f);
+                }
         }
     }
     if (SUCCEEDED(co)) CoUninitialize();

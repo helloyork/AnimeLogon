@@ -9,6 +9,7 @@
 #include "animelogon/componentdata.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
@@ -43,6 +44,7 @@ constexpr const wchar_t *kInfoName = L"wallpaper.ini";
 constexpr const wchar_t *kVideoName = L"video.mp4";
 constexpr const wchar_t *kAudioName = L"audio.wav";
 constexpr const wchar_t *kImageName = L"image.bmp";
+constexpr const wchar_t *kHdrImageName = L"image.dds";
 constexpr const wchar_t *kWebPakName = L"web.pak";
 constexpr const wchar_t *kWebSettingsName = L"settings.xml";
 constexpr const wchar_t *kStillName = L"still.bmp";
@@ -200,7 +202,8 @@ struct StagedWallpaper {
     Handle video, audio, image;
     std::string sceneXml;
     std::vector<std::pair<std::wstring, Handle>> sceneFiles;
-    Handle pak, still;        // a web wallpaper's web.pak and still.bmp
+    Handle pak, still;        // a web wallpaper's web.pak and still.bmp; an HDR still's still.bmp
+    Handle hdrImage;          // an HDR still's image.dds
     std::string settingsXml;  // and its settings.xml, written afresh
 };
 
@@ -362,6 +365,27 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
         if (!ReadStagedScene(dir, info, w, &hash, why)) return false;
     } else if (info.kind == WallpaperKind::Web) {
         if (!ReadStagedWeb(dir, &info, w, &hash, why)) return false;
+    } else if (info.kind == WallpaperKind::Image && !info.hdr.empty()) {
+        // An HDR still: image.dds exactly as hdrstill.h lays it out, which the logon screen hands to the graphics
+        // card as it is, and still.bmp, its SDR picture, a canonical bitmap of the same size. The payload is image.dds.
+        if (!HoldsExactly(dir, {kInfoName, kHdrImageName, kStillName}, {}, why)) return false;
+        w->hdrImage = OpenSource(dir + L"\\" + kHdrImageName, why);
+        if (!w->hdrImage) return false;
+        uint8_t head[hdrstill::kHeaderBytes];
+        int width = 0, height = 0;
+        if (!ReadHead(w->hdrImage.get(), head, sizeof(head)) ||
+            !hdrstill::ReadSize(head, sizeof(head), SizeOf(w->hdrImage.get()), &width, &height))
+            return Fail(why, L"image.dds is not an HDR still");
+        if (width != info.width || height != info.height)
+            return Fail(why, Format(L"image.dds is %dx%d but wallpaper.ini says %dx%d", width, height, info.width, info.height));
+        w->still = OpenSource(dir + L"\\" + kStillName, why);
+        if (!w->still) return false;
+        uint8_t bmp[bitmap::kHeaderBytes];
+        if (!ReadHead(w->still.get(), bmp, sizeof(bmp)) || !bitmap::ReadSize(bmp, sizeof(bmp), SizeOf(w->still.get()), &width, &height))
+            return Fail(why, L"still.bmp is not a canonical bitmap");
+        if (width != info.width || height != info.height)
+            return Fail(why, Format(L"still.bmp is %dx%d but wallpaper.ini says %dx%d", width, height, info.width, info.height));
+        if (!hash.UpdateFromHandle(w->hdrImage.get()) || !Rewind(w->hdrImage.get())) return Fail(why, L"image.dds cannot be read");
     } else if (info.kind == WallpaperKind::Image) {
         if (!HoldsExactly(dir, {kInfoName, kImageName}, {}, why)) return false;
         w->image = OpenSource(dir + L"\\" + kImageName, why);
@@ -1003,6 +1027,8 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
         payload.push_back(WallpaperDir(id) + L"\\" + plugin::kManifestName);
     } else if (w.kind == WallpaperKind::Web) {
         payload = {WallpaperWebPakPath(id), WallpaperWebSettingsPath(id), WallpaperStillPath(id)};
+    } else if (w.kind == WallpaperKind::Image && !w.hdr.empty()) {
+        payload = {WallpaperHdrImagePath(id), WallpaperStillPath(id)};
     } else if (w.kind == WallpaperKind::Image) payload.push_back(WallpaperImagePath(id));
     else payload.push_back(WallpaperVideoPath(id));
     if (w.hasAudio) payload.push_back(WallpaperAudioPath(id));
@@ -1102,6 +1128,10 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
         if (e == ERROR_SUCCESS) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
     }
     if (w.image) e = t.CopyInto(w.image.get(), In(t, WallpaperImagePath(id)));
+    if (w.hdrImage) {
+        e = t.CopyInto(w.hdrImage.get(), In(t, WallpaperHdrImagePath(id)));
+        if (e == ERROR_SUCCESS) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
+    }
     if (e == ERROR_SUCCESS && w.video) e = t.CopyInto(w.video.get(), In(t, WallpaperVideoPath(id)));
     if (e == ERROR_SUCCESS && w.audio) e = t.CopyInto(w.audio.get(), In(t, WallpaperAudioPath(id)));
     // wallpaper.ini last: until it is there, nothing reads the entry.
@@ -1925,7 +1955,8 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (!ReadStagedWallpaper(dir + L"\\" + kWallpaperDirName, &w, &why)) return Refused(L"package: refused", why);
         const bool video = th.wallpaper == L"wallpaper.mp4";
         if (video != (w.info.kind == WallpaperKind::Video) || (th.wallpaper == L"wallpaper.alscene") != (w.info.kind == WallpaperKind::Scene) ||
-            (th.wallpaper == L"wallpaper.alweb") != (w.info.kind == WallpaperKind::Web))
+            (th.wallpaper == L"wallpaper.alweb") != (w.info.kind == WallpaperKind::Web) ||
+            (th.wallpaper == theme::kHdrStillWallpaper) != !w.info.hdr.empty())
             return Refused(L"package: refused", L"theme.xml names " + th.wallpaper + L" but a different kind is staged");
     }
     // Each component with what the installed ones are compared by: format 1's normalised text, which

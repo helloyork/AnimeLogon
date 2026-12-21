@@ -10,6 +10,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
@@ -79,16 +80,12 @@ int Orientation(IWICBitmapFrameDecode *frame) {
     return 1;
 }
 
-// Turns `p` upright. `orientation` is the EXIF value: how the stored rows and columns map
-// onto what should be seen.
-void Orient(Picture *p, int orientation) {
-    if (orientation < 2 || orientation > 8) return;
-    const int w = p->width, h = p->height;
+// Turns `pixels` (`*width` x `*height` of 32 bits each) upright. `orientation` is the EXIF value: how the stored
+// rows and columns map onto what should be seen.
+void Turn(uint32_t *src, uint32_t *dst, int *width, int *height, int orientation) {
+    const int w = *width, h = *height;
     const bool swap = orientation >= 5;
-    const int ow = swap ? h : w, oh = swap ? w : h;
-    std::vector<uint8_t> turned(p->bgra.size());
-    const auto *src = reinterpret_cast<const uint32_t *>(p->bgra.data());
-    auto *dst = reinterpret_cast<uint32_t *>(turned.data());
+    const int ow = swap ? h : w;
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             int dx = x, dy = y;
@@ -104,9 +101,14 @@ void Orient(Picture *p, int orientation) {
             dst[(size_t)dy * ow + dx] = src[(size_t)y * w + x];
         }
     }
+    if (swap) std::swap(*width, *height);
+}
+
+void Orient(Picture *p, int orientation) {
+    if (orientation < 2 || orientation > 8) return;
+    std::vector<uint8_t> turned(p->bgra.size());
+    Turn(reinterpret_cast<uint32_t *>(p->bgra.data()), reinterpret_cast<uint32_t *>(turned.data()), &p->width, &p->height, orientation);
     p->bgra.swap(turned);
-    p->width = ow;
-    p->height = oh;
 }
 
 // A GIF frame may cover only part of the logical screen; the first frame is what shows
@@ -550,6 +552,324 @@ bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::w
         return false;
     }
     return WritePng(shape.width, shape.height, shape.pixels, (size_t)shape.width, GUID_WICPixelFormat8bppGray, png, why);
+}
+
+// ---- HDR pictures ----
+
+namespace {
+
+// Rows decoded at a time: a frame is never held whole as floats, which for a large one would be gigabytes.
+constexpr UINT kHdrStripRows = 64;
+// What counts as past SDR white: a little over 1.0, so that a float picture of SDR content that rounding has
+// nudged over stays one.
+constexpr float kPastSdrWhite = 1.002f;
+
+// The pixel format's numbers are linear light as WIC defines them for floating and fixed-point formats: scRGB.
+bool IsScRgbFormat(IWICImagingFactory *wic, const WICPixelFormatGUID &format) {
+    ComPtr<IWICComponentInfo> info;
+    ComPtr<IWICPixelFormatInfo2> pixel;
+    WICPixelFormatNumericRepresentation numbers = WICPixelFormatNumericRepresentationUnspecified;
+    if (FAILED(wic->CreateComponentInfo(format, &info)) || FAILED(info.As(&pixel)) || FAILED(pixel->GetNumericRepresentation(&numbers)))
+        return false;
+    return numbers == WICPixelFormatNumericRepresentationFloat || numbers == WICPixelFormatNumericRepresentationFixed;
+}
+
+Status DecodeHdrWith(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, HdrPicture *out, bool *hdr, std::wstring *why) {
+    *hdr = false;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    UINT w = 0, h = 0;
+    WICPixelFormatGUID format{};
+    if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || FAILED(frame->GetPixelFormat(&format))) {
+        *why = L"has no readable picture";
+        return Status::Failed;
+    }
+    if (!WithinCaps(w, h)) {
+        *why = Format(L"is %ux%u, more pixels than allowed", w, h);
+        return Status::TooManyPixels;
+    }
+    const bool pq = format == GUID_WICPixelFormat32bppR10G10B10A2HDR10;
+    if (!pq && !IsScRgbFormat(wic, format)) return Status::Ok;  // eight or sixteen bits of an SDR picture
+
+    int ow = 0, oh = 0;
+    FitSize(w, h, &ow, &oh);
+    const bool scaled = (UINT)ow != w || (UINT)oh != h;
+    HdrPicture p;
+    p.width = ow;
+    p.height = oh;
+    p.pixels.resize((size_t)ow * oh);
+    float most = 0.0f;
+    if (pq && !scaled) {
+        // The HDR10 signal itself: its words are what image.dds holds, but for the top two bits.
+        if (FAILED(frame->CopyPixels(nullptr, w * 4, (UINT)(p.pixels.size() * 4), reinterpret_cast<BYTE *>(p.pixels.data())))) {
+            *why = L"could not be decoded";
+            return Status::Failed;
+        }
+        for (uint32_t &px : p.pixels) {
+            float scrgb[3];
+            hdrstill::ScRgbOf(px, scrgb);
+            most = std::max({most, scrgb[0], scrgb[1], scrgb[2]});
+        }
+    } else {
+        // Linear scRGB in floats, premultiplied, which is the colour over black.
+        ComPtr<IWICFormatConverter> converter;
+        if (FAILED(wic->CreateFormatConverter(&converter)) ||
+            FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat128bppPRGBAFloat, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                         WICBitmapPaletteTypeCustom))) {
+            *why = L"has pixels that cannot be converted to light";
+            return Status::Failed;
+        }
+        ComPtr<IWICBitmapSource> source = converter;
+        if (scaled) {
+            // By area: a cubic filter's overshoot would take an SDR picture past its white.
+            ComPtr<IWICBitmapScaler> scaler;
+            if (FAILED(wic->CreateBitmapScaler(&scaler)) ||
+                FAILED(scaler->Initialize(source.Get(), (UINT)ow, (UINT)oh, WICBitmapInterpolationModeFant))) {
+                *why = L"could not be scaled";
+                return Status::Failed;
+            }
+            source = scaler;
+        }
+        std::vector<float> strip((size_t)ow * kHdrStripRows * 4);
+        for (UINT y = 0; y < (UINT)oh; y += kHdrStripRows) {
+            const UINT rows = std::min<UINT>(kHdrStripRows, (UINT)oh - y);
+            const WICRect part{0, (INT)y, ow, (INT)rows};
+            if (FAILED(source->CopyPixels(&part, (UINT)ow * 16, (UINT)((size_t)ow * rows * 16), reinterpret_cast<BYTE *>(strip.data())))) {
+                *why = L"could not be decoded";
+                return Status::Failed;
+            }
+            for (size_t i = 0; i < (size_t)ow * rows; ++i) {
+                float *c = &strip[i * 4];
+                for (int k = 0; k < 3; ++k)
+                    if (!std::isfinite(c[k])) c[k] = 0.0f;
+                most = std::max({most, c[0], c[1], c[2]});
+                p.pixels[(size_t)y * ow + i] = hdrstill::Encode(c);
+            }
+        }
+    }
+    if (!(most > kPastSdrWhite)) return Status::Ok;  // never past SDR white: Normalize takes it as an SDR picture
+    const int orientation = Orientation(frame.Get());
+    if (orientation >= 2 && orientation <= 8) {
+        std::vector<uint32_t> turned(p.pixels.size());
+        Turn(p.pixels.data(), turned.data(), &p.width, &p.height, orientation);
+        p.pixels.swap(turned);
+    }
+    *hdr = true;
+    *out = std::move(p);
+    return Status::Ok;
+}
+
+uint32_t Big32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+
+// Calls `each(type, body, bodyBytes)` for the ISO base media boxes laid end to end in `bytes`, until it returns
+// true (and then returns true itself) or they run out or stop making sense.
+template <class Each> bool Boxes(const uint8_t *bytes, size_t size, Each each) {
+    size_t at = 0;
+    while (size - at >= 8) {
+        uint64_t length = Big32(bytes + at);
+        size_t head = 8;
+        if (length == 1) {
+            if (size - at < 16) return false;
+            length = ((uint64_t)Big32(bytes + at + 8) << 32) | Big32(bytes + at + 12);
+            head = 16;
+        } else if (length == 0) {
+            length = size - at;
+        }
+        if (length < head || length > size - at) return false;
+        if (each(bytes + at + 4, bytes + at + head, (size_t)length - head)) return true;
+        at += (size_t)length;
+    }
+    return false;
+}
+
+bool Is(const uint8_t *type, const char *name) { return std::memcmp(type, name, 4) == 0; }
+
+}  // namespace
+
+Status DecodeHdr(const std::wstring &path, HdrPicture *out, bool *hdr, std::wstring *why) {
+    *out = HdrPicture();
+    *hdr = false;
+    std::wstring local;
+    if (!why) why = &local;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        *why = Format(L"cannot be opened (%lu)", GetLastError());
+        return Status::CannotOpen;
+    }
+    Status status = Status::Ok;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size)) {
+        *why = Format(L"size unreadable (%lu)", GetLastError());
+        status = Status::CannotOpen;
+    } else if ((uint64_t)size.QuadPart > kMaxSourceBytes) {
+        *why = Format(L"is %lld bytes, more than allowed", size.QuadPart);
+        status = Status::TooLarge;
+    } else if (!size.QuadPart) {
+        *why = L"is empty";
+        status = Status::NotAnImage;
+    } else {
+        ComScope com;
+        const ComPtr<IWICImagingFactory> wic = Factory(why);
+        ComPtr<IWICBitmapDecoder> decoder;
+        HRESULT hr = E_FAIL;
+        if (!wic) status = Status::Failed;
+        else if (FAILED(hr = wic->CreateDecoderFromFileHandle(reinterpret_cast<ULONG_PTR>(file), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) {
+            *why = Format(L"is not a picture any installed codec reads (0x%08lx)", (unsigned long)hr);
+            status = Status::NotAnImage;
+        } else {
+            status = DecodeHdrWith(wic.Get(), decoder.Get(), out, hdr, why);
+        }
+    }
+    CloseHandle(file);
+    return status;
+}
+
+Status DecodeHdrBytes(const uint8_t *bytes, size_t size, HdrPicture *out, bool *hdr, std::wstring *why) {
+    *out = HdrPicture();
+    *hdr = false;
+    std::wstring local;
+    if (!why) why = &local;
+    if (size > kMaxSourceBytes) {
+        *why = Format(L"is %llu bytes, more than allowed", (unsigned long long)size);
+        return Status::TooLarge;
+    }
+    if (!bytes || !size) {
+        *why = L"is empty";
+        return Status::NotAnImage;
+    }
+    ComScope com;
+    const ComPtr<IWICImagingFactory> wic = Factory(why);
+    if (!wic) return Status::Failed;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes), (DWORD)size))) {
+        *why = L"could not be read from memory";
+        return Status::Failed;
+    }
+    const HRESULT hr = wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
+    if (FAILED(hr)) {
+        *why = Format(L"is not a picture any installed codec reads (0x%08lx)", (unsigned long)hr);
+        return Status::NotAnImage;
+    }
+    return DecodeHdrWith(wic.Get(), decoder.Get(), out, hdr, why);
+}
+
+bool SaysHdrBytes(const uint8_t *bytes, size_t size) {
+    if (!bytes) return false;
+    // meta (a full box: four bytes of version and flags first) > iprp > ipco > colr of type nclx: two bytes of
+    // colour primaries, then two of transfer characteristics, 16 being PQ and 18 HLG (ITU-T H.273).
+    return Boxes(bytes, size, [](const uint8_t *type, const uint8_t *body, size_t length) {
+        if (!Is(type, "meta") || length < 4) return false;
+        return Boxes(body + 4, length - 4, [](const uint8_t *type, const uint8_t *body, size_t length) {
+            if (!Is(type, "iprp")) return false;
+            return Boxes(body, length, [](const uint8_t *type, const uint8_t *body, size_t length) {
+                if (!Is(type, "ipco")) return false;
+                return Boxes(body, length, [](const uint8_t *type, const uint8_t *body, size_t length) {
+                    if (!Is(type, "colr") || length < 11 || !Is(body, "nclx")) return false;
+                    const uint32_t transfer = ((uint32_t)body[6] << 8) | body[7];
+                    return transfer == 16 || transfer == 18;
+                });
+            });
+        });
+    });
+}
+
+bool SaysHdr(const std::wstring &path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    std::vector<uint8_t> head(1 << 20);
+    DWORD got = 0;
+    const bool read = ReadFile(file, head.data(), (DWORD)head.size(), &got, nullptr) != FALSE;
+    CloseHandle(file);
+    return read && SaysHdrBytes(head.data(), got);
+}
+
+bool EncodeHdrJxr(const uint8_t *file, size_t bytes, std::vector<uint8_t> *jxr, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    jxr->clear();
+    int width = 0, height = 0;
+    if (!file || !hdrstill::ReadSize(file, bytes, bytes, &width, &height)) {
+        *why = L"is not an HDR still";
+        return false;
+    }
+    ComScope com;
+    const ComPtr<IWICImagingFactory> wic = Factory(why);
+    if (!wic) return false;
+    ComPtr<IStream> stream;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || FAILED(wic->CreateEncoder(GUID_ContainerFormatWmp, nullptr, &encoder)) ||
+        FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(&frame, &options))) {
+        *why = L"JPEG XR encoder unavailable";
+        return false;
+    }
+    // Nothing lost of what the half floats hold.
+    PROPBAG2 name = {};
+    VARIANT value;
+    name.pstrName = const_cast<LPOLESTR>(L"Lossless");
+    VariantInit(&value);
+    value.vt = VT_BOOL;
+    value.boolVal = VARIANT_TRUE;
+    if (options) options->Write(1, &name, &value);
+    WICPixelFormatGUID format = GUID_WICPixelFormat64bppRGBAHalf;
+    if (FAILED(frame->Initialize(options.Get())) || FAILED(frame->SetSize((UINT)width, (UINT)height)) ||
+        FAILED(frame->SetPixelFormat(&format)) || format != GUID_WICPixelFormat64bppRGBAHalf) {
+        *why = L"JPEG XR encoder takes no half floats";
+        return false;
+    }
+    // Written in strips of half floats, opaque.
+    const auto half = [](float f) {
+        uint32_t x;
+        std::memcpy(&x, &f, 4);
+        const uint32_t sign = (x >> 16) & 0x8000;
+        const int exponent = (int)((x >> 23) & 0xFF) - 127 + 15;
+        uint32_t mantissa = x & 0x7FFFFF;
+        if (exponent <= 0) {
+            if (exponent < -10) return (uint16_t)sign;
+            mantissa |= 0x800000;
+            const int shift = 14 - exponent;
+            uint32_t m = mantissa >> shift;
+            if ((mantissa >> (shift - 1)) & 1) ++m;  // round half up
+            return (uint16_t)(sign | m);
+        }
+        if (exponent >= 31) return (uint16_t)(sign | 0x7BFF);  // the largest, never infinity
+        uint32_t h = sign | ((uint32_t)exponent << 10) | (mantissa >> 13);
+        if (mantissa & 0x1000) ++h;  // round half up; a carry moves into the exponent as it should
+        return (uint16_t)h;
+    };
+    const uint8_t *pixels = file + hdrstill::kHeaderBytes;
+    std::vector<uint16_t> strip((size_t)width * kHdrStripRows * 4);
+    for (int y = 0; y < height; y += (int)kHdrStripRows) {
+        const int rows = std::min((int)kHdrStripRows, height - y);
+        for (size_t i = 0; i < (size_t)width * rows; ++i) {
+            const uint8_t *p = pixels + ((size_t)y * width + i) * 4;
+            float scrgb[3];
+            hdrstill::ScRgbOf((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24), scrgb);
+            for (int c = 0; c < 3; ++c) strip[i * 4 + c] = half(scrgb[c]);
+            strip[i * 4 + 3] = 0x3C00;  // 1.0
+        }
+        if (FAILED(frame->WritePixels((UINT)rows, (UINT)width * 8, (UINT)((size_t)width * rows * 8), reinterpret_cast<BYTE *>(strip.data())))) {
+            *why = L"could not be encoded as JPEG XR";
+            return false;
+        }
+    }
+    STATSTG stat{};
+    LARGE_INTEGER zero{};
+    if (FAILED(frame->Commit()) || FAILED(encoder->Commit()) || FAILED(stream->Stat(&stat, STATFLAG_NONAME)) ||
+        stat.cbSize.QuadPart > 0x7FFFFFFF || FAILED(stream->Seek(zero, STREAM_SEEK_SET, nullptr))) {
+        *why = L"could not be encoded as JPEG XR";
+        return false;
+    }
+    std::vector<uint8_t> out((size_t)stat.cbSize.QuadPart);
+    ULONG got = 0;
+    if (FAILED(stream->Read(out.data(), (ULONG)out.size(), &got)) || got != out.size()) {
+        *why = L"could not be encoded as JPEG XR";
+        return false;
+    }
+    *jxr = std::move(out);
+    return true;
 }
 
 }  // namespace animelogon::image

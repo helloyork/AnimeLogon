@@ -2022,6 +2022,7 @@
   "picture.error.pixels": "画像のピクセル数が多すぎるため、インポートできません。",
   "picture.error.size": "画像のサイズが壁紙の上限を超えています。",
   "picture.error.too_large": "画像ファイルが 256 MB を超えているため、インポートできません。",
+  "picture.warning.sdr_only": "SDR としてインポートしました。Windows はこの HDR 画像を SDR でのみデコードします。HDR を保持するには、JPEG XR (.jxr) 形式の画像をインポートしてください。",
 
   "place.coordinates": "座標 {lat}, {lon} を使用",
   "place.credit": "地点データの提供元: {source}",
@@ -3068,6 +3069,7 @@
   "wallpaper.meta.audio": " · 音声あり",
   "wallpaper.meta.default": "組み込みの暗い背景",
   "wallpaper.meta.image": "画像 · {size}",
+  "wallpaper.meta.hdr": " · HDR",
   "wallpaper.meta.missing": "壁紙ファイルが見つかりません",
   "wallpaper.meta.none": "黒",
   "wallpaper.meta.plugin": "プラグイン · バージョン {version}",

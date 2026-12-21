@@ -21,6 +21,7 @@
 #include "composepace.h"
 #include "gpublur.h"
 #include "layout.h"
+#include "light_pqstill.h"
 #include "light_toscrgb.h"
 #include "picture.h"
 #include "video_cover.h"
@@ -70,6 +71,12 @@ struct LightParams {
 static_assert(sizeof(LightParams) % 16 == 0, "constant buffer size");
 
 // What Under takes off a picture.
+// light.hlsl's Still: an HDR still's peak, and the display's SDR white and peak, nits.
+struct StillParams {
+    float peak = 0.0f, white = 0.0f, shown = 0.0f, unused = 0.0f;
+};
+static_assert(sizeof(StillParams) % 16 == 0, "constant buffer size");
+
 struct OwnParams {
     float placed[animelogon::layers::kMaxDivisions][4]{};
     float count = 0, pad[3]{};
@@ -283,7 +290,18 @@ void Presenter::RequestImage(const std::wstring &id, const std::wstring &path, f
 
 void Presenter::RequestShape(const plan::Layer &layer) { Read(layer.shape, layer.own.empty() ? layer.shape : layer.own.front(), 1.0f, 0.0f, &layer); }
 
-void Presenter::Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer) {
+void Presenter::RequestHdr(const std::wstring &path) { Read(path, path, 1.0f, 0.0f, nullptr, true); }
+
+bool Presenter::MayShowHdr(const std::vector<Target> &of) {
+    if (hdrSeen_ || !windows_.empty()) return hdrSeen_;
+    std::vector<RECT> rects;
+    for (const Target &t : of) rects.push_back(t.rect);
+    const std::vector<displaylight::Light> lights = displaylight::Of(rects);
+    hdrSeen_ = std::any_of(lights.begin(), lights.end(), [](const displaylight::Light &l) { return l.hdr; });
+    return hdrSeen_;
+}
+
+void Presenter::Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer, bool hdr) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
     const uint64_t bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
@@ -308,7 +326,7 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
     auto job = std::make_shared<ImageJob>();
     const ComPtr<ID3D11Device> device = device_;
     try {
-        std::thread([job, device, path, gain, offset, shape = layer != nullptr, own = layer ? layer->own : std::vector<std::wstring>()] {
+        std::thread([job, device, path, gain, offset, hdr, shape = layer != nullptr, own = layer ? layer->own : std::vector<std::wstring>()] {
             picture::Image image;
             std::wstring why;
             Texture texture;
@@ -347,6 +365,17 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
                     if (FAILED(hr)) {
                         texture.view.Reset();
                         why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", s.width, s.height, hr);
+                    }
+                }
+            } else if (hdr) {
+                if (picture::ReadHdr(path, &image, &why)) {
+                    const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view,
+                                                DXGI_FORMAT_R10G10B10A2_UNORM);
+                    texture.width = image.width;
+                    texture.height = image.height;
+                    if (FAILED(hr)) {
+                        texture.view.Reset();
+                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", image.width, image.height, hr);
                     }
                 }
             } else if (picture::ReadImage(path, &image, &why)) {
@@ -393,6 +422,20 @@ Presenter::ImageState Presenter::ImageStatus(const std::wstring &id, std::wstrin
     return ImageState::Failed;
 }
 
+Presenter::ImageState Presenter::WallpaperStatus(const plan::Wallpaper &wallpaper, std::wstring *why) {
+    const ImageState sdr = ImageStatus(wallpaper.path, why);
+    if (sdr != ImageState::Ready || wallpaper.hdrPath.empty() || !hdrSeen_ || hdrFailed_.count(wallpaper.hdrPath)) return sdr;
+    if (!images_.count(wallpaper.hdrPath)) RequestHdr(wallpaper.hdrPath);
+    std::wstring failure;
+    const ImageState hdr = ImageStatus(wallpaper.hdrPath, &failure);
+    if (hdr == ImageState::Reading) return hdr;
+    if (hdr == ImageState::Failed) {
+        hdrFailed_.insert(wallpaper.hdrPath);
+        ALOG(L"present: %s: %s -- its SDR picture is drawn on displays in HDR", wallpaper.hdrPath.c_str(), failure.c_str());
+    }
+    return sdr;
+}
+
 bool Presenter::GiveImage(const std::wstring &id, const uint8_t *bgra, int width, int height) {
     if (!device_ || ImageStatus(id) != ImageState::Ready) return false;
     Texture t;
@@ -412,6 +455,7 @@ bool Presenter::Given(const std::wstring &id) const {
 
 void Presenter::KeepImages(const std::set<std::wstring> &ids) {
     for (auto it = images_.begin(); it != images_.end();) it = ids.count(it->first) ? std::next(it) : images_.erase(it);
+    for (auto it = lit_.begin(); it != lit_.end();) it = ids.count(std::get<0>(it->first)) ? std::next(it) : lit_.erase(it);
 }
 
 bool Presenter::HasOwnLayers(const plan::Wallpaper &w) {
@@ -500,6 +544,11 @@ void Presenter::ReleaseDevice() {
     light_.Reset();
     lightConstants_.Reset();
     lightFailed_ = false;
+    pqStill_.Reset();
+    pqConstants_.Reset();
+    pqFailed_ = false;
+    lit_.clear();
+    hdrFailed_.clear();
     blur_.reset();
     for (std::unique_ptr<GpuBlur> &blur : coverBlur_) blur.reset();
     throughShape_.Reset();
@@ -638,6 +687,7 @@ bool Presenter::MakeChains(bool again) {
         w.own.Reset();
         w.at = {};
     }
+    hdrSeen_ = hdrSeen_ || std::any_of(windows_.begin(), windows_.end(), [](const Window &w) { return w.hdr; });
     // Spanning: one swap chain for the box around the displays, which every window shows its part of -- when the
     // displays are all SDR or all HDR, the chain's format being theirs.
     RECT box{};
@@ -800,8 +850,12 @@ bool Presenter::DrawLit(size_t i, const Picture &pic, float dim, float sdrWhite,
             return false;
         }
     }
-    // Everything as on an SDR display, values above SDR white kept; then into scRGB at the display's SDR white.
-    if (!Draw(i, pic, dim, c.texture.Get())) return false;
+    // Everything as on an SDR display, values above SDR white kept -- an HDR still's among them (LitStill); then into
+    // scRGB at the display's SDR white.
+    litWhite_ = sdrWhite;
+    const bool drawn = Draw(i, pic, dim, c.texture.Get());
+    litWhite_ = 0.0f;
+    if (!drawn) return false;
     ComPtr<ID3D11RenderTargetView> rtv;
     if (const HRESULT hr = device_->CreateRenderTargetView(to, nullptr, &rtv); FAILED(hr)) {
         if (IsLost(hr)) Lose(L"CreateRenderTargetView", hr);
@@ -829,6 +883,90 @@ bool Presenter::DrawLit(size_t i, const Picture &pic, float dim, float sdrWhite,
     context_->PSSetShaderResources(0, 1, &none);
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     return true;
+}
+
+bool Presenter::TakesPqStill() {
+    if (pqStill_ && pqConstants_) return true;
+    if (pqFailed_ || !device_) return false;
+    D3D11_BUFFER_DESC b{};
+    b.ByteWidth = sizeof(StillParams);
+    b.Usage = D3D11_USAGE_DEFAULT;
+    b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    pqFailed_ = FAILED(device_->CreatePixelShader(g_pqstill, sizeof(g_pqstill), nullptr, &pqStill_)) ||
+                FAILED(device_->CreateBuffer(&b, nullptr, &pqConstants_));
+    if (pqFailed_) ALOG(L"present: HDR stills cannot be drawn on this device -- their SDR pictures are drawn");
+    return !pqFailed_;
+}
+
+const Presenter::Texture *Presenter::LitStill(size_t i) {
+    if (!(litWhite_ > 0.0f) || i >= targets_.size() || !device_) return nullptr;
+    const plan::Wallpaper &w = targets_[i].wallpaper;
+    if (w.source != plan::Source::Image || w.hdrPath.empty() || hdrFailed_.count(w.hdrPath)) return nullptr;
+    // Asked for here when no display was in HDR as the wallpapers were: the SDR picture shows until it is read.
+    if (!images_.count(w.hdrPath)) RequestHdr(w.hdrPath);
+    if (ImageStatus(w.hdrPath) != ImageState::Ready) return nullptr;
+    const Texture &codes = images_[w.hdrPath].texture;
+    const float peak = i < lights_.size() ? lights_[i].peak : 0.0f;
+    const auto key = std::make_tuple(w.hdrPath, litWhite_, peak);
+    if (const auto it = lit_.find(key); it != lit_.end() && it->second.from == codes.view) return &it->second.texture;
+    if (!TakesPqStill()) return nullptr;
+    // Made for this light once: the codes brought onto the display, pixel for pixel, in half floats. Those made from
+    // codes read before go; and all of this still's once there are a few, as the SDR white is moved.
+    size_t made = 0;
+    for (auto it = lit_.begin(); it != lit_.end();)
+        if (std::get<0>(it->first) != w.hdrPath) ++it;
+        else if (it->second.from != codes.view) it = lit_.erase(it);
+        else ++made, ++it;
+    if (made >= 4)
+        for (auto it = lit_.begin(); it != lit_.end();) it = std::get<0>(it->first) == w.hdrPath ? lit_.erase(it) : std::next(it);
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = (UINT)codes.width;
+    d.Height = (UINT)codes.height;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    Lit lit;
+    HRESULT hr = device_->CreateTexture2D(&d, nullptr, &texture);
+    if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(texture.Get(), nullptr, &lit.texture.view);
+    if (SUCCEEDED(hr)) hr = device_->CreateRenderTargetView(texture.Get(), nullptr, &rtv);
+    if (FAILED(hr)) {
+        ALOG(L"present: no room for the HDR still %s at %dx%d (0x%08X) -- its SDR picture is drawn", w.hdrPath.c_str(), codes.width,
+             codes.height, hr);
+        if (IsLost(hr)) Lose(L"making an HDR still's texture", hr);
+        hdrFailed_.insert(w.hdrPath);
+        return nullptr;
+    }
+    StillParams p;
+    p.peak = (float)std::max(1, w.hdrPeak);
+    p.white = litWhite_;
+    p.shown = peak;
+    context_->UpdateSubresource(pqConstants_.Get(), 0, nullptr, &p, 0, 0);
+    const D3D11_VIEWPORT vp{0.0f, 0.0f, (float)codes.width, (float)codes.height, 0.0f, 1.0f};
+    context_->RSSetViewports(1, &vp);
+    context_->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetInputLayout(nullptr);
+    context_->VSSetShader(vs_.Get(), nullptr, 0);
+    context_->PSSetShader(pqStill_.Get(), nullptr, 0);
+    ID3D11Buffer *constants[2] = {nullptr, pqConstants_.Get()};
+    context_->PSSetConstantBuffers(0, 2, constants);
+    ID3D11ShaderResourceView *view = codes.view.Get();
+    context_->PSSetShaderResources(0, 1, &view);
+    context_->Draw(3, 0);
+    ID3D11ShaderResourceView *none = nullptr;
+    context_->PSSetShaderResources(0, 1, &none);
+    context_->OMSetRenderTargets(0, nullptr, nullptr);
+    lit.from = codes.view;
+    lit.texture.width = codes.width;
+    lit.texture.height = codes.height;
+    ALOG(L"present: the HDR still %s drawn for SDR white at %.0f nits, peak %.0f nits (its own %d)", w.hdrPath.c_str(), litWhite_, peak,
+         w.hdrPeak);
+    return &(lit_[key] = std::move(lit)).texture;
 }
 
 namespace {
@@ -1133,7 +1271,13 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
     case Picture::Kind::Scene:
     case Picture::Kind::Wallpaper: {
         animelogon::Scaling fit = animelogon::Scaling::Fill;
-        if (const Texture *texture = WallpaperTexture(t, &fit)) {
+        const Texture *texture = WallpaperTexture(t, &fit);
+        // On a display drawn in HDR, an HDR still as its composition holds it, of the same size as its SDR picture.
+        // Not under layers of their own files, which are SDR pictures of the same light.
+        if (texture && pic.kind == Picture::Kind::Wallpaper && !t.wallpaper.hdrPath.empty() && !HasOwnLayers(t.wallpaper) &&
+            !HasStillParts(t.wallpaper))
+            if (const Texture *lit = LitStill(i); lit && lit->width == texture->width && lit->height == texture->height) texture = lit;
+        if (texture) {
             m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit, t.wallpaper.focus);
             divided = t.wallpaper.DividedScene() || HasOwnLayers(t.wallpaper);
             p.source = 2.0f;
@@ -1489,7 +1633,13 @@ bool Presenter::Hold(const std::vector<size_t> &which, const std::vector<Picture
         HRESULT hr = device_->CreateTexture2D(&d, nullptr, &texture);
         if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(texture.Get(), nullptr, &view);
         if (FAILED(hr)) ALOG(L"present: no room to keep the picture of %ux%u that is giving way (0x%08X)", d.Width, d.Height, hr);
-        else if (DrawPicture(i, i < pictures.size() ? pictures[i] : Picture{}, 0.0f, texture.Get())) before_[i] = std::move(view);
+        else {
+            // An HDR display's picture with its HDR still, as DrawLit draws it.
+            const displaylight::Light light = LightOf(i);
+            litWhite_ = light.hdr ? light.sdrWhite : 0.0f;
+            if (DrawPicture(i, i < pictures.size() ? pictures[i] : Picture{}, 0.0f, texture.Get())) before_[i] = std::move(view);
+            litWhite_ = 0.0f;
+        }
     }
     return Covered();
 }

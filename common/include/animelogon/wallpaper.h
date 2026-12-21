@@ -1,7 +1,8 @@
 // Wallpapers: what fills a display behind the components. An imported wallpaper lives in
 // the library's wallpapers\<id>\ (library.h: %ProgramData%\AnimeLogon, or <drive>:\AnimeLogon\Library
 // for an install on another drive) as wallpaper.ini plus either video.mp4 (and
-// audio.wav when it has sound) or image.bmp. Every file there is the output of the settings
+// audio.wav when it has sound) or image.bmp -- or, for an HDR still (`hdr = pq`), image.dds and still.bmp
+// (hdrstill.h). Every file there is the output of the settings
 // app's normalisation, written only by its elevated helper; wallpaper.ini is parsed and written
 // afresh there, never copied.
 //
@@ -51,6 +52,11 @@ struct WallpaperInfo {
     // Plugin only: the plugin's version and the contract it speaks, as its plugin.xml says.
     std::wstring pluginVersion;
     int pluginContract = 0;
+    // Image only: "pq" for an HDR still, kept as image.dds (hdrstill.h) with still.bmp, its SDR picture, beside it;
+    // empty for an image.bmp. And the brightest it holds, nits (hdrstill::Peak), by which a display brings it within
+    // its own brightness.
+    std::wstring hdr;
+    int hdrPeak = 0;
     // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
     float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
     // Plugin only: the ids of the layers of its picture, from the bottom, how many of them, the lowest, start
@@ -65,8 +71,8 @@ struct WallpaperInfo {
     uint32_t webFiles = 0;
     uint64_t webBytes = 0;
     std::wstring webOrigin;
-    // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
-    // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml; for a web
+    // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp (an HDR
+    // still's image.dds), or of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml; for a web
     // wallpaper, of its web.pak. The elevated
     // helper fills it in and uses it to find a wallpaper that is already installed. A plugin's is
     // also what plugin::CheckInstalled holds its plugin.xml to before the program starts. Empty when
@@ -75,6 +81,8 @@ struct WallpaperInfo {
 
     // Filled in by LoadWallpaper; never stored in wallpaper.ini.
     std::wstring videoPath, audioPath, imagePath;  // empty where the wallpaper has no such file
+    // An HDR still's image.dds; imagePath is then its still.bmp, which whatever shows an SDR picture of it reads.
+    std::wstring hdrPath;
     std::wstring scenePath;
     std::wstring pluginPath;  // a plugin's plugin.xml
     std::wstring webPakPath, webSettingsPath;  // a web wallpaper's web.pak and settings.xml
@@ -108,7 +116,8 @@ std::wstring WallpaperInfoPath(const std::wstring &id);   // wallpaper.ini
 std::wstring WallpaperVideoPath(const std::wstring &id);  // video.mp4
 std::wstring WallpaperAudioPath(const std::wstring &id);  // audio.wav
 std::wstring WallpaperImagePath(const std::wstring &id);  // image.bmp
-std::wstring WallpaperStillPath(const std::wstring &id);  // still.bmp: a scene's, a web wallpaper's
+std::wstring WallpaperStillPath(const std::wstring &id);  // still.bmp: a scene's, a web wallpaper's, an HDR still's
+std::wstring WallpaperHdrImagePath(const std::wstring &id);  // image.dds: an HDR still's
 std::wstring WallpaperWebPakPath(const std::wstring &id);       // web.pak
 std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 
@@ -160,7 +169,8 @@ std::wstring UserPageStoragePath(const std::wstring &wallpaperId);
 
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
 // are required, and for a video also `frame_rate` and `duration_ms`; for a web wallpaper `web_entry`,
-// `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's.
+// `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's; for an HDR still
+// `hdr = pq` and `hdr_peak` (1 to 10,000 nits).
 // `why` says what was wrong.
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &info);
 bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstring *why = nullptr);

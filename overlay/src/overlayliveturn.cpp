@@ -69,6 +69,7 @@ bool Appearance::imagesSettled() {
         const bool still = w.source == plan::Source::Image || w.source == plan::Source::Scene || w.source == plan::Source::Plugin ||
                            w.source == plan::Source::Web;
         if (still && !presenter.HasStillParts(w) && reading(w.path)) return false;
+        if (w.source == plan::Source::Image && !w.hdrPath.empty() && presenter.MayShowHdr(comingTargets) && reading(w.hdrPath)) return false;
         for (const plan::Layer &l : w.layers)
             if (!l.shape.empty() && reading(l.shape)) return false;
         if (w.hasStillParts && std::any_of(w.stillParts.begin(), w.stillParts.end(), reading)) return false;

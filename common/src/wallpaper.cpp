@@ -128,7 +128,12 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
         if (!websettings::Parse(std::string_view((const char *)raw.data(), raw.size()), &d, &reason))
             return *why = L"settings.xml " + reason, false;
     }
-    if (w.kind == WallpaperKind::Image) {
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty()) {
+        // An HDR still: what an SDR picture of it is drawn from is its still.bmp.
+        w.hdrPath = WallpaperHdrImagePath(id);
+        w.imagePath = WallpaperStillPath(id);
+        if (!TrustedPayload(w.hdrPath, &w.bytes, why) || !TrustedPayload(w.imagePath, &w.bytes, why)) return false;
+    } else if (w.kind == WallpaperKind::Image) {
         w.imagePath = WallpaperImagePath(id);
         if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
     } else if (w.kind == WallpaperKind::Video || w.sceneVideo) {
@@ -175,6 +180,7 @@ std::wstring WallpaperVideoPath(const std::wstring &id) { return WallpaperDir(id
 std::wstring WallpaperAudioPath(const std::wstring &id) { return WallpaperDir(id) + L"\\audio.wav"; }
 std::wstring WallpaperImagePath(const std::wstring &id) { return WallpaperDir(id) + L"\\image.bmp"; }
 std::wstring WallpaperStillPath(const std::wstring &id) { return WallpaperDir(id) + L"\\still.bmp"; }
+std::wstring WallpaperHdrImagePath(const std::wstring &id) { return WallpaperDir(id) + L"\\image.dds"; }
 std::wstring WallpaperWebPakPath(const std::wstring &id) { return WallpaperDir(id) + L"\\web.pak"; }
 std::wstring WallpaperWebSettingsPath(const std::wstring &id) { return WallpaperDir(id) + L"\\settings.xml"; }
 
@@ -266,6 +272,7 @@ std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     if (video)
         out += Format(L"frame_rate = %u/%u\r\nduration_ms = %lld\r\naudio = %s\r\n", w.frameRateNum, w.frameRateDen,
                       w.durationMs, w.hasAudio ? L"true" : L"false");
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty()) out += Format(L"hdr = %s\r\nhdr_peak = %d\r\n", w.hdr.c_str(), w.hdrPeak);
     if (w.kind == WallpaperKind::Scene) out += std::wstring(L"video = ") + (w.sceneVideo ? L"true\r\n" : L"false\r\n");
     if (w.kind == WallpaperKind::Scene && w.sceneTrialWidth > 0)
         out += Format(L"scene_trial_width = %d\r\nscene_trial_height = %d\r\nscene_fps = %d\r\nscene_scale = %d\r\nscene_p95_us = %d\r\n",
@@ -286,6 +293,7 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     bool haveType = false, haveWidth = false, haveHeight = false, haveRate = false, haveDuration = false;
     bool badHash = false;
     bool badTier = false;
+    bool badHdr = false, badPeak = false;
     std::wstring type;
     size_t start = 0;
     while (start <= text.size()) {
@@ -332,6 +340,8 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
         else if (key == L"web_bytes" && ParseInt(value, &n) && n > webpak::kHeaderBytes && (uint64_t)n <= webpak::kMaxBytes)
             w.webBytes = (uint64_t)n;
         else if (key == L"web_origin") w.webOrigin = value;
+        else if (key == L"hdr") w.hdr = value, badHdr = value != L"pq";
+        else if (key == L"hdr_peak") badPeak = !ParseInt(value, &n) || n < 1 || n > 10000, w.hdrPeak = badPeak ? 0 : (int)n;
         else if (key == L"sha256") {
             badHash = !IsLowerHex(value, 64);
             if (!badHash) w.sha256 = value;
@@ -385,6 +395,8 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     w.webFiles = 0, w.webBytes = 0;
     if (w.kind == WallpaperKind::Scene && (badTier || (w.sceneTrialWidth == 0) != (w.sceneTrialHeight == 0) ||
         (uint64_t)w.sceneTrialWidth*w.sceneTrialHeight > 64*1024*1024)) return fail(L"has an invalid scene trial profile");
+    // An HDR still says how bright it is; nothing else is one.
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty() && (badHdr || badPeak || !w.hdrPeak)) return fail(L"has no valid hdr and hdr_peak");
     if (w.kind == WallpaperKind::Image || (w.kind == WallpaperKind::Scene && !w.sceneVideo)) {
         if (w.width > kMaxImageSide || w.height > kMaxImageSide) return fail(L"describes an image that is too large");
         w.frameRateNum = 0;
