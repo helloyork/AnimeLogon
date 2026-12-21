@@ -12,6 +12,8 @@ AnimeLogon is a customizable replacement for the Windows 10 and Windows 11 lock 
 video, picture, web page and animated scene wallpapers, with clocks, calendars, media controls, audio
 spectrums and other components placed over them.
 
+[![Watch the AnimeLogon video on YouTube](https://img.youtube.com/vi/rM5juyM5IKY/maxresdefault.jpg)](https://www.youtube.com/watch?v=rM5juyM5IKY)
+
 ## Features
 
 - **Wallpapers:** videos, pictures, web pages and animated scenes, including Wallpaper Engine video and
