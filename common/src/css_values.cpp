@@ -453,7 +453,28 @@ Length Sum(const Length &a, const Length &b) {
     return out;
 }
 
+namespace {
+
+// Takes the steps of working `n` out from `*left`, those of the trees its lengths hold included, and says whether
+// there were enough. It goes no deeper than the steps it is given, whatever the tree.
+bool Spend(const Calc &n, int *left) {
+    if (--*left < 0) return false;
+    if (n.op == Calc::Op::Value) return n.isNumber || !n.value.calc || Spend(*n.value.calc, left);
+    for (const auto &a : n.args)
+        if (!Spend(*a, left)) return false;
+    return true;
+}
+
+}  // namespace
+
 // --- the cursor -----------------------------------------------------------------------------------
+
+bool Values::Kept(const Length &l) {
+    if (!l.calc) return true;
+    int left = kMaxCalcSteps;
+    return Spend(*l.calc, &left) ||
+           Fail(L"the length takes too many steps to work out: each em of a font size written as min(), max() or clamp() holds all of it");
+}
 
 void Values::SkipSpace() {
     while (pos_ < end_ && t_[pos_].type == Token::Type::Whitespace) ++pos_;
@@ -805,6 +826,7 @@ bool Values::LengthValue(Length *out, bool percent, bool negative) {
         else if (Same(u, L"vmin")) l.vmin = n;
         else if (Same(u, L"vmax")) l.vmax = n;
         else return Fail(L"the unit " + u + L" is not supported: use em, rem, px, % or vw/vh");
+        if (!Kept(l)) return false;
         ++pos_;
         *out = l;
         return true;
@@ -827,6 +849,7 @@ bool Values::LengthValue(Length *out, bool percent, bool negative) {
             return true;
         }
         l.calc = tree;
+        if (!Kept(l)) return false;
         if (!percent && l.HasPercent()) return Fail(L"this takes a length, not a percentage");
         *out = l;
         return true;

@@ -86,6 +86,9 @@ public:
     // false refuses negative values; `unitless` takes a plain number as user units (SVG) when the
     // context is an SVG element, else only 0.
     bool LengthValue(Length *out, bool percent = true, bool negative = true);
+    // Whether `l` may be kept as a value: false, with the reason, for one that takes more than kMaxCalcSteps to
+    // work out. LengthValue asks this of what it reads; whoever adds a font size to a length afterwards asks again.
+    bool Kept(const Length &l);
     bool Angle(float *degrees, bool zero = true);  // deg, grad, rad, turn; a bare 0 when `zero`
     bool Time(float *seconds);
     bool ColorValue(Color *out, bool *current);

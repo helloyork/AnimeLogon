@@ -302,7 +302,7 @@ private:
         under(node.a);
         under(node.b);
         for (int item : node.items) under(item);
-        if (height > kMaxHeight) return Fail(L"the expression is too long a chain: put part of it in parentheses");
+        if (height > kMaxHeight) return Fail(L"the expression is too long a chain: write it as shorter runs, each in parentheses, like (a + b) + (c + d)");
         heights_.push_back(height);
         nodes_->push_back(std::move(node));
         return static_cast<int>(nodes_->size()) - 1;

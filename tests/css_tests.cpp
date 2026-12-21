@@ -136,6 +136,65 @@ TEST(css_bounds_how_deep_a_value_goes) {
           std::wstring::npos);
 }
 
+// An em of a font size that is kept as a tree holds that tree. Font sizes each written from the one above take the
+// trees along level upon level, and one written as two em of it is twice the work of the one above: a length that
+// would take too many steps is refused, and the element keeps the font size it inherits. (Without the limit, styling
+// the elements below took 0.2 s for twenty of them and twice as long for each one more.)
+TEST(css_bounds_how_many_steps_a_length_takes) {
+    const Sheet none = Read(L"");
+    const Element e = Make(L"div");
+    const Style top = Styled(none, e, L"font-size: max(1rem, 1vw)");
+    CHECK(Near(top.fontSize.Px(16, 0, 100, 100), 16));
+    // Two em of the font size above: 13 steps, then 33, 73, 153, 313 and 633, and the seventh level would be 1273.
+    const auto start = std::chrono::steady_clock::now();
+    Style s = top, sixth = top;
+    float px[32] = {};
+    for (int i = 0; i < 32; ++i) {
+        s = Styled(none, e, L"font-size: calc(1em + 1em)", &s);
+        px[i] = s.fontSize.Px(16, 0, 100, 100);
+        if (i == 5) sixth = s;
+    }
+    CHECK(Near(px[4], 16 * 32) && Near(px[5], 16 * 64));
+    CHECK(Near(px[6], 16 * 64) && Near(px[31], 16 * 64));
+    CHECK(SecondsSince(start) < 1.0);
+    Declaration twice;
+    twice.property = L"font-size";
+    twice.value = L"calc(1em + 1em)";
+    Style seventh = sixth;
+    std::wstring why;
+    CHECK(!Apply(&seventh, twice, sixth, &why) && why.find(L"steps") != std::wstring::npos);
+    // The same of any other length that is read against such a font size, and of what a share of it adds.
+    CHECK(Near(Styled(none, e, L"width: calc(1em + 1em + 1em)", &top).width.Px(16, 0, 100, 100), 16 * 3));
+    Style wide = Styled(none, e, L"width: 7px", &sixth);
+    Declaration sum;
+    sum.property = L"width";
+    sum.value = L"calc(1em + 1em)";
+    CHECK(!Apply(&wide, sum, sixth, &why) && why.find(L"steps") != std::wstring::npos);
+    CHECK(Near(wide.width.Px(16, 0, 100, 100), 7));
+    CHECK(Near(Styled(none, e, L"line-height: 150%", &sixth).lineHeight.Px(16, 0, 100, 100), 16 * 64 * 1.5f));
+    // One em of the font size above is two steps more a level: markup never nests far enough for that to count,
+    // and the tallest tree there can be is worked out, compared and let go without trouble.
+    s = top;
+    for (int i = 0; i < 32; ++i) s = Styled(none, e, i % 2 ? L"font-size: larger" : L"font-size: 1.01em", &s);
+    CHECK(std::fabs(s.fontSize.Px(16, 0, 100, 100) - 16 * std::pow(1.01f * 1.2f, 16.0f)) < 0.5f);
+    s = top;
+    Style before = top;
+    int levels = 0;
+    for (int i = 0; i < 600; ++i) {
+        before = s;
+        s = Styled(none, e, L"font-size: calc(1em + 0px)", &s);
+        if (!(s.fontSize == before.fontSize)) levels = i + 1;
+    }
+    CHECK(levels > 100 && levels < 600);
+    CHECK(Near(s.fontSize.Px(16, 0, 100, 100), 16));
+    const Style again = s;
+    CHECK(again.fontSize == s.fontSize);
+    // With a font size that is a plain length nothing is kept as a tree, and one calc() goes as far as it may.
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1em", kMaxCalcValues - 1) + L")"));
+    const Style plain = Styled(none, e, L"font-size: 20px");
+    CHECK(Near(Styled(none, e, L"font-size: calc(1em + 1em)", &plain).fontSize.Px(16, 0, 100, 100), 40));
+}
+
 TEST(css_refuses_what_it_does_not_support_where_it_is_written) {
     int line = 0;
     CHECK(Refusal(L".a { color: red }\n.b { float: left }", &line).find(L"float") != std::wstring::npos && line == 2);

@@ -555,6 +555,13 @@ constexpr int kMaxFills = 1024;
 // enough one would use up the stack of whichever program reads the sheet.
 constexpr int kMaxCalcDepth = 32;
 constexpr int kMaxCalcValues = 256;
+// How many steps working one length out may take, a step being a value or an operation in it. One calc() stays far
+// below this by the two limits above. What takes a length past it is em: an em of a font size that is itself kept as
+// a tree (a min(), max() or clamp() of what is only known once laid out) holds that whole tree, so font sizes each
+// written as several em of the one above double, or more, at every level, and working the last one out would take
+// longer than anyone waits. A value whose length takes more steps is refused like any other the property cannot
+// take. As a tree is no taller than it has steps, this is also how deep anything done with a length goes.
+constexpr int kMaxCalcSteps = 1024;
 // How many color-mix() may be inside one another, for the same reason.
 constexpr int kMaxMixDepth = 8;
 

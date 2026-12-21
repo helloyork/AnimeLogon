@@ -281,8 +281,11 @@ bool FontSize(Values &outer, Length *out) {
     static const float kScale[] = {3.0f / 5, 3.0f / 4, 8.0f / 9, 1.0f, 6.0f / 5, 3.0f / 2, 2.0f, 3.0f};
     int i = 0;
     if (outer.OneOf(kWords, &i)) return *out = Length::Rem(kScale[i]), true;
-    if (outer.Keyword(L"smaller")) return *out = Scaled(outer.context().parentFontSize, 1.0f / 1.2f), true;
-    if (outer.Keyword(L"larger")) return *out = Scaled(outer.context().parentFontSize, 1.2f), true;
+    const bool smaller = outer.Keyword(L"smaller");
+    if (smaller || outer.Keyword(L"larger")) {
+        const Length scaled = Scaled(outer.context().parentFontSize, smaller ? 1.0f / 1.2f : 1.2f);
+        return outer.Kept(scaled) && (*out = scaled, true);
+    }
     Context parent = outer.context();
     parent.fontSize = parent.parentFontSize;
     Values v = outer.Rest(parent);
@@ -295,6 +298,7 @@ bool FontSize(Values &outer, Length *out) {
         l = Sum(l, Scaled(parent.parentFontSize, p / 100.0f));
     }
     if (l.HasPercent()) return outer.Fail(L"font-size: calc() with a percentage is not supported");
+    if (!outer.Kept(l)) return false;
     *out = l;
     return true;
 }
@@ -366,6 +370,7 @@ bool LineHeight(Values &v, Style &s) {
         const float p = l.pct;
         l.pct = 0.0f;
         l = Sum(l, Scaled(v.context().fontSize, p / 100.0f));
+        if (!v.Kept(l)) return false;
     }
     s.lineHeight = l;
     s.lineHeightNumber = 0.0f;
@@ -380,6 +385,7 @@ bool Spacing(Values &v, Length *out) {
         const float p = l.pct;
         l.pct = 0.0f;
         l = Sum(l, Scaled(v.context().fontSize, p / 100.0f));
+        if (!v.Kept(l)) return false;
     }
     *out = l;
     return true;
@@ -642,6 +648,7 @@ bool DecorationThickness(Values &v, Length *out) {
         const float p = l.pct;
         l.pct = 0.0f;
         l = Sum(l, Scaled(v.context().fontSize, p / 100.0f));
+        if (!v.Kept(l)) return false;
     }
     *out = l;
     return true;
