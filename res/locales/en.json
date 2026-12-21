@@ -372,6 +372,8 @@
   "capability.sounds.detail": "Plays sounds on the lock screen and the sign-in screen, only when Component sounds is turned on in Settings.",
 
   "check.folder.detail": "Choose a folder inside {root}, or the AnimeLogon folder at the root of another local drive.",
+  "check.folder.link": "{dir} is a link to another location, so AnimeLogon can't protect its programs there. Choose another folder.",
+  "check.folder.open": "{dir} can be changed by accounts other than administrators, so AnimeLogon can't protect its programs there. Choose another folder.",
   "check.folder.title": "This location can't be used",
   "check.h264.detail": "Windows N and KN editions don't include it. Add the Media Feature Pack in Settings > Apps > Optional features, then check again.",
   "check.h264.title": "The H.264 video decoder is missing",
