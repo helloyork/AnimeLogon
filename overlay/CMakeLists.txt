@@ -5,6 +5,7 @@ animelogon_add_executable(overlay
     SOURCES
         src/overlay.cpp
         src/overlaystate.cpp
+        src/overlaywatchdog.cpp
         src/presenter.cpp
         src/player.cpp
         src/audio.cpp
