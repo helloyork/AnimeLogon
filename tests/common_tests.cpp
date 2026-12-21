@@ -424,7 +424,7 @@ TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
     CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
 }
 
-// What SecureDirectory set aside and could not delete then, because something in it was open, is deleted
+// What SecureDirectory set aside and could not delete then, because a program in it was running, is deleted
 // the next time: only names exactly as it makes them, "<name>.<12 hex digits>.old" beside the directory,
 // and a link among them as a link. The second half, which makes administrators' directories, runs
 // elevated only (a CI runner).
@@ -465,15 +465,19 @@ TEST(WhatWasSetAsideIsDeletedTheNextTime) {
         SECURITY_ATTRIBUTES sa{sizeof(sa), open, FALSE};
         CHECK(CreateDirectoryW(dir.c_str(), &sa));
         LocalFree(open);
-        CHECK(WriteSmall(dir + L"\\planted.txt", "planted"));
-        // Somebody holds a file in it open, sharing nothing: the directory is set aside, and stays.
-        HANDLE busy = CreateFileW((dir + L"\\planted.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-        CHECK(busy != INVALID_HANDLE_VALUE);
+        // A program somebody runs from it, here a library mapped as an image: no handle is open in the
+        // directory, so it can be renamed aside, but the mapped file cannot be deleted while it is mapped.
+        // (An open handle in it would keep the directory from being renamed at all.)
+        wchar_t system[MAX_PATH] = {};
+        GetSystemDirectoryW(system, MAX_PATH);
+        CHECK(CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), (dir + L"\\running.dll").c_str(), TRUE));
+        HMODULE running = LoadLibraryExW((dir + L"\\running.dll").c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        CHECK(running != nullptr);
         CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
         CHECK(setAside() == 1);
         std::wstring why;
         CHECK(secure::IsTrustedDirectory(dir, &why));
-        if (busy != INVALID_HANDLE_VALUE) CloseHandle(busy);
+        if (running) FreeLibrary(running);
         // The next time, it goes; the directory, administrators' now, stays.
         CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
         CHECK(setAside() == 0);

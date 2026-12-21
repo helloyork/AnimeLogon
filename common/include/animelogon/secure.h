@@ -55,7 +55,8 @@ std::wstring ProcessUser(HANDLE process);
 // deleted with what is in it, without following links, and a new one is made -- with
 // kImportDirSddl, which lets Users add to it, every time. A name taken again each time it is
 // cleared fails after a few rounds. What was set aside and could not be deleted, because
-// something in it was open, stays beside it until the next call (RemoveSetAside).
+// something in it was in use (a program running from it), stays beside it until the next call
+// (RemoveSetAside).
 DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl = kDirSddl);
 
 // Adds a Users read+write ACE to an existing file, so the unelevated settings app can edit
@@ -86,9 +87,9 @@ DWORD CopyInto(HANDLE source, const std::wstring &file,
 DWORD RemoveTree(const std::wstring &dir);
 
 // Deletes what SecureDirectory set aside in place of `dir` and could not delete then, because something
-// in it was still open: "<name of dir>.<12 hex digits>.old" beside it, each with RemoveTree. SecureDirectory
-// does this for its own directory first; the uninstaller for the folders it removes. Logs each; the
-// first error, ERROR_SUCCESS when there was none or nothing to delete.
+// in it was in use, such as a program running from it: "<name of dir>.<12 hex digits>.old" beside it,
+// each with RemoveTree. SecureDirectory does this for its own directory first; the uninstaller for the
+// folders it removes. Logs each; the first error, ERROR_SUCCESS when there was none or nothing to delete.
 DWORD RemoveSetAside(const std::wstring &dir);
 
 // --- Writing into a folder somebody else controls, never through a link ------------------------

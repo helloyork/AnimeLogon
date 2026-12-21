@@ -713,7 +713,7 @@ DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl) {
         std::wstring aside;
         DWORD e = MoveAside(d, dir, &aside);
         if (e == ERROR_SUCCESS) {
-            // Under its new name, what cannot be deleted now (somebody holds something in it open) no
+            // Under its new name, what cannot be deleted now (a program running from it) no
             // longer stands in the way; it is deleted the next time this directory is secured, or at
             // uninstall (RemoveSetAside).
             if (const DWORD left = RemoveOpen(d, 0); left != ERROR_SUCCESS)
