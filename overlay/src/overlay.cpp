@@ -59,6 +59,7 @@
 #include "lockedturn.h"
 #include "lockgpu.h"
 #include "otherdisplays.h"
+#include "overlay.h"
 #include "overlayexit.h"
 #include "parkedplan.h"
 #include "passwordreturn.h"
@@ -85,10 +86,8 @@
 #include "wake.h"
 #include "watchdog.h"
 
-namespace {
+namespace overlay {
 
-constexpr wchar_t kWindowClass[] = L"AnimeLogonOverlay";
-constexpr int kRescueHotkeyId = 0xA10E;  // Ctrl+Alt+F11
 constexpr float kFadeSeconds = 0.5f;
 // How long after the compositor's frame the next picture is drawn: right after one frame
 // leaves nearly a whole frame of slack for the next, which a late wake-up would not.
@@ -97,9 +96,6 @@ constexpr double kAfterComposeSeconds = 0.001;
 constexpr double kQuietSeconds = 0.15;
 // How often the frame loop turns while the display is off.
 constexpr double kRestingSeconds = 0.25;
-// Exit code telling the launcher to start the next overlay parked (see kDismissedFlag); the
-// watchdog's too (overlayexit.h).
-constexpr int kExitDismissed = (int)overlayexit::kDismissed;
 constexpr wchar_t kDismissedFlag[] = L"--dismissed";
 // How often a parked overlay looks at whether the sign-in background needs baking again.
 constexpr ULONGLONG kBakeCheckMs = 5000;
@@ -149,80 +145,6 @@ static bool InputWithin(DWORD ms) {
     return GetLastInputInfo(&li) && GetTickCount() - li.dwTime < ms;
 }
 
-struct Options {
-    bool windowed = false;   // run on the ordinary desktop, for development
-    bool now = false;        // skip the parked wait for a logon screen
-    bool dismissed = false;  // the previous overlay was waved away: wait for the screen to be used
-    bool still = false;      // with --windowed: input does not wake it, for screenshots
-    bool hadUser = false;    // the launcher has seen somebody signed in to this session
-    int seconds = 0;         // exit after this many seconds, for testing; 0 is forever
-    // For testing the watchdog: the frame loop stops for good this many seconds after the screen is
-    // up (0: never), with the graphics card given more than it can do if `stallGpu` (Stall).
-    int stallAfter = 0;
-    bool stallGpu = false;
-    std::wstring sandbox;    // with --windowed: the folder that stands for ProgramData and LocalAppData (paths::UseSandbox)
-    std::wstring bakePreview;  // write the sign-in background this would bake there, and exit
-    std::wstring stillsPreview;  // write the other displays' stills into this directory, and exit
-};
-
-// Why a live appearance ended, and so what to do next.
-enum class LiveEnd {
-    Leave,      // the service is stopping, shutting down, paused, or the device was lost: exit
-    Dismissed,  // somebody arrived (or there was nothing to show): park until the screen is used
-    LogonGone,  // the logon screen went away on its own: park for the next lock
-    Rebuild,    // the displays changed under it and could not be laid out in place: go live again
-    NoDisplays, // no display to cover: park, not dismissed, until one comes back
-};
-
-struct Overlay {
-    HWND inputWindow = nullptr;  // the primary window, which owns raw input and the hotkey
-    wake::Intent intent;
-    bool woke = false;
-    bool keyhookOn = false;
-    double fadeStart = 0.0;  // when it was woken, in PreciseSeconds()
-    // Woken, but the wake transition waits: a plugin's engine is being handed the screen (plugins.h).
-    bool holdFade = false;
-    bool displayOn = true;
-    ULONGLONG displayOffAt = 0;
-    DWORD displayOffInput = 0;
-    bool leaving = false;        // the service stopping or the rescue key asked us to go
-    bool endingSession = false;  // WM_ENDSESSION for a shutdown arrived (see GoingDown)
-    bool displaysChanged = false; // a resolution, scale or monitor change while live
-    // The appearance ended to be laid out again from the start for a display change (not for
-    // another theme components asked for): see kStillThereMs.
-    bool rebuildForDisplays = false;
-    DWORD session = 0xFFFFFFFF;
-    bool lockNotified = false;   // WTS_SESSION_LOCK seen, and no unlock or logon since
-    bool hadUser = false;        // somebody has been signed in to this session
-    ULONGLONG seenAt = 0;        // when the parked wait saw the logon screen
-    // What components asked of the wallpaper for as long as this screen is up (alc::WallpaperAction):
-    // the music's level and whether it is muted.
-    float wallpaperLevel = 1.0f;
-    bool wallpaperMute = false;
-    LUID card{};  // the graphics card the device was asked for (lockgpu.h); zero for Windows' default
-};
-
-Overlay g_overlay;
-// The displays other than the primary, from a wake until sign-in. It outlives an appearance:
-// the stills stay up through the parked wait that follows a wake.
-OtherDisplays g_otherDisplays;
-// Scenes' stills with their themes' settings, drawn while parked at the desktop.
-SceneStills g_sceneStills;
-// The stills of scenes that follow the time of day, the date or the battery, kept as the scenes look now.
-MomentStills g_momentStills;
-PluginStills g_pluginStills;
-// Web wallpapers' stills with their themes' values, drawn while parked at the desktop.
-WebStills g_webStills;
-// The display, for when these stills may be begun; followed on the lock screen too.
-stillpace::Display g_stillsDisplay;
-const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
-
-// The background music (audio.h). It outlives an appearance: after a wake it plays on through the
-// sign-in screen, and fades out once the session is used -- the desktop reached -- over
-// kDesktopFadeSeconds. `g_musicTrack` is the wallpaper whose sound track it is, if it is one.
-AudioSystem g_music;
-std::wstring g_musicTrack;
-bool g_musicToDesktop = false;  // playing on after a wake, until the desktop is reached
 constexpr float kDesktopFadeSeconds = 1.5f;
 
 // The watchdog's view of the main thread (watchdog.h): whether it is timing it -- from the moment
@@ -245,57 +167,6 @@ void Watch(ULONGLONG limit, const wchar_t *phase) {
     g_watched.store(true);
 }
 
-// Tells the launcher, once per change, whether this overlay is parked dismissed (events::kDismissed):
-// it carries that over to the overlay of the next session after "Switch user".
-void PublishDismissed(bool on) {
-    static int said = -1;
-    if (said == (int)on) return;
-    if (!events::Signal(events::kDismissed, on)) return;  // no launcher: a development run
-    said = on;
-}
-
-// Seconds on the performance counter, the clock the transitions are timed by. GetTickCount64
-// moves in steps of 15.6 ms: timed by it, a transition stood still for two frames in three on a
-// 180 Hz display and then jumped, which reads as a very low frame rate once the picture moves.
-double PreciseSeconds() {
-    static const double frequency = [] {
-        LARGE_INTEGER f{};
-        QueryPerformanceFrequency(&f);
-        return (double)f.QuadPart;
-    }();
-    LARGE_INTEGER c{};
-    QueryPerformanceCounter(&c);
-    return (double)c.QuadPart / frequency;
-}
-
-bool g_still = false;
-
-// Windows is shutting down or restarting (events::kGoingDown, or this process's WM_ENDSESSION).
-bool GoingDown() { return g_overlay.endingSession || events::IsSet(events::kGoingDown); }
-
-// `how` says what woke it, for the log; which key is never recorded.
-void Wake(const wchar_t *how) {
-    if (g_overlay.woke || g_still) return;
-    g_overlay.woke = true;
-    g_overlay.fadeStart = PreciseSeconds();
-    // A click wakes too; after any wake no further key is withheld.
-    keyhook::State().armed.store(false);
-    ALOG(L"wake: %s -- fading out", how);
-}
-
-// How long the wake transition takes: the primary display's theme's (plan.h), none for a cut.
-float WakeSeconds(const plan::Plan &plan) {
-    return plan.wake == animelogon::WakeStyle::Cut ? 0.0f : plan.wakeSeconds;
-}
-
-// How far it has gone at `at` (PreciseSeconds()): 0 at the wake, 1 once it is over. The screen's
-// own transition and the other displays' stills (otherdisplays.h) both go by this.
-float WakeProgress(const plan::Plan &plan, double at) {
-    if (!g_overlay.woke || g_overlay.holdFade) return 0.0f;
-    const float seconds = WakeSeconds(plan);
-    return seconds > 0.0f ? std::clamp((float)(at - g_overlay.fadeStart) / seconds, 0.0f, 1.0f) : 1.0f;
-}
-
 // The components' buttons (press.h): the screen's presenter and components while it is up and
 // they take presses (settings.ini `component_input`); null otherwise.
 press::Router g_press;
@@ -314,9 +185,6 @@ MediaControl *g_pressMedia = nullptr;
 // The link to the service for the components' backends while the screen is up, and for each instance
 // (ComponentLayer's index) the component it places, its id in its theme, and that theme.
 ServiceCalls *g_pressCalls = nullptr;
-struct PressCaller {
-    std::wstring component, instance, theme;
-};
 std::vector<PressCaller> g_pressCallers;
 // What each key the components take does (<keys>), by virtual-key code: that of the first instance
 // that takes it, the primary display's theme's in its order first. The keyboard hook gives one
@@ -390,7 +258,7 @@ constexpr const wchar_t *kKeyTaken = L"components: a key press went to a compone
 // `script`: a frontend script asked for the action (a built-in method), already checked against its
 // <permissions>. `event`: an element's pointer event (press::Router::TakeEvents), not logged, as the
 // pointer moving about the screen makes them.
-void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false, bool event = false) {
+void Act(const press::Outcome &o, const wchar_t *what, bool key, bool script, bool event) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
@@ -468,13 +336,6 @@ void PointTo(const POINT *at) {
     g_pressPresenter->PointerAt(at, g_press.HoldingInstance());
     ActEvents();
     if (g_pressLayer) g_pressLayer->SetPointer(g_press);
-}
-
-// Whether somebody has given input since the display was reported off. Nobody types at a dark screen:
-// it is coming on, or is on already and Windows' word of it went missing.
-bool InputSinceDark() {
-    LASTINPUTINFO li{sizeof(li), 0};
-    return GetLastInputInfo(&li) && (LONG)(li.dwTime - g_overlay.displayOffInput) > 0;
 }
 
 // A raw packet before it is looked at for a wake (inputsink::Filter). The key press the keyboard
@@ -767,17 +628,6 @@ void DeclareDpi() {
     SetProcessDPIAware();
 }
 
-// Pumps the thread's messages. Returns false if a WM_QUIT was seen.
-bool PumpMessages() {
-    MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_QUIT) return false;
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    return true;
-}
-
 // The device, on the graphics card to draw on now (lockgpu.h): settings.ini's `render_gpu`, else
 // what Windows' graphics settings give AnimeLogon, else the main display's.
 bool MakeDevice(Presenter &presenter) {
@@ -785,15 +635,6 @@ bool MakeDevice(Presenter &presenter) {
     ALOG(L"present: graphics card: %s", pick.why.c_str());
     g_overlay.card = pick.luid;
     return presenter.CreateDevice(pick.adapter.Get());
-}
-
-// The baked sign-in background, ready on the device. It is written by this process into the
-// administrators-only data directory, and checked like everything else read as SYSTEM.
-bool LoadStill(Presenter &presenter) {
-    const std::wstring path = animelogon::paths::BackgroundPath();
-    std::wstring why;
-    if (!animelogon::secure::IsTrusted(path, &why)) return false;
-    return presenter.LoadStill(path);
 }
 
 // The theme list the logon screen moves through (rotation.h): one look, from the parked wait while
@@ -873,20 +714,6 @@ void NoteShown(const animelogon::shown::Shown &s) {
     if (e != ERROR_SUCCESS) ALOG(L"overlay: shown.ini could not be written (%lu)", e);
 }
 
-// What is written once the logon screen shows another time period's theme: where the rotation has got to,
-// then shown.ini and the sign-in background, which the agent has Windows draw behind the password box
-// within a second or two. On a thread of its own: the screen is fading from one theme to the other.
-struct TurnRecord {
-    HANDLE saved = CreateEventW(nullptr, TRUE, FALSE, nullptr);  // rotation.ini is
-    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // all of it is
-    TurnRecord() = default;
-    TurnRecord(const TurnRecord &) = delete;
-    TurnRecord &operator=(const TurnRecord &) = delete;
-    ~TurnRecord() {
-        if (saved) CloseHandle(saved);
-        if (done) CloseHandle(done);
-    }
-};
 std::shared_ptr<TurnRecord> g_turnRecord;  // the latest
 
 bool RecordingTurn() { return g_turnRecord && g_turnRecord->done && WaitForSingleObject(g_turnRecord->done, 0) == WAIT_TIMEOUT; }
@@ -1186,14 +1013,6 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
     }
 }
 
-double RefreshSeconds() {
-    DEVMODEW dm{};
-    dm.dmSize = sizeof(dm);
-    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
-        return 1.0 / dm.dmDisplayFrequency;
-    return 1.0 / 60.0;
-}
-
 // The parked wait's gate, asked once: is the logon desktop up with a screen the video may cover?
 bool LogonScreenNow() {
     screen::GateInput in;
@@ -1227,33 +1046,6 @@ bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *devi
     return player.Open(scene ? w.videoPath : w.path, device, manager, scene ? 0.0 : w.crossfade);
 }
 
-// The theme of the time period now in force, made ready for a logon screen that shows another: which it
-// is, what the displays show then, and the videos of that. All of it takes a while -- every file is
-// checked, a video is opened up to its first frame -- and the screen goes on meanwhile, so it is done on a
-// thread of its own.
-struct Coming {
-    // What the screen shows as it is asked for: each display's place and theme, and the videos it has open.
-    struct On {
-        std::wstring monitor, theme;
-        RECT rect{}, canvas{};
-    };
-    std::vector<On> on;
-    std::set<std::wstring> playing;
-    bool windowed = false;
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> manager;
-
-    // What came of it, once `made`.
-    std::atomic<bool> made{false};
-    bool turned = false;  // a period has begun or ended: rotation.ini as it is then, and what the displays show
-    animelogon::rotation::State state;
-    plan::Plan plan;
-    animelogon::OtherDisplays others{};
-    bool fits = false;            // `plan` is for the displays the screen is on
-    std::vector<size_t> changes;  // those that show another theme in it
-    std::map<std::wstring, std::shared_ptr<VideoPlayer>> videos;
-    std::set<std::wstring> unplayable;
-};
 std::atomic<int> g_comings{0};  // threads at it
 
 void MakeReady(Coming &c) {
@@ -3460,7 +3252,9 @@ void EndOnCrash() {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 }
 
-}  // namespace
+}  // namespace overlay
+
+using namespace overlay;
 
 int wmain(int argc, wchar_t **argv) {
     EndOnCrash();

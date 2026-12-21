@@ -4,6 +4,7 @@ include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
 animelogon_add_executable(overlay
     SOURCES
         src/overlay.cpp
+        src/overlaystate.cpp
         src/presenter.cpp
         src/player.cpp
         src/audio.cpp
