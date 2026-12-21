@@ -760,8 +760,10 @@ TEST(LockScreenRestoreScriptIsAPlainFileThatGoesFirst) {
     CHECK(script.find("-like 'animelogon.*'") != std::string::npos);
     CHECK(script.find("if ($Purge -and -not $installed)") != std::string::npos);
     // The folder is the one the file was in, deleted by Remove-Entry, which never follows a link.
-    CHECK(script.find("$dir = Split-Path -Parent $PSCommandPath") != std::string::npos);
     CHECK(script.find("Remove-Entry $dir") != std::string::npos && script.find("Remove-Item -LiteralPath $dir") == std::string::npos);
+    // The folder and the copy to keep are compared spelled out in full, whatever spelling each came in.
+    CHECK(script.find("$dir = (Get-Item -LiteralPath (Split-Path -Parent $PSCommandPath) -Force).FullName") != std::string::npos);
+    CHECK(script.find("$kept = $k.FullName") != std::string::npos);
     // The RunOnce command: the same as up to version 1.4.0.
     const std::wstring path = L"C:\\Users\\someone\\AppData\\Local\\AnimeLogon\\restore-lock-screen.ps1";
     wchar_t system[MAX_PATH] = {};
@@ -844,11 +846,20 @@ DWORD LinkCount(const std::wstring &file) {
 // rules put it in: links in it -- and the folder itself, when it is one -- go as links, and what they
 // lead to stays; read-only files and nested folders go; a copy the record still names is kept, with
 // the folder it is in. The constrained run proves it is constrained: a .NET call there must fail.
+// Each runs twice: under a folder named in full, and under the same folder by its short (8.3) name,
+// which PowerShell spells out in full in what it lists (%TEMP% on GitHub's runners is RUNNER~1).
 TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
     wchar_t temp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, temp);
+    const std::wstring root = std::wstring(temp) + L"restore step with a long name " + std::to_wstring(GetCurrentProcessId());
+    CHECK(paths::CreateDirectories(root));
+    wchar_t shortRoot[MAX_PATH] = {};
+    const DWORD shortLength = GetShortPathNameW(root.c_str(), shortRoot, MAX_PATH);
+    const bool hasShort = shortLength && shortLength < MAX_PATH && root != shortRoot;
+    if (!hasShort) std::printf("  (no short name for %ls here: only the full spelling is tried)\n", root.c_str());
+    for (const std::wstring &base : hasShort ? std::vector<std::wstring>{root, shortRoot} : std::vector<std::wstring>{root})
     for (const wchar_t *mode : {L"FullLanguage", L"ConstrainedLanguage"}) {
-        const std::wstring box = std::wstring(temp) + L"restore-step-" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring box = base + L"\\box";
         const std::wstring folder = box + L"\\AnimeLogon", outside = box + L"\\outside", canary = outside + L"\\canary.txt";
         CHECK(paths::CreateDirectories(folder + L"\\backends\\deep") && paths::CreateDirectories(outside + L"\\inner"));
         CHECK(PutSmall(canary, "still here") && PutSmall(outside + L"\\inner\\deep.txt", "deep"));
@@ -886,6 +897,7 @@ TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
         if (!fileLink || !dirLink) std::printf("  (%ls: symbolic links not made here: the junctions stood in)\n", mode);
         CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
     }
+    CHECK(secure::RemoveTree(root) == ERROR_SUCCESS);
 }
 
 namespace {
