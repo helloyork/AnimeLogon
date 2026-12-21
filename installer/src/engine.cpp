@@ -1230,8 +1230,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (signIn != ERROR_SUCCESS) problem("uninstall.problem.sign_in", signIn);
     // The service put back the lock screen picture of everyone signed in; every other account that
     // still has one of AnimeLogon's gets its own back at its next sign-in (lockrestore.h). With the
-    // data going too, so does what AnimeLogon left in each account: at once where it can, and the
-    // rest at that account's next sign-in.
+    // data going too, so does what AnimeLogon left in each account: its settings at once, its folder
+    // at that account's next sign-in, deleted by the account itself.
     int unreachable = 0;
     const int scheduled = lockrestore::ScheduleForAccounts(&unreachable, !keepData);
     if (scheduled || unreachable)

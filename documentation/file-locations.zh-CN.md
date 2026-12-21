@@ -47,7 +47,7 @@
 | 位置 | 内容 |
 |---|---|
 | `文档\AnimeLogon\Projects\` | 工程，每个工程一个文件夹；可以选择其他位置。卸载 AnimeLogon 时保留。 |
-| `%LOCALAPPDATA%\AnimeLogon\presets\` | 用户保存的预设。卸载时如果选择删除主题和设置，则一并删除。 |
+| `%LOCALAPPDATA%\AnimeLogon\presets\` | 用户保存的预设。卸载时如果选择删除主题和设置，则在该用户下次登录时一并删除。 |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | 最近打开的工程。 |
 
 ## 状态

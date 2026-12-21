@@ -2,15 +2,20 @@
 // file that hands the sign-in picture to the agent (signin.h).
 #include "check.h"
 
+#include <windows.h>
+#include <wincrypt.h>
+
 #include <map>
 #include <set>
 
 #include "animelogon/lockrestore.h"
 #include "animelogon/paths.h"
 #include "animelogon/rotation.h"
+#include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/signin.h"
 #include "animelogon/text.h"
+#include "junction.h"
 
 using namespace animelogon;
 
@@ -733,18 +738,95 @@ TEST(LockScreenRestoreStepIsPlainAndShort) {
     CHECK(ascii);
     CHECK(script.find("SetImageFileAsync") != std::string::npos);
     CHECK(script.find("HKLM:\\SOFTWARE\\AnimeLogon") != std::string::npos);  // left alone when installed again
-    CHECK(script.find("Remove-Item -LiteralPath $PSCommandPath") != std::string::npos);
-    // With -Purge it also takes AnimeLogon's sandboxes, settings and folder out of the account, and
+    // It is no file: its one copy, in the account's own settings, goes before anything else.
+    CHECK(script.find("PSCommandPath") == std::string::npos);
+    const size_t own = script.find("Remove-Item -LiteralPath 'HKCU:\\Software\\AnimeLogon\\RestoreStep' -Recurse -Force");
+    CHECK(own != std::string::npos && own < script.find("$record ="));
+    // With $Purge it also takes AnimeLogon's sandboxes, settings and folder out of the account, and
     // only while AnimeLogon is not installed again.
-    CHECK(script.find("param([switch] $Purge)") != std::string::npos);
+    CHECK(script.find("param(") == std::string::npos);
     CHECK(script.find("DeleteAppContainerProfile") != std::string::npos);
     CHECK(script.find("-like 'animelogon.*'") != std::string::npos);
     CHECK(script.find("if ($Purge -and -not $installed)") != std::string::npos);
-    // RunOnce takes command lines up to 260 characters.
-    const std::wstring path = L"C:\\Users\\a-rather-long-account-name\\AppData\\Local\\AnimeLogon\\restore-lock-screen.ps1";
-    const std::wstring command = animelogon::lockrestore::CommandFor(path), purge = animelogon::lockrestore::CommandFor(path, true);
-    CHECK(command.size() < 260 && purge.size() < 260);
-    CHECK(command.find(L"powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"C:\\Users\\") !=
-          std::wstring::npos);
-    CHECK(command.back() == L'"' && purge == command + L" -Purge");
+    // The folder is found as the account's own and deleted by Remove-Entry, which never follows a link.
+    CHECK(script.rfind(animelogon::lockrestore::RemoveEntryFunction(), 0) == 0);
+    CHECK(script.find("Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AnimeLogon'") != std::string::npos);
+    CHECK(script.find("Remove-Entry $dir") != std::string::npos && script.find("Remove-Item -LiteralPath $dir") == std::string::npos);
+    // What goes into the account's settings: the purge choice, then the script.
+    const std::wstring step = animelogon::lockrestore::StepText(false), purged = animelogon::lockrestore::StepText(true);
+    CHECK(step == L"$Purge = $false\n" + FromUtf8(script) && purged == L"$Purge = $true\n" + FromUtf8(script));
+    // RunOnce takes command lines up to 260 characters: the command only reads the script from the
+    // account's settings, and names no file.
+    const std::wstring command = animelogon::lockrestore::Command();
+    CHECK(command.size() < 230);
+    CHECK(command.find(L"\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden -Command "
+                       L"\"iex (Get-ItemProperty -LiteralPath 'HKCU:\\Software\\AnimeLogon\\RestoreStep').Script\"") != std::wstring::npos);
+    CHECK(command.find(L"-File") == std::wstring::npos && command.find(L"\\Users\\") == std::wstring::npos);
+}
+
+namespace {
+
+bool PutSmall(const std::wstring &path, const char *text) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, text, (DWORD)strlen(text), &wrote, nullptr) != FALSE;
+    CloseHandle(h);
+    return ok;
+}
+
+// Runs `script` in Windows PowerShell as this account (-EncodedCommand: nothing to quote); its exit code.
+DWORD RunPowerShell(const std::wstring &script) {
+    std::vector<BYTE> bytes(reinterpret_cast<const BYTE *>(script.data()), reinterpret_cast<const BYTE *>(script.data() + script.size()));
+    DWORD size = 0;
+    CryptBinaryToStringW(bytes.data(), (DWORD)bytes.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size);
+    std::wstring encoded(size, L'\0');
+    if (!size || !CryptBinaryToStringW(bytes.data(), (DWORD)bytes.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded.data(), &size))
+        return (DWORD)-1;
+    encoded.resize(size);
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    std::wstring line = L"\"" + std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -EncodedCommand " + encoded;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return (DWORD)-1;
+    DWORD code = (DWORD)-1;
+    if (WaitForSingleObject(pi.hProcess, 120000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+}  // namespace
+
+// How the one-time step deletes an account's folder at its next sign-in, run here on a scratch folder
+// as this account: links in it -- and the folder itself, when it is one -- go as links, and what they
+// lead to stays; read-only files and nested folders go.
+TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"restore-step-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring folder = box + L"\\AnimeLogon", outside = box + L"\\outside", canary = outside + L"\\canary.txt";
+    CHECK(paths::CreateDirectories(folder + L"\\backends\\deep") && paths::CreateDirectories(outside + L"\\inner"));
+    CHECK(PutSmall(canary, "still here") && PutSmall(outside + L"\\inner\\deep.txt", "deep"));
+    CHECK(PutSmall(folder + L"\\agent.log", "log") && PutSmall(folder + L"\\backends\\deep\\b.log", "b"));
+    CHECK(PutSmall(folder + L"\\greeting.txt", "g"));
+    SetFileAttributesW((folder + L"\\greeting.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    CHECK(MakeJunction(folder + L"\\junction", outside) && MakeJunction(folder + L"\\backends\\deep\\junction", outside));
+    CreateSymbolicLinkW((folder + L"\\file-link").c_str(), canary.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    CreateSymbolicLinkW((folder + L"\\dir-link").c_str(), outside.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    // A second account folder that is a junction itself.
+    const std::wstring linked = box + L"\\linked";
+    CHECK(MakeJunction(linked, outside));
+    const std::wstring script = FromUtf8(lockrestore::RemoveEntryFunction()) + L"Remove-Entry '" + folder + L"'\nRemove-Entry '" + linked +
+                                L"'\nexit 0\n";
+    CHECK(folder.find(L'\'') == std::wstring::npos);
+    CHECK(RunPowerShell(script) == 0);
+    CHECK(GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(linked.c_str()) == INVALID_FILE_ATTRIBUTES);
+    std::vector<uint8_t> bytes;
+    CHECK(secure::ReadFileBytes(canary, &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
+    CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
 }
