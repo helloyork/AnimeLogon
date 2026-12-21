@@ -370,7 +370,8 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_checker alc_project)
 # What the installer registers so that .altheme files open in AnimeLogon, against a registry in
 # memory, and the settings app's reading of its command line.
 target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/assoc.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/unelevated.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
 # The stills of scenes that follow the time of day, drawn over as the scenes come to look otherwise.
@@ -386,6 +387,8 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overla
 target_sources(animelogon_tests PRIVATE autocolor_tests.cpp)
 # The signed-in person's notifications, calendar and focus on their way to the lock screen.
 target_sources(animelogon_tests PRIVATE sessiondata_tests.cpp)
+# The signed-in person's default output on its way to the lock screen's sound.
+target_sources(animelogon_tests PRIVATE liveoutput_tests.cpp)
 # Push channels: the declarations, the JSON pushed and printed, the pipe's messages, the limits, the
 # events waiting for listeners, and animelogon.exe push and listen against the service over a pipe.
 target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/callcli.cpp

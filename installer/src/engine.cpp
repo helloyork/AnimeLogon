@@ -23,6 +23,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/live.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/lockrestore.h"
 #include "animelogon/log.h"
@@ -1269,14 +1270,15 @@ Report Uninstall(bool keepData, const Progress &progress) {
         r.keptAt = libraryDir;
         // The themes, their wallpapers and components, and settings.ini stay for a later install.
         // What somebody's session last reported is not kept -- what plays, its cover and the
-        // person's picture, their notifications, calendar and focus; the service deletes it when it
-        // stops, and this covers a service that could not.
+        // person's picture, their notifications, calendar and focus, their default output; the
+        // service deletes it when it stops, and this covers a service that could not.
         secure::RemoveTree(paths::LogDir());
         RemoveOldStores();
         machine::ClearPausedMarker();
         DeleteFileW(live::Path().c_str());
         for (const std::wstring &file : live::PictureFiles()) DeleteFileW(file.c_str());
         for (const std::wstring &file : sessiondata::Files()) DeleteFileW(file.c_str());
+        for (const std::wstring &file : live::OutputFiles()) DeleteFileW(file.c_str());
         // What web wallpapers wrote while they ran, which their runs remove themselves; this
         // covers a lock screen that ended without.
         e = folder.empty() || folderHeld ? secure::RemoveTree(libraryDir + L"\\web-runs") : ERROR_SUCCESS;
