@@ -554,10 +554,12 @@ bool ComponentLayer::Draw(IDXGISurface *surface, UINT width, UINT height, size_t
     }
     if (!first) return true;
     DeviceLock lock(device_.Get());
+    // In the surface's own format: eight bits, or half floats on an HDR display (presenter.h DrawLit).
+    DXGI_SURFACE_DESC desc{};
+    if (FAILED(surface->GetDesc(&desc))) return false;
     const D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                                                  coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
+                                D2D1::PixelFormat(desc.Format, coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
     ComPtr<ID2D1Bitmap1> target;
     if (FAILED(first->context()->CreateBitmapFromDxgiSurface(surface, &props, &target))) return false;
     bool ok = true;

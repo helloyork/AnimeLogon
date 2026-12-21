@@ -1,6 +1,8 @@
 // The windows the wallpaper is drawn in: one per display, composed with DirectComposition
 // above everything else on the Winlogon desktop. A swap chain per window; when one picture spans
-// the displays, one swap chain for them all, so that every display shows the same frame.
+// the displays, one swap chain for them all, so that every display shows the same frame -- if they are
+// all SDR or all HDR. On a display Windows shows in HDR the chain is of half floats in scRGB, and what
+// is drawn goes through the composition displaylight.h describes (DrawLit).
 #pragma once
 
 #include <windows.h>
@@ -18,6 +20,7 @@
 #include <vector>
 
 #include "animelogon/settings.h"
+#include "displaylight.h"
 #include "gpublur.h"
 #include "plan.h"
 #include "player.h"
@@ -208,6 +211,14 @@ public:
     bool UseDevice(ID3D11Device *device);
     void SetTargets(const std::vector<Target> &targets);
     bool Draw(size_t target, const Picture &picture, float dim, ID3D11Texture2D *to);
+    // What an HDR display's window shows: the picture Draw draws, drawn into a composition of half floats as
+    // large as `width` x `height` (`to`'s size when 0), then turned into scRGB at an SDR white of `sdrWhite`
+    // nits (displaylight.h ToScRgb) into `to`, an R16G16B16A16_FLOAT render target, with its first pixel at `at`.
+    bool DrawLit(size_t target, const Picture &picture, float dim, float sdrWhite, ID3D11Texture2D *to, POINT at = {},
+                 UINT width = 0, UINT height = 0);
+    // How target `i`'s display shows light, as the windows were last made for it: SDR for a target without a
+    // window. For what draws brighter sources onto it (displaylight.h TargetOf).
+    displaylight::Light LightOf(size_t target) const;
     void DrawVideo(const VideoPlayer::Frame &frame, int width, int height, animelogon::Scaling fit, ID3D11Texture2D *output);
 
 private:
@@ -225,6 +236,9 @@ private:
         Microsoft::WRL::ComPtr<IDCompositionTarget> target;
         Microsoft::WRL::ComPtr<IDCompositionVisual> visual;
         Microsoft::WRL::ComPtr<IDCompositionEffectGroup> effect;
+        // Its display is in HDR: its chain is of half floats in scRGB, drawn into through DrawLit at `sdrWhite`.
+        bool hdr = false;
+        float sdrWhite = displaylight::kScRgbNits;
     };
     // A picture on the device, ready to sample.
     struct Texture {
@@ -258,6 +272,14 @@ private:
     };
 
     bool CreateShaders();
+    // The swap chains of the windows there are, for their displays' light (lights_): one for them all when they span
+    // and are of one kind, else one each; set in the windows' visuals. False when one cannot be made.
+    bool MakeChains(bool again);
+    // Asks Windows again, at most once a second, how the displays show light: a display switched into or out of HDR
+    // has its chain made again, a new SDR white is taken by the next frame.
+    void Relight();
+    // The last pass of an HDR display, made the first time one is drawn for.
+    bool TakesLight();
     // The device is lost: `what` (null when only the device itself says so) failed with `hr`. Logged
     // once, with the removed reason.
     void Lose(const wchar_t *what, HRESULT hr);
@@ -301,6 +323,19 @@ private:
     std::map<int, Texture> gradients_;           // by rows
 
     std::vector<Target> targets_;
+    std::vector<displaylight::Light> lights_;  // by target, as the windows' chains were made for them
+    displaylight::Survey survey_;              // what lights_ was read with
+    ULONGLONG lightsSeen_ = 0;                 // when Relight last looked
+    bool wall_ = false;                        // the windows share one swap chain
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> light_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> lightConstants_;
+    bool lightFailed_ = false;
+    // The compositions HDR displays are drawn into before their last pass, by size.
+    struct Composition {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+    };
+    std::map<std::pair<UINT, UINT>, Composition> compositions_;
     std::vector<Window> windows_;
     std::vector<Window> retired_;  // the windows of the layout before, until RetireOld
     bool visible_ = false;

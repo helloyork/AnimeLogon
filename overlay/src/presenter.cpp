@@ -21,6 +21,7 @@
 #include "composepace.h"
 #include "gpublur.h"
 #include "layout.h"
+#include "light_toscrgb.h"
 #include "picture.h"
 #include "video_cover.h"
 #include "video_ps.h"
@@ -60,6 +61,13 @@ struct LayerParams {
     float coverMix = 0, unused[3]{};
 };
 static_assert(sizeof(LayerParams) % 16 == 0, "constant buffer size");
+
+// light.hlsl's cbuffer Light.
+struct LightParams {
+    float gain = 1.0f, unused[3]{};
+    float at[2]{}, unused2[2]{};
+};
+static_assert(sizeof(LightParams) % 16 == 0, "constant buffer size");
 
 // What Under takes off a picture.
 struct OwnParams {
@@ -488,6 +496,10 @@ void Presenter::DrawVideo(const VideoPlayer::Frame &frame, int width, int height
 
 void Presenter::ReleaseDevice() {
     before_.clear();
+    compositions_.clear();
+    light_.Reset();
+    lightConstants_.Reset();
+    lightFailed_ = false;
     blur_.reset();
     for (std::unique_ptr<GpuBlur> &blur : coverBlur_) blur.reset();
     throughShape_.Reset();
@@ -548,40 +560,9 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
     targets_ = targets;
     std::vector<RECT> rects;
     for (const Target &t : targets_) rects.push_back(t.rect);
+    lights_ = displaylight::Of(rects, &survey_);
+    lightsSeen_ = GetTickCount64();
     const std::vector<size_t> shown = layout::WithArea(rects);
-    const auto makeChain = [&](UINT width, UINT height, ComPtr<IDXGISwapChain1> *chain) {
-        DXGI_SWAP_CHAIN_DESC1 d{};
-        d.Width = width;
-        d.Height = height;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        d.SampleDesc.Count = 1;
-        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = 2;
-        d.Scaling = DXGI_SCALING_STRETCH;
-        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        return factory_->CreateSwapChainForComposition(device_.Get(), &d, nullptr, chain->ReleaseAndGetAddressOf());
-    };
-    // Spanning: one swap chain for the box around the displays, which every window shows its part of.
-    RECT box{};
-    ComPtr<IDXGISwapChain1> wall;
-    {
-        std::vector<RECT> windowed, canvases;
-        for (const size_t index : shown) windowed.push_back(targets_[index].rect), canvases.push_back(targets_[index].canvas);
-        const LONG maxSide = device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
-                                                                                 : D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-        if (layout::Wall(windowed, canvases, maxSide, &box)) {
-            const HRESULT hr = makeChain((UINT)(box.right - box.left), (UINT)(box.bottom - box.top), &wall);
-            if (FAILED(hr)) {
-                ALOG(L"present: no swap chain for the %ldx%ld box around the displays (0x%08X) -- one for each display",
-                     box.right - box.left, box.bottom - box.top, hr);
-                if (IsLost(hr)) Lose(L"making the swap chain for the displays", hr);
-                wall.Reset();
-            } else {
-                ALOG(L"present: one swap chain of %ldx%ld for the %zu displays", box.right - box.left, box.bottom - box.top, shown.size());
-            }
-        }
-    }
     for (const size_t index : shown) {
         const Target &t = targets_[index];
         Window w;
@@ -596,36 +577,9 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
             DestroyWindows();
             return false;
         }
-        HRESULT hr = S_OK;
-        if (wall) {
-            w.swapChain = wall;
-            w.at = {t.rect.left - box.left, t.rect.top - box.top};
-            // Displays of one size draw into the same texture in turn.
-            for (const Window &before : windows_)
-                if (before.width == w.width && before.height == w.height) w.own = before.own;
-            if (!w.own) {
-                D3D11_TEXTURE2D_DESC d{};
-                d.Width = w.width;
-                d.Height = w.height;
-                d.MipLevels = 1;
-                d.ArraySize = 1;
-                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-                d.SampleDesc.Count = 1;
-                d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-                hr = device_->CreateTexture2D(&d, nullptr, &w.own);
-            }
-        } else {
-            hr = makeChain(w.width, w.height, &w.swapChain);
-        }
-        if (SUCCEEDED(hr)) hr = dcomp_->CreateTargetForHwnd(w.hwnd, TRUE, &w.target);
+        HRESULT hr = dcomp_->CreateTargetForHwnd(w.hwnd, TRUE, &w.target);
         if (SUCCEEDED(hr)) hr = dcomp_->CreateVisual(&w.visual);
         if (SUCCEEDED(hr)) hr = dcomp_->CreateEffectGroup(&w.effect);
-        if (SUCCEEDED(hr)) hr = w.visual->SetContent(w.swapChain.Get());
-        // The shared chain's pixel (x, y) lies at (x - at.x, y - at.y) in the window; only the display's own part of it
-        // is shown, in the chain's pixels, so that moved on its way out it shows what its own chain would have.
-        if (SUCCEEDED(hr) && wall) hr = w.visual->SetTransform(D2D1::Matrix3x2F::Translation((float)-w.at.x, (float)-w.at.y));
-        if (SUCCEEDED(hr) && wall)
-            hr = w.visual->SetClip(D2D1::RectF((float)w.at.x, (float)w.at.y, (float)w.at.x + w.width, (float)w.at.y + w.height));
         if (SUCCEEDED(hr)) hr = w.effect->SetOpacity(1.0f);
         if (SUCCEEDED(hr)) hr = w.visual->SetEffect(w.effect.Get());
         if (SUCCEEDED(hr)) hr = w.target->SetRoot(w.visual.Get());
@@ -638,11 +592,243 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
         }
         windows_.push_back(std::move(w));
     }
+    if (!MakeChains(false)) {
+        DestroyWindows();
+        return false;
+    }
     opacity_ = 1.0f;
     // Black until there is a picture to show.
     std::vector<Picture> none(targets_.size());
     if (!Render(none, 1.0f, 1.0f)) return false;
     return !windows_.empty() && SUCCEEDED(dcomp_->Commit());
+}
+
+bool Presenter::MakeChains(bool again) {
+    wall_ = false;
+    const auto makeChain = [&](UINT width, UINT height, bool hdr, ComPtr<IDXGISwapChain1> *chain) {
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = width;
+        d.Height = height;
+        d.Format = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        d.BufferCount = 2;
+        d.Scaling = DXGI_SCALING_STRETCH;
+        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        HRESULT hr = factory_->CreateSwapChainForComposition(device_.Get(), &d, nullptr, chain->ReleaseAndGetAddressOf());
+        if (SUCCEEDED(hr) && hdr) {
+            // scRGB: linear, BT.709 primaries, 1.0 at 80 nits -- what the compositor itself works in on an HDR display.
+            ComPtr<IDXGISwapChain3> three;
+            UINT support = 0;
+            hr = chain->As(&three);
+            if (SUCCEEDED(hr)) hr = three->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &support);
+            if (SUCCEEDED(hr) && !(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) hr = DXGI_ERROR_UNSUPPORTED;
+            if (SUCCEEDED(hr)) hr = three->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
+            if (FAILED(hr)) chain->Reset();
+        }
+        return hr;
+    };
+    // The windows of displays in HDR go through the HDR composition, if its last pass can be made.
+    for (Window &w : windows_) {
+        const bool hdr = w.shows < lights_.size() && lights_[w.shows].hdr;
+        w.hdr = hdr && TakesLight();
+        w.sdrWhite = hdr ? lights_[w.shows].sdrWhite : displaylight::kScRgbNits;
+        w.swapChain.Reset();
+        w.own.Reset();
+        w.at = {};
+    }
+    // Spanning: one swap chain for the box around the displays, which every window shows its part of -- when the
+    // displays are all SDR or all HDR, the chain's format being theirs.
+    RECT box{};
+    ComPtr<IDXGISwapChain1> wall;
+    if (!windows_.empty()) {
+        std::vector<RECT> windowed, canvases;
+        for (const Window &w : windows_) windowed.push_back(targets_[w.shows].rect), canvases.push_back(targets_[w.shows].canvas);
+        const LONG maxSide = device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+                                                                                 : D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        const bool hdr = windows_.front().hdr;
+        const bool alike = std::all_of(windows_.begin(), windows_.end(), [&](const Window &w) { return w.hdr == hdr; });
+        if (layout::Wall(windowed, canvases, maxSide, &box)) {
+            if (!alike) {
+                ALOG(L"present: the picture spans displays in HDR and in SDR -- a swap chain for each display");
+            } else if (const HRESULT hr = makeChain((UINT)(box.right - box.left), (UINT)(box.bottom - box.top), hdr, &wall); FAILED(hr)) {
+                ALOG(L"present: no swap chain for the %ldx%ld box around the displays (0x%08X) -- one for each display",
+                     box.right - box.left, box.bottom - box.top, hr);
+                if (IsLost(hr)) Lose(L"making the swap chain for the displays", hr);
+                wall.Reset();
+            } else {
+                ALOG(L"present: one swap chain of %ldx%ld for the %zu displays", box.right - box.left, box.bottom - box.top, windows_.size());
+            }
+        }
+    }
+    wall_ = wall != nullptr;
+    for (size_t k = 0; k < windows_.size(); ++k) {
+        Window &w = windows_[k];
+        const Target &t = targets_[w.shows];
+        HRESULT hr = S_OK;
+        if (wall) {
+            w.swapChain = wall;
+            w.at = {t.rect.left - box.left, t.rect.top - box.top};
+            // SDR displays of one size draw into the same texture in turn; HDR ones into a composition (DrawLit).
+            for (size_t before = 0; before < k && !w.hdr; ++before)
+                if (windows_[before].width == w.width && windows_[before].height == w.height) w.own = windows_[before].own;
+            if (!w.own && !w.hdr) {
+                D3D11_TEXTURE2D_DESC d{};
+                d.Width = w.width;
+                d.Height = w.height;
+                d.MipLevels = 1;
+                d.ArraySize = 1;
+                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                d.SampleDesc.Count = 1;
+                d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                hr = device_->CreateTexture2D(&d, nullptr, &w.own);
+            }
+        } else {
+            hr = makeChain(w.width, w.height, w.hdr, &w.swapChain);
+            if (FAILED(hr) && w.hdr && !IsLost(hr)) {
+                ALOG(L"present: no HDR swap chain for the display at %ld,%ld (0x%08X) -- an SDR one", t.rect.left, t.rect.top, hr);
+                w.hdr = false;
+                hr = makeChain(w.width, w.height, false, &w.swapChain);
+            }
+        }
+        if (SUCCEEDED(hr)) hr = w.visual->SetContent(w.swapChain.Get());
+        // The shared chain's pixel (x, y) lies at (x - at.x, y - at.y) in the window; only the display's own part of it
+        // is shown, in the chain's pixels, so that moved on its way out it shows what its own chain would have.
+        if (SUCCEEDED(hr) && wall) hr = w.visual->SetTransform(D2D1::Matrix3x2F::Translation((float)-w.at.x, (float)-w.at.y));
+        if (SUCCEEDED(hr) && wall)
+            hr = w.visual->SetClip(D2D1::RectF((float)w.at.x, (float)w.at.y, (float)w.at.x + w.width, (float)w.at.y + w.height));
+        // Made again for a chain of its own: no longer moved or clipped as a part of the wall.
+        if (SUCCEEDED(hr) && again && !wall) hr = w.visual->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (SUCCEEDED(hr) && again && !wall) hr = w.visual->SetClip(static_cast<IDCompositionClip *>(nullptr));
+        if (FAILED(hr)) {
+            ALOG(L"present: composition setup failed (0x%08X)", hr);
+            if (IsLost(hr)) Lose(L"setting up a window's composition", hr);
+            return false;
+        }
+        const displaylight::Light light = w.shows < lights_.size() ? lights_[w.shows] : displaylight::Light{};
+        ALOG(L"present: the display at %ld,%ld (%ux%u) -- %s; swap chain %s%s", t.rect.left, t.rect.top, w.width, w.height,
+             displaylight::Describe(light).c_str(), w.hdr ? L"R16G16B16A16_FLOAT, scRGB" : L"B8G8R8A8_UNORM",
+             wall ? L", shared by the displays" : L"");
+    }
+    return true;
+}
+
+void Presenter::Relight() {
+    if (windows_.empty() || lost_) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - lightsSeen_ < 1000) return;
+    lightsSeen_ = now;
+    // Displays coming, going, or switched into or out of HDR leave the factory they were read with stale. With no
+    // display in HDR that is all there is to look at; with one, its SDR white too, which the slider moves.
+    const bool stale = survey_.Stale();
+    const bool anyHdr = std::any_of(windows_.begin(), windows_.end(), [](const Window &w) { return w.hdr; });
+    if (!stale && !anyHdr) return;
+    std::vector<displaylight::Light> fresh = lights_;
+    if (stale) {
+        std::vector<RECT> rects;
+        for (const Target &t : targets_) rects.push_back(t.rect);
+        fresh = displaylight::Of(rects, &survey_);
+    } else {
+        displaylight::ReadWhites(&fresh);
+    }
+    bool remake = fresh.size() != lights_.size();
+    for (size_t i = 0; i < fresh.size() && i < lights_.size(); ++i) remake = remake || !fresh[i].SameMode(lights_[i]);
+    lights_ = std::move(fresh);
+    if (remake) {
+        ALOG(L"present: a display was switched into or out of HDR -- the swap chains are made again");
+        if (!MakeChains(true)) {
+            if (!lost_) Lose(L"making the swap chains again", E_FAIL);
+            return;
+        }
+        // The windows' movement and opacity are set again with the next frame.
+        leaveScaleSaid_ = -1.0f;
+        opacity_ = -1.0f;
+        return;
+    }
+    for (Window &w : windows_) {
+        if (!w.hdr || w.shows >= lights_.size() || lights_[w.shows].sdrWhite == w.sdrWhite) continue;
+        w.sdrWhite = lights_[w.shows].sdrWhite;
+        ALOG(L"present: the display at %ld,%ld shows SDR white at %.0f nits now", targets_[w.shows].rect.left, targets_[w.shows].rect.top,
+             w.sdrWhite);
+    }
+}
+
+bool Presenter::TakesLight() {
+    if (light_ && lightConstants_) return true;
+    if (lightFailed_ || !device_) return false;
+    D3D11_BUFFER_DESC b{};
+    b.ByteWidth = sizeof(LightParams);
+    b.Usage = D3D11_USAGE_DEFAULT;
+    b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    lightFailed_ = FAILED(device_->CreatePixelShader(g_light, sizeof(g_light), nullptr, &light_)) ||
+                   FAILED(device_->CreateBuffer(&b, nullptr, &lightConstants_));
+    if (lightFailed_) ALOG(L"present: the HDR composition cannot be made on this device -- displays in HDR are drawn as SDR ones");
+    return !lightFailed_;
+}
+
+displaylight::Light Presenter::LightOf(size_t i) const {
+    displaylight::Light l = i < lights_.size() ? lights_[i] : displaylight::Light{};
+    l.hdr = std::any_of(windows_.begin(), windows_.end(), [&](const Window &w) { return w.shows == i && w.hdr; });
+    return l;
+}
+
+bool Presenter::DrawLit(size_t i, const Picture &pic, float dim, float sdrWhite, ID3D11Texture2D *to, POINT at, UINT width, UINT height) {
+    if (!device_ || !to || !TakesLight()) return false;
+    if (!width || !height) {
+        D3D11_TEXTURE2D_DESC d{};
+        to->GetDesc(&d);
+        width = d.Width;
+        height = d.Height;
+    }
+    Composition &c = compositions_[{width, height}];
+    if (!c.texture) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = width;
+        d.Height = height;
+        d.MipLevels = 1;
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = device_->CreateTexture2D(&d, nullptr, &c.texture);
+        if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(c.texture.Get(), nullptr, &c.view);
+        if (FAILED(hr)) {
+            ALOG(L"present: no room for the HDR composition of %ux%u (0x%08X)", width, height, hr);
+            if (IsLost(hr)) Lose(L"making the HDR composition", hr);
+            compositions_.erase({width, height});
+            return false;
+        }
+    }
+    // Everything as on an SDR display, values above SDR white kept; then into scRGB at the display's SDR white.
+    if (!Draw(i, pic, dim, c.texture.Get())) return false;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    if (const HRESULT hr = device_->CreateRenderTargetView(to, nullptr, &rtv); FAILED(hr)) {
+        if (IsLost(hr)) Lose(L"CreateRenderTargetView", hr);
+        else DeviceLost();
+        return false;
+    }
+    LightParams p;
+    p.gain = sdrWhite / displaylight::kScRgbNits;
+    p.at[0] = (float)at.x;
+    p.at[1] = (float)at.y;
+    context_->UpdateSubresource(lightConstants_.Get(), 0, nullptr, &p, 0, 0);
+    const D3D11_VIEWPORT vp{(float)at.x, (float)at.y, (float)width, (float)height, 0.0f, 1.0f};
+    context_->RSSetViewports(1, &vp);
+    context_->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+    context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetInputLayout(nullptr);
+    context_->VSSetShader(vs_.Get(), nullptr, 0);
+    context_->PSSetShader(light_.Get(), nullptr, 0);
+    context_->PSSetConstantBuffers(0, 1, lightConstants_.GetAddressOf());
+    ID3D11ShaderResourceView *view = c.view.Get();
+    context_->PSSetShaderResources(0, 1, &view);
+    context_->Draw(3, 0);
+    ID3D11ShaderResourceView *none = nullptr;
+    context_->PSSetShaderResources(0, 1, &none);
+    context_->OMSetRenderTargets(0, nullptr, nullptr);
+    return true;
 }
 
 namespace {
@@ -683,6 +869,8 @@ void Presenter::DestroyWindows(bool all) {
     if (all) Release(retired_);
     Release(windows_);
     targets_.clear();
+    lights_.clear();
+    wall_ = false;
     before_.clear();
     visible_ = false;
     components_ = nullptr;
@@ -988,7 +1176,7 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
     animelogon::blur::Margins margins;
     if (sigma > 0.0f && blur_) {
         margins = SeamMargins(t.canvas, t.rect, width, height, sigma);
-        drawTo = blur_->Begin(width, height, sigma, margins);
+        drawTo = blur_->Begin(width, height, sigma, margins, size.Format);
         if (!drawTo && !blurFailed_) {
             ALOG(L"present: no room for the wallpaper blur at %ux%u -- drawn sharp", width, height);
             blurFailed_ = true;
@@ -1194,7 +1382,7 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
                     blur = std::make_unique<GpuBlur>();
                     if (!blur->Create(device_.Get()) || !blur->TakesShapes()) ALOG(L"present: the blur of a plugin's layers is unavailable -- their edges stay sharp");
                 }
-                ID3D11RenderTargetView *to = blur->Begin(width, height, sigma, margins);
+                ID3D11RenderTargetView *to = blur->Begin(width, height, sigma, margins, size.Format);
                 // The shader draws the first of those it is given.
                 ID3D11ShaderResourceView *one[kViewsWithCover] = {};
                 std::copy(views, views + kViews, one);
@@ -1250,7 +1438,7 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
         // The shape of a layer over the lowest is blurred in its turn, with the wallpaper.
         if (blurred && k > 0) {
             setShape(step, margins);
-            draw(p, withShape_.Get(), views, kViewsWithShape, blur_->Begin(width, height, sigma, margins), margins);
+            draw(p, withShape_.Get(), views, kViewsWithShape, blur_->Begin(width, height, sigma, margins, size.Format), margins);
             blur_->End(context_.Get(), nullptr, true);
         }
         context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
@@ -1292,7 +1480,8 @@ bool Presenter::Hold(const std::vector<size_t> &which, const std::vector<Picture
         d.Height = (UINT)std::max(1L, r.bottom - r.top);
         d.MipLevels = 1;
         d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        // Kept as its display's composition holds it: on an HDR one, with what is past SDR white.
+        d.Format = LightOf(i).hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
         d.SampleDesc.Count = 1;
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         ComPtr<ID3D11Texture2D> texture;
@@ -1350,7 +1539,9 @@ bool Presenter::LayBefore(size_t i, ID3D11Texture2D *back) {
 
 bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float opacity) {
     if (!device_ || lost_) return false;
-    if (!windows_.empty() && windows_.front().own) {
+    Relight();
+    if (lost_) return false;
+    if (!windows_.empty() && wall_) {
         // One swap chain for every display: each display's picture drawn as into a chain of its own, copied to where the
         // display lies in it, and presented once, so that the compositor takes all of them from the same frame.
         ComPtr<ID3D11Texture2D> back;
@@ -1363,6 +1554,10 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         for (Window &w : windows_) {
             const size_t i = w.shows;
             if (i >= targets_.size()) continue;
+            if (w.hdr) {
+                if (!DrawLit(i, i < pictures.size() ? pictures[i] : Picture{}, dim, w.sdrWhite, back.Get(), w.at, w.width, w.height)) return false;
+                continue;
+            }
             if (!Draw(i, i < pictures.size() ? pictures[i] : Picture{}, dim, w.own.Get())) return false;
             context_->CopySubresourceRegion(back.Get(), 0, (UINT)w.at.x, (UINT)w.at.y, 0, w.own.Get(), 0, nullptr);
         }
@@ -1373,7 +1568,7 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         }
     }
     for (Window &w : windows_) {
-        if (w.own) break;
+        if (wall_) break;
         // Everything a window is drawn with is its own target's, found by the index it keeps.
         const size_t i = w.shows;
         if (i >= targets_.size()) continue;
@@ -1384,7 +1579,8 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
             else DeviceLost();
             return false;
         }
-        if (!Draw(i, i < pictures.size() ? pictures[i] : Picture{}, dim, back.Get())) return false;
+        const Picture &picture = i < pictures.size() ? pictures[i] : Picture{};
+        if (!(w.hdr ? DrawLit(i, picture, dim, w.sdrWhite, back.Get()) : Draw(i, picture, dim, back.Get()))) return false;
         hr = w.swapChain->Present(0, 0);
         if (FAILED(hr)) {
             if (IsLost(hr)) Lose(L"Present of a display's swap chain", hr);

@@ -24,9 +24,10 @@ public:
     bool TakesShapes();
 
     // Where to draw the picture to blur: `width` x `height` for the window, with `margins` more on
-    // each side, the window's part starting at (margins.left, margins.top). Null if its textures
-    // cannot be made.
-    ID3D11RenderTargetView *Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins = {});
+    // each side, the window's part starting at (margins.left, margins.top), in `format` -- the window's,
+    // so that an HDR display's picture keeps what is past SDR white. Null if its textures cannot be made.
+    ID3D11RenderTargetView *Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins = {},
+                                  DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM);
     // Draws the window's part of what was drawn since Begin into `target` (the window's size),
     // blurred by the sigma given to Begin, in pixels. Leaves no render target or shader resource bound.
     // With `shape` (after TakesShapes), the alpha of what was drawn is blurred too, for DrawThroughShape.
@@ -75,7 +76,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_, upPiece_, upCover_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
-    std::map<std::tuple<UINT, UINT, int>, Surfaces> surfaces_;  // by width, height and factor
+    std::map<std::tuple<UINT, UINT, int, DXGI_FORMAT>, Surfaces> surfaces_;  // by width, height, factor and format
     Surfaces *now_ = nullptr;     // between Begin and End
     Surfaces *last_ = nullptr;    // what the last End blurred
     Surfaces *shaped_ = nullptr;  // what the last End blurred with its shape

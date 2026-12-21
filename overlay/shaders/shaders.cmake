@@ -12,6 +12,8 @@ function(animelogon_overlay_shaders target)
     animelogon_compile_shader(${target} ${video} Cover ps_5_0 g_cover video_cover.h)
     # What lies under the layers of a picture that are there by themselves.
     animelogon_compile_shader(${target} ${video} Under ps_5_0 g_under video_under.h)
+    # An HDR display's last pass: the composition into scRGB at its SDR white (src/displaylight.h).
+    animelogon_compile_shader(${target} ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/light.hlsl ToScRgb ps_5_0 g_light light_toscrgb.h)
     # The wallpaper blur's passes (src/gpublur.h), and the same with a layer's shape.
     set(blur ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/blur.hlsl)
     animelogon_compile_shader(${target} ${blur} VS vs_5_0 g_blur_vs blur_vs.h)
