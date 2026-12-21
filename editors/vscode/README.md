@@ -1,6 +1,6 @@
 # AnimeLogon Components
 
-Write components, theme packages and plugins for [AnimeLogon](https://github.com/helloyork/AnimeLogon),
+Write components and theme packages for [AnimeLogon](https://github.com/helloyork/AnimeLogon),
 the Windows lock screen with video wallpapers and components, in Visual Studio Code.
 
 ## First, install alc
@@ -8,8 +8,7 @@ the Windows lock screen with video wallpapers and components, in Visual Studio C
 The extension runs **alc**, AnimeLogon's command line for component authors, and alc hands every
 check, picture and package to the parser of the AnimeLogon installed on the computer. You need:
 
-- Windows, and **AnimeLogon 1.1 or later** installed; for plugins, **1.2 or later** (1.1's parser
-  reads no plugins, and alc says so).
+- Windows, and **AnimeLogon 1.1 or later** installed.
 - **alc**, installed for your account (no administrator approval) by running this in PowerShell:
 
   ```powershell
@@ -141,9 +140,8 @@ To check against a build of AnimeLogon instead of the installed one, set the env
 **AnimeLogon: New Project…** (or `alc new my-component` in a terminal) makes a component or a theme
 package to start from. The formats are described in the AnimeLogon repository's skills:
 [format 2](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/format-2.md),
-[CSS](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/css.md),
-[theme packages](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/theme-package.md)
-and [plugins](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-plugins/reference/plugin-format.md).
+[CSS](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/css.md)
+and [theme packages](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/theme-package.md).
 
 ## Developing the extension
 

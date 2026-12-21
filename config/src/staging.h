@@ -1,7 +1,12 @@
 // The settings app's importer, run as the signed-in user: turns what the person brings in into
 // what the elevated helper installs, staged in an import directory in the layouts store.h lists.
-// Every decoder of outside bytes (Media Foundation for videos, WIC for pictures, the zip and XML
-// readers) runs here, never in the elevated helper or the logon screen.
+// What the person picked is decoded here: videos with Media Foundation, pictures with WIC, theme
+// packages and other archives. The elevated helper still reads what is staged, as if it were hostile
+// (store.h): it parses the text it keeps (XML, ini, a component's alc) and checks the structure of
+// the other files it keeps itself (MP4, WAV, bitmaps, scene textures, web.pak, plugin archives); and
+// it hands two kinds of outside bytes to Windows: a font file to DirectWrite, for its family
+// (fonts.h), as the logon screen hands the same file to it as SYSTEM, and a plugin's still picture to
+// WIC (store.h --commit-plugin).
 #pragma once
 
 #include <atomic>

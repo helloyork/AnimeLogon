@@ -189,6 +189,10 @@ public:
     // Open and OpenBytes for a plugin archive, by the plugin's rules above instead of the others'.
     bool OpenPlugin(const std::wstring &path, std::wstring *why);
     bool OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why);
+    // OpenPlugin for a file the caller has opened itself, with GENERIC_READ and writers kept out (the
+    // elevated helper: secure::OpenPlainFile, which follows no link). The reader takes `file`: it is
+    // closed with the reader, or at once when the archive is refused.
+    bool OpenPluginHandle(HANDLE file, std::wstring *why);
     void Close();
     // After a refused Open: true when the reason was an entry that is compressed, which is what
     // a zip tool makes unless it is told to store, so the settings app can say how to fix it.
@@ -236,6 +240,7 @@ public:
 
 private:
     bool OpenFile(const std::wstring &path, std::wstring *why);
+    bool OpenHandle(HANDLE file, std::wstring *why);
     bool OpenMemory(std::vector<uint8_t> bytes, std::wstring *why);
     bool Check(std::wstring *why);
     void KeepTheme();

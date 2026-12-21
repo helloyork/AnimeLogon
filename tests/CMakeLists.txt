@@ -199,6 +199,9 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
+# What the elevated helper refuses to be used for: entries that only say they are plugins, staged files
+# reached through links, removals while the data directory is not trusted, another account's imports.
+target_sources(animelogon_tests PRIVATE elevated_store_tests.cpp)
 # A plugin's engine as a child process, against a stand-in that speaks the same wire.
 add_executable(animelogon_fake_engine fake_engine.cpp)
 target_include_directories(animelogon_fake_engine PRIVATE ${PROJECT_SOURCE_DIR}/common/include)

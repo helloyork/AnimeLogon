@@ -7,9 +7,9 @@
 - [Using AnimeLogon](usage.md): themes, components, rotation, the system tray icon and updates
 - [Changes to Windows](system-changes.md): what is changed, and when it is restored
 
-## Making components, themes and plug-ins
+## Making components and themes
 
-- [Components, themes and plug-ins](authoring.md): file formats, `alc`, the VS Code extension and
+- [Components and themes](authoring.md): file formats, `alc`, the VS Code extension and
   agent skills
 
 References, in the folders of the skills:
@@ -19,8 +19,6 @@ References, in the folders of the skills:
 - [Component format 1](../skills/animelogon-components/reference/component-format.md) and its
   [attributes](../skills/animelogon-components/reference/attributes.md)
 - [Themes and theme packages](../skills/animelogon-components/reference/theme-package.md)
-- [Plug-in format](../skills/animelogon-plugins/reference/plugin-format.md) and
-  [the plug-in's program](../skills/animelogon-plugins/reference/engine.md)
 
 ## Programs and files
 

@@ -10,8 +10,7 @@
 // A build without a signature, as anyone builds it from the source, takes any plugin, as it takes
 // any program its builder chooses to run. A program never comes in any other way: theme packages, scene packages
 // and the Workshop refuse them (package.h). The interface carries a contract version, and a plugin
-// built for another contract is refused. It is documented for plugin makers in
-// skills/animelogon-plugins.
+// built for another contract is refused.
 //
 // A plugin is an .alplugin archive (package.h, OpenPlugin) holding:
 //   plugin.xml   the manifest, below
@@ -371,6 +370,9 @@ struct Checked {
 };
 bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why, const Trust &trust = Maintainer());
 bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why, const Trust &trust = Maintainer());
+// CheckArchive for an archive the caller opened itself (package::Reader::OpenPluginHandle), which
+// takes `file`: the elevated helper's, opened without following links.
+bool CheckArchiveHandle(HANDLE file, Checked *out, std::wstring *why, const Trust &trust = Maintainer());
 
 // The files an installed plugin keeps beside its own: plugin.xml as it came, and its still picture
 // as a canonical bitmap (bitmap.h), made from the manifest's still when it is installed. That bitmap

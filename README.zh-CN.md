@@ -70,7 +70,7 @@ AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用
 |---|---|
 | [使用说明](documentation/usage.zh-CN.md) | 主题、组件、轮播、系统托盘、更新 |
 | [对系统的更改](documentation/system-changes.zh-CN.md) | 系统更改及其恢复方式 |
-| [组件、主题与插件开发](documentation/authoring.zh-CN.md) | 文件格式、`alc`、VS Code 扩展、Agent Skill |
+| [组件与主题开发](documentation/authoring.zh-CN.md) | 文件格式、`alc`、VS Code 扩展、Agent Skill |
 | [命令行](documentation/command-line.zh-CN.md) | 参数与退出代码 |
 | [文件位置](documentation/file-locations.zh-CN.md) | 程序、主题、设置、日志 |
 | [从源码构建](documentation/building.zh-CN.md) | 环境要求、构建选项、测试、安装程序 |
@@ -108,7 +108,7 @@ Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。�
 
 允许免费使用、修改和再分发 AnimeLogon，包括在公司内部使用。不得出售 AnimeLogon，也不得出售价值完全或实质上来自 AnimeLogon 的产品或服务。
 
-以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`skills/animelogon-plugins/`、`res/examples/`、地点列表 `res/places/places.bin`，以及 Logo 文件 `res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 以外的所有文件：
+以下声明适用于本仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/`、`res/examples/`、地点列表 `res/places/places.bin`，以及 Logo 文件 `res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 以外的所有文件：
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at

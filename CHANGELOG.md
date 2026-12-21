@@ -17,6 +17,10 @@ Changes merged into the develop branch for the next release.
 - Setup no longer installs into a folder inside Program Files that accounts other than administrators can change, or that is a link to another location.
 - Uninstalling with **Also delete my themes, wallpapers and settings** now removes each account's AnimeLogon folder (`%LOCALAPPDATA%\AnimeLogon`) when that account next signs in, rather than emptying it during the uninstall. Its settings are still removed at once.
 
+### For creators
+
+- The documentation for making plug-ins (the `animelogon-plugins` skill and the plug-in references) has been removed. Installing and using plug-ins does not change.
+
 ### Fixed
 
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.

@@ -1428,7 +1428,7 @@ TEST(TheHelperRunsEachCommandLineItsWindowSends) {
     std::vector<std::wstring> lines;
     Answering a{helperEnd, [&](const std::wstring &line) {
                     lines.push_back(line);
-                    return commit::RunLine(line, t);
+                    return commit::RunLine(line, t, commit::AccountsOf(GetCurrentProcess()));
                 }};
     HANDLE helper = CreateThread(nullptr, 0, AnswerUntilClosed, &a, 0, nullptr);
     int code = -1;
@@ -1517,10 +1517,11 @@ TEST(APluginIsNeverInstalledThroughTheHelperThatStays) {
     const std::wstring theme = store::In(t, ThemeDir(L"0123456789abcdef"));
     CHECK(paths::CreateDirectories(theme) && WriteAll(theme + L"\\theme.xml", "<theme/>", 8));
     // Every command is checked first: refused, the theme before it is not removed either.
-    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef " + plugin, t) == commit::kBadArgs && Exists(theme));
-    CHECK(commit::ServeLine(plugin, t) == commit::kBadArgs);
-    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef", t) == commit::kOk && !Exists(theme));
-    CHECK(commit::ServeLine(L"--remove-theme", t) == commit::kBadArgs);
+    const std::vector<std::wstring> me = commit::AccountsOf(GetCurrentProcess());
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef " + plugin, t, me) == commit::kBadArgs && Exists(theme));
+    CHECK(commit::ServeLine(plugin, t, me) == commit::kBadArgs);
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef", t, me) == commit::kOk && !Exists(theme));
+    CHECK(commit::ServeLine(L"--remove-theme", t, me) == commit::kBadArgs);
     secure::RemoveTree(scratch);
 }
 
@@ -1548,7 +1549,9 @@ TEST(TheHelperSaysWhetherItStays) {
             nullptr, 0,
             [](void *p) -> DWORD {
                 auto *o = static_cast<Once *>(p);
-                commit::wire::Answer(o->pipe, [o](const std::wstring &line) { return commit::ServeLine(line, *o->t); }, 1);
+                commit::wire::Answer(o->pipe, [o](const std::wstring &line) {
+                    return commit::ServeLine(line, *o->t, commit::AccountsOf(GetCurrentProcess()));
+                }, 1);
                 CloseHandle(o->pipe);  // the helper leaves
                 return 0;
             },

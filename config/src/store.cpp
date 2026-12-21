@@ -351,6 +351,11 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
     WallpaperInfo info;
     if (!ParseWallpaperInfo(FromUtf8(WithoutBom(bytes)), &info, &reason)) return Fail(why, L"wallpaper.ini " + reason);
     info.sha256.clear();  // never the staging's word for it
+    // Only the kinds checked below. A plugin comes in through --commit-plugin alone, which checks all
+    // of it: written from here, an entry that only said it was one could take a plugin's id.
+    if (info.kind != WallpaperKind::Video && info.kind != WallpaperKind::Image && info.kind != WallpaperKind::Scene &&
+        info.kind != WallpaperKind::Web)
+        return Fail(why, L"wallpaper.ini is of a kind that is not staged as a wallpaper");
 
     Sha256 hash;
     if (info.kind == WallpaperKind::Scene) {
@@ -1426,6 +1431,8 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     // that happened to share its payload (a theme package or Workshop item made from the default
     // theme), and the rest of the same command line still goes ahead.
     if (id == kBundledWallpaper) return commit::kOk;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"wallpaper: data directory", why);
     // A plugin's program holds its files open while it runs; nothing else ever runs from here.
     plugin::EndProcessesIn(In(t, WallpaperDir(id)));
     // What a web wallpaper's page stored on the lock screen goes with it (wallpaper.h PageStoragePath).
@@ -1436,6 +1443,8 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
 }
 
 int SetFeedLock(const Target &t, bool locked) {
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"feed: data directory", why);
     const std::wstring file = In(t, paths::FeedLockPath());
     if (locked) {
         static const char kText[] = "locked\n";
@@ -1518,17 +1527,38 @@ int RetryWallpaper(const Target &t, const std::wstring &id) {
     return commit::kOk;
 }
 
+// Whether the wallpaper directory `dir`, whose wallpaper.ini (`ini`) says it holds plugin `id`, holds
+// that plugin as --commit-plugin installed it: its plugin.xml is there, trusted, the one whose SHA-256
+// wallpaper.ini recorded, and names that id at the version recorded. What plugin::CheckInstalled asks
+// of it before each start, but through `t`, and without the questions of whether this build would
+// start it. An entry that only says it is a plugin is none.
+static bool InstalledPlugin(const Target &t, const std::wstring &dir, const WallpaperInfo &ini, const std::wstring &id,
+                            std::wstring *why) {
+    if (ini.sha256.empty()) return Fail(why, L"wallpaper.ini records no plugin.xml");
+    std::vector<uint8_t> xml;
+    if (!ReadInstalled(t, dir + L"\\" + plugin::kManifestName, package::kMaxPluginManifestBytes, &xml, why)) return false;
+    if (Sha256Of(xml.data(), xml.size()) != ini.sha256) return Fail(why, L"plugin.xml is not the one wallpaper.ini records");
+    plugin::Manifest m;
+    std::wstring reason;
+    if (!plugin::ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &reason))
+        return Fail(why, L"plugin.xml " + reason);
+    if (m.id != id || m.version != ini.pluginVersion) return Fail(why, L"plugin.xml and wallpaper.ini disagree");
+    return true;
+}
+
 int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     constexpr const wchar_t *kArchiveName = L"plugin.alplugin";
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"plugin: data directory", why);
     if (!HoldsExactly(dir, {kArchiveName}, {}, &why)) return Refused(L"plugin: refused", why);
-    // The archive is opened once, and no one can write it while it stays open; everything below
-    // reads it through that one handle. Whatever the staged name led to, nothing is written unless
-    // all of it verifies.
+    // The archive is opened once, refusing a link or a file with another name as every staged file
+    // is, and no one can write it while it stays open; everything below reads it through that one
+    // handle, which the reader takes. Nothing is written unless all of it verifies.
     plugin::Checked c;
-    if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why)) return Refused(L"plugin: refused", why);
+    const HANDLE archive = secure::OpenPlainFile(dir + L"\\" + kArchiveName, &why);
+    if (archive == INVALID_HANDLE_VALUE) return Refused(L"plugin: refused", std::wstring(kArchiveName) + L" " + why);
+    if (!plugin::CheckArchiveHandle(archive, &c, &why)) return Refused(L"plugin: refused", why);
     // A program that carries a signature writes no plugin its maintainer does not vouch for, however
     // it is asked to (plugin.h OnlyVouched). Nothing of the plugin is read past here before this.
     if (plugin::OnlyVouched() && !c.vouched) return Refused(L"plugin: refused", plugin::kNotVouched);
@@ -1543,21 +1573,26 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
     if (Exists(target)) {
         // Only an earlier version of this plugin is replaced; the same version is left as it is,
         // each plugin being installed once. A directory without a wallpaper.ini that reads is no
-        // wallpaper at all, and is replaced too.
+        // wallpaper at all, and is replaced too; so is an entry that says it is a plugin without
+        // being the one installed under this id (InstalledPlugin), whatever version it claims.
         std::vector<uint8_t> bytes;
         WallpaperInfo old;
         std::wstring reason;
         if (ReadInstalled(t, In(t, WallpaperInfoPath(m.id)), kMaxIniBytes, &bytes, nullptr) &&
             ParseWallpaperInfo(FromUtf8(WithoutBom(bytes)), &old, &reason)) {
             if (old.kind != WallpaperKind::Plugin) return Refused(L"plugin: refused", L"its id belongs to another wallpaper");
-            if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
-                return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
-            if (plugin::CompareVersions(m.version, old.pluginVersion) == 0) {
-                ALOG(L"plugin: %s %s is installed already; nothing written", m.id.c_str(), m.version.c_str());
-                if (result) *result = {m.id, m.version, old.pluginVersion, true};
-                return commit::kOk;
+            if (!InstalledPlugin(t, target, old, m.id, &reason)) {
+                ALOG(L"plugin: %s holds no installed plugin (%s); it is replaced", m.id.c_str(), reason.c_str());
+            } else {
+                if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
+                    return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
+                if (plugin::CompareVersions(m.version, old.pluginVersion) == 0) {
+                    ALOG(L"plugin: %s %s is installed already; nothing written", m.id.c_str(), m.version.c_str());
+                    if (result) *result = {m.id, m.version, old.pluginVersion, true};
+                    return commit::kOk;
+                }
+                previous = old.pluginVersion;
             }
-            previous = old.pluginVersion;
         }
     }
 
@@ -1751,6 +1786,8 @@ int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring 
 
 int RemoveComponent(const Target &t, const std::wstring &id) {
     if (!IsHex16(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"component: data directory", why);
     return t.RemoveTree(In(t, ComponentDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
 }
 
@@ -1768,6 +1805,8 @@ int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir
 
 int RemoveTheme(const Target &t, const std::wstring &id) {
     if (!IsHex16(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"theme: data directory", why);
     if (t.RemoveTree(In(t, ThemeDir(id))) != ERROR_SUCCESS) return commit::kFailed;
     RemoveUnnamedFiles(t);
     return commit::kOk;
