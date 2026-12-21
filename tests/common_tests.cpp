@@ -406,9 +406,6 @@ TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
     CHECK(after != INVALID_HANDLE_VALUE && !SameFile(before, after));
     CHECK(GetFileAttributesW((dir + L"\\planted.txt").c_str()) == INVALID_FILE_ATTRIBUTES);
     std::wstring why;
-    HANDLE held = secure::OpenHeldDirectory(dir, &why);
-    CHECK(held != INVALID_HANDLE_VALUE);
-    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
     CHECK(secure::IsTrustedDirectory(dir, &why));
     // Nothing set aside is left beside it, and what the junction in it led to is untouched.
     WIN32_FIND_DATAW f;
@@ -424,6 +421,68 @@ TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
     CHECK(GetFileAttributesW((dir + L"\\kept.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
     for (HANDLE h : {before, after, again})
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+}
+
+// What SecureDirectory set aside and could not delete then, because a program in it was running, is deleted
+// the next time: only names exactly as it makes them, "<name>.<12 hex digits>.old" beside the directory,
+// and a link among them as a link. The second half, which makes administrators' directories, runs
+// elevated only (a CI runner).
+TEST(WhatWasSetAsideIsDeletedTheNextTime) {
+    const std::wstring box = ScratchDir(), dir = box + L"\\held", outside = box + L"\\outside";
+    CHECK(CreateDirectoryW(outside.c_str(), nullptr) && WriteSmall(outside + L"\\canary.txt", "still here"));
+    const std::wstring aside = box + L"\\held.0123456789ab.old", linkAside = box + L"\\held.abcdef012345.old";
+    CHECK(paths::CreateDirectories(aside + L"\\inner") && WriteSmall(aside + L"\\inner\\x.txt", "x"));
+    CHECK(MakeJunction(aside + L"\\junction", outside) && MakeJunction(linkAside, outside));
+    const wchar_t *others[] = {L"held.ABCDEF000000.old", L"held.0123456789a.old", L"held.0123456789abc.old",
+                               L"held.0123456789ab.old.txt", L"other.0123456789ab.old", L"held.0123456789ab.older", L"held.0123456789ag.old"};
+    for (const wchar_t *name : others) CHECK(WriteSmall(box + L"\\" + name, "kept"));
+    CHECK(secure::RemoveSetAside(dir) == ERROR_SUCCESS);
+    CHECK(GetFileAttributesW(aside.c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(linkAside.c_str()) == INVALID_FILE_ATTRIBUTES);
+    for (const wchar_t *name : others) CHECK(GetFileAttributesW((box + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES);
+    std::vector<uint8_t> bytes;
+    CHECK(secure::ReadFileBytes(outside + L"\\canary.txt", &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
+    CHECK(secure::RemoveSetAside(box + L"\\missing\\held") == ERROR_SUCCESS);
+
+    if (machine::IsElevated()) {
+        // How many directories beside `dir` are named as set aside.
+        auto setAside = [&] {
+            int n = 0;
+            WIN32_FIND_DATAW f;
+            HANDLE find = FindFirstFileW((dir + L".*.old").c_str(), &f);
+            if (find == INVALID_HANDLE_VALUE) return 0;
+            do {
+                const std::wstring name = f.cFileName;
+                n += (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && name.size() == 21 &&
+                     name.find_first_not_of(L"0123456789abcdef", 5) == 17;
+            } while (FindNextFileW(find, &f));
+            FindClose(find);
+            return n;
+        };
+        PSECURITY_DESCRIPTOR open = nullptr;
+        CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &open, nullptr));
+        SECURITY_ATTRIBUTES sa{sizeof(sa), open, FALSE};
+        CHECK(CreateDirectoryW(dir.c_str(), &sa));
+        LocalFree(open);
+        // A program somebody runs from it, here a library mapped as an image: no handle is open in the
+        // directory, so it can be renamed aside, but the mapped file cannot be deleted while it is mapped.
+        // (An open handle in it would keep the directory from being renamed at all.)
+        wchar_t system[MAX_PATH] = {};
+        GetSystemDirectoryW(system, MAX_PATH);
+        CHECK(CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), (dir + L"\\running.dll").c_str(), TRUE));
+        HMODULE running = LoadLibraryExW((dir + L"\\running.dll").c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        CHECK(running != nullptr);
+        CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+        CHECK(setAside() == 1);
+        std::wstring why;
+        CHECK(secure::IsTrustedDirectory(dir, &why));
+        if (running) FreeLibrary(running);
+        // The next time, it goes; the directory, administrators' now, stays.
+        CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+        CHECK(setAside() == 0);
+        CHECK(secure::IsTrustedDirectory(dir, &why));
+    }
     CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
 }
 

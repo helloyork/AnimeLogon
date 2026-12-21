@@ -129,34 +129,41 @@ std::wstring Name() {
     return name;
 }
 
+// The permissions the program's own installer gives its data folder: SYSTEM's and administrators',
+// every account may read it and add to it, and what an account adds is that account's.
+constexpr const wchar_t *kDataDirSddl =
+    L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;GA;;;CO)(A;OICI;0x1200a9;;;BU)(A;CI;0x116;;;BU)";
+
 // The file whose presence means "switched off" to every part of it. Its text is for whoever finds it.
-// Written by an administrator into %ProgramData%, where every account may make folders: only into a
-// directory administrators hold (secure::OpenHeldDirectory), held open meanwhile so that its name
-// keeps naming it, and only as a new file (CREATE_NEW, not following a link), so that nothing
-// another account placed there beforehand -- a link, a second name for another file -- is written
-// through. A directory somebody else made or may take away is left alone and the marker not written.
+// Written by an administrator into %ProgramData%\ShittimLogon, whoever owns that folder: the program's
+// older versions let it be made by the account that first ran its settings app, which then owns it and
+// has full control of it. What matters is that nothing is written through a link. The folder is opened
+// once by its path and refused if it is a link (a junction, a symbolic link) or not a directory, and held
+// without sharing delete, so that its name keeps naming it; the marker is made new relative to that
+// handle, never following a link (secure::CreateFileIn), so that nothing placed there beforehand -- a
+// link, a second name of another file -- is opened or written through: such an entry under the marker's
+// name counts as switched off, as it does for the program. A missing folder is made as its installer
+// makes it.
 DWORD WriteMarker() {
     if (MarkerPresent()) return ERROR_SUCCESS;
     const std::wstring dir = DataDir();
     std::wstring why;
-    HANDLE held = secure::OpenHeldDirectory(dir, &why);
-    if (held == INVALID_HANDLE_VALUE && GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        // None yet: made administrators' alone from the start; every account may read the marker,
-        // as the program's own settings app does.
+    HANDLE held = secure::OpenPlainDirectory(dir, &why);
+    if (held == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)) {
         PSECURITY_DESCRIPTOR sd = nullptr;
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(secure::kDirSddl, SDDL_REVISION_1, &sd, nullptr)) {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kDataDirSddl, SDDL_REVISION_1, &sd, nullptr)) {
             SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
             CreateDirectoryW(dir.c_str(), &sa);
             LocalFree(sd);
         }
-        held = secure::OpenHeldDirectory(dir, &why);
+        held = secure::OpenPlainDirectory(dir, &why);
     }
     if (held == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
         ALOG(L"others: %s %s -- the marker is not written there", dir.c_str(), why.c_str());
-        return ERROR_ACCESS_DENIED;
+        return e == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : e;
     }
-    HANDLE h = CreateFileW(MarkerPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    HANDLE h = secure::CreateFileIn(held, L"disabled");
     const DWORD opened = h == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
     CloseHandle(held);
     // Something under the marker's name appeared meanwhile: the program counts that as switched off.

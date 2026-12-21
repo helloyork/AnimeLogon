@@ -1261,6 +1261,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     const DWORD restart = machine::ApplyRestartSignIn(false);
     if (restart != ERROR_SUCCESS) problem("uninstall.problem.lock_screen", restart);
 
+    // A data folder set aside in place of this one and not deleted then (secure::SecureDirectory).
+    secure::RemoveSetAside(paths::DataDir());
     if (!keepData) {
         at(0.70, "uninstall.step.data");
         e = secure::RemoveTree(paths::DataDir());
@@ -1315,6 +1317,9 @@ Report Uninstall(bool keepData, const Progress &progress) {
             removed(RemoveInstalled(folder + L"\\" + payload::kRuntimeDir, {}, &r.restartPending));
             // Where each account prepared a web wallpaper's import: nothing in it outlives an import.
             removed(secure::RemoveTree(library::ImportIn(folder)));
+            // What was set aside in place of the folders made in it, and of the folder itself, and could
+            // not be deleted then (secure::SecureDirectory): it would keep the folder from going.
+            for (const std::wstring &made : {library::ImportIn(folder), libraryDir, folder}) secure::RemoveSetAside(made);
             // A library that is kept keeps its folder.
             if (!keepData) removed(RemoveEmptied(folder, &r.restartPending));
         }
