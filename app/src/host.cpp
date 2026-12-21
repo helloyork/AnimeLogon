@@ -2,83 +2,40 @@
 // The rest of Host is in host_*.cpp; what those files share is in host_shared.h.
 #include "host.h"
 #include "host_shared.h"
-#include "sceneimport.h"
-#include "webimport.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
-#include <mfapi.h>
 #include <sddl.h>
 #define SECURITY_WIN32
 #include <security.h>
-#include <shellapi.h>
-#include <shellscalingapi.h>
-#include <shlobj.h>
-#include <shlwapi.h>
 #include <wrl.h>
 
-#include "WebView2EnvironmentOptions.h"
-
 #include <algorithm>
-#include <cstring>
 #include <cwchar>
 #include <optional>
-#include <set>
-#include <cmath>
-#include <system_error>
-#include <thread>
 #include <utility>
 
-#include "animelogon/autocolor.h"
-#include "animelogon/background.h"
-#include "animelogon/beside.h"
-#include "animelogon/bitmap.h"
-#include "animelogon/blur.h"
-#include "animelogon/clock.h"
-#include "animelogon/alc.h"
-#include "animelogon/alcrender.h"
-#include "animelogon/components.h"
-#include "animelogon/files.h"
 #include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
-#include "animelogon/others.h"
-#include "animelogon/package.h"
 #include "animelogon/paths.h"
-#include "animelogon/plugin.h"
 #include "animelogon/previewdevice.h"
 #include "animelogon/rotation.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
-#include "animelogon/theme.h"
 #include "animelogon/version.h"
 
-#include "bodystream.h"
+#include "arguments.h"
 #include "commit.h"
-#include "componentlogs.h"
-#include "devices.h"
-#include "diagnostics.h"
-#include "examples.h"
-#include "exporter.h"
-#include "fonts.h"
-#include "framepixels.h"
-#include "kWebView2LoaderDigest.h"
-#include "lockscreen.h"
 #include "machinefeed.h"
-#include "placesearch.h"
-#include "resources.h"
-#include "stagedcapabilities.h"
-#include "steam_authors.h"
 #include "tray.h"
-#include "traymenu.h"
 
 // TaskDialogIndirect, for the question asked when the window is closed during an import or an export. The
 // program's manifest asks for version 6 of the common controls, which has it.
 #pragma comment(lib, "comctl32.lib")
 
-using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 using namespace animelogon;
 
