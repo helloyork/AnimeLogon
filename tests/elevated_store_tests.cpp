@@ -254,7 +254,13 @@ TEST(APluginIsNotKeptFromItsIdByAnEntryThatOnlySaysItIsOne) {
     CHECK(scratch::ReadText(dir + L"\\plugin.xml", 1 << 20) == real && !Exists(dir + L"\\video.mp4"));
     // The recorded plugin.xml, but another plugin's: it names another id.
     std::string elsewhere = real;
-    elsewhere.replace(elsewhere.find(ToUtf8(kPluginId)), kPluginId.size(), "00000000000000aa");
+    const size_t at = elsewhere.find(ToUtf8(kPluginId));
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) {
+        secure::RemoveTree(scratch);
+        return;
+    }
+    elsewhere.replace(at, kPluginId.size(), "00000000000000aa");
     squat(PluginIni(L"1.0.0", Sha256Of(elsewhere.data(), elsewhere.size())), &elsewhere);
     CHECK(store::CommitPlugin(t, StagePlugin(scratch, v1), &r) == commit::kOk && !r.skipped && r.previousVersion.empty());
     CHECK(scratch::ReadText(dir + L"\\plugin.xml", 1 << 20) == real);
