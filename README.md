@@ -84,7 +84,7 @@ repository:
 |---|---|
 | [Using AnimeLogon](documentation/usage.md) | Themes, components, rotation, system tray, updates |
 | [Changes to Windows](documentation/system-changes.md) | System changes and their restoration |
-| [Development of components, themes and plug-ins](documentation/authoring.md) | File formats, `alc`, VS Code extension, agent skills |
+| [Development of components and themes](documentation/authoring.md) | File formats, `alc`, VS Code extension, agent skills |
 | [Command line](documentation/command-line.md) | Arguments and exit codes |
 | [File locations](documentation/file-locations.md) | Programs, themes, settings, logs |
 | [Building from source](documentation/building.md) | Prerequisites, options, tests, setup program |
@@ -127,7 +127,7 @@ AnimeLogon may be used, modified and redistributed free of charge, including wit
 it, or a product or service whose value derives entirely or substantially from it, is not permitted.
 
 The following notice applies to every file in this repository outside `vendor/`,
-`skills/animelogon-components/`, `skills/animelogon-scenes/`, `skills/animelogon-plugins/` and
+`skills/animelogon-components/`, `skills/animelogon-scenes/` and
 `res/examples/`, except the place list `res/places/places.bin` and the logo files `res/animelogon.ico`,
 `res/animelogon.svg` and `res/readme/banner.png`:
 

@@ -27,7 +27,6 @@ The following parts have licenses of their own, which do not include the Commons
 |---|---|
 | `skills/animelogon-components/`, including its examples | [MIT](../skills/animelogon-components/LICENSE) |
 | `skills/animelogon-scenes/` | [MIT](../skills/animelogon-scenes/LICENSE) |
-| `skills/animelogon-plugins/` | [MIT](../skills/animelogon-plugins/LICENSE) |
 | Sources of the built-in components, `common/components/*.alc` | The license of AnimeLogon, or the MIT License of the component skill |
 | `res/places/places.bin`, the place list searched by place settings | [CC BY 4.0](../res/places/NOTICE.txt); based on data from [GeoNames](https://www.geonames.org/) |
 | `res/examples/`, the examples of the Editor | [CC0 1.0](../res/examples/NOTICE.txt); photographs by Brigitta Schneiter, CangemiY and Gabriel Santiago |

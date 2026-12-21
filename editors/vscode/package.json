@@ -1,7 +1,7 @@
 {
   "name": "animelogon-components",
   "displayName": "AnimeLogon Components",
-  "description": "Write AnimeLogon lock screen components, theme packages and plugins: highlighting and snippets for component.alc, problems from the installed AnimeLogon's checker on every save, the workspace's projects in a view, new projects from templates, preview, screenshots and packing through alc.",
+  "description": "Write AnimeLogon lock screen components and theme packages: highlighting and snippets for component.alc, problems from the installed AnimeLogon's checker on every save, the workspace's projects in a view, new projects from templates, preview, screenshots and packing through alc.",
   "version": "0.1.0",
   "publisher": "animelogon",
   "license": "SEE LICENSE IN LICENSE",
