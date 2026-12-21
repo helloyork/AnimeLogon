@@ -49,6 +49,38 @@ TEST(ServiceGroupOnlyOnTheWindowsDrive) {
     CHECK(std::wstring(machine::ServiceGroup(L"")).empty());
 }
 
+// Every install gives the service these permissions: only SYSTEM and Administrators may start, stop,
+// reconfigure or send it a control of its own (kServiceControlRestore among them); signed-in
+// accounts may only ask how it is, as the settings app and the icon do.
+TEST(OnlyAdministratorsControlTheService) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(machine::kServiceSddl, SDDL_REVISION_1, &sd, nullptr));
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    CHECK(sd && GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl);
+    constexpr DWORD kAsk = SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_ENUMERATE_DEPENDENTS | SERVICE_INTERROGATE | READ_CONTROL;
+    int admins = 0, asking = 0, other = 0;
+    for (DWORD i = 0; dacl && i < dacl->AceCount; ++i) {
+        ACCESS_ALLOWED_ACE *ace = nullptr;
+        if (!GetAce(dacl, i, reinterpret_cast<void **>(&ace)) || ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE) {
+            ++other;
+            continue;
+        }
+        const PSID sid = &ace->SidStart;
+        if (IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) {
+            CHECK(ace->Mask == SERVICE_ALL_ACCESS);
+            ++admins;
+        } else if (IsWellKnownSid(sid, WinInteractiveSid) || IsWellKnownSid(sid, WinAuthenticatedUserSid)) {
+            CHECK(ace->Mask == kAsk);
+            ++asking;
+        } else {
+            ++other;
+        }
+    }
+    CHECK(admins == 2 && asking == 2 && other == 0);
+    if (sd) LocalFree(sd);
+}
+
 TEST(ParseIntRejectsGarbage) {
     long long v = 0;
     CHECK(ParseInt(L" 42 ", &v) && v == 42);
