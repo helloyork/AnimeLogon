@@ -36,6 +36,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 #include "commit.h"
+#include "displaylight.h"
 #include "exporter.h"
 #include "library.h"
 #include "offscreen.h"
@@ -1109,6 +1110,88 @@ TEST(AStackIsDrawnAlikeEverywhere) {
         CHECK(app::themepreview::Cover(s, with, DiskStore(), box.box + L"\\with.jpg").ok && LoadPicture(box.box + L"\\with.jpg", 0, &a));
         CHECK(app::themepreview::Cover(s, bare, DiskStore(), box.box + L"\\bare.jpg").ok && LoadPicture(box.box + L"\\bare.jpg", 0, &b));
         CHECK(Apart(a, b) > 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The displays as an HDR display shows them (Presenter::DrawLit), scRGB at an SDR white of `white` nits brought
+// back into eight bits at the same white; and the brightest value read, in scRGB.
+static Picture LockedLit(const Settings &s, const std::vector<MonitorInfo> &monitors, float white, float *brightest) {
+    const plan::Plan plan = plan::Build(s, monitors, DiskStore());
+    offscreen::Screen screen;
+    std::wstring why;
+    Picture wall;
+    const RECT bounds = VirtualBounds(monitors);
+    wall.width = (UINT)(bounds.right - bounds.left);
+    wall.height = (UINT)(bounds.bottom - bounds.top);
+    wall.bgra.assign((size_t)wall.width * wall.height * 4, 0);
+    *brightest = 0.0f;
+    if (!screen.Open(plan, s, app::UserFormat(), &why)) {
+        std::printf("  %s\n", ToUtf8(why).c_str());
+        CHECK(false);
+        return wall;
+    }
+    for (size_t i = 0; i < plan.displays.size(); ++i) {
+        const RECT &r = plan.displays[i].rect;
+        const UINT w = (UINT)(r.right - r.left), h = (UINT)(r.bottom - r.top);
+        std::vector<float> lit;
+        CHECK(screen.DrawLit(i, w, h, white, &lit));
+        if (lit.size() != (size_t)w * h * 4) continue;
+        for (UINT y = 0; y < h; ++y)
+            for (UINT x = 0; x < w; ++x) {
+                const float *rgba = &lit[((size_t)y * w + x) * 4];
+                uint8_t *bgra = &wall.bgra[(((size_t)r.top - bounds.top + y) * wall.width + r.left - bounds.left + x) * 4];
+                for (int c = 0; c < 3; ++c) {
+                    *brightest = std::max(*brightest, rgba[c]);
+                    const float v = displaylight::FromScRgb(rgba[c], white);
+                    bgra[2 - c] = (uint8_t)std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f);
+                }
+                bgra[3] = 255;
+            }
+    }
+    return wall;
+}
+
+TEST(AThemeLooksTheSameThroughTheHdrComposition) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        // Layers, coloured areas, glass, words: what the logon screen draws, through the composition of half floats.
+        theme::Theme t = Parsed(Xml(Layer("hills", box.Shape(Disc(192, 108, 0.35, 0.5, 0.15, 0.04))) +
+                                        Layer("girl", box.Shape(Disc(256, 144, 0.6, 0.45, 0.12, 0.08))),
+                                    "3", box.Wallpaper(Smooth(960, 540)).c_str()));
+        t.components = {Ring(L"low", L"center"),
+                        {L"middle", L"volume", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
+                        {L"time", L"clock", true, {{L"p1.anchor", L"left"}}}};
+        t.layers[0].over = 1;
+        t.layers[1].over = 2;
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
+        for (const float blur : {0.0f, 1.5f}) {
+            t.blur = blur;
+            Settings s;
+            s.theme = box.Theme(t);
+            // In the same minute, for the clock.
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            if (now.wSecond >= 50) Sleep((61 - now.wSecond) * 1000);
+            const Picture sdr = Locked(s, one, 2);
+            for (const float white : {80.0f, 200.0f, 480.0f}) {
+                float brightest = 0.0f;
+                const Picture back = LockedLit(s, one, white, &brightest);
+                // The eight-bit picture, but for rounding: the composition keeps more than eight bits between the steps
+                // it is drawn in, where each of the eight-bit picture's rounds. Almost all of it is within a level; where
+                // a few steps lie over each other (glass over layers over a component) up to three apart.
+                size_t over = 0, values = 0;
+                for (size_t k = 0; k < sdr.bgra.size() && k < back.bgra.size(); ++k)
+                    if (k % 4 != 3) ++values, over += std::abs((int)sdr.bgra[k] - (int)back.bgra[k]) > 1;
+                const int apart = Apart(sdr, back);
+                if (apart > 1) std::printf("  blur %g, white %g: %d levels apart at most, %zu of %zu values more than one\n", blur, white, apart, over, values);
+                CHECK(apart <= 3);
+                CHECK(over * 1000 <= values);
+                // SDR content reaches SDR white and no further: scRGB's white / 80.
+                CHECK(brightest <= white / 80.0f * 1.001f);
+            }
+        }
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }
