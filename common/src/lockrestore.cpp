@@ -368,21 +368,21 @@ int ScheduleForAccounts(int *unreachable, bool purge) {
         // folder is there is only asked here; nothing in it is deleted from here.
         const bool left = purge && (hasKey || Exists(profile + L"\\AppData\\Local\\AnimeLogon"));
         if (!waiting && !left) continue;  // nothing of AnimeLogon's set, or already put back
-        if (left) {
-            ClearAccount(hive.root(), waiting);
-            ALOG(L"uninstall: AnimeLogon's settings in %s deleted; its folder goes at its next sign-in", sid.c_str());
-        }
+        if (left) ClearAccount(hive.root(), waiting);
         // The script into the account's %LOCALAPPDATA%\AnimeLogon, never through a link, and while it is
         // held there, the command that runs it into the account's RunOnce. An account whose way there is
-        // not plain gets neither.
+        // not plain gets neither, and keeps a record still to be put back for a later install.
         std::wstring why;
         const DWORD e = PlaceStep(profile, purge, [&](const std::wstring &command) {
             return (DWORD)SetString(hive.root(), kRunOnceKey, kRunOnceValue, command);
         }, &why);
+        if (left)
+            ALOG(L"uninstall: AnimeLogon's settings in %s deleted%s", sid.c_str(),
+                 waiting ? L", but for its lock screen record" : L"");
         if (e == ERROR_SUCCESS) {
             ++scheduled;
             if (waiting) ALOG(L"lock screen: %s gets its own picture back at its next sign-in", sid.c_str());
-            else ALOG(L"uninstall: the rest of what AnimeLogon left in %s goes at its next sign-in", sid.c_str());
+            if (left) ALOG(L"uninstall: the rest of what AnimeLogon left in %s goes at its next sign-in", sid.c_str());
         } else {
             ++*unreachable;
             ALOG(L"lock screen: %s is given no one-time step: %s (%lu)", sid.c_str(), why.c_str(), e);
