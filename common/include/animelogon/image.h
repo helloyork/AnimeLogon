@@ -73,7 +73,8 @@ struct HdrPicture {
 };
 
 // The light of a picture brighter than SDR white: one whose decoder hands its pixels over as floating or
-// fixed-point numbers -- linear scRGB, as a JPEG XR that Windows saves of an HDR screen holds them -- or as the
+// fixed-point numbers -- linear scRGB, as a JPEG XR that Windows saves of an HDR screen holds them, and as the AV1 and
+// HEIF extensions from the Microsoft Store hand over an AVIF or HEIF picture whose colour box says PQ -- or as the
 // HDR10 signal itself, with any colour past 1.0 in scRGB. Taken as Normalize takes a picture: its first frame,
 // flattened over black, scaled down (by area, nothing overshooting) within bitmap.h's limits and turned upright;
 // past BT.2020 and 10,000 nits it is held there. `hdr` is set false, with Ok and `out` empty, for any other
@@ -82,8 +83,9 @@ struct HdrPicture {
 Status DecodeHdr(const std::wstring &path, HdrPicture *out, bool *hdr, std::wstring *why);
 Status DecodeHdrBytes(const uint8_t *bytes, size_t size, HdrPicture *out, bool *hdr, std::wstring *why);
 
-// Whether a HEIF or AVIF file says its light is HDR (an nclx colour box whose transfer is PQ or HLG): Windows'
-// HEIF Image Extensions hand such a picture over only brought within SDR, which DecodeHdr then takes for one.
+// Whether a HEIF or AVIF file says its light is HDR (an nclx colour box whose transfer is PQ or HLG): for one that
+// the installed decoder hands over only in eight bits (HLG, or an older extension), brought within SDR, which
+// DecodeHdr then takes for an SDR picture.
 // Reads no more than the first 1 MiB of the file.
 bool SaysHdr(const std::wstring &path);
 bool SaysHdrBytes(const uint8_t *bytes, size_t size);

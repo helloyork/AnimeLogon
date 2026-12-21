@@ -18,7 +18,7 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 ### 壁纸
 
-- 可以导入 HDR 图片作为壁纸：比 SDR 白更亮的 JPEG XR（`.jxr`）图片（例如 Xbox Game Bar 截取的 HDR 截图）保留高光，在开启 HDR 的显示器上以 HDR 显示，在其他显示器和设置程序中映射到 SDR 范围内显示。壁纸为 HDR 图片的主题需要此版本或更新的 AnimeLogon 才能导入。Windows 只能以 SDR 解码 HDR 的 AVIF 和 HEIF 图片，因此这类图片按 SDR 导入，并给出相应提示。
+- 可以导入 HDR 图片作为壁纸：比 SDR 白更亮的 JPEG XR（`.jxr`）图片（例如 Xbox Game Bar 截取的 HDR 截图）保留高光，在开启 HDR 的显示器上以 HDR 显示，在其他显示器和设置程序中映射到 SDR 范围内显示。壁纸为 HDR 图片的主题需要此版本或更新的 AnimeLogon 才能导入。Microsoft Store 中的「AV1 视频扩展」和「HEIF 图像扩展」能以 HDR 解码的 HDR AVIF、HEIF 图片同样以 HDR 导入；只能以 SDR 解码的图片按 SDR 导入，并给出相应提示。
 
 ### 设置程序
 
