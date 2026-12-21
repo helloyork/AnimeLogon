@@ -119,7 +119,7 @@ public:
     // has them -- faded in and out, but under none of the volumes, the theme's, the settings', a
     // component's or Windows' -- mixed to one channel and, optionally, the left and the right apart,
     // and their rate. False when no track plays, it is paused or fading out, or it gives way to other
-    // programs' sound. While it plays the spectrum follows it, however loud it is turned (overlay.cpp);
+    // programs' sound. While it plays the spectrum follows it, however loud it is turned (overlayliveframe.cpp);
     // and before anybody has signed in Windows hands a loopback only silence anyway.
     bool Recent(size_t count, std::vector<float> *mono, std::vector<float> *left, std::vector<float> *right, float *rate);
 
