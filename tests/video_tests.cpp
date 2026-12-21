@@ -190,6 +190,9 @@ TEST(VideoDecoderEndsWithNoHardwareOnASoftwareAdapter) {
 TEST(VideoDecoderHandsBackFramesFromTheCard) {
     wchar_t clips[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) wcscpy_s(clips, ANIMELOGON_HDR_CLIPS_DIR);
+    // CMake writes the source folder with forward slashes; files are opened only by a plain Windows path.
+    for (wchar_t &c : clips)
+        if (c == L'/') c = L'\\';
     LetContainersRead(paths::ModuleDir() + L"video");
     ComPtr<ID3D11Device> device = Device(D3D_DRIVER_TYPE_HARDWARE);
     if (!device) {
@@ -200,6 +203,7 @@ TEST(VideoDecoderHandsBackFramesFromTheCard) {
         const std::wstring path = std::wstring(clips) + L"\\" + name;
         std::wstring why;
         HANDLE f = secure::OpenPlainFile(path, &why);
+        if (!f || f == INVALID_HANDLE_VALUE) std::printf("  %ls: %ls\n", path.c_str(), why.c_str());
         CHECK(f && f != INVALID_HANDLE_VALUE);
         if (!f || f == INVALID_HANDLE_VALUE) continue;
         video::Host host;
