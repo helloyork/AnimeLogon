@@ -177,10 +177,11 @@ TEST(VideoDecoderEndsWithNoHardwareOnASoftwareAdapter) {
 // Where the card decodes AV1 and VP9 of 10 bits, the frames come back in order from the card, with the
 // stream's colour and HDR10 metadata, and the child ends by itself at the end of the stream.
 //
-// The clips are not in the repository, which keeps no media for tests: ANIMELOGON_HDR_CLIPS names a
-// folder with av1-10bit.mp4 and vp9-10bit.webm, six frames each of 320 x 180 at 30 a second, 10 bits,
-// BT.2020 and PQ, the AV1 one with mastering display (max 1000 cd/m2, red 0.68, 0.32) and content light
-// level (1000, 400) in its bitstream. FFmpeg makes them:
+// The clips are tests/media/av1-10bit.mp4 and vp9-10bit.webm (ANIMELOGON_HDR_CLIPS can name another
+// folder with the same two): six frames each of 320 x 180 at 30 a second, 10 bits, BT.2020 and PQ, the
+// AV1 one with mastering display (max 1000 cd/m2, red 0.68, 0.32) and content light level (1000, 400) in
+// its bitstream. Where there is no graphics card (CI's machines) the test says so and does nothing.
+// FFmpeg makes them:
 //   ffmpeg -f lavfi -i testsrc2=size=320x180:rate=30,format=yuv420p10le,setparams=color_primaries=bt2020:
 //          color_trc=smpte2084:colorspace=bt2020nc:range=tv -frames:v 6 -c:v libsvtav1 -svtav1-params
 //          "mastering-display=G(0.2650,0.6900)B(0.1500,0.0600)R(0.6800,0.3200)WP(0.3127,0.3290)L(1000.0,0.0001):
@@ -188,10 +189,7 @@ TEST(VideoDecoderEndsWithNoHardwareOnASoftwareAdapter) {
 //   (the same input) -c:v libvpx-vp9 -profile:v 2 -pix_fmt yuv420p10le vp9-10bit.webm
 TEST(VideoDecoderHandsBackFramesFromTheCard) {
     wchar_t clips[MAX_PATH]{};
-    if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) {
-        std::printf("  skipped: ANIMELOGON_HDR_CLIPS names no folder of clips\n");
-        return;
-    }
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) wcscpy_s(clips, ANIMELOGON_HDR_CLIPS_DIR);
     LetContainersRead(paths::ModuleDir() + L"video");
     ComPtr<ID3D11Device> device = Device(D3D_DRIVER_TYPE_HARDWARE);
     if (!device) {
