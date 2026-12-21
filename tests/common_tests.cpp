@@ -1,8 +1,11 @@
 #include "check.h"
 
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <shellapi.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -19,6 +22,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
+#include "junction.h"
 #include "transcode.h"
 
 using namespace animelogon;
@@ -282,6 +286,135 @@ TEST(RemoveTreeRemovesNested) {
     CHECK(secure::RemoveTree(dir) == ERROR_SUCCESS);
     CHECK(GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES);
     CHECK(secure::RemoveTree(dir) == ERROR_SUCCESS);  // already gone
+}
+
+// A junction or a symbolic link in a tree goes as the link, at any depth; what it leads to stays.
+// So does a tree that is itself a link. Junctions need no privilege; symbolic links are made where
+// the account may (Developer Mode, or elevated).
+TEST(RemoveTreeDeletesLinksNotWhatTheyLeadTo) {
+    const std::wstring box = ScratchDir();
+    const std::wstring tree = box + L"\\tree", outside = box + L"\\outside", canary = outside + L"\\canary.txt";
+    CHECK(CreateDirectoryW(tree.c_str(), nullptr) && CreateDirectoryW(outside.c_str(), nullptr));
+    CHECK(CreateDirectoryW((outside + L"\\inner").c_str(), nullptr) && WriteSmall(outside + L"\\inner\\deep.txt", "deep"));
+    CHECK(WriteSmall(canary, "still here"));
+    CHECK(CreateDirectoryW((tree + L"\\a").c_str(), nullptr) && CreateDirectoryW((tree + L"\\a\\b").c_str(), nullptr));
+    CHECK(WriteSmall(tree + L"\\a\\b\\c.txt", "x"));
+    CHECK(WriteSmall(tree + L"\\top.txt", "y"));
+    SetFileAttributesW((tree + L"\\top.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    CHECK(MakeJunction(tree + L"\\junction", outside));
+    CHECK(MakeJunction(tree + L"\\a\\b\\deeper", outside));
+    const bool fileLink = CreateSymbolicLinkW((tree + L"\\a\\file-link").c_str(), canary.c_str(),
+                                              SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    const bool dirLink = CreateSymbolicLinkW((tree + L"\\a\\dir-link").c_str(), outside.c_str(),
+                                             SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    CHECK(secure::RemoveTree(tree) == ERROR_SUCCESS);
+    CHECK(GetFileAttributesW(tree.c_str()) == INVALID_FILE_ATTRIBUTES);
+    std::vector<uint8_t> bytes;
+    CHECK(secure::ReadFileBytes(canary, &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
+    CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    if (!fileLink || !dirLink) std::printf("  (symbolic links not made here: the junctions stood in)\n");
+    // A tree that is a junction itself: the junction goes, nothing in what it leads to.
+    CHECK(MakeJunction(box + L"\\top", outside));
+    CHECK(secure::RemoveTree(box + L"\\top") == ERROR_SUCCESS);
+    CHECK(GetFileAttributesW((box + L"\\top").c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(canary.c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+    CHECK(GetFileAttributesW(box.c_str()) == INVALID_FILE_ATTRIBUTES);
+}
+
+namespace {
+
+bool SameFile(HANDLE a, HANDLE b) {
+    FILE_ID_INFO x{}, y{};
+    return GetFileInformationByHandleEx(a, FileIdInfo, &x, sizeof(x)) && GetFileInformationByHandleEx(b, FileIdInfo, &y, sizeof(y)) &&
+           x.VolumeSerialNumber == y.VolumeSerialNumber && !std::memcmp(&x.FileId, &y.FileId, sizeof(x.FileId));
+}
+
+HANDLE OpenDirectory(const std::wstring &dir) {
+    return CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+}
+
+std::wstring DaclText(const std::wstring &file) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(file.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS)
+        return L"?";
+    wchar_t *text = nullptr;
+    std::wstring out = L"?";
+    if (ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr) && text) {
+        out = text;
+        LocalFree(text);
+    }
+    LocalFree(sd);
+    return out;
+}
+
+}  // namespace
+
+// A directory somebody else made, or may change, is never reused: whoever made it may hold a handle
+// with WRITE_DAC or DELETE that a new owner and DACL would not take away. It is set aside and deleted
+// -- a link in it not followed -- and a new one made that administrators hold. One they hold already
+// is kept with what is in it. Elevated only (a CI runner): making an administrators' directory takes it.
+TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
+    if (!machine::IsElevated()) return;
+    const std::wstring box = ScratchDir(), dir = box + L"\\held", outside = box + L"\\outside";
+    CHECK(CreateDirectoryW(outside.c_str(), nullptr) && WriteSmall(outside + L"\\canary.txt", "still here"));
+    PSECURITY_DESCRIPTOR open = nullptr;
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &open, nullptr));
+    SECURITY_ATTRIBUTES sa{sizeof(sa), open, FALSE};
+    CHECK(CreateDirectoryW(dir.c_str(), &sa));
+    LocalFree(open);
+    CHECK(WriteSmall(dir + L"\\planted.txt", "planted") && MakeJunction(dir + L"\\junction", outside));
+    // A handle somebody opened on it before.
+    HANDLE before = OpenDirectory(dir);
+    CHECK(before != INVALID_HANDLE_VALUE);
+    CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+    HANDLE after = OpenDirectory(dir);
+    CHECK(after != INVALID_HANDLE_VALUE && !SameFile(before, after));
+    CHECK(GetFileAttributesW((dir + L"\\planted.txt").c_str()) == INVALID_FILE_ATTRIBUTES);
+    std::wstring why;
+    HANDLE held = secure::OpenHeldDirectory(dir, &why);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+    CHECK(secure::IsTrustedDirectory(dir, &why));
+    // Nothing set aside is left beside it, and what the junction in it led to is untouched.
+    WIN32_FIND_DATAW f;
+    HANDLE find = FindFirstFileW((box + L"\\held.*.old").c_str(), &f);
+    CHECK(find == INVALID_HANDLE_VALUE);
+    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    CHECK(GetFileAttributesW((outside + L"\\canary.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    // Held by administrators now: kept as it is, with what is in it.
+    CHECK(WriteSmall(dir + L"\\kept.txt", "kept"));
+    CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+    HANDLE again = OpenDirectory(dir);
+    CHECK(again != INVALID_HANDLE_VALUE && SameFile(after, again));
+    CHECK(GetFileAttributesW((dir + L"\\kept.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+    for (HANDLE h : {before, after, again})
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+}
+
+// The grant that lets the settings app rewrite settings.ini changes only a plain file with one name
+// that administrators own, through the handle it checked; anything else keeps its permissions.
+TEST(GrantUsersWriteChangesOnlyAnAdministratorsPlainFile) {
+    const std::wstring box = ScratchDir(), file = box + L"\\settings.ini", second = box + L"\\second.ini";
+    CHECK(WriteSmall(file, "theme = default\n"));
+    CHECK(CreateHardLinkW(second.c_str(), file.c_str(), nullptr));
+    const std::wstring before = DaclText(file);
+    CHECK(secure::GrantUsersWrite(file) == ERROR_ACCESS_DENIED);  // two names (and, unelevated, this account's)
+    CHECK(DaclText(file) == before);
+    CHECK(DeleteFileW(second.c_str()));
+    if (!machine::IsElevated()) {
+        CHECK(secure::GrantUsersWrite(file) == ERROR_ACCESS_DENIED);  // owned by this account, not administrators
+        CHECK(DaclText(file) == before);
+    } else {
+        // Elevated, what this process makes is the Administrators group's.
+        CHECK(secure::GrantUsersWrite(file) == ERROR_SUCCESS);
+        CHECK(DaclText(file) != before && DaclText(file).find(L";;;BU)") != std::wstring::npos);
+    }
+    CHECK(secure::GrantUsersWrite(box) == ERROR_ACCESS_DENIED);  // a directory
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
 }
 
 TEST(LanguagesComeFromWindowsLocaleNames) {
