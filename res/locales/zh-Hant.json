@@ -2022,6 +2022,7 @@
   "picture.error.pixels": "圖片的像素數過多，無法匯入。",
   "picture.error.size": "圖片的尺寸超出桌布的上限。",
   "picture.error.too_large": "圖片檔案超過 256 MB，無法匯入。",
+  "picture.warning.sdr_only": "已以 SDR 匯入：Windows 僅能以 SDR 解碼此 HDR 圖片。如需保留 HDR，請匯入其 JPEG XR（.jxr）格式的版本。",
 
   "place.coordinates": "使用座標 {lat}, {lon}",
   "place.credit": "地點資料來自 {source}",
@@ -3068,6 +3069,7 @@
   "wallpaper.meta.audio": " · 含音訊",
   "wallpaper.meta.default": "內建深色背景",
   "wallpaper.meta.image": "圖片 · {size}",
+  "wallpaper.meta.hdr": " · HDR",
   "wallpaper.meta.missing": "桌布檔案已遺失",
   "wallpaper.meta.none": "純黑",
   "wallpaper.meta.plugin": "外掛程式 · 版本 {version}",

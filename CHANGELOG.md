@@ -17,6 +17,10 @@ Changes merged into the develop branch for the next release.
 - Setup no longer installs into a folder inside Program Files that accounts other than administrators can change, or that is a link to another location.
 - Uninstalling no longer writes through a link in another account's folders: the file that restores an account's lock screen picture at its next sign-in is written into its `%LOCALAPPDATA%\AnimeLogon` only when neither that folder nor `AppData` or `AppData\Local` is a link, and otherwise not at all. With **Also delete my themes, wallpapers and settings**, each account now removes its own AnimeLogon folder when it next signs in, rather than the uninstall emptying it; its settings are still removed at once.
 
+### Wallpapers
+
+- HDR pictures can be imported as wallpapers: a JPEG XR (`.jxr`) picture brighter than SDR white, such as an HDR screenshot from the Xbox Game Bar, keeps its highlights and is shown in HDR on displays in HDR, and brought within SDR on the others and in the settings app. A theme whose wallpaper is an HDR picture needs this version of AnimeLogon or later to be imported. HDR AVIF and HEIF pictures are imported in HDR too when the AV1 Video Extension and HEIF Image Extensions from the Microsoft Store decode them in HDR; a picture they decode only in SDR is imported in SDR, with a notice that says so.
+
 ### Settings app
 
 - When the settings app or the Editor is started with **Run as administrator**, it starts again without administrator rights.

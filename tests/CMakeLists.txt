@@ -426,6 +426,8 @@ target_sources(animelogon_tests PRIVATE displaylight_tests.cpp)
 # HDR video wallpapers end to end short of a display: their formats, a clip laid out as hdr.mp4, the elevated
 # helper taking one, and their frames drawn by the presenter for either kind of display.
 target_sources(animelogon_tests PRIVATE hdr_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp)
+# HDR stills: image.dds, telling HDR pictures from SDR ones, the package form, and the elevated side's checks.
+target_sources(animelogon_tests PRIVATE hdrstill_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 # A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
 # removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).

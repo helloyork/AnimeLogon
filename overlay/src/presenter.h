@@ -17,6 +17,7 @@
 #include <set>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "animelogon/settings.h"
@@ -146,6 +147,16 @@ public:
     void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     bool LoadImageNow(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
+    // An HDR still's image.dds (plan::Wallpaper::hdrPath), kept as an image is by its file: what a display in HDR
+    // draws of the wallpaper, brought onto it by its light (displaylight.h). Asked for only while a display may be in
+    // HDR (MayShowHdr); a display found in HDR asks for it itself and shows the SDR picture until it is there.
+    void RequestHdr(const std::wstring &path);
+    // Whether a display has been in HDR: as the swap chains were made, or before there are any, as the displays of
+    // `of` are now.
+    bool MayShowHdr(const std::vector<Target> &of);
+    // How an image wallpaper stands: its SDR picture's state, but Reading while an HDR still asked for is read. An
+    // HDR still that cannot be read is logged, and its SDR picture drawn in its place.
+    ImageState WallpaperStatus(const plan::Wallpaper &wallpaper, std::wstring *why = nullptr);
     // Another picture, B G R A, in the place of an image the device holds, until its file changes: one newer than the
     // file (momentstills.h). False when it holds none, or cannot take this one; Given: whether it has one.
     bool GiveImage(const std::wstring &id, const uint8_t *bgra, int width, int height);
@@ -283,7 +294,12 @@ private:
     // The device is lost: `what` (null when only the device itself says so) failed with `hr`. Logged
     // once, with the removed reason.
     void Lose(const wchar_t *what, HRESULT hr);
-    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer);
+    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer, bool hdr = false);
+    // Target `i`'s HDR still as its display's composition holds it, when the display is drawn in HDR (or DrawLit is
+    // drawing it) and the still is there; made once for each light it is shown in. Null otherwise.
+    const Texture *LitStill(size_t i);
+    // The pass that makes it, made the first time an HDR still is drawn.
+    bool TakesPqStill();
     bool DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Texture2D *back);
     // The picture Hold kept of target `i`, over the one just drawn into `back`, as far as Cover says.
     bool LayBefore(size_t i, ID3D11Texture2D *back);
@@ -330,6 +346,19 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> light_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> lightConstants_;
     bool lightFailed_ = false;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> pqStill_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> pqConstants_;
+    bool pqFailed_ = false;
+    // HDR stills as compositions hold them, by the still's file, the SDR white and the peak they were made for, with
+    // the texture of codes they were made from.
+    struct Lit {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> from;
+        Texture texture;
+    };
+    std::map<std::tuple<std::wstring, float, float>, Lit> lit_;
+    std::set<std::wstring> hdrFailed_;  // the HDR stills that could not be read, logged once
+    float litWhite_ = 0.0f;             // while DrawLit draws: the SDR white it draws at (HDR stills and videos)
+    bool hdrSeen_ = false;              // a display was in HDR when the displays were last looked at
     // The compositions HDR displays are drawn into before their last pass, by size.
     struct Composition {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -341,9 +370,6 @@ private:
     bool visible_ = false;
     float opacity_ = -1.0f;
     std::map<size_t, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> before_;  // the pictures Hold kept, by target
-    // While DrawLit draws: the display's Target (displaylight.h) at the SDR white it was given, which an HDR
-    // video's frames are tone mapped for in place of LightOf's.
-    std::optional<displaylight::Target> lit_;
     float beforeShows_ = 1.0f;                                                   // how much of them still shows
     bool lost_ = false;
     HRESULT removed_ = S_OK;

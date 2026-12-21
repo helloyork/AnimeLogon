@@ -19,7 +19,8 @@ namespace animelogon::theme {
 namespace {
 
 constexpr size_t kMaxPackageName = 32;
-const wchar_t *const kPackageWallpapers[] = {L"wallpaper.mp4", L"wallpaper.png", L"wallpaper.jpg", L"wallpaper.webp"};
+const wchar_t *const kPackageWallpapers[] = {L"wallpaper.mp4", L"wallpaper.png", L"wallpaper.jpg", L"wallpaper.webp", L"wallpaper.jxr",
+                                              L"wallpaper.hdr.mp4"};
 const wchar_t *const kPackageMusic[] = {L"music.wav", L"music.mp3", L"music.m4a", L"music.flac"};
 constexpr wchar_t kComponentsPrefix[] = L"components/";
 constexpr wchar_t kXmlSuffix[] = L".xml";
@@ -120,12 +121,10 @@ public:
         bool format = false, second = false, third = false, fourth = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2" && value != L"3" && value != L"4" && value != L"5")
-                    return Fail(root, L"unsupported format " + value);
+                if (value != L"1" && value != L"2" && value != L"3" && value != L"4" && value != L"5") return Fail(root, L"unsupported format " + value);
                 format = true;
-                // Format 5 says no more than that the wallpaper is an HDR video (theme.h), and takes all of 4.
-                theme_->hdrWallpaper = value == L"5";
-                fourth = theme_->hdrWallpaper || value == L"4";
+                fifth_ = value == L"5";
+                fourth = fifth_ || value == L"4";
                 third = fourth || value == L"3";
                 second = third || value == L"2";
             } else if (name == L"name") {
@@ -250,6 +249,8 @@ private:
         }
         if (!ref || !fit) return Fail(e, L"<wallpaper> needs ref and fit");
         if (!IsWallpaperRefIn(form_, *ref)) return Fail(e, L"a bad wallpaper ref " + *ref);
+        // HDR content, which no version before format 5 shows.
+        if ((*ref == kHdrStillWallpaper || *ref == kHdrVideoWallpaper) && !fifth_) return Fail(e, *ref + L" needs format 5");
         if (!animelogon::Parse(*fit, &theme_->fit)) return Fail(e, L"a bad fit " + *fit);
         theme_->wallpaper = *ref;
         return true;
@@ -436,6 +437,7 @@ private:
     Form form_;
     Theme *theme_;
     bool newer_ = false;
+    bool fifth_ = false;  // the theme says format 5
     std::wstring error_;
 };
 
@@ -976,9 +978,9 @@ std::string Normalize(const Theme &theme) {
     });
     // And what its plates are made of says format 4, which 1.3 answers the same way.
     const bool fourth = !theme.material.empty();
-    // And an HDR video for a wallpaper says format 5, which AnimeLogon 1.4 and earlier answer the same way: they cannot
-    // play it.
-    root.attributes = {{L"format", theme.hdrWallpaper ? L"5" : fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
+    // And HDR content for a wallpaper in a package says format 5, which 1.4 answers the same way.
+    const bool fifth = theme.wallpaper == kHdrStillWallpaper || theme.wallpaper == kHdrVideoWallpaper;
+    root.attributes = {{L"format", fifth ? L"5" : fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;

@@ -264,7 +264,7 @@ bool SourceOf(const Library &library, const std::wstring &id, StillSource *out) 
         out->video = !(w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene ||
                        w.kind == WallpaperKind::Plugin || w.kind == WallpaperKind::Web);
         // An HDR video's is its still.bmp, or else its SDR copy's first frame: Media Foundation cannot read hdr.mp4.
-        if (w.hdr != HdrTransfer::None && !w.imagePath.empty()) out->video = false;
+        if (HdrVideoOf(w) != HdrTransfer::None && !w.imagePath.empty()) out->video = false;
         out->path = out->video ? SdrVideoPath(w) : w.imagePath;
         return true;
     }
@@ -667,7 +667,7 @@ void Pictures::QueueStills(const std::wstring &first) {
     }
     std::set<std::wstring> videos;
     for (const WallpaperInfo &w : library_.wallpapers())
-        if (w.kind == WallpaperKind::Video && (w.hdr == HdrTransfer::None || w.imagePath.empty())) videos.insert(w.id);
+        if (w.kind == WallpaperKind::Video && (HdrVideoOf(w) == HdrTransfer::None || w.imagePath.empty())) videos.insert(w.id);
     loader_->Queue(std::move(sources), std::move(videos));
 }
 

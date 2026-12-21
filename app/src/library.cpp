@@ -2031,7 +2031,8 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     const WallpaperInfo *w = Wallpaper(ref);
     if (!w) return Tr("wallpaper.meta.missing");
     const std::wstring size = Format(L"%d×%d", w->width, w->height);
-    if (w->kind == WallpaperKind::Image) return Tr("wallpaper.meta.image", {{L"size", size}});
+    if (w->kind == WallpaperKind::Image)
+        return Tr("wallpaper.meta.image", {{L"size", size}}) + (w->hdr.empty() ? L"" : Tr("wallpaper.meta.hdr"));
     if (w->kind == WallpaperKind::Plugin) return Tr("wallpaper.meta.plugin", {{L"version", w->pluginVersion}});
     if (w->kind == WallpaperKind::Web) return Tr("wallpaper.meta.web", {{L"size", size}});
     if (w->kind == WallpaperKind::Scene)
@@ -2042,6 +2043,7 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     const long long seconds = (w->durationMs + 500) / 1000;
     std::wstring text = Tr("wallpaper.meta.video", {{L"size", size}, {L"fps", Format(L"%.0f", fps)},
                                                     {L"length", Format(L"%lld:%02lld", seconds / 60, seconds % 60)}});
+    if (HdrVideoOf(*w) != HdrTransfer::None) text += Tr("wallpaper.meta.hdr");
     if (w->hasAudio) text += Tr("wallpaper.meta.audio");
     return text;
 }

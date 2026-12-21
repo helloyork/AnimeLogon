@@ -560,8 +560,8 @@ std::wstring Wallpaper(const std::wstring &ref, const std::vector<WallpaperInfo>
         text += Format(L"video, %dx%d, %.3g fps, %.1f s, %s", w->width, w->height, fps, w->durationMs / 1000.0,
                        w->hasAudio ? L"with sound" : L"no sound");
         if (!w->videoPath.empty()) text += L", " + VideoFormat(w->videoPath);
-        if (w->hdr != HdrTransfer::None)
-            text += Format(L", HDR (%s, %s), %s, %s", w->hdr == HdrTransfer::Hlg ? L"HLG" : L"PQ", w->codec == HdrCodec::Av1 ? L"AV1" : L"VP9",
+        if (HdrVideoOf(*w) != HdrTransfer::None)
+            text += Format(L", HDR (%s, %s), %s, %s", HdrVideoOf(*w) == HdrTransfer::Hlg ? L"HLG" : L"PQ", w->codec == HdrCodec::Av1 ? L"AV1" : L"VP9",
                            w->fallbackPath.empty() ? L"no SDR copy" : L"with an SDR copy", w->stillPath.empty() ? L"no still" : L"with a still");
         break;
     }

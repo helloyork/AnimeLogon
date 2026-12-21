@@ -25,6 +25,7 @@ add_library(animelogon_common STATIC
     src/gpudevice.cpp
     src/greeting.cpp
     src/hanforms.cpp
+    src/hdrstill.cpp
     src/music.cpp
     src/i18n.cpp
     src/layers.cpp

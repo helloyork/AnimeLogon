@@ -18,3 +18,18 @@ float4 ToScRgb(float4 pos : SV_Position) : SV_Target {
     float3 v = composed.Load(int3(pos.xy - at, 0)).rgb;
     return float4(SrgbToLinear(v) * gain, 1.0);
 }
+
+// An HDR still (animelogon/hdrstill.h) as the composition of one display holds it: its texture of PQ code values,
+// pixel for pixel, brought onto the display by FromPqTo. Drawn over a viewport the still's size, once for each
+// display's light (overlay/src/presenter.cpp), and then drawn as any picture is.
+cbuffer Still : register(b1) {
+    float stillPeak;   // the brightest the still holds, nits
+    float stillWhite;  // the display's: the nits of the composition's 1.0
+    float stillShown;  // and the brightest it shows, nits; 0 when it does not say
+    float stillUnused;
+};
+
+// The still's codes are in t0, `composed`'s register, which this pass reads in its place.
+float4 FromPqStill(float4 pos : SV_Position) : SV_Target {
+    return float4(FromPqTo(composed.Load(int3(pos.xy, 0)).rgb, stillPeak, stillWhite, stillShown), 1.0);
+}

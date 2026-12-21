@@ -108,6 +108,8 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
     } else if (info.kind == animelogon::WallpaperKind::Image) {
         w.source = Source::Image;
         w.path = info.imagePath;
+        w.hdrPath = info.hdrPath;
+        w.hdrPeak = info.hdrPeak;
     } else if (info.kind == animelogon::WallpaperKind::Web) {
         w.source = Source::Web;
         w.path = info.imagePath;
@@ -157,9 +159,9 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.path = info.videoPath;
         if (info.hasAudio) w.audioPath = info.audioPath;
         w.crossfade = theme.crossfade;
-        if (info.hdr != animelogon::HdrTransfer::None) {
-            w.path = info.hdrPath;
-            w.hdr = info.hdr == animelogon::HdrTransfer::Hlg ? 2 : 1;
+        if (HdrVideoOf(info) != animelogon::HdrTransfer::None) {
+            w.path = info.hdrVideoPath;
+            w.hdr = HdrVideoOf(info) == animelogon::HdrTransfer::Hlg ? 2 : 1;
             w.fallbackVideo = info.fallbackPath;
             w.hdrStill = info.stillPath;
         }
@@ -269,7 +271,10 @@ std::wstring Describe(const Display &d) {
     switch (d.wallpaper.source) {
     case Source::None: wallpaper = L"no wallpaper (black)"; break;
     case Source::Video: wallpaper = (d.wallpaper.hdr ? d.wallpaper.hdr == 2 ? L"HDR video (HLG) " : L"HDR video (PQ) " : L"video ") + d.wallpaper.id; break;
-    case Source::Image: wallpaper = L"image " + d.wallpaper.id; break;
+    case Source::Image:
+        wallpaper = (d.wallpaper.hdrPath.empty() ? L"image " : L"HDR image ") + d.wallpaper.id +
+                    (d.wallpaper.hdrPath.empty() ? std::wstring() : animelogon::Format(L" (peak %d nits)", d.wallpaper.hdrPeak));
+        break;
     case Source::Scene: wallpaper = L"scene " + d.wallpaper.id; break;
     case Source::Plugin: wallpaper = L"plugin " + d.wallpaper.id; break;
     case Source::Web:

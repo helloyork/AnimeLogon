@@ -113,7 +113,17 @@ public:
             info->imagePath = store::In(t_, WallpaperStillPath(id));
             info->webPakPath = store::In(t_, WallpaperWebPakPath(id));
             info->webSettingsPath = store::In(t_, WallpaperWebSettingsPath(id));
+        } else if (info->kind == WallpaperKind::Image && !info->hdr.empty()) {
+            info->hdrPath = store::In(t_, WallpaperHdrImagePath(id));
+            info->imagePath = store::In(t_, WallpaperStillPath(id));
         } else if (info->kind == WallpaperKind::Image) info->imagePath = store::In(t_, WallpaperImagePath(id));
+        else if (HdrVideoOf(*info) != HdrTransfer::None) {
+            // An HDR video: its hdr.mp4, and this machine's SDR copy and still where they are there.
+            info->hdrVideoPath = store::In(t_, WallpaperHdrVideoPath(id));
+            const std::wstring fallback = store::In(t_, WallpaperFallbackPath(id)), still = store::In(t_, WallpaperStillPath(id));
+            if (GetFileAttributesW(fallback.c_str()) != INVALID_FILE_ATTRIBUTES) info->fallbackPath = fallback;
+            if (GetFileAttributesW(still.c_str()) != INVALID_FILE_ATTRIBUTES) info->stillPath = info->imagePath = still;
+        }
         else info->videoPath = store::In(t_, WallpaperVideoPath(id));
         if ((info->kind == WallpaperKind::Video || info->sceneVideo) && info->hasAudio) info->audioPath = store::In(t_, WallpaperAudioPath(id));
         return true;

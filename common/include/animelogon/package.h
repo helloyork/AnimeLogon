@@ -10,7 +10,8 @@
 //   theme.xml                       exactly one; at most kMaxXmlBytes
 //   wallpaper.mp4, wallpaper.png,   at most one of these (none when theme.xml names a
 //   wallpaper.jpg, wallpaper.webp,  built-in wallpaper or none); a picture at most
-//   wallpaper.alscene,              kMaxPictureBytes, a video, a scene and a web wallpaper up to
+//   wallpaper.jxr (an HDR still),   kMaxPictureBytes, a video, a scene and a web wallpaper up to
+//   wallpaper.alscene,
 //   wallpaper.alweb                 the archive's limit. .alscene is a scene's own archive, .alweb a
 //                                   web wallpaper's (below). Whether theme.xml and the entries
 //                                   agree is the importer's check, not the reader's.

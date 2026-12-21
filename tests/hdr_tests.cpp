@@ -109,20 +109,20 @@ TEST(HdrWallpaperInfoRoundTripsAndIsRefusedWhenItSaysTooLittleOrTooMuch) {
     v.kind = WallpaperKind::Video;
     v.width = 3840, v.height = 2160;
     v.frameRateNum = 60, v.frameRateDen = 1, v.durationMs = 5000;
-    v.hdr = HdrTransfer::Hlg;
+    v.hdr = L"hlg";
     v.codec = HdrCodec::Vp9;
     const std::wstring text = SerializeWallpaperInfo(v);
     CHECK(text.find(L"hdr = hlg") != std::wstring::npos && text.find(L"codec = vp9") != std::wstring::npos);
     WallpaperInfo w;
     std::wstring why;
-    CHECK(ParseWallpaperInfo(text, &w, &why) && w.hdr == HdrTransfer::Hlg && w.codec == HdrCodec::Vp9 && w.kind == WallpaperKind::Video);
-    v.hdr = HdrTransfer::Pq, v.codec = HdrCodec::Av1;
-    CHECK(ParseWallpaperInfo(SerializeWallpaperInfo(v), &w, &why) && w.hdr == HdrTransfer::Pq && w.codec == HdrCodec::Av1);
+    CHECK(ParseWallpaperInfo(text, &w, &why) && HdrVideoOf(w) == HdrTransfer::Hlg && w.codec == HdrCodec::Vp9 && w.kind == WallpaperKind::Video);
+    v.hdr = L"pq", v.codec = HdrCodec::Av1;
+    CHECK(ParseWallpaperInfo(SerializeWallpaperInfo(v), &w, &why) && HdrVideoOf(w) == HdrTransfer::Pq && w.codec == HdrCodec::Av1);
     // An SDR video says neither.
-    v.hdr = HdrTransfer::None, v.codec = HdrCodec::None;
+    v.hdr = L"", v.codec = HdrCodec::None;
     const std::wstring sdr = SerializeWallpaperInfo(v);
     CHECK(sdr.find(L"hdr") == std::wstring::npos && sdr.find(L"codec") == std::wstring::npos);
-    CHECK(ParseWallpaperInfo(sdr, &w, &why) && w.hdr == HdrTransfer::None);
+    CHECK(ParseWallpaperInfo(sdr, &w, &why) && HdrVideoOf(w) == HdrTransfer::None);
 
     const std::wstring video = L"type = video\nwidth = 3840\nheight = 2160\nframe_rate = 60/1\nduration_ms = 5000\n";
     CHECK(ParseWallpaperInfo(video + L"hdr = pq\ncodec = av1\n", &w, &why));
@@ -132,29 +132,35 @@ TEST(HdrWallpaperInfoRoundTripsAndIsRefusedWhenItSaysTooLittleOrTooMuch) {
     CHECK(!ParseWallpaperInfo(video + L"hdr = pq\ncodec = hevc\n", &w, &why));     // not a codec here
     CHECK(!ParseWallpaperInfo(L"type = image\nwidth = 10\nheight = 10\nhdr = pq\ncodec = av1\n", &w, &why));
     CHECK(!ParseWallpaperInfo(L"type = video\nwidth = 8194\nheight = 2160\nframe_rate = 60/1\nduration_ms = 5\nhdr = pq\ncodec = av1\n", &w, &why));
-    CHECK(WallpaperHdrPath(L"0123456789abcdef").find(L"\\wallpapers\\0123456789abcdef\\hdr.mp4") != std::wstring::npos);
+    CHECK(WallpaperHdrVideoPath(L"0123456789abcdef").find(L"\\wallpapers\\0123456789abcdef\\hdr.mp4") != std::wstring::npos);
     CHECK(WallpaperFallbackPath(L"0123456789abcdef").find(L"\\wallpapers\\0123456789abcdef\\fallback.mp4") != std::wstring::npos);
     // What Media Foundation is given of one: its SDR copy, never hdr.mp4.
-    w.hdr = HdrTransfer::Pq, w.videoPath.clear(), w.fallbackPath = L"x\\fallback.mp4";
+    w.hdr = L"pq", w.videoPath.clear(), w.fallbackPath = L"x\\fallback.mp4";
     CHECK(SdrVideoPath(w) == L"x\\fallback.mp4");
 }
 
-// A theme showing an HDR video is of format 5, which 1.4 (that knows 4 at most) reads as a newer theme's.
-TEST(AThemeShowingAnHdrVideoIsOfFormatFive) {
+// A theme package whose wallpaper is an HDR video names it wallpaper.hdr.mp4, which takes format 5 and is written as
+// 5, so that 1.4 (that knows 4 at most) reads it as a newer theme's. Installed, the theme names its wallpaper by id
+// and says what the rest of it says, as one showing an HDR still does.
+TEST(AThemePackageWithAnHdrVideoIsOfFormatFive) {
     theme::Theme t;
     t.name = L"HDR";
-    t.wallpaper = L"0123456789abcdef";
-    t.hdrWallpaper = true;
+    t.wallpaper = theme::kHdrVideoWallpaper;
     const std::string text = theme::Normalize(t);
     CHECK(text.find("format=\"5\"") != std::string::npos);
     theme::Theme again;
     std::wstring why;
-    CHECK(theme::Parse(text, theme::Form::Installed, &again, &why) && again.hdrWallpaper);
-    t.hdrWallpaper = false;
-    CHECK(theme::Normalize(t).find("format=\"5\"") == std::string::npos);
+    bool newer = false;
+    CHECK(theme::Parse(text, theme::Form::Package, &again, &why) && again.wallpaper == L"wallpaper.hdr.mp4");
+    CHECK(theme::IsPackageWallpaperRef(L"wallpaper.hdr.mp4"));
+    std::string four = text;
+    four.replace(four.find("format=\"5\""), 10, "format=\"4\"");
+    CHECK(!theme::Parse(four, theme::Form::Package, &again, &why, &newer) && !newer);
     std::string six = text;
     six.replace(six.find("format=\"5\""), 10, "format=\"6\"");
-    CHECK(!theme::Parse(six, theme::Form::Installed, &again, &why));
+    CHECK(!theme::Parse(six, theme::Form::Package, &again, &why, &newer) && newer);
+    t.wallpaper = L"0123456789abcdef";
+    CHECK(theme::Normalize(t).find("format=\"5\"") == std::string::npos);
 }
 
 TEST(Av1HdrMetadataIsReadInMp4Units) {
@@ -202,7 +208,7 @@ TEST(TheTestClipsBecomeHdrMp4sAsTheElevatedSideChecksThem) {
         CHECK(f.colour.mastering == av1 && f.colour.lightLevel == av1);
         if (av1) CHECK(f.colour.maxLuminance == 10000000 && f.colour.maxCll == 1000 && f.colour.maxFall == 400);
         const WallpaperInfo &i = s.result.info;
-        CHECK(i.hdr == HdrTransfer::Pq && i.codec == (av1 ? HdrCodec::Av1 : HdrCodec::Vp9) && i.frameRateNum == 30 && i.frameRateDen == 1);
+        CHECK(HdrVideoOf(i) == HdrTransfer::Pq && i.codec == (av1 ? HdrCodec::Av1 : HdrCodec::Vp9) && i.frameRateNum == 30 && i.frameRateDen == 1);
         // Byte by byte, any change the check reads is refused: here a cut short file.
         std::vector<uint8_t> bytes = ReadAll(s.path);
         CHECK(!bytes.empty());
@@ -232,7 +238,7 @@ TEST(TheTestClipsBecomeHdrMp4sAsTheElevatedSideChecksThem) {
 }
 
 // --commit-wallpaper takes an HDR video as it is staged: hdr.mp4 hashed as the wallpaper, this machine's fallback.mp4
-// and still.bmp beside it when they are there and pass, and a theme showing it written as format 5. Anything that
+// and still.bmp beside it when they are there and pass, and a theme package naming it as wallpaper.hdr.mp4. Anything that
 // does not agree with wallpaper.ini, or is not what it should be, is refused and nothing written.
 TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
     if (!SandboxHere()) return;
@@ -267,7 +273,7 @@ TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
     WallpaperInfo installed;
     std::wstring why;
     CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(store::In(t, WallpaperInfoPath(first)), 1 << 16)), &installed, &why));
-    CHECK(installed.hdr == HdrTransfer::Pq && installed.codec == HdrCodec::Av1 && installed.sha256 == Sha256Of(hdr.data(), hdr.size()));
+    CHECK(HdrVideoOf(installed) == HdrTransfer::Pq && installed.codec == HdrCodec::Av1 && installed.sha256 == Sha256Of(hdr.data(), hdr.size()));
     const std::wstring both = id();
     CHECK(store::CommitWallpaper(t, both, stage(good, {{L"hdr.mp4", hdr}, {L"fallback.mp4", fallback}, {L"still.bmp", still}})) == commit::kOk);
     CHECK(ReadAll(store::In(t, WallpaperDir(both)) + L"\\fallback.mp4") == fallback);
@@ -279,7 +285,7 @@ TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
 
     // Refused, and nothing written.
     WallpaperInfo hlg = good;
-    hlg.hdr = HdrTransfer::Hlg;
+    hlg.hdr = L"hlg";
     WallpaperInfo vp9 = good;
     vp9.codec = HdrCodec::Vp9;
     WallpaperInfo larger = good;
@@ -303,21 +309,22 @@ TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
         CHECK(!Exists(store::In(t, WallpaperDir(refused))));
     }
 
-    // A theme showing it is written as format 5 whatever the staging said; one showing a picture is not.
-    const auto commitTheme = [&](const std::wstring &wallpaper, bool claims) {
+    // In a theme package it is wallpaper.hdr.mp4: named wallpaper.mp4, it is refused.
+    const auto package = [&](const wchar_t *name, const std::wstring &wallpaperDir) {
         const std::wstring dir = ImportDir(scratchDir);
         theme::Theme th;
         th.name = L"HDR";
         th.author = L"Tester";
-        th.wallpaper = wallpaper;
-        th.hdrWallpaper = claims;
+        th.wallpaper = name;
         CHECK(Write(dir + L"\\theme.xml", theme::Normalize(th)));
-        const std::wstring themeId = Format(L"%016x", 0x1000 + ++n);
-        CHECK(store::CommitTheme(t, themeId, dir) == commit::kOk);
-        return scratch::ReadText(store::In(t, ThemeFilePath(themeId)), 1 << 20);
+        CHECK(MoveFileW(wallpaperDir.c_str(), (dir + L"\\wallpaper").c_str()));
+        return dir;
     };
-    CHECK(commitTheme(first, false).find("format=\"5\"") != std::string::npos);
-    CHECK(commitTheme(L"default", true).find("format=\"5\"") == std::string::npos);
+    store::PackageResult result;
+    CHECK(store::CommitPackage(t, package(theme::kHdrVideoWallpaper, stage(good, {{L"hdr.mp4", hdr}})), &result) == commit::kOk);
+    CHECK(result.wallpaperReused && result.wallpaperId == first);
+    CHECK(scratch::ReadText(store::In(t, ThemeFilePath(result.themeId)), 1 << 20).find("format=\"5\"") == std::string::npos);
+    CHECK(store::CommitPackage(t, package(L"wallpaper.mp4", stage(good, {{L"hdr.mp4", hdr}})), nullptr) != commit::kOk);
     secure::RemoveTree(scratchDir);
 }
 

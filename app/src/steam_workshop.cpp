@@ -329,7 +329,9 @@ State StateOf(const Item &item, const Folder &folder, const Record *record, bool
 std::wstring StagedWallpaperHash(const std::wstring &dir) {
     Sha256 hash;
     if (Exists(dir + L"\\scene.xml")) return L"";
-    if (Exists(dir + L"\\image.bmp")) {
+    if (Exists(dir + L"\\image.dds")) {
+        if (!HashFile(&hash, dir + L"\\image.dds")) return L"";
+    } else if (Exists(dir + L"\\image.bmp")) {
         if (!HashFile(&hash, dir + L"\\image.bmp")) return L"";
     } else if (Exists(dir + L"\\video.mp4")) {
         if (!HashFile(&hash, dir + L"\\video.mp4")) return L"";

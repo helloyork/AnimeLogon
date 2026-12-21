@@ -2022,6 +2022,7 @@
   "picture.error.pixels": "The picture has too many pixels to import.",
   "picture.error.size": "The picture is larger than a wallpaper can be.",
   "picture.error.too_large": "The picture file is larger than 256 MB and can't be imported.",
+  "picture.warning.sdr_only": "Imported in SDR: Windows decodes this HDR picture only in SDR. To keep HDR, import a JPEG XR (.jxr) version of it.",
 
   "place.coordinates": "Use coordinates {lat}, {lon}",
   "place.credit": "Place data from {source}",
@@ -3068,6 +3069,7 @@
   "wallpaper.meta.audio": " · With sound",
   "wallpaper.meta.default": "Built-in dark background",
   "wallpaper.meta.image": "Picture · {size}",
+  "wallpaper.meta.hdr": " · HDR",
   "wallpaper.meta.missing": "The wallpaper's file is gone",
   "wallpaper.meta.none": "Black",
   "wallpaper.meta.plugin": "Plug-in · version {version}",

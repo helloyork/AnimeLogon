@@ -145,7 +145,7 @@ inline bool Installable(State state) { return state == State::NotInstalled || st
 // --- replacing a theme with its update -------------------------------------------------------------
 
 // The SHA-256 the elevated helper computes for the wallpaper staged in `dir` (store.cpp): of
-// image.bmp, or of video.mp4 then audio.wav. Empty when it is neither (a scene) or cannot be read.
+// image.bmp (an HDR still's image.dds), or of video.mp4 then audio.wav. Empty when it is neither (a scene) or cannot be read.
 // The helper installs a package's wallpaper as an installed one with the same SHA-256 rather than
 // as a new one, so an update can only take the old wallpaper away when this differs from it.
 std::wstring StagedWallpaperHash(const std::wstring &dir);

@@ -81,10 +81,10 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 5 for a theme whose wallpaper is an HDR video (wallpaper.h WallpaperInfo::hdr), which AnimeLogon
-//   1.4 and earlier cannot play and say needs a newer AnimeLogon. Nothing in theme.xml says so: whoever writes
-//   it knows the wallpaper and sets Theme::hdrWallpaper, and Parse sets it from format 5.
-//   Otherwise 4 for a theme with a <material>, which AnimeLogon 1.3 and earlier do not read and say needs a newer
+// - `format` is 5 for a theme package whose wallpaper is HDR content -- an HDR still (kHdrStillWallpaper) or an HDR
+//   video (kHdrVideoWallpaper) --, which AnimeLogon 1.4 and earlier do not show and say needs a newer AnimeLogon;
+//   installed, the same theme names its wallpaper by id and says what the rest of it says. Otherwise 4 for a theme
+//   with a <material>, which AnimeLogon 1.3 and earlier do not read and say needs a newer
 //   AnimeLogon; otherwise 3 for a theme with a <layer>, which AnimeLogon 1.2 and earlier do not read and say needs a
 //   newer AnimeLogon; otherwise 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
 //   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
@@ -101,7 +101,8 @@
 // the settings app's elevated helper, and its refs name ids: a wallpaper id, "default" or
 // "none"; a component id; a library file id for the music, each greeting sound and each shape. In a theme
 // package (.altheme) the refs name the package's files instead: wallpaper.mp4, .png, .jpg or .webp
-// (or wallpaper.alscene, a scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml,
+// (or wallpaper.jxr, an HDR still; wallpaper.hdr.mp4, an HDR video; wallpaper.alscene, a scene; or wallpaper.alweb,
+// a web wallpaper), components/<name>.xml,
 // music.wav, .mp3, .m4a or .flac (or music/<name>.<extension> for each of several), and
 // greeting/<name>.<extension>, and layers/<name>.png; built-in ids ("default", "none",
 // "clock", "video") mean the same in both. ToInstalled and ToPackage rewrite them.
@@ -127,7 +128,11 @@ constexpr size_t kMaxInstances = 64;
 constexpr size_t kMaxFormat1Instances = 8;
 constexpr size_t kMaxSets = 128;  // per instance
 constexpr size_t kMaxLayers = 8;        // with shapes
-constexpr size_t kMaxSceneLayers = 64;  // of the wallpaper's scene, without: as many as it can have (scenegraph.h)
+constexpr size_t kMaxSceneLayers = 64;
+// What a theme package names its wallpaper when that is an HDR still: a JPEG XR of its light in scRGB, half floats.
+constexpr const wchar_t *kHdrStillWallpaper = L"wallpaper.jxr";
+// And when that is an HDR video: its hdr.mp4 as the elevated helper takes it (wallpaper.h), AV1 or VP9.
+constexpr const wchar_t *kHdrVideoWallpaper = L"wallpaper.hdr.mp4";  // of the wallpaper's scene, without: as many as it can have (scenegraph.h)
 
 enum class Form { Installed, Package };
 
@@ -215,9 +220,6 @@ struct Theme {
     // The wallpaper's value that says, where it is "off", that its plugin's layers stand under the components
     // until the person puts them elsewhere (plugin.h <layers replaces>).
     std::wstring layersReplace;
-    // Its wallpaper is an HDR video, so that it says format 5: set from format 5 by Parse, and by whoever writes a
-    // theme whose wallpaper they know (the settings app's elevated helper, store.cpp) before Normalize.
-    bool hdrWallpaper = false;
 
     const Instance *Find(const std::wstring &instanceId) const;
     const Layer *FindLayer(const std::wstring &layerId) const;
@@ -240,7 +242,7 @@ bool IsMaterialName(const std::wstring &name);
 // format 1's panels do not have (p<n>.width, .height, .rotate, .rotate-x,
 // .rotate-y, .perspective, .plane, .reflection-plane and .delay; alc::IsPlacement).
 bool IsSetKey(const std::wstring &key);
-bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp, .alscene, .alweb
+bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .hdr.mp4, .png, .jpg, .webp, .jxr, .alscene, .alweb
 // components/<name>.xml, or components/<name>.alcomp for a format 2 component; name
 // [a-z0-9][a-z0-9_-]{0,31}.
 bool IsPackageComponentRef(const std::wstring &ref);

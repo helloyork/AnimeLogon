@@ -16,6 +16,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 - 安装程序不再安装到 Program Files 中管理员以外的账户可以更改的文件夹，或指向其他位置的链接。
 - 卸载时不再经由其他账户文件夹中的链接写入：在账户下次登录时恢复其锁屏图片的文件，只在该账户的 `%LOCALAPPDATA%\AnimeLogon` 以及 `AppData`、`AppData\Local` 都不是链接时写入其中，否则不写入。勾选「同时删除主题、壁纸和设置」时，各账户的 AnimeLogon 文件夹改为由该账户在下次登录时自行删除，不再在卸载过程中清空；其设置仍在卸载时立即删除。
 
+### 壁纸
+
+- 可以导入 HDR 图片作为壁纸：比 SDR 白更亮的 JPEG XR（`.jxr`）图片（例如 Xbox Game Bar 截取的 HDR 截图）保留高光，在开启 HDR 的显示器上以 HDR 显示，在其他显示器和设置程序中映射到 SDR 范围内显示。壁纸为 HDR 图片的主题需要此版本或更新的 AnimeLogon 才能导入。Microsoft Store 中的「AV1 视频扩展」和「HEIF 图像扩展」能以 HDR 解码的 HDR AVIF、HEIF 图片同样以 HDR 导入；只能以 SDR 解码的图片按 SDR 导入，并给出相应提示。
+
 ### 设置程序
 
 - 以「以管理员身份运行」启动设置程序或 Editor 时，程序会在不带管理员权限的情况下重新启动。

@@ -160,7 +160,7 @@ std::optional<LiveEnd> Appearance::Cover() {
         const plan::Source s = t.wallpaper.source;
         allReady = allReady && s != plan::Source::Video &&
                    (s != plan::Source::Image ||
-                    presenter.ImageStatus(t.wallpaper.path) == Presenter::ImageState::Ready);
+                    presenter.WallpaperStatus(t.wallpaper) == Presenter::ImageState::Ready);
     }
     withStill = !opt.windowed && !targets.empty() && !allReady && LoadStill(presenter);
     coverFirst = !opt.windowed && !targets.empty() && (allReady || withStill);

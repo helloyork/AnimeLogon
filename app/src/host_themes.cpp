@@ -65,7 +65,7 @@ const std::vector<Picture> &Host::FramesOf(const std::wstring &ref) {
         for (const WallpaperInfo &w : library_.wallpapers())
             if (w.id == ref && !w.builtIn)
                 // An HDR video's: its still, or its SDR copy's frames.
-                frames = w.kind == WallpaperKind::Video && (w.hdr == HdrTransfer::None || w.imagePath.empty())
+                frames = w.kind == WallpaperKind::Video && (HdrVideoOf(w) == HdrTransfer::None || w.imagePath.empty())
                              ? staging::WallpaperFrames(SdrVideoPath(w), true)
                              : staging::WallpaperFrames(w.imagePath, false);
     }

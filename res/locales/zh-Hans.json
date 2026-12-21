@@ -2022,6 +2022,7 @@
   "picture.error.pixels": "图片的像素数过多，无法导入。",
   "picture.error.size": "图片的尺寸超出了壁纸的上限。",
   "picture.error.too_large": "图片文件超过 256 MB，无法导入。",
+  "picture.warning.sdr_only": "已按 SDR 导入：Windows 仅能以 SDR 解码此 HDR 图片。如需保留 HDR，请导入其 JPEG XR（.jxr）格式的版本。",
 
   "place.coordinates": "使用坐标 {lat}, {lon}",
   "place.credit": "地点数据来自 {source}",
@@ -3068,6 +3069,7 @@
   "wallpaper.meta.audio": " · 含音频",
   "wallpaper.meta.default": "内置深色背景",
   "wallpaper.meta.image": "图片 · {size}",
+  "wallpaper.meta.hdr": " · HDR",
   "wallpaper.meta.missing": "壁纸文件已丢失",
   "wallpaper.meta.none": "纯黑",
   "wallpaper.meta.plugin": "插件 · 版本 {version}",

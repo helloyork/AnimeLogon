@@ -254,7 +254,7 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     Rate(stream.frameRate > 0 ? stream.frameRate : result->facts.pictures / std::max(result->facts.seconds, 1e-3), &info.frameRateNum,
          &info.frameRateDen);
     info.durationMs = (long long)std::llround(result->facts.seconds * 1000.0);
-    info.hdr = result->facts.colour.transfer == 18 ? animelogon::HdrTransfer::Hlg : animelogon::HdrTransfer::Pq;
+    info.hdr = result->facts.colour.transfer == 18 ? L"hlg" : L"pq";
     info.codec = result->facts.codec == mp4copy::Codec::Av1 ? animelogon::HdrCodec::Av1 : animelogon::HdrCodec::Vp9;
     return true;
 }
