@@ -760,7 +760,6 @@ TEST(LockScreenRestoreScriptIsAPlainFileThatGoesFirst) {
     CHECK(script.find("-like 'animelogon.*'") != std::string::npos);
     CHECK(script.find("if ($Purge -and -not $installed)") != std::string::npos);
     // The folder is the one the file was in, deleted by Remove-Entry, which never follows a link.
-    CHECK(script.find("$dir = Split-Path -Parent $PSCommandPath") != std::string::npos);
     CHECK(script.find("Remove-Entry $dir") != std::string::npos && script.find("Remove-Item -LiteralPath $dir") == std::string::npos);
     // The folder and the copy to keep are compared spelled out in full, whatever spelling each came in.
     CHECK(script.find("$dir = (Get-Item -LiteralPath (Split-Path -Parent $PSCommandPath) -Force).FullName") != std::string::npos);
