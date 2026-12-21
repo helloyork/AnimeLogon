@@ -604,8 +604,14 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     hwnd_ = CreateWindowExW(0, wc.lpszClassName, (editor_ ? EditorTitle() : WindowTitle()).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
                             nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) return false;
-    // The icon asks by WM_COPYDATA, also when this window runs elevated and it does not.
-    ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    // The icon, and the program started again with a file or a page to show, ask by WM_COPYDATA.
+    // They run as this window does, which Windows lets through by default. A window that runs
+    // elevated after all (main.cpp) lets them through from below its own level too, and so from any
+    // program the person runs, even one with less than the person's own rights: what they ask it to
+    // import is confirmed in it first (OpenPackages). An unelevated window takes them from nothing
+    // below its level: what its elevated helper would install without asking must come from the
+    // person's own programs.
+    if (machine::IsElevated()) ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     // Windows 11's energy saver switched raises no PBT_APMPOWERSTATUSCHANGE: it is watched apart.
     data::WatchEnergySaver(hwnd_, kEnergySaver);
     SetIcons();
@@ -1393,7 +1399,7 @@ void Host::SendEnvironment() {
         w.Key(L"update").BeginObject().Member(L"state", state).Member(L"version", update_.version)
             .Member(L"host", update_.host).Member(L"link", !update_.download.empty()).EndObject();
     }
-    // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
+    // Whether the Feed page is locked, and whether this window may open it without asking (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
     // Whether this build takes scenes: the import of a scene and the settings that only scenes use
     // are shown when it does.
@@ -3974,8 +3980,10 @@ void Host::OpenPackages() {
     if (!problems.empty())
         Problem(given.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(given.size() - taken)}}) + problems);
     if (!taken) return;
-    // Running as an administrator, the elevated helper asks nothing: what another program asked for
-    // is confirmed here instead, in this window, which programs running with less cannot click.
+    // Running as an administrator (a window that could not start itself again without, main.cpp),
+    // the import asks nothing, and the window takes requests from programs running with less (Create):
+    // what another program asked for is confirmed here instead, in this window, which programs
+    // running with less cannot click.
     if (asked && paths::Sandbox().empty() && machine::IsElevated()) {
         std::vector<std::wstring> files;
         for (const ImportJob &j : jobs) files.push_back(j.source);

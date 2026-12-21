@@ -56,7 +56,7 @@
 | `<file>.alcomp` | Imports a component package into the component library. |
 | `<file>.alplugin` | Installs a plug-in after displaying a warning. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off. Requires administrator rights. |
-| `--lock-feed`, `--unlock-feed` | Restricts the **Component data** page to administrators, or removes the restriction. Requires administrator rights. |
+| `--lock-feed`, `--unlock-feed` | Locks the **Component data** page, or removes the lock. While the page is locked, the settings app opens it only after an administrator approves. The lock applies to the page only: programs run by a signed-in user can still read and change component data through the AnimeLogon service. Requires administrator rights. |
 | `call <namespace> <action> <text>` | Calls an action of a component. See [call](#call). |
 | `listen <namespace> <event> [--once]` | Prints the events of a component. See [listen](#listen). |
 
