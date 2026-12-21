@@ -278,22 +278,35 @@ DWORD ListOpen(HANDLE dir, std::vector<std::wstring> *names) {
     }
 }
 
-// Renames what `h` is open on to "<its name>.<random>.old" in the directory it is in. Being renamed
-// through its handle, it is the very object that was checked that moves, wherever its name leads now.
-DWORD MoveAside(HANDLE h, const std::wstring &path) {
+// The name MoveAside gives an entry named `leaf`: "<leaf>.<12 lowercase hex digits>.old".
+constexpr size_t kAsideHex = 12;
+std::wstring AsideName(const std::wstring &leaf) { return leaf + L"." + RandomHex(kAsideHex / 2) + L".old"; }
+bool IsAsideName(const std::wstring &name, const std::wstring &leaf) {
+    const size_t n = leaf.size();
+    if (!n || name.size() != n + 1 + kAsideHex + 4) return false;
+    if (CompareStringOrdinal(name.c_str(), (int)n, leaf.c_str(), (int)n, TRUE) != CSTR_EQUAL || name[n] != L'.') return false;
+    for (size_t i = n + 1; i < n + 1 + kAsideHex; ++i)
+        if (!((name[i] >= L'0' && name[i] <= L'9') || (name[i] >= L'a' && name[i] <= L'f'))) return false;
+    return name.compare(n + 1 + kAsideHex, 4, L".old") == 0;
+}
+
+// Renames what `h` is open on to "<its name>.<random>.old" in the directory it is in, that name in
+// `*aside`. Being renamed through its handle, it is the very object that was checked that moves,
+// wherever its name leads now.
+DWORD MoveAside(HANDLE h, const std::wstring &path, std::wstring *aside) {
     const NtCalls &nt = Nt();
     if (!nt.set || !nt.error) return ERROR_PROC_NOT_FOUND;
     const size_t slash = path.find_last_of(L'\\');
     const std::wstring leaf = slash == std::wstring::npos ? path : path.substr(slash + 1);
     for (int attempt = 0; attempt < 8; ++attempt) {
         // A bare name, no RootDirectory: the entry is renamed within the directory it is in.
-        const std::wstring aside = leaf + L"." + RandomHex(6) + L".old";
-        std::vector<uint64_t> buffer((sizeof(FILE_RENAME_INFO) + aside.size() * sizeof(wchar_t)) / sizeof(uint64_t) + 1);
+        *aside = AsideName(leaf);
+        std::vector<uint64_t> buffer((sizeof(FILE_RENAME_INFO) + aside->size() * sizeof(wchar_t)) / sizeof(uint64_t) + 1);
         auto *rename = reinterpret_cast<FILE_RENAME_INFO *>(buffer.data());
         rename->ReplaceIfExists = FALSE;
         rename->RootDirectory = nullptr;
-        rename->FileNameLength = (DWORD)(aside.size() * sizeof(wchar_t));
-        memcpy(rename->FileName, aside.data(), rename->FileNameLength);
+        rename->FileNameLength = (DWORD)(aside->size() * sizeof(wchar_t));
+        memcpy(rename->FileName, aside->data(), rename->FileNameLength);
         IO_STATUS_BLOCK io{};
         constexpr ULONG kFileRenameInformation = 10;
         const NTSTATUS s = nt.set(h, &io, rename, (ULONG)(buffer.size() * sizeof(uint64_t)), kFileRenameInformation);
@@ -652,6 +665,8 @@ DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl) {
     const std::wstring parent = ParentOf(dir);
     if (!parent.empty() && GetFileAttributesW(parent.c_str()) == INVALID_FILE_ATTRIBUTES)
         paths::CreateDirectories(parent);
+    // What an earlier call set aside here and could not delete then.
+    RemoveSetAside(dir);
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd.get(), FALSE};
     // Each round either makes the directory or clears the name; somebody who takes the name again
     // each time it is cleared gets a failure after a few.
@@ -695,10 +710,14 @@ DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl) {
         // they opened on it before keeps the rights it was opened with (WRITE_DAC, DELETE), whoever
         // owns it afterwards. It is renamed aside and deleted with what is in it, and a new one made.
         ALOG(L"secure: %s %s -- set aside and deleted, and made again", dir.c_str(), why.c_str());
-        DWORD e = MoveAside(d, dir);
+        std::wstring aside;
+        DWORD e = MoveAside(d, dir, &aside);
         if (e == ERROR_SUCCESS) {
-            // Under its new name, what cannot be deleted now (somebody holds it open) no longer matters.
-            RemoveOpen(d, 0);
+            // Under its new name, what cannot be deleted now (somebody holds something in it open) no
+            // longer stands in the way; it is deleted the next time this directory is secured, or at
+            // uninstall (RemoveSetAside).
+            if (const DWORD left = RemoveOpen(d, 0); left != ERROR_SUCCESS)
+                ALOG(L"secure: %s\\%s, set aside, is not deleted yet (%lu)", parent.c_str(), aside.c_str(), left);
         } else {
             e = RemoveOpen(d, 0);
         }
@@ -819,6 +838,29 @@ DWORD RemoveTree(const std::wstring &dir) {
     const DWORD e = RemoveOpen(h, 0);
     CloseHandle(h);
     return e;
+}
+
+DWORD RemoveSetAside(const std::wstring &dir) {
+    const std::wstring parent = ParentOf(dir);
+    if (parent.empty() || parent.size() + 1 >= dir.size()) return ERROR_SUCCESS;
+    const std::wstring leaf = dir.substr(parent.size() + 1);
+    // The pattern finds candidates; only names exactly as MoveAside makes them are taken.
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW f;
+    HANDLE find = FindFirstFileExW((dir + L".*.old").c_str(), FindExInfoBasic, &f, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+    do {
+        if (IsAsideName(f.cFileName, leaf)) names.push_back(f.cFileName);
+    } while (FindNextFileW(find, &f));
+    FindClose(find);
+    DWORD first = ERROR_SUCCESS;
+    for (const std::wstring &name : names) {
+        const DWORD e = RemoveTree(parent + L"\\" + name);
+        if (e == ERROR_SUCCESS) ALOG(L"secure: %s\\%s, set aside earlier, deleted", parent.c_str(), name.c_str());
+        else ALOG(L"secure: %s\\%s, set aside earlier, is still not deleted (%lu)", parent.c_str(), name.c_str(), e);
+        if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+    }
+    return first;
 }
 
 namespace {

@@ -424,6 +424,64 @@ TEST(SecureDirectoryDoesNotReuseADirectorySomebodyElseMade) {
     CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
 }
 
+// What SecureDirectory set aside and could not delete then, because something in it was open, is deleted
+// the next time: only names exactly as it makes them, "<name>.<12 hex digits>.old" beside the directory,
+// and a link among them as a link. The second half, which makes administrators' directories, runs
+// elevated only (a CI runner).
+TEST(WhatWasSetAsideIsDeletedTheNextTime) {
+    const std::wstring box = ScratchDir(), dir = box + L"\\held", outside = box + L"\\outside";
+    CHECK(CreateDirectoryW(outside.c_str(), nullptr) && WriteSmall(outside + L"\\canary.txt", "still here"));
+    const std::wstring aside = box + L"\\held.0123456789ab.old", linkAside = box + L"\\held.abcdef012345.old";
+    CHECK(paths::CreateDirectories(aside + L"\\inner") && WriteSmall(aside + L"\\inner\\x.txt", "x"));
+    CHECK(MakeJunction(aside + L"\\junction", outside) && MakeJunction(linkAside, outside));
+    const wchar_t *others[] = {L"held.ABCDEF000000.old", L"held.0123456789a.old", L"held.0123456789abc.old",
+                               L"held.0123456789ab.old.txt", L"other.0123456789ab.old", L"held.0123456789ab.older", L"held.0123456789ag.old"};
+    for (const wchar_t *name : others) CHECK(WriteSmall(box + L"\\" + name, "kept"));
+    CHECK(secure::RemoveSetAside(dir) == ERROR_SUCCESS);
+    CHECK(GetFileAttributesW(aside.c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(linkAside.c_str()) == INVALID_FILE_ATTRIBUTES);
+    for (const wchar_t *name : others) CHECK(GetFileAttributesW((box + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES);
+    std::vector<uint8_t> bytes;
+    CHECK(secure::ReadFileBytes(outside + L"\\canary.txt", &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
+    CHECK(secure::RemoveSetAside(box + L"\\missing\\held") == ERROR_SUCCESS);
+
+    if (machine::IsElevated()) {
+        // How many directories beside `dir` are named as set aside.
+        auto setAside = [&] {
+            int n = 0;
+            WIN32_FIND_DATAW f;
+            HANDLE find = FindFirstFileW((dir + L".*.old").c_str(), &f);
+            if (find == INVALID_HANDLE_VALUE) return 0;
+            do {
+                const std::wstring name = f.cFileName;
+                n += (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && name.size() == 21 &&
+                     name.find_first_not_of(L"0123456789abcdef", 5) == 17;
+            } while (FindNextFileW(find, &f));
+            FindClose(find);
+            return n;
+        };
+        PSECURITY_DESCRIPTOR open = nullptr;
+        CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &open, nullptr));
+        SECURITY_ATTRIBUTES sa{sizeof(sa), open, FALSE};
+        CHECK(CreateDirectoryW(dir.c_str(), &sa));
+        LocalFree(open);
+        CHECK(WriteSmall(dir + L"\\planted.txt", "planted"));
+        // Somebody holds a file in it open, sharing nothing: the directory is set aside, and stays.
+        HANDLE busy = CreateFileW((dir + L"\\planted.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(busy != INVALID_HANDLE_VALUE);
+        CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+        CHECK(setAside() == 1);
+        std::wstring why;
+        CHECK(secure::IsTrustedDirectory(dir, &why));
+        if (busy != INVALID_HANDLE_VALUE) CloseHandle(busy);
+        // The next time, it goes; the directory, administrators' now, stays.
+        CHECK(secure::SecureDirectory(dir) == ERROR_SUCCESS);
+        CHECK(setAside() == 0);
+        CHECK(secure::IsTrustedDirectory(dir, &why));
+    }
+    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+}
+
 // The grant that lets the settings app rewrite settings.ini changes only a plain file with one name
 // that administrators own, through the handle it checked; anything else keeps its permissions.
 TEST(GrantUsersWriteChangesOnlyAnAdministratorsPlainFile) {
