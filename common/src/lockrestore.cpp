@@ -27,21 +27,42 @@ constexpr const char kScriptHead[] = R"PS(# AnimeLogon was removed from this com
 param([switch] $Purge)
 )PS";
 
-// Deletes a file or a folder with what is in it, as the account running it. A link -- a junction, a
-// symbolic link, any reparse point -- goes as a link, never what it leads to: [IO.File]::GetAttributes
-// describes the link itself, and a link's folder is removed without being listed. 0x400 is
-// FILE_ATTRIBUTE_REPARSE_POINT, 0x10 FILE_ATTRIBUTE_DIRECTORY. ASCII, no double quotes.
-constexpr const char kRemoveEntry[] = R"PS(function Remove-Entry([string] $path) {
+// Deletes a file or a folder with what is in it, as the account running it, but for `$keep` (the full
+// path of something in it) when given. A link -- a junction, a symbolic link, any reparse point -- goes
+// as a link, never what it leads to: the entry's own attributes are read, and a link's folder is removed
+// without being listed. In full language mode .NET's [IO.File] and [IO.Directory] do it. In constrained
+// language mode (WDAC or AppLocker enforcing script rules), which allows no .NET calls, Get-Item reads
+// the attributes, Remove-Item deletes files, links to files and folders emptied first, and cmd's rmdir
+// a link to a folder, which Remove-Item would want to list first; its path goes through an environment
+// variable, so that nothing in it is read as cmd syntax. 0x400 is FILE_ATTRIBUTE_REPARSE_POINT, 0x10
+// FILE_ATTRIBUTE_DIRECTORY. ASCII.
+constexpr const char kRemoveEntry[] = R"PS(function Remove-Entry([string] $path, [string] $keep = '') {
+    if ($keep -and $path -eq $keep) { return }
     try {
-        $a = [int][IO.File]::GetAttributes($path)
-        if ($a -band 0x400) {
-            if ($a -band 0x10) { [IO.Directory]::Delete($path, $false) } else { [IO.File]::Delete($path) }
-        } elseif ($a -band 0x10) {
-            foreach ($child in [IO.Directory]::GetFileSystemEntries($path)) { Remove-Entry $child }
-            [IO.Directory]::Delete($path, $false)
+        if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
+            $a = [int][IO.File]::GetAttributes($path)
+            if ($a -band 0x400) {
+                if ($a -band 0x10) { [IO.Directory]::Delete($path, $false) } else { [IO.File]::Delete($path) }
+            } elseif ($a -band 0x10) {
+                foreach ($child in [IO.Directory]::GetFileSystemEntries($path)) { Remove-Entry $child $keep }
+                [IO.Directory]::Delete($path, $false)
+            } else {
+                [IO.File]::SetAttributes($path, [IO.FileAttributes]::Normal)
+                [IO.File]::Delete($path)
+            }
         } else {
-            [IO.File]::SetAttributes($path, [IO.FileAttributes]::Normal)
-            [IO.File]::Delete($path)
+            $a = [int](Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes
+            if (($a -band 0x400) -and ($a -band 0x10)) {
+                $env:ANIMELOGON_REMOVE = $path
+                Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d /c rmdir "%ANIMELOGON_REMOVE%"' -NoNewWindow -Wait
+            } elseif ($a -band 0x400) {
+                Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+            } elseif ($a -band 0x10) {
+                foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) { Remove-Entry $child.FullName $keep }
+                if (-not @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop)) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+            } else {
+                Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+            }
         }
     } catch {}
 }
@@ -110,13 +131,7 @@ if ($Purge -and -not $installed) {
     # Its folder, %LOCALAPPDATA%\AnimeLogon, where this file was, but for a copy still named by that
     # record. A folder that is itself a link goes as a link.
     $dir = Split-Path -Parent $PSCommandPath
-    $top = 0
-    try { $top = [int][IO.File]::GetAttributes($dir) } catch {}
-    if ($kept -and ($top -band 0x10) -and -not ($top -band 0x400)) {
-        foreach ($child in [IO.Directory]::GetFileSystemEntries($dir)) { if ($child -ne $kept) { Remove-Entry $child } }
-    } elseif ($top) {
-        Remove-Entry $dir
-    }
+    Remove-Entry $dir $kept
 }
 )PS";
 

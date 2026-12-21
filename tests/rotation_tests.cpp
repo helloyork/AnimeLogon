@@ -808,63 +808,6 @@ DWORD RunPowerShell(const std::wstring &script) {
     return code;
 }
 
-}  // namespace
-
-// How the one-time step deletes an account's folder at its next sign-in, run here on a scratch folder
-// as this account: links in it -- and the folder itself, when it is one -- go as links, and what they
-// lead to stays; read-only files and nested folders go.
-TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
-    wchar_t temp[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring box = std::wstring(temp) + L"restore-step-" + std::to_wstring(GetCurrentProcessId());
-    const std::wstring folder = box + L"\\AnimeLogon", outside = box + L"\\outside", canary = outside + L"\\canary.txt";
-    CHECK(paths::CreateDirectories(folder + L"\\backends\\deep") && paths::CreateDirectories(outside + L"\\inner"));
-    CHECK(PutSmall(canary, "still here") && PutSmall(outside + L"\\inner\\deep.txt", "deep"));
-    CHECK(PutSmall(folder + L"\\agent.log", "log") && PutSmall(folder + L"\\backends\\deep\\b.log", "b"));
-    CHECK(PutSmall(folder + L"\\greeting.txt", "g"));
-    SetFileAttributesW((folder + L"\\greeting.txt").c_str(), FILE_ATTRIBUTE_READONLY);
-    CHECK(MakeJunction(folder + L"\\junction", outside) && MakeJunction(folder + L"\\backends\\deep\\junction", outside));
-    CreateSymbolicLinkW((folder + L"\\file-link").c_str(), canary.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
-    CreateSymbolicLinkW((folder + L"\\dir-link").c_str(), outside.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
-    // A second account folder that is a junction itself.
-    const std::wstring linked = box + L"\\linked";
-    CHECK(MakeJunction(linked, outside));
-    const std::wstring script = FromUtf8(lockrestore::RemoveEntryFunction()) + L"Remove-Entry '" + folder + L"'\nRemove-Entry '" + linked +
-                                L"'\nexit 0\n";
-    CHECK(folder.find(L'\'') == std::wstring::npos);
-    CHECK(RunPowerShell(script) == 0);
-    CHECK(GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES);
-    CHECK(GetFileAttributesW(linked.c_str()) == INVALID_FILE_ATTRIBUTES);
-    std::vector<uint8_t> bytes;
-    CHECK(secure::ReadFileBytes(canary, &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
-    CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
-    CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
-}
-
-namespace {
-
-// A scratch profile folder for PlaceStep: <box>\profile\AppData\Local, and <box>\outside with a canary in
-// it, which no link may lead the script into.
-struct ScratchProfile {
-    std::wstring box, profile, local, folder, script, outside, canary;
-    ScratchProfile() {
-        wchar_t temp[MAX_PATH] = {};
-        GetTempPathW(MAX_PATH, temp);
-        box = std::wstring(temp) + L"place-step-" + std::to_wstring(GetCurrentProcessId());
-        secure::RemoveTree(box);
-        profile = box + L"\\profile";
-        local = profile + L"\\AppData\\Local";
-        folder = local + L"\\AnimeLogon";
-        script = folder + L"\\" + lockrestore::kScriptName;
-        outside = box + L"\\outside";
-        canary = outside + L"\\canary.txt";
-        paths::CreateDirectories(local);
-        paths::CreateDirectories(outside);
-        PutSmall(canary, "still here");
-    }
-    ~ScratchProfile() { secure::RemoveTree(box); }
-};
-
 std::string Text(const std::wstring &file) {
     std::vector<uint8_t> bytes;
     return secure::ReadFileBytes(file, &bytes, 1 << 20) ? std::string(bytes.begin(), bytes.end()) : std::string("[unreadable]");
@@ -893,6 +836,81 @@ DWORD LinkCount(const std::wstring &file) {
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     return ok ? fi.nNumberOfLinks : 0;
 }
+
+}  // namespace
+
+// How the one-time step deletes an account's folder at its next sign-in, run here on a scratch folder
+// as this account, in full language mode and in the constrained language mode WDAC or AppLocker script
+// rules put it in: links in it -- and the folder itself, when it is one -- go as links, and what they
+// lead to stays; read-only files and nested folders go; a copy the record still names is kept, with
+// the folder it is in. The constrained run proves it is constrained: a .NET call there must fail.
+TEST(TheRestoreStepDeletesAFolderWithoutFollowingLinks) {
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    for (const wchar_t *mode : {L"FullLanguage", L"ConstrainedLanguage"}) {
+        const std::wstring box = std::wstring(temp) + L"restore-step-" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring folder = box + L"\\AnimeLogon", outside = box + L"\\outside", canary = outside + L"\\canary.txt";
+        CHECK(paths::CreateDirectories(folder + L"\\backends\\deep") && paths::CreateDirectories(outside + L"\\inner"));
+        CHECK(PutSmall(canary, "still here") && PutSmall(outside + L"\\inner\\deep.txt", "deep"));
+        CHECK(PutSmall(folder + L"\\agent.log", "log") && PutSmall(folder + L"\\backends\\deep\\b.log", "b"));
+        CHECK(PutSmall(folder + L"\\greeting.txt", "g"));
+        SetFileAttributesW((folder + L"\\greeting.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+        CHECK(MakeJunction(folder + L"\\junction", outside) && MakeJunction(folder + L"\\backends\\deep\\junction", outside));
+        // A name cmd would read as syntax, were the path given to it as such.
+        CHECK(MakeJunction(folder + L"\\odd & %USERNAME% name", outside));
+        CHECK(CreateHardLinkW((folder + L"\\second-name").c_str(), canary.c_str(), nullptr));
+        const bool fileLink =
+            CreateSymbolicLinkW((folder + L"\\file-link").c_str(), canary.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+        const bool dirLink = CreateSymbolicLinkW((folder + L"\\dir-link").c_str(), outside.c_str(),
+                                                 SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+        // A second account folder that is a junction itself; a third with a copy still to be kept.
+        const std::wstring linked = box + L"\\linked", keeping = box + L"\\keeping", kept = keeping + L"\\lock-screen-original.jpg";
+        CHECK(MakeJunction(linked, outside));
+        CHECK(paths::CreateDirectories(keeping + L"\\logs") && PutSmall(kept, "jpg") && PutSmall(keeping + L"\\logs\\x.log", "x"));
+        CHECK(MakeJunction(keeping + L"\\junction", outside));
+        std::wstring script = std::wstring(mode) == L"FullLanguage" ? L""
+                                                                    : L"$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n"
+                                                                      L"try { [IO.File]::Exists('x') | Out-Null; exit 4 } catch {}\n";
+        script += L"if ($ExecutionContext.SessionState.LanguageMode -ne '" + std::wstring(mode) + L"') { exit 3 }\n";
+        script += FromUtf8(lockrestore::RemoveEntryFunction()) + L"Remove-Entry '" + folder + L"'\nRemove-Entry '" + linked +
+                  L"'\nRemove-Entry '" + keeping + L"' '" + kept + L"'\nexit 0\n";
+        CHECK(box.find(L'\'') == std::wstring::npos);
+        CHECK(RunPowerShell(script) == 0);
+        CHECK(GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES);
+        CHECK(GetFileAttributesW(linked.c_str()) == INVALID_FILE_ATTRIBUTES);
+        CHECK(Names(keeping) == std::set<std::wstring>{L"lock-screen-original.jpg"});
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(canary, &bytes, 64) && std::string(bytes.begin(), bytes.end()) == "still here");
+        CHECK(LinkCount(canary) == 1);
+        CHECK(GetFileAttributesW((outside + L"\\inner\\deep.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+        if (!fileLink || !dirLink) std::printf("  (%ls: symbolic links not made here: the junctions stood in)\n", mode);
+        CHECK(secure::RemoveTree(box) == ERROR_SUCCESS);
+    }
+}
+
+namespace {
+
+// A scratch profile folder for PlaceStep: <box>\profile\AppData\Local, and <box>\outside with a canary in
+// it, which no link may lead the script into.
+struct ScratchProfile {
+    std::wstring box, profile, local, folder, script, outside, canary;
+    ScratchProfile() {
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        box = std::wstring(temp) + L"place-step-" + std::to_wstring(GetCurrentProcessId());
+        secure::RemoveTree(box);
+        profile = box + L"\\profile";
+        local = profile + L"\\AppData\\Local";
+        folder = local + L"\\AnimeLogon";
+        script = folder + L"\\" + lockrestore::kScriptName;
+        outside = box + L"\\outside";
+        canary = outside + L"\\canary.txt";
+        paths::CreateDirectories(local);
+        paths::CreateDirectories(outside);
+        PutSmall(canary, "still here");
+    }
+    ~ScratchProfile() { secure::RemoveTree(box); }
+};
 
 // The owner of `path` (not followed if it is a link) and its DACL, as SDDL; whether every entry of the
 // DACL was inherited from the folder above (and the DACL is not protected from that).
