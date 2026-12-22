@@ -438,16 +438,22 @@ TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
             CHECK(player.hdr() && player.width() == 320 && std::abs(player.crossfadeSeconds() - 2 / 30.0) < 0.002);
             bool blended = false;
             double latest = 0;
-            for (int i = 0; i < 600 && latest < 0.5; ++i) {
+            // Played by the clock, as the lock screen plays it. The end of each time round is another video.exe's,
+            // which starts while the first frames are already on show: the loop is watched until a seam it took
+            // part in, for ten seconds at most, rather than for a number of frames it may not be there by.
+            const ULONGLONG began = GetTickCount64();
+            for (double t = 0; t < 10.0 && !(latest >= 0.4 && blended); t = (double)(GetTickCount64() - began) / 1000.0) {
                 VideoPlayer::Frame f;
                 bool changed = false;
-                if (player.FrameAt(i / 120.0, &f, &changed, false)) {
+                if (player.FrameAt(t, &f, &changed, false)) {
                     CHECK(f.hdr == VideoPlayer::kPq && f.luma && f.chroma);
                     latest = std::max(latest, f.time);
                     blended = blended || (f.from > 0.0f && f.fromLuma);
                 }
                 Sleep(2);
             }
+            std::printf("  the loop: %.2f s of it shown in %llu ms, %s\n", latest, GetTickCount64() - began,
+                        blended ? "its seam crossfaded" : "no seam crossfaded");
             CHECK(!player.failed() && latest >= 0.4 && blended);
         } else {
             std::printf("  skipped the loop: %ls\n", why.c_str());
