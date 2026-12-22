@@ -13,12 +13,16 @@
 #include <thread>
 #include <vector>
 
+#include <tlhelp32.h>
+
 #include "animelogon/paths.h"
 #include "animelogon/pipepatience.h"
 #include "animelogon/secure.h"
 #include "animelogon/videohost.h"
 #include "check.h"
 #include "containers.h"
+#include "hdrvideo.h"
+#include "heldfile.h"
 
 using Microsoft::WRL::ComPtr;
 using namespace animelogon;
@@ -72,6 +76,29 @@ video::Host::Step Opened(video::Host &host, std::wstring *why) {
     video::Host::Step step;
     while ((step = host.Open(why)) == video::Host::Step::Waiting && GetTickCount64() < until) Sleep(5);
     return step;
+}
+
+// How many processes run the build's own video.exe now: those of this account, which are the tests'.
+int DecodersRunning() {
+    const std::wstring program = paths::ModuleDir() + L"video\\video.exe";
+    int n = 0;
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    for (BOOL more = Process32FirstW(all, &e); more; more = Process32NextW(all, &e)) {
+        if (_wcsicmp(e.szExeFile, L"video.exe") != 0) continue;
+        const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        wchar_t image[1024]{};
+        DWORD length = (DWORD)std::size(image);
+        DWORD code = 0;
+        // One that has ended but is still held open by somebody is not running.
+        if (p && QueryFullProcessImageNameW(p, 0, image, &length) && _wcsicmp(image, program.c_str()) == 0 &&
+            GetExitCodeProcess(p, &code) && code == STILL_ACTIVE)
+            ++n;
+        if (p) CloseHandle(p);
+    }
+    CloseHandle(all);
+    return n;
 }
 
 }  // namespace
@@ -260,6 +287,101 @@ TEST(VideoDecoderEndsWithNoHardwareOnASoftwareAdapter) {
     CloseHandle(f);
     std::error_code ec;
     fs::remove(file, ec);
+}
+
+// Windows takes its time over video.exe, as it may while it starts. A parent that asked for it aside, as the
+// lock screen does, is back at once and told to wait; it can let go of the child without waiting for it; and
+// the lock screen's player gives up within the time it was given, saying that the child was not there yet, so
+// that the screen shows the video's SDR copy or its still rather than nothing. The child that is kept runs
+// once it is there, with what it was handed. It holds the build's own video.exe, which no other test can
+// start while it does, so it runs with nothing beside it.
+SERIAL_TEST(VideoDecoderStillBeingMadeHoldsNobody) {
+    LetContainersRead(paths::ModuleDir() + L"video");
+    ComPtr<ID3D11Device> warp = Device(D3D_DRIVER_TYPE_WARP);
+    CHECK(warp);
+    if (!warp) return;
+    // Under the temporary folder's long name: the player opens only a plain path.
+    wchar_t temp[MAX_PATH + 1]{}, longer[32768]{};
+    GetTempPathW((DWORD)std::size(temp), temp);
+    const DWORD n = GetLongPathNameW(temp, longer, (DWORD)std::size(longer));
+    const fs::path file = fs::path(n && n < std::size(longer) ? longer : temp) / (L"al-video-aside-" + std::to_wstring(GetCurrentProcessId()) + L".mp4");
+    {
+        HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        const char bytes[] = "not looked at: the card is refused first";
+        CHECK(f != INVALID_HANDLE_VALUE && WriteFile(f, bytes, sizeof(bytes), &wrote, nullptr));
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    }
+    HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    video::Options options;
+    options.file = f;
+    std::wstring why;
+    bool sandbox = false;
+    {
+        video::Host first;
+        sandbox = first.Start(warp.Get(), options, &why);
+        if (sandbox) Opened(first, &why);
+    }
+    if (!sandbox) {
+        std::printf("  skipped: the decoder's sandbox cannot start here (%ls)\n", why.c_str());
+    } else {
+        options.aside = true;
+        HeldFile held(paths::ModuleDir() + L"video\\video.exe");
+        CHECK(held.held());
+        video::Host kept, dropped;
+        ULONGLONG before = GetTickCount64();
+        CHECK(kept.Start(warp.Get(), options, &why));
+        CHECK(dropped.Start(warp.Get(), options, &why));
+        // Had they waited for video.exe, they would not be back before the holder lets go, after half a minute.
+        // Making two sandboxes has itself taken seconds on a busy machine.
+        CHECK(GetTickCount64() - before < 15000);
+        CHECK(held.Wanted(10000));
+        // Nothing of it is there, and nothing of it has failed.
+        CHECK(kept.Arriving() && kept.Open(&why) == video::Host::Step::Waiting);
+        CHECK(!kept.ProcessId() && kept.ExitCode() == STILL_ACTIVE && !kept.Ended() && kept.Error().empty());
+        ID3D11Texture2D *texture = nullptr;
+        CHECK(!kept.Acquire(0, &texture, nullptr));
+        // Let go of while it is made, by being stopped or by going: nobody waits for Windows.
+        before = GetTickCount64();
+        dropped.Stop(0);
+        {
+            video::Host gone;
+            CHECK(gone.Start(warp.Get(), options, &why) && gone.Arriving());
+        }
+        CHECK(GetTickCount64() - before < 15000);
+        CHECK(!dropped.Arriving() && dropped.Open(&why) == video::Host::Step::Failed && dropped.ExitCode() == STILL_ACTIVE);
+        // The lock screen's player, given 300 ms.
+        {
+            HdrVideo player;
+            before = GetTickCount64();
+            why.clear();
+            CHECK(!player.Open(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 300, &why));
+            CHECK(GetTickCount64() - before >= 300 && GetTickCount64() - before < 15000);
+            if (why.find(L"still being started after 300 ms") == std::wstring::npos) std::printf("  the player: %ls\n", why.c_str());
+            CHECK(why.find(L"still being started after 300 ms") != std::wstring::npos);
+            before = GetTickCount64();
+        }
+        CHECK(GetTickCount64() - before < 15000);
+        // All of that while Windows held video.exe: none of them has run.
+        CHECK(held.held() && DecodersRunning() == 0);
+        held.Release();
+        // The one kept is there now. On Windows' software adapter it says that nothing decodes there and ends:
+        // it has read the command and written the status it was handed when it was made.
+        CHECK(Opened(kept, &why) == video::Host::Step::Failed);
+        CHECK(!kept.Arriving() && kept.ProcessId());
+        kept.Stop();
+        CHECK(kept.ExitCode() == (DWORD)ipc::kNoHardware);
+        CHECK(why.find(L"software") != std::wstring::npos);
+        // Those let go of are ended as they are made, without having run.
+        bool none = false;
+        for (const ULONGLONG until = GetTickCount64() + 10000; !(none = DecodersRunning() == 0) && GetTickCount64() < until;) Sleep(20);
+        CHECK(none);
+    }
+    CloseHandle(f);
+    // What was to be handed to those let go of is closed a moment after they are ended.
+    std::error_code ec;
+    for (int i = 0; i < 100 && !fs::remove(file, ec) && ec; ++i) Sleep(50);
 }
 
 // Where the card decodes AV1 and VP9 of 10 bits, the frames come back in order from the card, with the

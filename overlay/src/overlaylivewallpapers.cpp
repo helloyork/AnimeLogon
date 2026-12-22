@@ -38,7 +38,9 @@ bool HasVideo(const plan::Wallpaper &w) {
 bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
     const bool scene = w.source == plan::Source::Scene;
     if (!scene && w.hdr) {
-        // video.exe reads the file's headers and its first frame in some 250 ms; past this something is wrong.
+        // video.exe is there and has read the file's headers and its first frame in some 250 ms. Past this
+        // something is wrong, or Windows, still starting, has not made it yet: the screen waits no longer for
+        // either, and shows the SDR copy or the still this time.
         constexpr DWORD kHdrOpenMs = 3000;
         std::wstring why;
         if (player.OpenHdr(w.path, device, w.crossfade, w.hdr, kHdrOpenMs, &why)) return true;

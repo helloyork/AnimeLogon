@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cwchar>
 #include <optional>
+#include <system_error>
+#include <thread>
 
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -43,21 +45,26 @@ ipc::Stream Copied(const ipc::Stream &shared) {
 struct Child {
     sandbox::Process process;
     HANDLE commandMap = nullptr, statusMap = nullptr, file = nullptr;
+    HANDLE readOnly = nullptr;  // the command as the child is handed it, until the child has been made
     ipc::Command *command = nullptr;
     const ipc::Status *status = nullptr;
 
     ~Child() {
         if (command) InterlockedExchange(&command->stop, 1);
+        // First: a child still being made is waited for, and inherits what is closed below.
         process.End(1000);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
-        for (HANDLE h : {commandMap, statusMap, file})
+        for (HANDLE h : {commandMap, statusMap, file, readOnly})
             if (h) CloseHandle(h);
     }
 
     // Makes the memory, lets `fill` write the command, and starts video.exe beside this program with the
     // command to read only, the status to write, the video to read only and `extra` (the demuxing pipe).
-    bool Start(HANDLE video, HANDLE extra, const std::function<void(ipc::Command &)> &fill, unsigned long long memory, std::wstring *why) {
+    // `aside`: the child is made on a thread of its own (sandbox.h), and whoever takes it from
+    // process.Arrive calls Made then.
+    bool Start(HANDLE video, HANDLE extra, const std::function<void(ipc::Command &)> &fill, unsigned long long memory, std::wstring *why,
+               bool aside = false) {
         PSECURITY_DESCRIPTOR sd = nullptr;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sandbox::SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr))
             return Fail(why, L"cannot protect the video decoder's memory");
@@ -72,13 +79,9 @@ struct Child {
         SetHandleInformation(commandMap, HANDLE_FLAG_INHERIT, 0);
         *command = ipc::Command{};
         fill(*command);
-        HANDLE readOnly = nullptr;
         DuplicateHandle(GetCurrentProcess(), commandMap, GetCurrentProcess(), &readOnly, FILE_MAP_READ, TRUE, 0);
         DuplicateHandle(GetCurrentProcess(), video, GetCurrentProcess(), &file, FILE_GENERIC_READ, TRUE, 0);
-        if (!readOnly || !file) {
-            if (readOnly) CloseHandle(readOnly);
-            return Fail(why, L"cannot hand the video to the decoder");
-        }
+        if (!readOnly || !file) return Fail(why, L"cannot hand the video to the decoder");
         std::vector<HANDLE> handles{readOnly, statusMap, file};
         if (extra) handles.push_back(extra);
         sandbox::Options o;
@@ -91,13 +94,22 @@ struct Child {
         o.description = L"Isolated video decoder";
         o.stationPrefix = L"AnimeLogonVideo";
         o.desktopPrefix = L"Decoder";
+        o.aside = aside;
         const bool started = process.Start(o, why);
-        // The child has its own copies now; the parent keeps the file's for as long as the child runs, so
-        // that nobody can write it in between (OpenPlainFile keeps writers out while a handle is open).
-        CloseHandle(readOnly);
-        // They were for this child alone: no process the parent makes later inherits them.
-        for (HANDLE h : {statusMap, file}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+        // One made aside inherits them only when it is made: until then they stay as they are.
+        if (!process.Arriving()) Made();
         return started;
+    }
+
+    // The child has been made, or will not be: it has its own copies of what it was handed. The parent keeps
+    // the file's for as long as the child runs, so that nobody can write it in between (OpenPlainFile keeps
+    // writers out while a handle is open).
+    void Made() {
+        if (readOnly) CloseHandle(readOnly);
+        readOnly = nullptr;
+        // They were for this child alone: no process the parent makes later inherits them.
+        for (HANDLE h : {statusMap, file})
+            if (h) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
     }
 
     // What the child said went wrong, fit for a log: FFmpeg's messages quote what the file holds.
@@ -171,11 +183,22 @@ struct Host::State {
     bool stopped = false;
     DWORD exitCode = STILL_ACTIVE;
     unsigned long long peak = 0;
+    unsigned long long memory = 0;  // the child's job limit
+    ULONGLONG asked = 0;            // when a child made aside was asked for
 
     ~State() {
         if (held >= 0) mutex[held]->ReleaseSync(0);
         for (HANDLE h : shared)
             if (h) CloseHandle(h);
+    }
+    // video.exe runs from here on. How long one made aside took to be there is said with it: while Windows
+    // starts it can be seconds, which a log of a logon screen that showed something else is read for.
+    void Runs() {
+        if (asked)
+            ALOG(L"video: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB, made aside in %llu ms", child.process.id(),
+                 memory >> 20, GetTickCount64() - asked);
+        else
+            ALOG(L"video: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.process.id(), memory >> 20);
     }
     bool ChildEnded() const { return stopped || child.process.ExitCode() != STILL_ACTIVE; }
     DWORD Code() const { return stopped ? exitCode : child.process.ExitCode(); }
@@ -213,10 +236,26 @@ struct Host::State {
 };
 
 Host::Host() = default;
-Host::~Host() = default;
+Host::~Host() { Abandon(); }
+
+// Whoever ends a child that is still being made waits until Windows has made it (sandbox.h Process::End), which
+// while Windows starts can be seconds. That wait is a thread's of its own here: it ends the child without it
+// having run, and then lets go of what the child was to be handed.
+bool Host::Abandon() {
+    if (!s_ || !s_->child.process.Arriving()) return false;
+    // Nothing of the card's is let go of on that thread.
+    s_->device.Reset();
+    try {
+        std::thread([s = std::move(s_)]() mutable { s.reset(); }).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: it has been waited for here.
+    }
+    s_.reset();
+    return true;
+}
 
 bool Host::Start(ID3D11Device *device, const Options &options, std::wstring *why) {
-    s_.reset();
+    if (!Abandon()) s_.reset();
     if (!device || !options.file || options.file == INVALID_HANDLE_VALUE) return Fail(why, L"no device or no video");
     auto s = std::make_unique<State>();
     s->device = device;
@@ -231,17 +270,32 @@ bool Host::Start(ID3D11Device *device, const Options &options, std::wstring *why
         c.from = options.from;
         c.to = options.to;
     };
-    if (!s->child.Start(options.file, nullptr, fill, options.memory, why)) return false;
-    ALOG(L"video: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", s->child.process.id(), options.memory >> 20);
+    s->memory = options.memory;
+    if (options.aside) s->asked = GetTickCount64();
+    if (!s->child.Start(options.file, nullptr, fill, options.memory, why, options.aside)) return false;
+    if (!s->child.process.Arriving()) s->Runs();
     s_ = std::move(s);
     return true;
 }
+
+bool Host::Arriving() const { return s_ && s_->child.process.Arriving(); }
 
 Host::Step Host::Open(std::wstring *why) {
     if (!s_) return Fail(why, L"not started"), Step::Failed;
     State &s = *s_;
     if (s.opened) return Step::Opened;
     if (s.failed) return Step::Failed;
+    if (s.child.process.Arriving()) {
+        // Made aside: nothing of it runs before it has been taken here.
+        const sandbox::Process::Arrival arrival = s.child.process.Arrive(why);
+        if (arrival == sandbox::Process::Arrival::Waiting) return Step::Waiting;
+        s.child.Made();
+        if (arrival == sandbox::Process::Arrival::Failed) {
+            s.failed = true;
+            return Step::Failed;
+        }
+        s.Runs();
+    }
     const LONG state = s.child.status->state;
     if (state == ipc::kFailedState || (state == ipc::kStarting && s.ChildEnded())) {
         s.failed = true;
@@ -314,7 +368,7 @@ DWORD Host::ProcessId() const { return s_ ? s_->child.process.id() : 0; }
 unsigned long long Host::PeakMemory() const { return !s_ ? 0 : s_->stopped ? s_->peak : s_->child.process.PeakMemory(); }
 
 void Host::Stop(DWORD ms) {
-    if (!s_ || s_->stopped) return;
+    if (!s_ || s_->stopped || Abandon()) return;
     State &s = *s_;
     if (s.held >= 0) Release();
     InterlockedExchange(&s.child.command->stop, 1);

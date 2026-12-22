@@ -29,6 +29,10 @@ struct Options {
     double from = 0, to = 0;
     // The child's job memory limit. FFmpeg's demuxer and the decoder's state; the frames are on the card.
     unsigned long long memory = 512ull * 1024 * 1024;
+    // The child and its sandbox are made on a thread of their own (sandbox.h Options::aside), for a parent that
+    // must not wait: while Windows starts, making them has been seen to take seconds. Start then returns at
+    // once, and Open says Waiting until the child is there and has read the stream.
+    bool aside = false;
 };
 
 // Whether what the child says of its stream may be believed and used: a known codec of 10 bits,
@@ -53,11 +57,15 @@ public:
     Host &operator=(const Host &) = delete;
 
     // Starts video.exe beside this program on `device`'s adapter. False with `why` when it could not
-    // be started; whether the video can be played is only known once Open has answered.
+    // be started; whether the video can be played is only known once Open has answered. With
+    // Options::aside, true means only that the child is being made: Open says whether it could be.
     bool Start(ID3D11Device *device, const Options &options, std::wstring *why);
+    // Whether the child is still being made (Options::aside): nothing of it runs yet.
+    bool Arriving() const;
 
-    // Non-blocking. Waiting until the child has read the stream; then, once, makes the two textures,
-    // hands them over and says Opened; Failed when the child ended or said it failed (ExitCode, Error).
+    // Non-blocking. Waiting until the child is there and has read the stream; then, once, makes the two
+    // textures, hands them over and says Opened; Failed when the child could not be made, ended or said
+    // it failed (ExitCode, Error).
     enum class Step { Waiting, Opened, Failed };
     Step Open(std::wstring *why);
     // The stream, once Open has said Opened.
@@ -78,11 +86,14 @@ public:
     std::wstring Error() const;  // what the child said went wrong, if it said
     DWORD ProcessId() const;
     unsigned long long PeakMemory() const;
-    // Asks the child to stop, waits up to `ms`, and ends it if it has not.
+    // Asks the child to stop, waits up to `ms`, and ends it if it has not. One still being made is not
+    // waited for, however long Windows takes over it: it is ended once it is there, without having run.
     void Stop(DWORD ms = 1000);
 
 private:
     struct State;
+    // Lets go of a child that is still being made, without waiting for it. False when none is.
+    bool Abandon();
     std::unique_ptr<State> s_;
 };
 

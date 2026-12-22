@@ -46,6 +46,9 @@ bool HdrVideo::Start(Source &s, double from, double to, std::wstring *why) {
     o.loop = true;
     o.from = from;
     o.to = to;
+    // Made aside: while Windows starts it can take seconds over the child's sandbox, and the thread that draws
+    // the logon screen and answers its keys is not to wait for that.
+    o.aside = true;
     return s.host.Start(device_.Get(), o, why);
 }
 
@@ -79,8 +82,9 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
     transfer_ = transfer;
     main_ = std::make_unique<Source>();
     if (!Start(*main_, 0, 0, why)) return false;
-    // The child reads the headers and decodes the first frame: some 250 ms, or it ends at once where the
-    // card does not decode the stream.
+    // The child is made in some tens of milliseconds, reads the headers and decodes the first frame: some 250 ms
+    // in all, or it ends at once where the card does not decode the stream. Making it is waited for within the
+    // same limit, though Windows may take longer over it while it starts.
     const ULONGLONG until = GetTickCount64() + waitMs;
     for (;;) {
         std::wstring said;
@@ -91,9 +95,12 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
             return false;
         }
         if (GetTickCount64() >= until) {
-            if (why) *why = L"video.exe said nothing within " + std::to_wstring(waitMs) + L" ms";
-            // It is stuck, and would not leave when asked either: ended now, rather than waited for again while
-            // the screen neither draws nor answers a key.
+            if (why)
+                *why = (main_->host.Arriving() ? L"video.exe was still being started after " : L"video.exe said nothing within ") +
+                       std::to_wstring(waitMs) + L" ms";
+            // Not there yet, or stuck so that it would not leave when asked either: let go of now, rather than
+            // waited for again while the screen neither draws nor answers a key. One still being made is ended
+            // once it is there, without having run.
             main_->host.Stop(0);
             return false;
         }

@@ -29,8 +29,10 @@ public:
     HdrVideo &operator=(const HdrVideo &) = delete;
 
     // Starts video.exe on `path` (an hdr.mp4 LoadWallpaper found administrators-only) and waits up to `waitMs`
-    // for it to have read the first frame. `transfer` is what wallpaper.ini says (VideoPlayer::Frame::hdr), for a
-    // stream that does not say it itself. False with `why`, which says how video.exe ended (ExitMeaning).
+    // for it to be there and to have read the first frame: it is made on a thread of its own (videohost.h
+    // Options::aside), so that this returns within that time however long Windows takes over it, as it may
+    // while it starts. `transfer` is what wallpaper.ini says (VideoPlayer::Frame::hdr), for a stream that does
+    // not say it itself. False with `why`, which says how video.exe ended (ExitMeaning) or that it was not there.
     bool Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
     // As VideoPlayer::FrameAt. Copies what the children have handed over since, on the calling thread's
     // immediate context: the thread that draws.
