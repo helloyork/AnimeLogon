@@ -669,7 +669,9 @@ Card FirstFrameOnCard(const std::wstring &hdrMp4, const SdrPicture &picture, int
     if (ok && !host.Acquire((DWORD)kCardWaitMs, &frame, nullptr)) ok = false;
     if (!ok) {
         const DWORD code = host.ExitCode();
-        if (code != STILL_ACTIVE) *why = video::ExitMeaning(code) + (why->empty() ? std::wstring() : L": " + *why);
+        // What its exit code means, unless what it said already begins with that.
+        const std::wstring meaning = code != STILL_ACTIVE ? video::ExitMeaning(code) : std::wstring();
+        if (!meaning.empty() && why->rfind(meaning, 0) != 0) *why = meaning + (why->empty() ? std::wstring() : L": " + *why);
         else if (why->empty()) *why = L"video.exe handed over no frame in time";
         host.Stop();
         CloseHandle(f);
