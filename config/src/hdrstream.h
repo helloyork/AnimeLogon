@@ -44,8 +44,13 @@ struct Obu {
     size_t payloadBytes = 0;
 };
 
+// The most OBUs one temporal unit is taken to have: far more than a frame header, a tile group for each of the
+// 4096 tiles a frame may have, and what goes with them, in each of four layers.
+constexpr size_t kMaxObus = 1 << 16;
+
 // The OBUs of a temporal unit as an MP4 or Matroska file holds it (low-overhead format): each with its length,
 // but for the last, which may run to the end. `sized`: every one must say its length (the layout written here).
+// At most kMaxObus of them.
 bool Split(const uint8_t *data, size_t size, bool sized, std::vector<Obu> *obus, std::wstring *why);
 // One OBU as written here: its header with a length, then its payload.
 void Append(const Obu &obu, std::vector<uint8_t> *out);

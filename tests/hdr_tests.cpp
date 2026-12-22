@@ -193,6 +193,20 @@ TEST(Av1HdrMetadataIsReadInMp4Units) {
     CHECK(leb.size() == 2 && hdrstream::ReadLeb128(leb.data(), leb.size(), &back, &used) && back == 300 && used == 2);
 }
 
+// An OBU may be two bytes long and a sample tens of megabytes. What is kept of each OBU while a sample is
+// checked, in the elevated helper too, stays small: a sample of more OBUs than any temporal unit has is refused.
+TEST(Av1SampleOfMoreObusThanAnyTemporalUnitHasIsRefused) {
+    // Metadata OBUs that say they are empty.
+    std::vector<uint8_t> sample;
+    for (size_t i = 0; i < hdrstream::av1::kMaxObus; ++i) sample.insert(sample.end(), {0x2A, 0x00});
+    std::vector<hdrstream::av1::Obu> obus;
+    std::wstring why;
+    CHECK(hdrstream::av1::Split(sample.data(), sample.size(), true, &obus, &why) && obus.size() == hdrstream::av1::kMaxObus);
+    sample.insert(sample.end(), {0x2A, 0x00});
+    CHECK(!hdrstream::av1::Split(sample.data(), sample.size(), true, &obus, &why));
+    CHECK(why.find(L"more OBUs") != std::wstring::npos);
+}
+
 // Someone's AV1 and VP9 files become hdr.mp4s the elevated side's check takes, their pictures and colours kept.
 TEST(TheTestClipsBecomeHdrMp4sAsTheElevatedSideChecksThem) {
     if (!SandboxHere()) return;

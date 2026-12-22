@@ -62,6 +62,9 @@ bool Split(const uint8_t *data, size_t size, bool sized, std::vector<Obu> *obus,
     size_t at = 0;
     if (!size) return Refuse(why, L"an empty temporal unit");
     while (at < size) {
+        // An OBU may be two bytes long, and a sample tens of megabytes: without this, what is kept of each OBU
+        // would come to many times the sample, in the elevated helper too.
+        if (obus->size() >= kMaxObus) return Refuse(why, L"a temporal unit of more OBUs than any has");
         const uint8_t h = data[at];
         Obu o;
         o.type = (h >> 3) & 0xF;
