@@ -495,6 +495,14 @@ int wmain(int argc, wchar_t **argv) {
 
     LONG64 number = 0;
     uint32_t loop = 0;
+    // The frames handed over when the time round under way began. One that ends with no frame of its own -- the
+    // last frame of the file begins before `from` -- would go round for ever, decoding and handing over nothing.
+    LONG64 roundBegan = 0;
+    const auto roundIsEmpty = [&] {
+        const bool empty = number == roundBegan;
+        roundBegan = number;
+        return empty;
+    };
     // Each time round starts at `from` (videoprotocol.h step 4): the first one too, which the first frame,
     // decoded above to describe the stream, may come before.
     if (command->from > 0) {
@@ -525,6 +533,7 @@ int wmain(int argc, wchar_t **argv) {
                 InterlockedExchange(&g_status->state, ipc::kEnded);
                 return ipc::kDone;
             }
+            if (roundIsEmpty()) return Fail(ipc::kFailed, L"the video has no frame in the time it was asked to play");
             if (!dec.Rewind(command->from)) return Fail(ipc::kFailed, L"the video cannot start again");
             ++loop;
             r = dec.Next();
@@ -568,6 +577,7 @@ int wmain(int argc, wchar_t **argv) {
                 InterlockedExchange(&g_status->state, ipc::kEnded);
                 return ipc::kDone;
             }
+            roundBegan = number;  // this time round handed over the frame above
             if (!dec.Rewind(command->from)) return Fail(ipc::kFailed, L"the video cannot start again");
             ++loop;
             r = dec.Next();

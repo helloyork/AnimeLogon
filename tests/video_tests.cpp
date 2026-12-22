@@ -342,3 +342,64 @@ TEST(VideoDecoderHandsBackFramesFromTheCard) {
         CloseHandle(f);
     }
 }
+
+// A time round is told where to begin and end. Where no frame of the file begins in between, the child says so
+// and ends: it would otherwise decode the file over and over, handing over nothing, for as long as it is left to.
+TEST(VideoTimeRoundWithoutAFrameEndsTheDecoder) {
+    wchar_t clips[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) wcscpy_s(clips, ANIMELOGON_HDR_CLIPS_DIR);
+    for (wchar_t &c : clips)
+        if (c == L'/') c = L'\\';
+    LetContainersRead(paths::ModuleDir() + L"video");
+    ComPtr<ID3D11Device> device = Device(D3D_DRIVER_TYPE_HARDWARE);
+    if (!device) {
+        std::printf("  skipped: no graphics card here\n");
+        return;
+    }
+    // The clip's six frames begin at 0, 0.033 ... 0.167 s and it ends at 0.2 s: none begins after 0.18 s, and none
+    // from 0.11 s to 0.12 s.
+    const double ranges[][2] = {{0.18, 0}, {0.11, 0.12}};
+    for (const auto &range : ranges) {
+        std::wstring why;
+        HANDLE f = secure::OpenPlainFile(std::wstring(clips) + L"\\vp9-10bit.webm", &why);
+        CHECK(f && f != INVALID_HANDLE_VALUE);
+        if (!f || f == INVALID_HANDLE_VALUE) return;
+        {
+            video::Host host;
+            video::Options options;
+            options.file = f;
+            options.loop = true;
+            options.from = range[0];
+            options.to = range[1];
+            if (!host.Start(device.Get(), options, &why)) {
+                std::printf("  skipped: the decoder's sandbox cannot start here (%ls)\n", why.c_str());
+                CloseHandle(f);
+                return;
+            }
+            const video::Host::Step step = Opened(host, &why);
+            if (step == video::Host::Step::Failed && host.ExitCode() == (DWORD)ipc::kNoHardware) {
+                std::printf("  skipped: %ls\n", why.c_str());
+                CloseHandle(f);
+                return;
+            }
+            // It ends by itself, whether before or after it has said what the stream is, and hands over no frame.
+            bool handed = false;
+            for (const ULONGLONG until = GetTickCount64() + 10000; host.ExitCode() == STILL_ACTIVE && !handed && GetTickCount64() < until;) {
+                ID3D11Texture2D *texture = nullptr;
+                ipc::Frame frame;
+                if (step == video::Host::Step::Opened && host.Acquire(20, &texture, &frame)) {
+                    handed = true;
+                    texture->Release();
+                    host.Release();
+                } else {
+                    Sleep(5);
+                }
+            }
+            std::printf("  from %.2f to %.2f s: %ls\n", range[0], range[1], host.Error().c_str());
+            CHECK(!handed);
+            CHECK(host.ExitCode() == (DWORD)ipc::kFailed);
+            CHECK(host.Error().find(L"no frame") != std::wstring::npos);
+        }
+        CloseHandle(f);
+    }
+}
