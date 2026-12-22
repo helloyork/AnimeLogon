@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <thread>
 
 #include "animelogon/files.h"
@@ -273,9 +274,15 @@ bool Presenter::LoadStill(const std::wstring &path) {
     if (SUCCEEDED(hr) && (!w || !h || w > 16384 || h > 16384)) hr = E_FAIL;
     std::vector<BYTE> pixels;
     if (SUCCEEDED(hr)) {
-        pixels.resize((size_t)w * h * 4);
-        hr = bgra->CopyPixels(nullptr, w * 4, (UINT)pixels.size(), pixels.data());
+        // Hundreds of megabytes at the largest sizes: without the memory for them it is a background that could not
+        // be loaded, as below, and the logon screen goes on without it.
+        try {
+            pixels.resize((size_t)w * h * 4);
+        } catch (const std::bad_alloc &) {
+            hr = E_OUTOFMEMORY;
+        }
     }
+    if (SUCCEEDED(hr)) hr = bgra->CopyPixels(nullptr, w * 4, (UINT)pixels.size(), pixels.data());
     if (SUCCEEDED(hr)) hr = MakeView(device_.Get(), pixels.data(), (int)w, (int)h, &stillView_);
     if (FAILED(hr)) {
         ALOG(L"present: the sign-in background could not be loaded (0x%08X)", hr);
@@ -336,7 +343,15 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
             // A picture of the largest size is over a hundred megabytes, and an HDR still is read beside its SDR
             // picture. Where there is no memory for one, it is a picture that could not be read -- the SDR picture
             // or the built-in wallpaper is shown in its place -- and not the end of the logon screen, which an
-            // exception leaving this thread would be.
+            // exception leaving this thread would be. What was being read is freed by the time this is called; the
+            // reason is a short text, and should even that find no room, the picture goes without one.
+            const auto unread = [&texture, &why](const wchar_t *reason) {
+                texture = Texture();
+                try {
+                    why = reason;
+                } catch (const std::exception &) {
+                }
+            };
             try {
                 picture::Image image;
                 if (!own.empty()) {
@@ -399,14 +414,10 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
                                                  image.height, hr);
                     }
                 }
+            } catch (const std::bad_alloc &) {
+                unread(L"there is not the memory to read it");
             } catch (const std::exception &) {
-                // What was being read is freed by now. The reason is a short text; should even that find no room, the
-                // picture goes without one.
-                texture = Texture();
-                try {
-                    why = L"there is no memory to read it into";
-                } catch (const std::exception &) {
-                }
+                unread(L"reading it failed");
             }
             const std::lock_guard<std::mutex> hold(job->lock);
             job->texture = std::move(texture);
