@@ -72,7 +72,8 @@ bool ReadAv1Metadata(const uint8_t *payload, size_t size, mp4copy::Colour *c) {
     return false;
 }
 
-bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why) {
+bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why,
+           const Options &options) {
     ipc::Stream stream;
     bool haveStream = false;
     std::vector<uint8_t> extra;  // the container's codec configuration
@@ -126,6 +127,23 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         return true;
     };
 
+    // A sequence header OBU as written, with the frame size it declares corrected where the caller knows better.
+    const auto sequence = [&](const av1::Obu &o) {
+        std::vector<uint8_t> written;
+        av1::Append(o, &written);
+        if (options.frameWidth && options.frameHeight) {
+            std::vector<uint8_t> fitted = written;
+            if (av1::SetMaxFrameSize(&fitted, options.frameWidth, options.frameHeight)) return fitted;
+        }
+        return written;
+    };
+    // Parses what `sequence` wrote.
+    const auto parse = [&](const std::vector<uint8_t> &written) {
+        std::vector<av1::Obu> one;
+        return av1::Split(written.data(), written.size(), true, &one, &problem) && one.size() == 1 &&
+               av1::ParseSequenceHeader(one[0].payload, one[0].payloadBytes, &seq, &problem) && av1::Acceptable(seq, &problem);
+    };
+
     // AV1: the packet's OBUs as a sample is written, the sequence header first on a key frame.
     const auto av1Sample = [&](const uint8_t *data, size_t size, std::vector<uint8_t> *sample, bool *key) {
         std::vector<av1::Obu> obus;
@@ -135,11 +153,10 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         for (const av1::Obu &o : obus) {
             if (o.type == av1::kTemporalDelimiter || o.type == av1::kPadding || o.type == av1::kTileList) continue;
             if (o.type == av1::kSequenceHeader) {
-                std::vector<uint8_t> written;
-                av1::Append(o, &written);
+                const std::vector<uint8_t> written = sequence(o);
                 if (seqObu.empty() || (seqFromConfig && !pictures && written != seqObu)) {
                     seqFromConfig = false;
-                    if (!av1::ParseSequenceHeader(o.payload, o.payloadBytes, &seq, &problem) || !av1::Acceptable(seq, &problem)) return false;
+                    if (!parse(written)) return false;
                     seqObu = written;
                 } else if (written != seqObu) {
                     return Fail(&problem, L"the video changes its sequence header part way");
@@ -162,6 +179,7 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     };
 
     const auto onPacket = [&](const ipc::Packet &p, const uint8_t *data) {
+        if (options.cancel && options.cancel->load()) return Fail(&problem, L"cancelled");
         if (p.flags & ipc::kPacketConfig) {
             extra.assign(data, data + p.bytes);
             // AV1 in MP4 or Matroska: av1C, whose OBUs after its first four bytes hold the sequence header.
@@ -171,9 +189,9 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
                 if (av1::Split(extra.data() + 4, extra.size() - 4, false, &obus, &ignored))
                     for (const av1::Obu &o : obus)
                         if (o.type == av1::kSequenceHeader && seqObu.empty()) {
-                            if (!av1::ParseSequenceHeader(o.payload, o.payloadBytes, &seq, &problem) || !av1::Acceptable(seq, &problem))
-                                return false;
-                            av1::Append(o, &seqObu);
+                            const std::vector<uint8_t> written = sequence(o);
+                            if (!parse(written)) return false;
+                            seqObu = written;
                             seqFromConfig = true;
                         }
             }
@@ -210,13 +228,28 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         const LONGLONG length = stream.frameRate > 0 ? (LONGLONG)std::llround(1e7 / stream.frameRate) : 0;
         if (!writer.Add(sample, time, length, key)) return Fail(&problem, L"cannot write " + hdrMp4);
         ++pictures;
+        if (options.progress && stream.duration > 0 && pictures % 16 == 0) options.progress(std::clamp(time / 1e7 / stream.duration, 0.0, 1.0));
         return true;
     };
 
     std::wstring demuxed;
-    if (!animelogon::video::Demux(source, onStream, onPacket, &demuxed))
-        return Fail(why, !problem.empty() ? problem : demuxed);
+    // On failure, cancelled or not, the writer deletes what it began.
+    if (!animelogon::video::Demux(source, onStream, onPacket, &demuxed)) return Fail(why, !problem.empty() ? problem : demuxed);
     if (!haveStream || !pictures) return Fail(why, L"the video has no pictures");
+    // What is known of the light from elsewhere, where the file says nothing of it.
+    if (options.known && !colour.mastering && options.known->mastering) {
+        std::copy(&options.known->display[0][0], &options.known->display[0][0] + 6, &colour.display[0][0]);
+        colour.white[0] = options.known->white[0];
+        colour.white[1] = options.known->white[1];
+        colour.maxLuminance = options.known->maxLuminance;
+        colour.minLuminance = options.known->minLuminance;
+        colour.mastering = true;
+    }
+    if (options.known && !colour.lightLevel && options.known->lightLevel) {
+        colour.lightLevel = true;
+        colour.maxCll = options.known->maxCll;
+        colour.maxFall = options.known->maxFall;
+    }
 
     std::vector<uint8_t> config;
     if (stream.codec == ipc::kAv1) {
@@ -232,7 +265,10 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         if (!level) return Fail(why, L"the video is beyond every VP9 level");
         config = vp9::ConfigRecord(level, colour.fullRange, colour.primaries, colour.transfer, colour.matrix);
     }
-    if (!writer.FinishHdr(config, colour, (int)stream.width, (int)stream.height, why)) return false;
+    // An AV1 file's size is its sequence header's, as the elevated side checks it.
+    const int width = stream.codec == ipc::kAv1 ? (int)seq.maxWidth : (int)stream.width;
+    const int height = stream.codec == ipc::kAv1 ? (int)seq.maxHeight : (int)stream.height;
+    if (!writer.FinishHdr(config, colour, width, height, why)) return false;
 
     // Read back as the elevated side will read it.
     HANDLE written = CreateFileW(hdrMp4.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);

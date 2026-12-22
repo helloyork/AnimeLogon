@@ -20,6 +20,7 @@ Changes merged into the develop branch for the next release.
 ### Wallpapers
 
 - HDR pictures can be imported as wallpapers: a JPEG XR (`.jxr`) picture brighter than SDR white, such as an HDR screenshot from the Xbox Game Bar, keeps its highlights and is shown in HDR on displays in HDR, and brought within SDR on the others and in the settings app. A theme whose wallpaper is an HDR picture needs this version of AnimeLogon or later to be imported. HDR AVIF and HEIF pictures are imported in HDR too when the AV1 Video Extension and HEIF Image Extensions from the Microsoft Store decode them in HDR; a picture they decode only in SDR is imported in SDR, with a notice that says so.
+- HDR videos can be imported as wallpapers, by choosing or dropping one wherever a video is imported, and play in HDR on displays in HDR. AV1 and VP9 videos in HDR (PQ or HLG) are kept as they are; HEVC videos in HDR are converted to AV1 where the graphics card has an AV1 encoder, and refused with a message that says so where it does not. On displays in SDR, in the settings app, and on a PC whose graphics card cannot play the video, it is shown brought within SDR; on such a PC the import makes an SDR copy, which needs the AV1 Video Extension or VP9 Video Extensions from the Microsoft Store. A theme whose wallpaper is an HDR video can be exported, and needs this version of AnimeLogon or later to be imported.
 
 ### Settings app
 

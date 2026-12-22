@@ -5,9 +5,11 @@
 //   import_cli package <file.altheme> [<import dir>]
 //   import_cli component <file.xml> [<import dir>]
 //       Stages the file as the settings window does, as the user running this, into <import dir>
-//       or a new %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, and prints that directory.
+//       or a new %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, and prints that directory and
+//       what the person would be warned of; what the importer logs goes to <import dir>.log.
 //       The elevated helper then installs it: animelogon.exe --commit-package <dir> (or
-//       --commit-component <id> <dir>).
+//       --commit-component <id> <dir>). Given --no-card last, an HDR video is staged as on a machine
+//       whose graphics card cannot decode it (hdrimport.h): with the SDR copy made by Media Foundation.
 //   import_cli web <folder> [<import dir>]
 //       The same for a web wallpaper's folder, into <drive>:\AnimeLogon\Import\<12 hex digits> when
 //       the library is on a drive of its own, as the settings window does; its still is drawn by
@@ -53,11 +55,13 @@
 #include <string>
 
 #include "animelogon/files.h"
+#include "animelogon/log.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 
 #include "../config/src/commit.h"
 #include "../config/src/exporter.h"
+#include "../config/src/hdrimport.h"
 #include "../config/src/scratch.h"
 #include "../config/src/staging.h"
 #include "../config/src/sceneimport.h"
@@ -89,6 +93,7 @@ int Stage(const std::wstring &what, const std::wstring &file, std::wstring dir) 
     if (dir.empty()) dir = staging::NewImportDir(what == L"web");
     else CreateDirectoryW(dir.c_str(), nullptr);
     if (dir.empty()) return Refused(L"no import directory");
+    log::Open(dir + L".log");
     std::atomic<bool> cancel{false};
     int last = -1;
     auto progress = [&](double f) {
@@ -107,6 +112,7 @@ int Stage(const std::wstring &what, const std::wstring &file, std::wstring dir) 
         return Refused(r.error);
     }
     std::wprintf(L"staged \"%s\" in %s\n", r.name.c_str(), dir.c_str());
+    if (!r.warning.empty()) std::wprintf(L"warning: %s\n", r.warning.c_str());
     return 0;
 }
 
@@ -135,6 +141,10 @@ int StageFile(const std::wstring &what, const std::wstring &file, std::wstring d
 int wmain(int argc, wchar_t **argv) {
     _setmode(_fileno(stdout), _O_U8TEXT);
     _setmode(_fileno(stderr), _O_U8TEXT);
+    if (argc > 3 && std::wstring(argv[argc - 1]) == L"--no-card") {
+        hdrimport::TakeTheCardForUnableToDecode(true);
+        --argc;
+    }
     if (argc < 3) return Usage();
     const std::wstring what = argv[1];
     // Media Foundation for videos, WIC for pictures; both want COM.

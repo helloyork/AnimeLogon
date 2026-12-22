@@ -200,7 +200,8 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/hdrimport.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
@@ -426,6 +427,9 @@ target_sources(animelogon_tests PRIVATE displaylight_tests.cpp)
 # HDR video wallpapers end to end short of a display: their formats, a clip laid out as hdr.mp4, the elevated
 # helper taking one, and their frames drawn by the presenter for either kind of display.
 target_sources(animelogon_tests PRIVATE hdr_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp)
+# HDR videos brought in by the settings app: their frames seen on an SDR display, staging one, the elevated helper
+# adding what this machine made to an entry installed without it, and the theme package round trip.
+target_sources(animelogon_tests PRIVATE hdrimport_tests.cpp)
 # HDR stills: image.dds, telling HDR pictures from SDR ones, the package form, and the elevated side's checks.
 target_sources(animelogon_tests PRIVATE hdrstill_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)

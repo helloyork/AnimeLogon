@@ -96,6 +96,27 @@ bool Split(const uint8_t *data, size_t size, bool sized, std::vector<Obu> *obus,
     return true;
 }
 
+bool SetMaxFrameSize(std::vector<uint8_t> *obu, uint32_t width, uint32_t height) {
+    std::vector<Obu> obus;
+    SequenceHeader s;
+    std::wstring ignored;
+    if (!Split(obu->data(), obu->size(), true, &obus, &ignored) || obus.size() != 1 || obus[0].type != kSequenceHeader ||
+        !ParseSequenceHeader(obus[0].payload, obus[0].payloadBytes, &s, &ignored))
+        return false;
+    if (!width || !height || width > s.maxWidth || height > s.maxHeight) return false;
+    uint8_t *payload = obu->data() + (obus[0].payload - obu->data());
+    const auto put = [&](size_t at, int bits, uint32_t value) {
+        for (int i = 0; i < bits; ++i, ++at) {
+            const uint8_t mask = (uint8_t)(0x80 >> (at & 7));
+            if ((value >> (bits - 1 - i)) & 1) payload[at >> 3] |= mask;
+            else payload[at >> 3] &= (uint8_t)~mask;
+        }
+    };
+    put(s.maxSizeAt, s.widthBits, width - 1);
+    put(s.maxSizeAt + s.widthBits, s.heightBits, height - 1);
+    return true;
+}
+
 void Append(const Obu &o, std::vector<uint8_t> *out) {
     out->push_back((uint8_t)((o.type << 3) | (o.extension ? 4 : 0) | 2));
     if (o.extension) out->push_back(o.extensionByte);
@@ -141,6 +162,9 @@ bool ParseSequenceHeader(const uint8_t *payload, size_t size, SequenceHeader *s,
         }
     }
     const int widthBits = (int)b.F(4) + 1, heightBits = (int)b.F(4) + 1;
+    q.widthBits = widthBits;
+    q.heightBits = heightBits;
+    q.maxSizeAt = b.Position();
     q.maxWidth = b.F(widthBits) + 1;
     q.maxHeight = b.F(heightBits) + 1;
     if (!q.reducedStill && b.F(1)) b.F(4), b.F(3);  // frame_id_numbers_present_flag

@@ -1217,6 +1217,29 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
     return true;
 }
 
+// An HDR video installed already, which a theme package names again, takes what this machine has made of it now
+// and the entry lacks. still.bmp and fallback.mp4 are not part of what the wallpaper is (they are not hashed, and a
+// package never carries them), so an entry installed where they could not be made would otherwise never get them.
+// Each is added only where the entry has none -- what is there is never replaced -- once it has passed the checks a
+// new entry's pass (ReadStagedHdr: a canonical bitmap of the video's size; an SDR video laid out as video.mp4 is),
+// and only to an entry whose wallpaper.ini says it is this very video (its hash, light, codec and size). Written
+// administrators-only, as every file of an entry is. Best effort, after the theme is in: the entry is whole without
+// them, so failing to add one is only logged.
+void AddWhatThisMachineMade(const Target &t, const std::wstring &id, const WallpaperInfo &installed, StagedWallpaper &w) {
+    const HdrTransfer light = HdrVideoOf(w.info);
+    if (light == HdrTransfer::None || HdrVideoOf(installed) != light || installed.codec != w.info.codec || installed.sha256 != w.info.sha256 ||
+        installed.width != w.info.width || installed.height != w.info.height)
+        return;
+    const std::pair<Handle *, std::wstring> made[] = {{&w.still, In(t, WallpaperStillPath(id))}, {&w.fallback, In(t, WallpaperFallbackPath(id))}};
+    for (const auto &[file, path] : made) {
+        if (!*file || Exists(path)) continue;
+        if (!Rewind(file->get())) continue;
+        const DWORD e = t.CopyInto(file->get(), path);
+        if (e == ERROR_SUCCESS) ALOG(L"package: wallpaper %s had no %s; this machine's is added", id.c_str(), Leaf(path).c_str());
+        else ALOG(L"package: wallpaper %s: %s cannot be added (%lu)", id.c_str(), Leaf(path).c_str(), e);
+    }
+}
+
 // An installed format 2 component's key, its files read as installed ones are (trusted); empty
 // when any of them cannot be.
 std::string InstalledFormat2Key(const Target &t, const std::wstring &id) {
@@ -2056,6 +2079,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     // Ids: what is installed already is used again, everything else is new.
     PackageResult r;
     std::set<std::wstring> taken;
+    WallpaperInfo reused;
     if (hasWallpaper) {
         for (const std::wstring &id : Entries(In(t, WallpapersDir()))) {
             WallpaperInfo installed;
@@ -2064,6 +2088,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
                 installed.sha256 == w.info.sha256 && (installed.kind != WallpaperKind::Web || SameWebSettings(t, id, w.settingsXml))) {
                 r.wallpaperId = id;
                 r.wallpaperReused = true;
+                reused = installed;
                 break;
             }
         }
@@ -2147,6 +2172,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         written.push_back(In(t, WallpaperDir(r.wallpaperId)));
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
+    if (hasWallpaper && r.wallpaperReused) AddWhatThisMachineMade(t, r.wallpaperId, reused, w);
     ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s), %zu picture(s), "
          L"%zu greeting sound(s), %zu layer(s)",
          r.themeId.c_str(), r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",

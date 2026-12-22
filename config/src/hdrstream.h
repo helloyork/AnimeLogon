@@ -60,6 +60,8 @@ struct SequenceHeader {
     bool stillPicture = false, reducedStill = false;
     uint32_t level = 0, tier = 0;  // of the first operating point
     uint32_t maxWidth = 0, maxHeight = 0;
+    size_t maxSizeAt = 0;  // the bit max_frame_width_minus_1 starts at in the payload
+    int widthBits = 0, heightBits = 0;
     uint32_t bitDepth = 8;
     bool monochrome = false, subsamplingX = false, subsamplingY = false;
     uint32_t chromaSamplePosition = 0;
@@ -71,6 +73,11 @@ bool ParseSequenceHeader(const uint8_t *payload, size_t size, SequenceHeader *s,
 // What a picture of an HDR wallpaper must be: profile 0 (main), 10 bits, 4:2:0, not still pictures, and its colours,
 // where the sequence header says them, BT.2020 with PQ or HLG.
 bool Acceptable(const SequenceHeader &s, std::wstring *why);
+// `obu`, a sequence header OBU as written here (Append), now saying its frames are at most `width` x `height`: for an
+// encoder that declares a padded size (1920x1088 for 1080 lines) while every frame header carries the true one. The
+// fields keep their widths, so nothing else in the header moves. False, `obu` untouched, when it cannot be read or
+// the size is larger than the one it says or does not fit its fields.
+bool SetMaxFrameSize(std::vector<uint8_t> *obu, uint32_t width, uint32_t height);
 
 // The first frame header of a temporal unit: whether it is a key frame that is shown, where decoding may start.
 bool ShownKeyFrame(const SequenceHeader &s, const Obu &frame);
