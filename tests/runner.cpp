@@ -151,6 +151,7 @@ constexpr Cost kCosts[] = {
     {"FrontendStillBeingMadeDoesNotHoldTheScreensEnd", 0.59},
     {"CountdownStartsWithADayAhead", 0.59},
     {"RigPaintIsFoundAgainAndCarriedOver", 0.59},
+    {"VideoDecoderStillBeingMadeHoldsNobody", 0.57},
     {"LiveSceneTakesAnotherRigWithoutStartingAgain", 0.56},
     {"ThemePackageCarriesFormat2Component", 0.53},
     {"AudioMusicIsReadAsItIsHoweverLoudItIsTurned", 0.53},
