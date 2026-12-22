@@ -47,7 +47,8 @@ constexpr ULONGLONG kCardWaitMs = 15000;
 constexpr const wchar_t *kHevcAv1 = L"hevc.av1.mp4";
 
 struct MfScope {
-    bool ok = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+    // Asked first whether it is there at all (transcode.h): MFStartup would end the process where it is not.
+    bool ok = transcode::MediaFoundationPresent() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
     ~MfScope() {
         if (ok) MFShutdown();
     }
@@ -330,7 +331,11 @@ Probed MfProbe(const std::wstring &path) {
     MfScope mf;
     ComPtr<IMFSourceReader> reader;
     ComPtr<IMFMediaType> native;
-    if (!mf.ok || FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader)) || FAILED(reader->GetNativeMediaType(kVideo, 0, &native))) {
+    if (!mf.ok) {
+        p.what = L"Media Foundation is missing or does not start";
+        return p;
+    }
+    if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader)) || FAILED(reader->GetNativeMediaType(kVideo, 0, &native))) {
         p.what = L"Media Foundation reads no video in it";
         return p;
     }
@@ -816,6 +821,8 @@ bool MakeFallback(const std::wstring &hdrMp4, const std::wstring &fallback, cons
         if (index == 0 && started) {
             ended = false;
             if (!frames.Open(hdrMp4, &problem)) return false;
+            // The frames are read at the size the first opening gave, so the second must give the same.
+            if ((int)frames.width != width || (int)frames.height != height) return problem = L"it is decoded at another size the second time", false;
         }
         started = true;
         const uint8_t *luma = nullptr, *chroma = nullptr;
@@ -959,6 +966,12 @@ void TakeTheCardForUnableToDecode(bool unable) { g_cardUnable = unable; }
 
 transcode::Result Import(const transcode::Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                          const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path) {
+    // Without Media Foundation no video comes in, HDR or not: Run says so, and nothing here calls into it first.
+    if (!transcode::MediaFoundationPresent()) {
+        transcode::Options o;
+        o.path = path;
+        return transcode::Run(source, outputDir, displayName, cancel, progress, o);
+    }
     const Probed p = Probe(source);
     ALOG(L"import: %s: %s -- %s", InPlace(source) ? (source.path + L" (" + source.name + L")").c_str() : source.path.c_str(), p.what.c_str(),
          p.kind == Kind::Sdr ? L"converted as SDR" : p.kind == Kind::Hevc ? L"HDR, HEVC" : L"HDR");
