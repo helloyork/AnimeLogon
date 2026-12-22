@@ -85,6 +85,13 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
 // The child's side, given the arguments after kChildSwitch; returns its exit code.
 int RunChild(const std::vector<std::wstring> &args);
 
+// Whether Media Foundation is on this machine. Windows N without the Media Feature Pack has neither of its
+// libraries; both are loaded only when first called, and a call into either then ends the process. So whatever is
+// about to call Media Foundation asks this first, and says what Run says where it is missing.
+bool MediaFoundationPresent();
+// For the tests: from now on take it to be missing, as on such a machine, or no longer.
+void TakeMediaFoundationForAbsent(bool absent);
+
 // A short sound -- a scene's <sound> -- decoded whole to 48 kHz 16-bit stereo samples in memory, as
 // the library keeps it (animelogon/wallpaper.h CanonicalWav). Unreadable: the file holds no sound that
 // decodes. TooLong: it lasts longer than `maxSeconds`. Call with COM initialised.
