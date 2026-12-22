@@ -331,67 +331,81 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
     const ComPtr<ID3D11Device> device = device_;
     try {
         std::thread([job, device, path, gain, offset, hdr, shape = layer != nullptr, own = layer ? layer->own : std::vector<std::wstring>()] {
-            picture::Image image;
             std::wstring why;
             Texture texture;
-            if (!own.empty()) {
-                std::vector<animelogon::files::Shape> files(own.size());
-                animelogon::files::Shape s;
-                bool read = true;
-                for (size_t i = 0; i < own.size() && read; ++i) read = animelogon::files::ReadShape(own[i], &files[i], &why);
-                if (read && !animelogon::layers::Join(files, &s)) why = L"its layers are not of one size", read = false;
-                if (read) {
-                    // With a pixel of nothing around it, for what is blended in between pixels; not past the
-                    // edge of the picture, which goes on as it ends there.
-                    const RECT part{std::max(0, s.left - 1), std::max(0, s.top - 1), std::min(s.width, s.left + s.areaWidth + 1),
-                                    std::min(s.height, s.top + s.areaHeight + 1)};
-                    const int w = part.right - part.left, h = part.bottom - part.top;
-                    std::vector<uint8_t> pixels((size_t)w * h * 4);
-                    for (int y = 0; y < s.areaHeight; ++y)
-                        memcpy(&pixels[((size_t)(s.top - part.top + y) * w + (s.left - part.left)) * 4], &s.pixels[(size_t)y * s.areaWidth * 4], (size_t)s.areaWidth * 4);
-                    const HRESULT hr = MakeView(device.Get(), pixels.data(), w, h, &texture.view);
-                    texture.width = s.width;
-                    texture.height = s.height;
-                    texture.part = part;
-                    if (FAILED(hr)) {
+            // A picture of the largest size is over a hundred megabytes, and an HDR still is read beside its SDR
+            // picture. Where there is no memory for one, it is a picture that could not be read -- the SDR picture
+            // or the built-in wallpaper is shown in its place -- and not the end of the logon screen, which an
+            // exception leaving this thread would be.
+            try {
+                picture::Image image;
+                if (!own.empty()) {
+                    std::vector<animelogon::files::Shape> files(own.size());
+                    animelogon::files::Shape s;
+                    bool read = true;
+                    for (size_t i = 0; i < own.size() && read; ++i) read = animelogon::files::ReadShape(own[i], &files[i], &why);
+                    if (read && !animelogon::layers::Join(files, &s)) why = L"its layers are not of one size", read = false;
+                    if (read) {
+                        // With a pixel of nothing around it, for what is blended in between pixels; not past the
+                        // edge of the picture, which goes on as it ends there.
+                        const RECT part{std::max(0, s.left - 1), std::max(0, s.top - 1), std::min(s.width, s.left + s.areaWidth + 1),
+                                        std::min(s.height, s.top + s.areaHeight + 1)};
+                        const int w = part.right - part.left, h = part.bottom - part.top;
+                        std::vector<uint8_t> pixels((size_t)w * h * 4);
+                        for (int y = 0; y < s.areaHeight; ++y)
+                            memcpy(&pixels[((size_t)(s.top - part.top + y) * w + (s.left - part.left)) * 4], &s.pixels[(size_t)y * s.areaWidth * 4], (size_t)s.areaWidth * 4);
+                        const HRESULT hr = MakeView(device.Get(), pixels.data(), w, h, &texture.view);
+                        texture.width = s.width;
+                        texture.height = s.height;
+                        texture.part = part;
+                        if (FAILED(hr)) {
+                            texture.view.Reset();
+                            why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", w, h, hr);
+                        }
+                    }
+                } else if (shape) {
+                    animelogon::files::Shape s;
+                    if (animelogon::files::ReadShape(path, &s, &why) && s.own) {
+                        why = L"it is no shape";
+                    } else if (!s.pixels.empty()) {
+                        const HRESULT hr = MakeView(device.Get(), s.pixels.data(), s.width, s.height, &texture.view, DXGI_FORMAT_R8_UNORM);
+                        texture.width = s.width;
+                        texture.height = s.height;
+                        if (FAILED(hr)) {
+                            texture.view.Reset();
+                            why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", s.width, s.height, hr);
+                        }
+                    }
+                } else if (hdr) {
+                    if (picture::ReadHdr(path, &image, &why)) {
+                        const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view,
+                                                    DXGI_FORMAT_R10G10B10A2_UNORM);
+                        texture.width = image.width;
+                        texture.height = image.height;
+                        if (FAILED(hr)) {
+                            texture.view.Reset();
+                            why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", image.width, image.height, hr);
+                        }
+                    }
+                } else if (picture::ReadImage(path, &image, &why)) {
+                    picture::Light(&image, gain, offset);
+                    const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view);
+                    if (SUCCEEDED(hr)) {
+                        texture.width = image.width;
+                        texture.height = image.height;
+                    } else {
                         texture.view.Reset();
-                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", w, h, hr);
+                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", image.width,
+                                                 image.height, hr);
                     }
                 }
-            } else if (shape) {
-                animelogon::files::Shape s;
-                if (animelogon::files::ReadShape(path, &s, &why) && s.own) {
-                    why = L"it is no shape";
-                } else if (!s.pixels.empty()) {
-                    const HRESULT hr = MakeView(device.Get(), s.pixels.data(), s.width, s.height, &texture.view, DXGI_FORMAT_R8_UNORM);
-                    texture.width = s.width;
-                    texture.height = s.height;
-                    if (FAILED(hr)) {
-                        texture.view.Reset();
-                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", s.width, s.height, hr);
-                    }
-                }
-            } else if (hdr) {
-                if (picture::ReadHdr(path, &image, &why)) {
-                    const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view,
-                                                DXGI_FORMAT_R10G10B10A2_UNORM);
-                    texture.width = image.width;
-                    texture.height = image.height;
-                    if (FAILED(hr)) {
-                        texture.view.Reset();
-                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", image.width, image.height, hr);
-                    }
-                }
-            } else if (picture::ReadImage(path, &image, &why)) {
-                picture::Light(&image, gain, offset);
-                const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view);
-                if (SUCCEEDED(hr)) {
-                    texture.width = image.width;
-                    texture.height = image.height;
-                } else {
-                    texture.view.Reset();
-                    why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", image.width,
-                                             image.height, hr);
+            } catch (const std::exception &) {
+                // What was being read is freed by now. The reason is a short text; should even that find no room, the
+                // picture goes without one.
+                texture = Texture();
+                try {
+                    why = L"there is no memory to read it into";
+                } catch (const std::exception &) {
                 }
             }
             const std::lock_guard<std::mutex> hold(job->lock);
