@@ -396,3 +396,41 @@ TEST(SceneHighlightsAreBroughtWithinADisplaysPeak) {
     displaylight::FromNitsTo(dim, source, to, out);
     CHECK(std::abs(displaylight::SrgbToLinear(out[0]) * to.white - 50) < 0.5);
 }
+
+TEST(SceneHighlightsComeFromTheSandboxInHalfFloats) {
+    // scene.exe draws a scene with highlights into the half floats the overlay asks for (Options::light), and a still of
+    // it comes back within SDR white; without asking, the frame is eight bits, already within white.
+    ComPtr<ID3D11Device> device;
+    std::wstring why;
+    if (!scene::Device(&device, &why)) {
+        std::printf("  skipped: no hardware adapter for sandbox scene textures\n");
+        return;
+    }
+    const std::string xml = Scene("<fill color=\"#808080\"/><fill x=\"50\" y=\"0\" width=\"50\" height=\"50\" color=\"#FFFFFF\" hdr=\"4\"/>");
+    const scene::Files files{{L"scene.xml", Bytes(xml)}};
+    for (const double light : {4.0, 0.0}) {
+        scene::Host host;
+        scene::Options options;
+        options.tier = {true, 0, 1};
+        options.light = light;
+        CHECK(host.Start(device.Get(), files, 100, 50, options, &why));
+        const ULONGLONG until = GetTickCount64() + 20000;
+        while (GetTickCount64() < until && !host.Failed(&why) && !host.Ready()) { host.Poll(); Sleep(5); }
+        if (!host.Ready()) { std::wprintf(L"  %s\n", why.c_str()); CHECK(false); return; }
+        ComPtr<ID3D11Resource> resource;
+        host.View()->GetResource(&resource);
+        ComPtr<ID3D11Texture2D> texture;
+        D3D11_TEXTURE2D_DESC d{};
+        if (SUCCEEDED(resource.As(&texture))) texture->GetDesc(&d);
+        CHECK(d.Format == (light > 0 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM));
+        // The still: the white at SDR white, the grey as BT.2390 leaves it, either way.
+        const std::vector<uint8_t> bmp = host.Bitmap(&why);
+        CHECK(bmp.size() == bitmap::kHeaderBytes + 100 * 50 * 4);
+        if (bmp.size() != bitmap::kHeaderBytes + 100 * 50 * 4) return;
+        // Bottom-up rows; the middle row either way.
+        const uint8_t *row = bmp.data() + bitmap::kHeaderBytes + (size_t)25 * 100 * 4;
+        const int grey = row[20 * 4 + 2], white = row[75 * 4 + 2];
+        std::printf("  %s: grey %d (%.1f), white x4 %d\n", light > 0 ? "half floats" : "eight bits", grey, OnSdr(128 / 255.f, 4) * 255, white);
+        CHECK(white >= 254 && std::abs(grey - OnSdr(128 / 255.f, 4) * 255) <= 1.5);
+    }
+}
