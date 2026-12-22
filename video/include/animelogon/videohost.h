@@ -32,9 +32,15 @@ struct Options {
 };
 
 // Whether what the child says of its stream may be believed and used: a known codec of 10 bits,
-// decoded by the card, an even size from 2 x 2 to ipc::kMaxSide each way, finite numbers. The
-// parent makes textures of that size only when it is.
+// decoded by the card, an even size from 2 x 2 to ipc::kMaxSide each way, finite numbers, at most
+// ipc::kMaxSeconds long. The parent makes textures of that size only when it is.
 bool Acceptable(const ipc::Stream &stream, std::wstring *why);
+
+// What the parent takes a frame to be, of what the child `said` of it -- a child that has gone wrong may say
+// anything. `number` is the parent's own count of the frames it took before this one; the time is one in a
+// stream (0 where it is not a number, at most ipc::kMaxSeconds); the time round is never before `leastLoop`,
+// the one the frame before was of, and there have never been more time rounds than frames.
+ipc::Frame Believed(const ipc::Frame &said, int64_t number, uint32_t leastLoop);
 
 // What an exit code of video.exe means, in a few words for a log.
 std::wstring ExitMeaning(DWORD code);
@@ -58,8 +64,9 @@ public:
     const ipc::Stream &Stream() const;
 
     // The next frame, in order, waiting up to `ms` for it: the texture holding it (the caller may copy
-    // from it and sample it until Release) and what the child said of it. False when it is not there
-    // yet, or the child has ended (Ended() then says whether it simply came to the end).
+    // from it and sample it until Release) and what the child said of it, as far as that is believed
+    // (Believed). False when it is not there yet, or the child has ended (Ended() then says whether it
+    // simply came to the end).
     bool Acquire(DWORD ms, ID3D11Texture2D **texture, ipc::Frame *frame);
     // Gives the texture Acquire returned back to the child, for a later frame.
     void Release();
@@ -82,8 +89,9 @@ private:
 // The packets of the video in `file` (a handle the caller keeps), demuxed by video.exe beside this program
 // in its sandbox, with no graphics card (videoprotocol.h, kDemux): `stream` gets what its container says of
 // it once, before the first packet; `packet` each packet, the configuration first (ipc::kPacketConfig), in the
-// file's order. Nothing either is given has been checked: it is someone else's file, read by the child. Either
-// returning false stops it. False with `why` when it failed or was stopped.
+// file's order. Nothing either is given has been checked beyond its length: it is someone else's file, read by
+// the child. Either returning false stops it. False with `why` when it failed or was stopped, when the child
+// handed back more than ipc::kMaxPackets packets, or when it handed back nothing for two minutes.
 bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &stream,
            const std::function<bool(const ipc::Packet &, const uint8_t *data)> &packet, std::wstring *why);
 

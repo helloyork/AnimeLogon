@@ -5,13 +5,16 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/paths.h"
+#include "animelogon/pipepatience.h"
 #include "animelogon/secure.h"
 #include "animelogon/videohost.h"
 #include "check.h"
@@ -91,6 +94,8 @@ TEST(VideoStreamIsCheckedBeforeTexturesAreMadeForIt) {
     CHECK(bad([](ipc::Stream &s) { s.width = ipc::kMaxSide + 2; }));
     CHECK(bad([](ipc::Stream &s) { s.frameRate = std::nan(""); }));
     CHECK(bad([](ipc::Stream &s) { s.duration = -1; }));
+    CHECK(bad([](ipc::Stream &s) { s.duration = ipc::kMaxSeconds + 1; }));
+    CHECK(bad([](ipc::Stream &s) { s.duration = 1e300; }));
     CHECK(bad([](ipc::Stream &s) {
         s.mastering = 1;
         s.maxLuminance = INFINITY;
@@ -102,6 +107,84 @@ TEST(VideoStreamIsCheckedBeforeTexturesAreMadeForIt) {
     ipc::Stream big = GoodStream();
     big.width = big.height = ipc::kMaxSide;
     CHECK(video::Acceptable(big, &why));
+}
+
+// A child that has gone wrong may say anything of a frame. The parent counts the frames itself and keeps the
+// rest within what a frame can be, so that no time or count the lock screen reckons with is the child's to choose.
+TEST(VideoFramesAreHeldToWhatAFrameCanBe) {
+    ipc::Frame said;
+    said.number = 7;
+    said.seconds = 0.2;
+    said.loop = 1;
+    said.milliseconds = 1.5f;
+    const ipc::Frame kept = video::Believed(said, 7, 1);
+    CHECK(kept.number == 7 && kept.seconds == 0.2 && kept.loop == 1 && kept.milliseconds == 1.5f);
+    // Its count of the frames is not taken.
+    for (int64_t number : {(int64_t)-40, (int64_t)0, INT64_MAX}) {
+        said.number = number;
+        CHECK(video::Believed(said, 7, 1).number == 7);
+    }
+    // A time is a number, from the stream's start to a day into it.
+    for (double seconds : {std::nan(""), (double)INFINITY, -(double)INFINITY, -3.0}) {
+        said.seconds = seconds;
+        CHECK(video::Believed(said, 7, 1).seconds == 0);
+    }
+    said.seconds = 1e300;
+    CHECK(video::Believed(said, 7, 1).seconds == ipc::kMaxSeconds);
+    // The time rounds never go back, and there have never been more of them than frames.
+    said.loop = 0;
+    CHECK(video::Believed(said, 7, 3).loop == 3);
+    said.loop = 0xFFFFFFFFu;
+    CHECK(video::Believed(said, 7, 3).loop == 7);
+    CHECK(video::Believed(said, 0, 0).loop == 0);
+    CHECK(video::Believed(said, 0, 5).loop == 0);
+    for (float milliseconds : {std::nanf(""), INFINITY, -1.0f}) {
+        said.milliseconds = milliseconds;
+        CHECK(video::Believed(said, 7, 1).milliseconds == 0);
+    }
+}
+
+// Demuxing reads the child's packets from a pipe, which waits for as long as the child holds the other end
+// and writes nothing. A read that has waited too long is given up; the time between reads does not count.
+TEST(VideoPipeReadIsGivenUpWhenNothingComes) {
+    HANDLE read = nullptr, write = nullptr;
+    CHECK(CreatePipe(&read, &write, nullptr, 0));
+    if (!read || !write) return;
+    // Should giving up not work here, a byte written later ends the read, and the test fails rather than waits.
+    std::atomic<bool> done{false};
+    std::thread rescue([&] {
+        for (int i = 0; i < 200 && !done; ++i) Sleep(50);
+        DWORD wrote = 0;
+        if (!done) WriteFile(write, "z", 1, &wrote, nullptr);
+    });
+    {
+        video::Patience patience(read, 300);
+        char byte = 0;
+        DWORD got = 0;
+        // A read that has only just begun has not waited, whichever tick of the clock it began on.
+        for (const ULONGLONG until = GetTickCount64() + 400; GetTickCount64() < until;) patience.Waits(true);
+        patience.Waits(false);
+        CHECK(!patience.RanOut());
+        CHECK(WriteFile(write, "a", 1, &got, nullptr));
+        patience.Waits(true);
+        CHECK(ReadFile(read, &byte, 1, &got, nullptr) && got == 1 && byte == 'a');
+        patience.Waits(false);
+        Sleep(600);
+        CHECK(!patience.RanOut());
+        const ULONGLONG began = GetTickCount64();
+        patience.Waits(true);
+        const bool came = ReadFile(read, &byte, 1, &got, nullptr) && got;
+        const DWORD error = came ? ERROR_SUCCESS : GetLastError();
+        patience.Waits(false);
+        const ULONGLONG took = GetTickCount64() - began;
+        CHECK(!came && error == ERROR_OPERATION_ABORTED);
+        CHECK(patience.RanOut());
+        CHECK(took >= 250 && took < 5000);
+    }
+    done = true;
+    rescue.join();
+    CloseHandle(read);
+    CloseHandle(write);
 }
 
 TEST(VideoExitCodesSayWhatTheyMean) {

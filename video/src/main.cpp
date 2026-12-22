@@ -55,7 +55,8 @@ int Fail(int code, const std::wstring &why, HRESULT hr = E_FAIL) {
     if (!g_status) return code;
     std::wstring said = why;
     if (g_said[0]) {
-        wchar_t extra[256];
+        // Room for all of g_said and the words around it: swprintf_s ends the program when its text does not fit.
+        wchar_t extra[std::size(g_said) + 16];
         swprintf_s(extra, L" (FFmpeg: %hs)", g_said);
         said += extra;
     }
@@ -310,12 +311,14 @@ int Demux(Decoder &dec, const ipc::Command *command, HANDLE pipe) {
         return Fail(ipc::kFailed, L"the packets cannot be handed over");
     dec.packet = av_packet_alloc();
     if (!dec.packet) return Fail(ipc::kFailed, L"out of memory");
+    uint32_t packets = 0;
     for (;;) {
         if (command->stop) return ipc::kDone;
         const int r = av_read_frame(dec.format, dec.packet);
         if (r == AVERROR_EOF) break;
         if (r < 0) return FailAv(ipc::kFailed, L"the file cannot be read", r);
         if (dec.packet->stream_index == dec.index) {
+            if (++packets > ipc::kMaxPackets) return Fail(ipc::kUnsupported, L"the video has more packets than a wallpaper may");
             if ((uint32_t)dec.packet->size > ipc::kMaxPacketBytes) return Fail(ipc::kUnsupported, L"a packet is too large");
             const uint32_t flags = (dec.packet->flags & AV_PKT_FLAG_KEY) ? ipc::kPacketKey : 0;
             const int64_t pts = dec.packet->pts != AV_NOPTS_VALUE ? dec.packet->pts : ipc::kNoTime;

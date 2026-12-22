@@ -8,10 +8,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <optional>
 
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
+#include "animelogon/pipepatience.h"
 #include "animelogon/sandbox.h"
+#include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -24,6 +27,17 @@ bool Fail(std::wstring *why, const std::wstring &s) {
 }
 
 bool Finite(float v) { return std::isfinite(v); }
+
+// The child's word on its stream, copied out of the shared memory once, before any of it is looked at: the
+// child could still be writing what it should not. The decoder's name ends, and holds nothing that would
+// start a line of its own in a log.
+ipc::Stream Copied(const ipc::Stream &shared) {
+    ipc::Stream s = shared;
+    const std::wstring name = ChildText(s.decoder, std::size(s.decoder) - 1);
+    wmemset(s.decoder, 0, std::size(s.decoder));
+    wmemcpy(s.decoder, name.c_str(), name.size());
+    return s;
+}
 
 // The shared memory, the child and what it is handed, for Host and Demux alike.
 struct Child {
@@ -54,6 +68,8 @@ struct Child {
         if (commandMap) command = static_cast<ipc::Command *>(MapViewOfFile(commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
         if (statusMap) status = static_cast<const ipc::Status *>(MapViewOfFile(statusMap, FILE_MAP_READ, 0, 0, sizeof(ipc::Status)));
         if (!command || !status) return Fail(why, L"cannot make the video decoder's memory");
+        // No child inherits the command to write: the one made here gets a copy it may only read.
+        SetHandleInformation(commandMap, HANDLE_FLAG_INHERIT, 0);
         *command = ipc::Command{};
         fill(*command);
         HANDLE readOnly = nullptr;
@@ -79,15 +95,13 @@ struct Child {
         // The child has its own copies now; the parent keeps the file's for as long as the child runs, so
         // that nobody can write it in between (OpenPlainFile keeps writers out while a handle is open).
         CloseHandle(readOnly);
+        // They were for this child alone: no process the parent makes later inherits them.
+        for (HANDLE h : {statusMap, file}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
         return started;
     }
 
-    std::wstring Error() const {
-        wchar_t text[std::size(ipc::Status{}.error)];
-        memcpy(text, status->error, sizeof(text));
-        text[std::size(text) - 1] = 0;
-        return text;
-    }
+    // What the child said went wrong, fit for a log: FFmpeg's messages quote what the file holds.
+    std::wstring Error() const { return ChildText(status->error, std::size(status->error)); }
 };
 
 }  // namespace
@@ -100,6 +114,7 @@ bool Acceptable(const ipc::Stream &s, std::wstring *why) {
         return Fail(why, L"the frame size is not an even one up to " + std::to_wstring(ipc::kMaxSide) + L" each way");
     if (!std::isfinite(s.frameRate) || s.frameRate < 0 || !std::isfinite(s.duration) || s.duration < 0)
         return Fail(why, L"the frame rate or duration is not a number");
+    if (s.duration > ipc::kMaxSeconds) return Fail(why, L"the stream is longer than a day");
     if (s.mastering) {
         for (const auto &p : s.display)
             if (!Finite(p[0]) || !Finite(p[1])) return Fail(why, L"the mastering display is not a number");
@@ -108,6 +123,17 @@ bool Acceptable(const ipc::Stream &s, std::wstring *why) {
     }
     if (wmemchr(s.decoder, L'\0', std::size(s.decoder)) == nullptr) return Fail(why, L"the decoder's name has no end");
     return true;
+}
+
+ipc::Frame Believed(const ipc::Frame &said, int64_t number, uint32_t leastLoop) {
+    ipc::Frame f;
+    f.number = number;
+    f.seconds = std::isfinite(said.seconds) ? std::clamp(said.seconds, 0.0, ipc::kMaxSeconds) : 0.0;
+    // Every time round hands over a frame at least, so there were no more of them before this frame than frames.
+    const uint32_t most = (uint32_t)std::clamp<int64_t>(number, 0, UINT32_MAX);
+    f.loop = std::clamp(said.loop, std::min<uint32_t>(leastLoop, most), most);
+    f.milliseconds = std::isfinite(said.milliseconds) && said.milliseconds > 0 ? said.milliseconds : 0.0f;
+    return f;
 }
 
 std::wstring ExitMeaning(DWORD code) {
@@ -139,6 +165,7 @@ struct Host::State {
     ipc::Stream stream;
     bool opened = false, failed = false;
     LONG64 taken = 0;   // frames acquired so far
+    uint32_t loop = 0;  // the time round the last of them was of, as believed (Believed)
     int held = -1;      // the texture acquired and not yet released
     // Once stopped: how the child ended (STILL_ACTIVE: it had to be ended) and the most it held.
     bool stopped = false;
@@ -223,9 +250,7 @@ Host::Step Host::Open(std::wstring *why) {
         return Step::Failed;
     }
     if (state == ipc::kStarting) return Step::Waiting;
-    // Copied before it is looked at: the child could still be writing what it should not.
-    s.stream = s.child.status->stream;
-    s.stream.decoder[std::size(s.stream.decoder) - 1] = 0;
+    s.stream = Copied(s.child.status->stream);
     if (!Acceptable(s.stream, why) || !s.HandOver(why)) {
         s.failed = true;
         InterlockedExchange(&s.child.command->stop, 1);
@@ -254,7 +279,11 @@ bool Host::Acquire(DWORD ms, ID3D11Texture2D **texture, ipc::Frame *frame) {
     }
     s.held = i;
     ++s.taken;
-    if (frame) *frame = s.child.status->slot[i];
+    // Copied once, then held to what a frame can be: the child may write its slot at any time, whatever it says.
+    const ipc::Frame said = s.child.status->slot[i];
+    const ipc::Frame believed = Believed(said, s.taken - 1, s.loop);
+    s.loop = believed.loop;
+    if (frame) *frame = believed;
     if (texture) {
         *texture = s.texture[i].Get();
         (*texture)->AddRef();
@@ -312,36 +341,46 @@ bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &onStream
         CloseHandle(read);
         return false;
     }
+    std::wstring failure;
+    bool streamGiven = false, ended = false;
+    // The child reads the headers and each packet in milliseconds; one that hands back nothing for two minutes
+    // while it runs is stuck in the file.
+    std::optional<Patience> patience(std::in_place, read, 120000);
     auto readAll = [&](void *to, size_t size) {
         auto *p = static_cast<uint8_t *>(to);
         while (size) {
             DWORD got = 0;
-            if (!ReadFile(read, p, (DWORD)std::min<size_t>(size, 1u << 20), &got, nullptr) || !got) return false;
+            patience->Waits(true);
+            const bool there = ReadFile(read, p, (DWORD)std::min<size_t>(size, 1u << 20), &got, nullptr) && got;
+            patience->Waits(false);
+            if (!there) return false;
             p += got;
             size -= got;
         }
         return true;
     };
-    std::wstring failure;
-    bool streamGiven = false, ended = false;
     std::vector<uint8_t> data;
-    for (;;) {
+    // Every record counts, the empty ones too: the configuration, the packets and the end.
+    for (uint64_t records = 0;; ++records) {
         ipc::Packet p;
         if (!readAll(&p, sizeof(p))) break;
         if (p.bytes > ipc::kMaxPacketBytes || (p.flags & ~(ipc::kPacketKey | ipc::kPacketConfig | ipc::kPacketEnd))) {
             failure = L"the decoder handed back a packet that cannot be one";
             break;
         }
+        if (records > (uint64_t)ipc::kMaxPackets + 1) {
+            failure = L"the decoder handed back more packets than a video may have";
+            break;
+        }
         data.resize(p.bytes);
         if (p.bytes && !readAll(data.data(), data.size())) break;
         if (!streamGiven) {
-            // The child wrote the stream before its first packet; copied before it is looked at.
+            // The child wrote the stream before its first packet.
             if (child.status->state < ipc::kOpened || !(p.flags & ipc::kPacketConfig)) {
                 failure = L"the decoder handed back packets before it said what the stream is";
                 break;
             }
-            ipc::Stream stream = child.status->stream;
-            stream.decoder[std::size(stream.decoder) - 1] = 0;
+            const ipc::Stream stream = Copied(child.status->stream);
             streamGiven = true;
             if (!onStream(stream)) {
                 failure = L"stopped";
@@ -357,8 +396,12 @@ bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &onStream
             break;
         }
     }
+    const bool silent = patience->RanOut();
+    patience.reset();  // before the pipe goes: nothing looks at it any more
     CloseHandle(read);
-    if (child.process.process()) WaitForSingleObject(child.process.process(), ended ? 5000 : 1000);
+    if (silent && failure.empty() && !ended) failure = L"the decoder stopped handing back packets";
+    // One that said nothing for so long will not leave by itself either.
+    if (child.process.process()) WaitForSingleObject(child.process.process(), ended ? 5000 : silent ? 0 : 1000);
     const DWORD code = child.process.ExitCode();
     if (!failure.empty()) return Fail(why, failure);
     if (!ended || code != ipc::kDone) {

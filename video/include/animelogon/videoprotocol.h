@@ -63,6 +63,11 @@ constexpr uint32_t kDemux = 2;  // hand back the stream's packets instead of dec
 
 // The largest frame either side accepts, in pixels each way.
 constexpr uint32_t kMaxSide = 8192;
+// The longest stream the parent believes, and the latest time in one it takes a frame to be at, in seconds: a
+// day, which no wallpaper comes near (an hdr.mp4's own times end at 2^32 ticks of 1/90000 s, some 13 hours).
+constexpr double kMaxSeconds = 86400;
+// The most packets either side hands over or takes when demuxing: as many pictures as an hdr.mp4 may hold.
+constexpr uint32_t kMaxPackets = 1u << 24;
 
 struct Command {
     uint32_t version = kVersion;
