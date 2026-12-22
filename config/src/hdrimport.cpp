@@ -821,6 +821,8 @@ bool MakeFallback(const std::wstring &hdrMp4, const std::wstring &fallback, cons
         if (index == 0 && started) {
             ended = false;
             if (!frames.Open(hdrMp4, &problem)) return false;
+            // The frames are read at the size the first opening gave, so the second must give the same.
+            if ((int)frames.width != width || (int)frames.height != height) return problem = L"it is decoded at another size the second time", false;
         }
         started = true;
         const uint8_t *luma = nullptr, *chroma = nullptr;
