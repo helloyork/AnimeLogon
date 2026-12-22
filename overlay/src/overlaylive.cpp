@@ -371,9 +371,11 @@ void Appearance::StartPlaying() {
 void Appearance::FirstFrame() {
     // Until every display has its wallpaper -- a video's first frame, an image read -- the still
     // stays up (or, without one, the windows stay hidden), so the change from Windows'
-    // background -- that same picture, baked -- to the wallpaper is not a change at all.
+    // background -- that same picture, baked -- to the wallpaper is not a change at all. An HDR video
+    // video.exe has not opened by the end of the wait comes in later, in the frame loop, over its own still.
     for (const ULONGLONG until = GetTickCount64() + kFirstFrameWaitMs; !done && !emergency;) {
         Beat();
+        tendArriving(0.0);
         if (!replaceFailed()) {
             if (staticAfterReset()) break;
             ALOG(L"overlay: the graphics device was lost -- exiting so a fresh one starts");
@@ -481,6 +483,7 @@ LiveEnd Appearance::TearDown() {
     // it ends instead, and the launcher starts a parked overlay in its place.
     Watch(watchdog::kLiveMs, L"closing the videos");
     players.clear();
+    arriving.clear();
     parting.clear();
     coming.reset();
     // What the components used -- the volume and brightness control, the machine and media feeds,
@@ -546,6 +549,13 @@ Appearance::Relaid Appearance::relayOut(double t) {
         Beat();
         playsFrom.erase(it->first);
         it = players.erase(it);
+    }
+    // Nor is one that was still being opened waited for any longer.
+    for (auto it = arriving.begin(); it != arriving.end();) {
+        const bool used = std::any_of(targets.begin(), targets.end(),
+                                      [&](const Presenter::Target &x) { return x.wallpaper.id == it->first; });
+        if (!used) Beat();
+        it = used ? std::next(it) : arriving.erase(it);
     }
     held.assign(targets.size(), VideoPlayer::Frame{});
     drawn.assign(targets.size(), Kind::Black);

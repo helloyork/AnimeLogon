@@ -75,37 +75,51 @@ bool HdrVideo::MakeSlots(Source &s) {
     return true;
 }
 
-bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why) {
+bool HdrVideo::Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why) {
     path_ = path;
     device_ = device;
     device_->GetImmediateContext(&context_);
     transfer_ = transfer;
+    crossfadeAsked_ = crossfadeSeconds;
     main_ = std::make_unique<Source>();
     if (!Start(*main_, 0, 0, why)) return false;
+    begun_ = GetTickCount64();
+    within_ = withinMs;
+    opening_ = true;
+    return true;
+}
+
+bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why) {
+    if (!Begin(path, device, crossfadeSeconds, transfer, waitMs, why)) return false;
     // The child is made in some tens of milliseconds, reads the headers and decodes the first frame: some 250 ms
-    // in all, or it ends at once where the card does not decode the stream. Making it is waited for within the
-    // same limit, though Windows may take longer over it while it starts.
-    const ULONGLONG until = GetTickCount64() + waitMs;
-    for (;;) {
-        std::wstring said;
-        const animelogon::video::Host::Step step = main_->host.Open(&said);
-        if (step == animelogon::video::Host::Step::Opened) break;
-        if (step == animelogon::video::Host::Step::Failed) {
-            if (why) *why = said;
-            return false;
-        }
-        if (GetTickCount64() >= until) {
-            if (why)
-                *why = (main_->host.Arriving() ? L"video.exe was still being started after " : L"video.exe said nothing within ") +
-                       std::to_wstring(waitMs) + L" ms";
-            // Not there yet, or stuck so that it would not leave when asked either: let go of now, rather than
-            // waited for again while the screen neither draws nor answers a key. One still being made is ended
-            // once it is there, without having run.
-            main_->host.Stop(0);
-            return false;
-        }
-        Sleep(5);
+    // in all, or it ends at once where the card does not decode the stream.
+    for (Tend(); opening_; Tend()) Sleep(5);
+    if (failed_ && why) *why = failure_;
+    return !failed_;
+}
+
+void HdrVideo::Tend() {
+    if (!opening_) return;
+    std::wstring said;
+    const animelogon::video::Host::Step step = main_->host.Open(&said);
+    if (step == animelogon::video::Host::Step::Waiting) {
+        if (GetTickCount64() - begun_ < within_) return;
+        said = (main_->host.Arriving() ? L"video.exe was still being started after " : L"video.exe said nothing within ") +
+               std::to_wstring(within_) + L" ms";
+        // Not there yet, or stuck so that it would not leave when asked either: let go of now, and not waited
+        // for by the thread that draws the screen and answers its keys. One still being made is ended once it
+        // is there, without having run.
+        main_->host.Stop(0);
+    } else if (step == animelogon::video::Host::Step::Opened && Opened(&said)) {
+        opening_ = false;
+        return;
     }
+    opening_ = false;
+    failed_ = true;
+    failure_ = said;
+}
+
+bool HdrVideo::Opened(std::wstring *why) {
     // After video.exe's word: a card that decodes the video at all draws from what it decodes into.
     UINT support = 0;
     if (FAILED(device_->CheckFormatSupport(DXGI_FORMAT_P010, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)) {
@@ -126,10 +140,12 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
         return false;
     }
     main_->opened = true;
-    ALOG(L"video: %s, %dx%d, %.3f fps, %.3f s, %s by %s in video.exe (%lu), %s, %s range, source peak %.0f nits", path_.c_str(), width_, height_,
-         1.0 / frameSeconds_, duration_, s.codec == ipc::kAv1 ? L"AV1" : L"VP9", s.decoder, main_->host.ProcessId(),
-         transfer_ == VideoPlayer::kHlg ? L"HLG" : L"PQ", fullRange_ ? L"full" : L"limited", peak_);
+    ALOG(L"video: %s, %dx%d, %.3f fps, %.3f s, %s by %s in video.exe (%lu), %s, %s range, source peak %.0f nits, open %llu ms after it was asked for",
+         path_.c_str(), width_, height_, 1.0 / frameSeconds_, duration_, s.codec == ipc::kAv1 ? L"AV1" : L"VP9", s.decoder,
+         main_->host.ProcessId(), transfer_ == VideoPlayer::kHlg ? L"HLG" : L"PQ", fullRange_ ? L"full" : L"limited", peak_,
+         GetTickCount64() - begun_);
     period_ = duration_;
+    const double crossfadeSeconds = crossfadeAsked_;
     if (crossfadeSeconds > 0.0) {
         crossfade_ = duration_ > 0 ? looping::CrossfadeSeconds(crossfadeSeconds, duration_, frameSeconds_) : 0.0;
         if (crossfade_ > 0.0) {
@@ -220,6 +236,8 @@ bool HdrVideo::Latest(Source &s, double t, VideoPlayer::Frame *frame, bool *chan
 bool HdrVideo::FrameAt(double t, VideoPlayer::Frame *frame, bool *changed, bool hold) {
     *changed = false;
     if (!main_ || failed_) return false;
+    Tend();
+    if (opening_ || failed_) return false;
     const DWORD code = main_->host.ExitCode();
     if (code != STILL_ACTIVE) {
         // It loops for ever: whatever ended it, it is over.

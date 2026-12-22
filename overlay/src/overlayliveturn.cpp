@@ -149,6 +149,19 @@ void Appearance::turnTo(double t, bool lit) {
         if (players.emplace(id, player).second) playsFrom[id] = t;
     }
     unplayable.insert(next->unplayable.begin(), next->unplayable.end());
+    // An HDR video video.exe is still opening goes on being opened while a display shows it; one that no
+    // display shows any longer is closed with the videos that went.
+    for (auto it = arriving.begin(); it != arriving.end();) {
+        const bool used = std::any_of(targets.begin(), targets.end(), [&](const Presenter::Target &x) {
+            return x.wallpaper.id == it->first && x.wallpaper.source == plan::Source::Video;
+        });
+        if (used && !players.count(it->first)) {
+            ++it;
+            continue;
+        }
+        parting.push_back(std::move(it->second));
+        it = arriving.erase(it);
+    }
     scenes.Turn(presenter, plan, t);
     Beat();
     webs.Turn(plan);
@@ -207,6 +220,7 @@ void Appearance::turnTo(double t, bool lit) {
     if (!opt.windowed && !sameMusic(musicBefore, firstBefore, plan.music, targets.front().wallpaper)) {
         audio.FadeOut(kFadeSeconds);
         track.clear();
+        soundWaits = false;
         musicDue = plan.music.Plays();
     }
 
@@ -241,6 +255,8 @@ void Appearance::tendTurn(ULONGLONG now, double t) {
         auto c = std::make_shared<Coming>();
         for (const plan::Display &d : plan.displays) c->on.push_back({d.monitorKey, d.themeId, d.rect, d.canvas});
         for (const auto &[id, player] : players) c->playing.insert(id);
+        // One video.exe is still opening is not opened a second time for the coming theme.
+        for (const auto &[id, player] : arriving) c->playing.insert(id);
         c->windowed = opt.windowed;
         c->device = presenter.device();
         c->manager = presenter.videoManager();

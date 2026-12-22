@@ -363,6 +363,34 @@ SERIAL_TEST(VideoDecoderStillBeingMadeHoldsNobody) {
             before = GetTickCount64();
         }
         CHECK(GetTickCount64() - before < 15000);
+        // The same as the thread that draws the screen has it, which does not wait at all: the player is back
+        // with the video opening and has no frame of it, until the time it was given is over. One let go of
+        // while its video is opening is not waited for either.
+        {
+            VideoPlayer gone, player;
+            why.clear();
+            CHECK(gone.BeginHdr(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 60000, &why));
+            CHECK(player.BeginHdr(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 1500, &why));
+            before = GetTickCount64();
+            VideoPlayer::Frame frame;
+            bool changed = false;
+            int looks = 0;
+            VideoPlayer::Arrival state = player.Arrive();
+            for (; state == VideoPlayer::Arrival::Opening && GetTickCount64() - before < 15000; state = player.Arrive(), ++looks) {
+                CHECK(player.hdr() && !player.failed() && !player.width());
+                CHECK(!player.FrameAt(0.0, &frame, &changed));
+                Sleep(10);
+            }
+            const ULONGLONG took = GetTickCount64() - before;
+            if (!looks || took < 1000) std::printf("  the player not waited for: looked at %d time(s), failed after %llu ms\n", looks, took);
+            CHECK(looks > 0 && took >= 1000 && took < 15000);
+            CHECK(state == VideoPlayer::Arrival::Failed && player.failed());
+            if (player.failure().find(L"still being started after 1500 ms") == std::wstring::npos) std::printf("  the player: %ls\n", player.failure().c_str());
+            CHECK(player.failure().find(L"still being started after 1500 ms") != std::wstring::npos);
+            CHECK(gone.Arrive() == VideoPlayer::Arrival::Opening);
+            before = GetTickCount64();
+        }
+        CHECK(GetTickCount64() - before < 15000);
         // All of that while Windows held video.exe: none of them has run.
         CHECK(held.held() && DecodersRunning() == 0);
         held.Release();

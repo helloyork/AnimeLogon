@@ -46,6 +46,17 @@ public:
     // An HDR video's hdr.mp4, in video.exe (hdrvideo.h), waiting up to `waitMs` for its first frame; `transfer`
     // (kPq or kHlg) is what wallpaper.ini says. False with `why`, which says how video.exe ended.
     bool OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
+    // The same without the wait, for the thread that draws the screen: video.exe is started and this returns.
+    // Arrive then says how far it is, and until it is Open the player has no frame, no size and no length.
+    // False with `why` when video.exe could not be started at all.
+    bool BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why);
+    enum class Arrival {
+        Opening,  // video.exe is being made, or has not read the first frame yet
+        Open,
+        Failed,   // it could not, or `withinMs` have passed: failure() says which
+    };
+    // Looks whether video.exe has the video open. Open at once for a player opened by Open or OpenHdr.
+    Arrival Arrive();
     void Close();
     // Waits until the decoder of the end of each time round, which Open starts on a thread of its own, is
     // there too. By the one thread that has the player, before another draws from it.

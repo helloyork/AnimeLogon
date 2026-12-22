@@ -28,21 +28,34 @@ public:
     HdrVideo(const HdrVideo &) = delete;
     HdrVideo &operator=(const HdrVideo &) = delete;
 
-    // Starts video.exe on `path` (an hdr.mp4 LoadWallpaper found administrators-only) and waits up to `waitMs`
-    // for it to be there and to have read the first frame: it is made on a thread of its own (videohost.h
-    // Options::aside), so that this returns within that time however long Windows takes over it, as it may
-    // while it starts. `transfer` is what wallpaper.ini says (VideoPlayer::Frame::hdr), for a stream that does
-    // not say it itself. False with `why`, which says how video.exe ended (ExitMeaning) or that it was not there.
+    // Starts video.exe on `path` (an hdr.mp4 LoadWallpaper found administrators-only) and returns at once: the
+    // video is opening until video.exe is there and has read the first frame, which Arrive and FrameAt look
+    // for, and failed() when it could not, or has not within `withinMs` -- failure() then says how video.exe
+    // ended (ExitMeaning) or that it was not there. video.exe is made on a thread of its own (videohost.h
+    // Options::aside): Windows may take seconds over it while it starts, and whoever draws the screen shows
+    // something else meanwhile. `transfer` is what wallpaper.ini says (VideoPlayer::Frame::hdr), for a stream
+    // that does not say it itself. False with `why` when video.exe could not be started at all.
+    bool Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why);
+    // Begin, and waits until the video is open or has failed, which it has after `waitMs` at the latest. False
+    // with `why`.
     bool Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
-    // As VideoPlayer::FrameAt. Copies what the children have handed over since, on the calling thread's
-    // immediate context: the thread that draws.
+    // As VideoPlayer::FrameAt; false while the video is opening. Copies what the children have handed over
+    // since, on the calling thread's immediate context: the thread that draws.
     bool FrameAt(double t, VideoPlayer::Frame *frame, bool *changed, bool hold);
 
+    // The size, the frame rate and the lengths are known once it is open.
     int width() const { return width_; }
     int height() const { return height_; }
     double frameSeconds() const { return frameSeconds_; }
     double durationSeconds() const { return duration_; }
     double crossfadeSeconds() const { return crossfade_; }
+    // Looks whether video.exe has the video open by now, as FrameAt does: true while it is still opening.
+    bool Arrive() {
+        Tend();
+        return opening_;
+    }
+    // Whether it has been open: one that failed before that never had a picture.
+    bool opened() const { return main_ && main_->opened; }
     bool failed() const { return failed_; }
     std::wstring failure() const { return failure_; }
 
@@ -70,6 +83,12 @@ private:
     };
 
     bool Start(Source &s, double from, double to, std::wstring *why);
+    // While it is opening: looks whether video.exe has the video open, and makes of it what Opened does, or
+    // gives it up as failed.
+    void Tend();
+    // What follows video.exe's word that it has the video: the stream it read, the frames' textures, and the
+    // child for the end of each time round. False with `why`.
+    bool Opened(std::wstring *why);
     bool MakeSlots(Source &s);
     // Takes what the child has handed over into free slots.
     void Take(Source &s);
@@ -81,6 +100,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     std::unique_ptr<Source> main_, tail_;
     bool tailReady_ = false;
+    // Begin's: whether video.exe is still awaited, since when and for how long at most, and the crossfade
+    // asked for, which is settled once the video's length is known.
+    bool opening_ = false;
+    ULONGLONG begun_ = 0;
+    DWORD within_ = 0;
+    double crossfadeAsked_ = 0;
     int width_ = 0, height_ = 0;
     double frameSeconds_ = 1.0 / 30.0, duration_ = 0, crossfade_ = 0;
     double period_ = 0;  // a time round; 0 until known, when the file does not say how long it is

@@ -32,25 +32,42 @@ plan::Plan WindowedPlan(plan::Plan plan) {
 bool HasVideo(const plan::Wallpaper &w) {
     return w.source == plan::Source::Video || (w.source == plan::Source::Scene && !w.videoPath.empty());
 }
+namespace {
+
+// How long a screen that is up goes on showing an HDR video's still while video.exe has not opened the video
+// (Appearance::arriving). Nothing waits meanwhile, so this is only how late the video may still come in: while
+// Windows starts, video.exe's sandbox alone can take several seconds to make. Past it something is wrong, and
+// this machine's SDR copy of the video plays, where there is one.
+constexpr DWORD kHdrArriveMs = 20000;
+
+// In place of an HDR video video.exe cannot play -- `why` -- this machine's SDR copy of it, fallback.mp4, where
+// there is one. Failing that, the caller shows the still or the built-in wallpaper (plan::ShowBuiltInInstead).
+bool OpenSdrCopy(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *device, IMFDXGIDeviceManager *manager,
+                 const std::wstring &why) {
+    if (!w.fallbackVideo.empty() && player.Open(w.fallbackVideo, device, manager, w.crossfade)) {
+        ALOG(L"overlay: HDR video %s cannot be played here (%s) -- playing this machine's SDR copy of it", w.id.c_str(), why.c_str());
+        return true;
+    }
+    ALOG(L"overlay: HDR video %s cannot be played here (%s)%s", w.id.c_str(), why.c_str(),
+         w.fallbackVideo.empty() ? L", and this machine has no SDR copy of it" : L", nor can this machine's SDR copy of it");
+    return false;
+}
+
+}  // namespace
+
 // An HDR video is played by video.exe; where it cannot be -- no hardware decoder for it, no FFmpeg, a crash --
-// this machine's SDR copy, fallback.mp4, is played instead when there is one. Failing both, the caller shows
-// the still or the built-in wallpaper (plan::ShowBuiltInInstead).
+// this machine's SDR copy is played instead (OpenSdrCopy). This waits for video.exe, so it is for a thread
+// nothing else waits for: a theme made ready for a screen that is up. The thread that draws the screen does
+// not wait (Appearance::openPlayers).
 bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
     const bool scene = w.source == plan::Source::Scene;
     if (!scene && w.hdr) {
         // video.exe is there and has read the file's headers and its first frame in some 250 ms. Past this
-        // something is wrong, or Windows, still starting, has not made it yet: the screen waits no longer for
-        // either, and shows the SDR copy or the still this time.
+        // something is wrong.
         constexpr DWORD kHdrOpenMs = 3000;
         std::wstring why;
         if (player.OpenHdr(w.path, device, w.crossfade, w.hdr, kHdrOpenMs, &why)) return true;
-        if (!w.fallbackVideo.empty() && player.Open(w.fallbackVideo, device, manager, w.crossfade)) {
-            ALOG(L"overlay: HDR video %s cannot be played here (%s) -- playing this machine's SDR copy of it", w.id.c_str(), why.c_str());
-            return true;
-        }
-        ALOG(L"overlay: HDR video %s cannot be played here (%s)%s", w.id.c_str(), why.c_str(),
-             w.fallbackVideo.empty() ? L", and this machine has no SDR copy of it" : L", nor can this machine's SDR copy of it");
-        return false;
+        return OpenSdrCopy(player, w, device, manager, why);
     }
     return player.Open(scene ? w.videoPath : w.path, device, manager, scene ? 0.0 : w.crossfade);
 }
@@ -99,7 +116,8 @@ double Appearance::startOf(const std::wstring &id) {
 }
 
 bool Appearance::wantsPlayer(const plan::Wallpaper &w) {
-    return HasVideo(w) && !(w.source == plan::Source::Scene && scenes.Static(w.id)) && !players.count(w.id) && !unplayable.count(w.id);
+    return HasVideo(w) && !(w.source == plan::Source::Scene && scenes.Static(w.id)) && !players.count(w.id) && !arriving.count(w.id) &&
+           !unplayable.count(w.id);
 }
 
 void Appearance::openPlayers() {
@@ -108,13 +126,93 @@ void Appearance::openPlayers() {
         if (!wantsPlayer(w)) continue;
         Beat();  // opening reads the first frame, which a stuck decoder may never hand over
         auto player = std::make_shared<VideoPlayer>();
-        if (OpenVideo(*player, w, presenter.device(), presenter.videoManager())) {
+        bool opened = false;
+        if (w.source == plan::Source::Video && w.hdr) {
+            // An HDR video's video.exe is started and not waited for: this thread draws the screen and answers
+            // its keys. The video is one of `players` once it is open (tendArriving), and its still, read
+            // meanwhile, is what its displays show if the screen comes up before that (compose).
+            std::wstring why;
+            if (player->BeginHdr(w.path, presenter.device(), w.crossfade, w.hdr, kHdrArriveMs, &why)) {
+                arriving[w.id] = player;
+                if (!w.hdrStill.empty()) {
+                    stoodFor.insert(w.id);
+                    presenter.RequestImage(w.hdrStill, w.hdrStill, w.coverGain, w.coverOffset);
+                }
+                continue;
+            }
+            opened = OpenSdrCopy(*player, w, presenter.device(), presenter.videoManager(), why);
+        } else {
+            opened = OpenVideo(*player, w, presenter.device(), presenter.videoManager());
+        }
+        if (opened) {
             players[w.id] = player;
         } else {
             ALOG(L"overlay: %s could not be opened", w.id.c_str());
             unplayable.insert(w.id);
         }
     }
+}
+
+// The HDR videos video.exe was still opening when last looked at. One that is open plays from here on: `t`, on
+// the videos' clock, is where it begins, and its sound track begins with it. One video.exe cannot play gives
+// way as one that does not open does: to this machine's SDR copy of it, or to its still.
+void Appearance::tendArriving(double t) {
+    if (emergency) return;
+    for (auto it = arriving.begin(); it != arriving.end();) {
+        const VideoPlayer::Arrival state = it->second->Arrive();
+        if (state == VideoPlayer::Arrival::Opening) {
+            ++it;
+            continue;
+        }
+        const std::wstring id = it->first;
+        std::shared_ptr<VideoPlayer> player = std::move(it->second);
+        it = arriving.erase(it);
+        const auto shows = std::find_if(targets.begin(), targets.end(), [&](const auto &x) { return x.wallpaper.id == id; });
+        if (shows == targets.end()) continue;
+        const bool sounds = soundWaits && id == targets.front().wallpaper.id;
+        if (sounds) soundWaits = false;
+        bool plays = state == VideoPlayer::Arrival::Open;
+        if (plays) {
+            // Whether a display has shown its still meanwhile: a video's display is drawn as a wallpaper only then.
+            bool stood = false;
+            for (size_t i = 0; i < targets.size() && i < drawn.size(); ++i)
+                stood = stood || (targets[i].wallpaper.id == id && drawn[i] == Kind::Wallpaper);
+            ALOG(L"overlay: HDR video %s is open%s", id.c_str(),
+                 stood ? L" -- it takes the place of its still, which the screen showed meanwhile" : L", before the screen showed its still");
+        } else {
+            const std::wstring why = player->failure();
+            const plan::Wallpaper w = shows->wallpaper;  // fallBack changes the target's
+            Beat();                                      // opening the copy reads its first frame
+            player = std::make_shared<VideoPlayer>();
+            plays = OpenSdrCopy(*player, w, presenter.device(), presenter.videoManager(), why);
+            if (!plays) {
+                unplayable.insert(id);
+                fallBack(id, why);
+            }
+        }
+        if (!plays) continue;
+        players[id] = std::move(player);
+        playsFrom[id] = t;
+        // The sound track that waited for its picture comes in as another theme's music does: on the next turn
+        // of the frame loop, from where the picture is.
+        if (sounds) musicDue = true;
+    }
+    // A still stands for its video until a frame of the video itself is on every display that shows it -- the
+    // first may be a moment behind video.exe's word, or the SDR copy's opening -- and is let go of then. So is
+    // one whose video no display shows as a video any longer.
+    bool letGo = false;
+    for (auto it = stoodFor.begin(); it != stoodFor.end();) {
+        bool stands = arriving.count(*it) > 0;
+        for (size_t i = 0; !stands && i < targets.size() && i < drawn.size(); ++i)
+            stands = targets[i].wallpaper.id == *it && targets[i].wallpaper.source == plan::Source::Video && drawn[i] != Kind::Video;
+        if (stands) {
+            ++it;
+            continue;
+        }
+        it = stoodFor.erase(it);
+        letGo = true;
+    }
+    if (letGo) requestImages();
 }
 
 void Appearance::replaceUnplayable() {
@@ -140,6 +238,11 @@ std::set<std::wstring> Appearance::requestImagesOf(const std::vector<Presenter::
         if (t.wallpaper.source == plan::Source::Image && !t.wallpaper.hdrPath.empty() && images.insert(t.wallpaper.hdrPath).second &&
             presenter.MayShowHdr(of))
             presenter.RequestHdr(t.wallpaper.hdrPath);
+    // The still of an HDR video video.exe is still opening, which its displays show until the video is there.
+    for (const Presenter::Target &t : of)
+        if (t.wallpaper.source == plan::Source::Video && !t.wallpaper.hdrStill.empty() && stoodFor.count(t.wallpaper.id) &&
+            images.insert(t.wallpaper.hdrStill).second)
+            presenter.RequestImage(t.wallpaper.hdrStill, t.wallpaper.hdrStill, t.wallpaper.coverGain, t.wallpaper.coverOffset);
     for (const Presenter::Target &t : of)
         for (const plan::Layer &l : t.wallpaper.layers)
             if (!l.shape.empty() && images.insert(l.shape).second) presenter.RequestShape(l);
@@ -194,8 +297,12 @@ std::vector<Presenter::Picture> Appearance::compose(double t, bool *ready, bool 
                 if (fresh) *changed = true;
                 if (fresh && moved) *moved = true;
                 if (fresh && i == 0 && firstFresh) *firstFresh = true;
-            } else if (it != players.end()) {
+            } else if (it != players.end() || arriving.count(w.id)) {
+                // No frame yet. An HDR video video.exe is still opening is waited for as any wallpaper is; a
+                // screen that comes up before it is there shows its still, drawn where the video will be, in
+                // whose place the video comes with its first frame (tendArriving).
                 *ready = false;
+                if (stoodFor.count(w.id) && presenter.ImageStatus(w.hdrStill) == Presenter::ImageState::Ready) p.kind = Kind::Wallpaper;
             }
             break;
         }
@@ -267,7 +374,12 @@ animelogon::scene::Inputs Appearance::sceneInputsAt(double t) {
 // The plan's background music, a sound track from `position` seconds, where its video is.
 void Appearance::startMusic(double position) {
     const plan::Wallpaper &first = targets.front().wallpaper;
-    if (plan.music.soundTrack && first.source == plan::Source::Web) {
+    soundWaits = false;
+    if (plan.music.soundTrack && first.source == plan::Source::Video && arriving.count(first.id)) {
+        // The sound track of an HDR video video.exe is still opening: it has no picture yet, and no length to
+        // loop at. It begins when the picture does (tendArriving), or not at all if only the still is shown.
+        soundWaits = !first.audioPath.empty();
+    } else if (plan.music.soundTrack && first.source == plan::Source::Web) {
         // The page's own sound, as it makes it.
         if (webs.Sounds(first.id)) {
             const std::wstring id = first.id;

@@ -119,6 +119,8 @@ Appearance::Flow Appearance::Turn() {
     double t = pictureClock, played = 0.0;
     if (audio.TrackClock(&played)) t = follow.At(pictureClock, startOf(track) + played);
     else follow.Let();
+    // An HDR video that video.exe has opened since the last turn begins here, and its sound track with it.
+    if (!done) tendArriving(t);
     // Another theme's music comes in where its picture is, after the one before has faded out.
     if (musicDue && !hushed && !g_overlay.woke && !emergency && !audio.Sounding()) {
         musicDue = false;

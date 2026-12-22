@@ -69,6 +69,20 @@ bool VideoPlayer::OpenHdr(const std::wstring &path, ID3D11Device *device, double
     return true;
 }
 
+bool VideoPlayer::BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs,
+                           std::wstring *why) {
+    Close();
+    auto hdr = std::make_unique<HdrVideo>();
+    if (!hdr->Begin(path, device, crossfadeSeconds, transfer, withinMs, why)) return false;
+    hdr_ = std::move(hdr);
+    return true;
+}
+
+VideoPlayer::Arrival VideoPlayer::Arrive() {
+    if (!hdr_) return failed() ? Arrival::Failed : Arrival::Open;
+    return hdr_->Arrive() ? Arrival::Opening : hdr_->opened() ? Arrival::Open : Arrival::Failed;
+}
+
 int VideoPlayer::width() const { return hdr_ ? hdr_->width() : displayW_; }
 int VideoPlayer::height() const { return hdr_ ? hdr_->height() : displayH_; }
 double VideoPlayer::frameSeconds() const { return hdr_ ? hdr_->frameSeconds() : frameSeconds_; }

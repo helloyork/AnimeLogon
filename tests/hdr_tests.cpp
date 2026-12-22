@@ -376,6 +376,117 @@ TEST(AnHdrVideoThatCannotPlayGivesWayToItsStillThenToTheBuiltInWallpaper) {
     CHECK(plan::StillOf(sdr).path == L"x\\hdr.mp4");
 }
 
+// A lock screen that is up before video.exe has opened an HDR video shows the video's still in its place, drawn
+// where the video will be. Without a still there is nothing of the video to draw yet.
+TEST(AnHdrVideoNotOpenYetIsDrawnAsItsStill) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                      &device, nullptr, &context)));
+    if (!device) return;
+    // The still: red in its left half, blue in its right.
+    std::vector<uint8_t> bgra(64 * 36 * 4, 255);
+    for (size_t i = 0; i < 64 * 36; ++i) {
+        const bool left = i % 64 < 32;
+        bgra[i * 4] = left ? 0 : 255;
+        bgra[i * 4 + 1] = 0;
+        bgra[i * 4 + 2] = left ? 255 : 0;
+    }
+    const std::wstring still = TempDir() + L"\\animelogon-hdr-still-" + RandomHex(6) + L".bmp";
+    CHECK(Write(still, bitmap::Build(64, 36, bgra.data(), bgra.size())));
+    Presenter presenter;
+    CHECK(presenter.UseDevice(device.Get()));
+    Presenter::Target t;
+    t.rect = t.canvas = {0, 0, 64, 36};
+    t.wallpaper.source = plan::Source::Video;
+    t.wallpaper.id = L"0123456789abcdef";
+    t.wallpaper.path = L"x\\hdr.mp4";
+    t.wallpaper.hdr = 1;
+    t.wallpaper.hdrStill = still;
+    presenter.SetTargets({t});
+    presenter.RequestImage(still, still, t.wallpaper.coverGain, t.wallpaper.coverOffset);
+    for (int i = 0; i < 5000 && presenter.ImageStatus(still) == Presenter::ImageState::Reading; ++i) Sleep(1);
+    CHECK(presenter.ImageStatus(still) == Presenter::ImageState::Ready);
+    // What the display shows at a quarter and at three quarters of its width, half way down.
+    const auto drawn = [&](uint32_t *left, uint32_t *right) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 64;
+        d.Height = 36;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> to, staging;
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &to)));
+        Presenter::Picture p;
+        p.kind = Presenter::Picture::Kind::Wallpaper;
+        CHECK(presenter.Draw(0, p, 0.0f, to.Get()));
+        d.BindFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging)));
+        context->CopyResource(staging.Get(), to.Get());
+        CHECK(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)));
+        const uint32_t *row = (const uint32_t *)((const uint8_t *)map.pData + 18 * map.RowPitch);
+        *left = row[16] & 0xFFFFFF;
+        *right = row[48] & 0xFFFFFF;
+        context->Unmap(staging.Get(), 0);
+    };
+    uint32_t left = 0, right = 0;
+    drawn(&left, &right);
+    if (left != 0xFF0000 || right != 0x0000FF) std::printf("  its still: %06x, %06x\n", left, right);
+    CHECK(left == 0xFF0000 && right == 0x0000FF);
+    Presenter::Target bare = t;
+    bare.wallpaper.hdrStill.clear();
+    presenter.SetTargets({bare});
+    drawn(&left, &right);
+    CHECK(left == 0 && right == 0);
+    presenter.KeepImages({});
+    DeleteFileW(still.c_str());
+}
+
+// The thread that draws the lock screen does not wait for video.exe: the player is back with the video opening,
+// of which it has neither a size nor a frame, and has both once video.exe has read the first frame -- where the
+// graphics card decodes the clip; elsewhere it says why not.
+TEST(AnHdrVideoNotWaitedForIsThereOnceVideoExeHasOpenedIt) {
+    if (!SandboxHere()) return;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComPtr<ID3D11Device> device;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    const Staged &s = Remuxed(L"vp9-10bit.webm");
+    if (s.ok && SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels,
+                                            (UINT)std::size(levels), D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        VideoPlayer player;
+        std::wstring why;
+        const ULONGLONG began = GetTickCount64();
+        CHECK(player.BeginHdr(s.path, device.Get(), 0.0, VideoPlayer::kPq, 20000, &why));
+        const ULONGLONG back = GetTickCount64() - began;
+        int looks = 0;
+        VideoPlayer::Arrival state = player.Arrive();
+        for (; state == VideoPlayer::Arrival::Opening && GetTickCount64() - began < 30000; state = player.Arrive(), ++looks) {
+            CHECK(player.hdr() && !player.failed() && !player.width() && !player.height());
+            Sleep(2);
+        }
+        const ULONGLONG open = GetTickCount64() - began;
+        CHECK(state != VideoPlayer::Arrival::Opening);
+        if (state == VideoPlayer::Arrival::Open) {
+            CHECK(!player.failed() && player.width() == 320 && player.height() == 180 && player.frameSeconds() > 0);
+            VideoPlayer::Frame f;
+            bool changed = false, shown = false;
+            for (const ULONGLONG until = GetTickCount64() + 5000; !(shown = player.FrameAt(0.0, &f, &changed, false)) && GetTickCount64() < until;)
+                Sleep(2);
+            CHECK(shown && f.hdr == VideoPlayer::kPq && f.luma && f.chroma);
+            std::printf("  back in %llu ms, open %llu ms after it was asked for, looked at %d time(s) meanwhile, its first frame %llu ms after\n", back,
+                        open, looks, GetTickCount64() - began);
+        } else {
+            CHECK(player.failed() && !player.failure().empty());
+            std::printf("  skipped the frames: %ls\n", player.failure().c_str());
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The clips' frames as the lock screen draws them, where the graphics card decodes them: on an SDR display tone mapped
 // into SDR white (a picture, neither black nor all white), and on an HDR display brighter than SDR white where the
 // source is. And a loop crossfades, the end of each time round played by a second video.exe.

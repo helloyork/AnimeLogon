@@ -524,6 +524,13 @@ const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, anim
         *fit = target.wallpaper.fit;
         return &it->second.texture;
     }
+    case plan::Source::Video: {
+        // An HDR video that is not open yet: its still (plan::Wallpaper::hdrStill), which lies as the video does.
+        const auto it = target.wallpaper.hdrStill.empty() ? images_.end() : images_.find(target.wallpaper.hdrStill);
+        if (it == images_.end() || !it->second.texture.view) return nullptr;
+        *fit = target.wallpaper.fit;
+        return &it->second.texture;
+    }
     case plan::Source::Gradient:
         // A column as tall as the canvas, stretched across it: what every fit makes of a
         // picture the canvas's own size.

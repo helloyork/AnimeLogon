@@ -126,6 +126,7 @@ private:
     double startOf(const std::wstring &id);
     bool wantsPlayer(const plan::Wallpaper &w);
     void openPlayers();
+    void tendArriving(double t);
     void replaceUnplayable();
     std::set<std::wstring> requestImagesOf(const std::vector<Presenter::Target> &of);
     void requestImages();
@@ -215,6 +216,14 @@ private:
     // Videos by wallpaper id, each opened once however many displays show it.
     std::map<std::wstring, std::shared_ptr<VideoPlayer>> players;
     std::set<std::wstring> unplayable;
+    // HDR videos video.exe is still opening, by wallpaper id: not waited for, so that the screen is up and
+    // answers meanwhile. Each becomes one of `players` when it is open, or gives way to this machine's SDR copy
+    // of it or to its still (tendArriving). `stoodFor`: those whose still is read and shown in their place,
+    // from when video.exe is started until a frame of the video itself has been drawn. `soundWaits`: the
+    // sound track is such a video's, and begins with its picture.
+    std::map<std::wstring, std::shared_ptr<VideoPlayer>> arriving;
+    std::set<std::wstring> stoodFor;
+    bool soundWaits = false;
     // Where on the videos' clock one starts that came while the screen was up; the others start at 0.
     std::map<std::wstring, double> playsFrom;
 
