@@ -24,6 +24,12 @@ namespace animelogon::scenegraph {
 // The format Write() writes. Parse() also reads format 2, which is format 3 without what came with it (the
 // scene's length, clips, automatic eases, additive keys and keys driven by data): read as 3, it means the same.
 constexpr int kFormat = 3;
+// The format of a scene that says how bright something is past SDR white (`hdr`, Brightest): format 3 with that.
+// Write() writes it only for such a scene, so that AnimeLogon 1.4 and earlier, which read format 3 at most, call
+// it a scene for a newer AnimeLogon; every other scene stays format 3. Parse() reads 2, 3 and 4 alike.
+constexpr int kHighlightFormat = 4;
+// The most a node's `hdr` may say: twenty times SDR white, some 4000 nits at BT.2408's reference white.
+constexpr double kMaxHdr = 20;
 constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxAttached = 4, kMaxEffectsPerNode = 8, kMaxEffects = 32;
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 64;
@@ -211,17 +217,19 @@ struct Document {
     std::vector<Motion> camera;
     std::vector<Node> nodes;
     Greeting greeting;
-    xml::Element xml;  // as read, but with format="3" whatever format it was read as
+    xml::Element xml;  // as read, but with format="3" (or "4", kHighlightFormat) whatever format it was read as
     const Asset *FindAsset(std::wstring_view id) const;
     const Setting *FindSetting(std::wstring_view id) const;
     const Clip *FindClip(std::wstring_view id) const;
 };
 
-// `newer` is set when the text is refused only because its format is newer than kFormat, so the settings app
+// `newer` is set when the text is refused only because its format is newer than kHighlightFormat, so the settings app
 // can say that this scene needs a newer AnimeLogon.
 bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why, bool *newer = nullptr);
-// The canonical text of the document as parsed, always as format 3.
+// The canonical text of the document as parsed: as format 3, or 4 when anything in it says `hdr`.
 std::string Write(const Document &document);
+// Whether anything in a scene's text says how bright it is past SDR white: a node's `hdr`, or a motion of it.
+bool SaysHdr(const xml::Element &scene);
 // Each asset file as written in the package, and the name it has in the library, in a stable order.
 std::vector<std::pair<std::wstring, std::wstring>> StoredNames(const Document &document);
 // The document as it is kept in the library: file names replaced by their stored names.
@@ -420,6 +428,12 @@ bool PlacesByScreen(const Document &document);
 // Whether an effect changes from frame to frame by itself: a built-in one that animates (bend, grain
 // and the like), or an author's shader, which can read the time and the inputs.
 bool EffectMoves(const Effect &effect);
+// How bright the scene's light can be, as a multiple of SDR white: 1 for one whose nodes all leave `hdr` at 1,
+// which is drawn as every scene was before it (eight bits a colour, nothing past white). Each node's `hdr` at
+// its highest -- as written, as a setting can make it, as its motions can take it -- times that of the groups
+// it is in, at most kMaxHdr. A display that shows less is given it brought within its range (BT.2390), so this
+// is where the range it is brought from ends. `values` are the user's; those not given are the defaults.
+double Brightest(const Document &document, const Values &values = {});
 // Whether the scene can follow the sound playing: it drives something by audio.*, shows something
 // on a condition about it, or has a shader, which can read it.
 bool ReadsSound(const Document &document);

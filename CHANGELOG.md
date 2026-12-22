@@ -32,6 +32,7 @@ Changes merged into the develop branch for the next release.
 
 ### For creators
 
+- Scenes can have HDR highlights. `hdr` on a layer, fill, emitter or group, from 1 to 20, makes its light that many times as bright as SDR white on a display in HDR, and can move and be a setting; displays in SDR, the settings app and the still picture bring the scene's brightest to white. In the Editor it is HDR brightness, under a layer's Advanced properties. A scene that uses it is format 4, which needs this version of AnimeLogon or later to be imported; a scene without it is drawn exactly as before.
 - The documentation for making plug-ins (the `animelogon-plugins` skill and the plug-in references) has been removed. Installing and using plug-ins does not change.
 - Components have four more limits, which a normal component comes nowhere near. One `calc()`, `min()`, `max()` or `clamp()` nests at most 32 deep and holds at most 256 values; `color-mix()` nests at most 8 deep; one expression chains at most 256 operations one after another (`a + b + c + …`), and a longer one is written as shorter runs, each in parentheses: `(a + b + …) + (c + d + …)`. A component past these is refused with the line that goes past them. And working one length out takes at most 1024 steps, which only font sizes written as several `em` of the one above, level after level under a font size that is a `min()`, `max()` or `clamp()`, add up to: such a value is left out, and the property keeps what it inherits.
 

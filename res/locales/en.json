@@ -1928,6 +1928,8 @@
   "param.node.opacity.detail": "The opacity of the whole layer.",
   "param.node.blend": "Blend mode",
   "param.node.blend.detail": "How the layer is combined with what is below it.",
+  "param.node.hdr": "HDR brightness",
+  "param.node.hdr.detail": "On an HDR display, its brightness as a multiple of SDR white.",
   "param.node.depth": "Parallax",
   "param.node.depth.detail": "How far it moves with the camera: 0% not at all, 100% fully.",
   "param.fill.color": "Color",

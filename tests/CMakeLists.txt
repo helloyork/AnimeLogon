@@ -430,6 +430,9 @@ target_sources(animelogon_tests PRIVATE hdr_tests.cpp ${PROJECT_SOURCE_DIR}/conf
 # HDR videos brought in by the settings app: their frames seen on an SDR display, staging one, the elevated helper
 # adding what this machine made to an entry installed without it, and the theme package round trip.
 target_sources(animelogon_tests PRIVATE hdrimport_tests.cpp)
+# Highlights in scenes: the `hdr` attribute and format 4, a scene with them drawn in half floats while every other stays
+# in eight bits, and their light brought within an SDR output, onto each display and into a still.
+target_sources(animelogon_tests PRIVATE scenelight_tests.cpp)
 # HDR stills: image.dds, telling HDR pictures from SDR ones, the package form, and the elevated side's checks.
 target_sources(animelogon_tests PRIVATE hdrstill_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)

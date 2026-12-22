@@ -80,6 +80,10 @@ const std::map<std::wstring, std::wstring> kAbout = {
                     L"light); more contrast (`overlay` `soft-light` `hard-light` `vivid-light` `linear-light`); the difference "
                     L"(`difference` `exclusion`); or one part of the colour (`hue` `saturation` `color` `luminosity`). All but `normal`, "
                     L"`add`, `screen` and `multiply` read what is below: see [Blend modes](scene-format.md#blend-modes)."},
+    {L"node.hdr", L"How bright its light is on an HDR display, as a multiple of SDR white: its white shows that many times as "
+                  L"bright, its other colours brighter alike. 1 is as on any display. A display that shows less, an SDR one too, "
+                  L"brings the scene's brightest within its own, which leaves the rest a little darker near white. In a group the "
+                  L"group's multiplies its children's. A scene that uses it is format 4. See [HDR highlights](scene-format.md#hdr-highlights)."},
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
     {L"node.attach", L"The layer with a rig it goes with: `layer/bone`, with one of its bones, as a thing that is worn; `layer`, with "
