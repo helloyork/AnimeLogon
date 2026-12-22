@@ -559,6 +559,8 @@ Appearance::Relaid Appearance::relayOut(double t) {
     }
     held.assign(targets.size(), VideoPlayer::Frame{});
     drawn.assign(targets.size(), Kind::Black);
+    // The new windows begin with what each display shows from now on: no still goes on fading out on them.
+    stillFades.clear();
     Beat();
     if (!presenter.CreateWindows(targets, kWindowClass, instance, true)) {
         if (presenter.DeviceLost()) return Relaid::DeviceLost;

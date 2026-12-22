@@ -181,6 +181,10 @@ public:
         Kind kind = Kind::Black;
         const VideoPlayer::Frame *frame = nullptr;
         int videoW = 0, videoH = 0;
+        // A video whose still (plan::Wallpaper::hdrStill) the display showed while the video was being opened: how
+        // much of the still lies over `frame`, where the frame lies -- 1 hides the frame, and it fades out to 0, the
+        // frame alone (stillfade.h). Under the components, and blurred as the frame is.
+        float stillOver = 0.0f;
         ID3D11ShaderResourceView *scene = nullptr;
         int sceneW = 0, sceneH = 0;
         // The frame is the whole canvas's picture already, drawn as the theme's fit and focal point say.

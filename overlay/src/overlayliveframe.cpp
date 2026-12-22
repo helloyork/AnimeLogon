@@ -180,6 +180,8 @@ Appearance::Flow Appearance::Turn() {
             ALOG(L"rotation: the display went dark %.0f ms after the theme came up -- the picture before is gone with it",
                  (PreciseSeconds() - turnedAt) * 1000.0);
         }
+        // Nor a video's still fade out over it: the video is there alone when the display is lit again.
+        stillFades.clear();
         if (!parting.empty()) parting.pop_back();
         scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
         plugins.Tick(false, onGlass);
@@ -482,8 +484,12 @@ Appearance::Flow Appearance::Draw(double shownAt, double t, bool lit, bool compo
     // anything else does not move it on (videocap.h).
     bool ready = true, changed = false, firstFresh = false, moved = false;
     const bool videoOpen = g_overlay.woke || videoPace.Open(fpsCap, t);
+    // The still of an HDR video that came in while the screen was up fades out over it, a step with every
+    // picture: drawn for every frame of the display until it is gone, whatever the video's own rate.
+    fadeStills(shownAt);
     const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, &firstFresh, !videoOpen, &moved);
     if (moved) videoPace.Shown(fpsCap, t);
+    if (!stillFades.empty()) fresh = true;
     // Components moving on their own are drawn once a step of the fastest cap among them.
     const int componentRate = withComponents ? layer.MotionRate() : animelogon::kFpsStill;
     // The picture of the theme that gave way, over the new one: whole until that is all there, its

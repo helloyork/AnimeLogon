@@ -32,6 +32,7 @@
 #include "plan.h"
 #include "player.h"
 #include "scratch.h"
+#include "stillfade.h"
 #include "store.h"
 
 using Microsoft::WRL::ComPtr;
@@ -446,6 +447,170 @@ TEST(AnHdrVideoNotOpenYetIsDrawnAsItsStill) {
     DeleteFileW(still.c_str());
 }
 
+// The still does not give way to the video with a cut: it fades out over the video's first frames, in steps of the
+// pictures the screen draws. All of it shows with the first picture, none after stillfade::kSeconds of them; a picture
+// that came late moves it on by no more than it may, and it never comes back.
+TEST(TheStillOfAnHdrVideoFadesOutInSteps) {
+    stillfade::Fade fade;
+    fade.at = 10.0;  // its first picture is first seen at 10 s
+    CHECK(stillfade::Shows(fade) == 1.0f && !stillfade::Over(fade));
+    float before = 1.0f;
+    int pictures = 0;
+    for (double at = 10.0 + 1.0 / 60; !stillfade::Over(fade) && pictures < 1000; at += 1.0 / 60, ++pictures) {
+        stillfade::Step(&fade, at, 0.05);
+        const float shows = stillfade::Shows(fade);
+        CHECK(shows <= before && shows >= 0.0f);
+        before = shows;
+    }
+    // 0.4 s of a display at 60 Hz, give or take the rounding of its sum.
+    if (pictures < 24 || pictures > 25) std::printf("  faded out in %d pictures\n", pictures);
+    CHECK(pictures >= 24 && pictures <= 25 && stillfade::Shows(fade) == 0.0f);
+
+    // Half of it, half way.
+    fade = {};
+    fade.at = 0.0;
+    for (int i = 1; i <= 4; ++i) stillfade::Step(&fade, 0.05 * i, 1.0);
+    CHECK(std::fabs(stillfade::Shows(fade) - 0.5f) < 1e-4f && !stillfade::Over(fade));
+    // Eased: slower at its ends than in the middle.
+    stillfade::Fade early, middle;
+    early.at = middle.at = 0.0;
+    stillfade::Step(&early, 0.04, 1.0);
+    for (int i = 1; i <= 5; ++i) stillfade::Step(&middle, 0.04 * i, 1.0);
+    const float atFirst = 1.0f - stillfade::Shows(early), halfWay = stillfade::Shows(middle);
+    stillfade::Step(&middle, 0.04 * 6, 1.0);
+    CHECK(atFirst > 0.0f && atFirst < halfWay - stillfade::Shows(middle));
+
+    // A picture a second late: on by the most one picture may move it, not to its end.
+    fade = {};
+    fade.at = 0.0;
+    stillfade::Step(&fade, 1.0, 0.05);
+    CHECK(!stillfade::Over(fade) && fade.faded == 0.05 && stillfade::Shows(fade) > 0.9f);
+    // A clock that reads earlier than before does not bring the still back.
+    stillfade::Step(&fade, 0.5, 0.05);
+    CHECK(fade.faded == 0.05 && fade.at == 0.5);
+    // One begun before any picture was timed is whole with the first that is.
+    fade = {};
+    stillfade::Step(&fade, 123.0, 0.05);
+    CHECK(fade.faded == 0.0 && fade.at == 123.0 && stillfade::Shows(fade) == 1.0f);
+}
+
+// What the display shows meanwhile: the video's frame with as much of the still over it as has not faded out, where
+// the frame lies. Without the still on the device, the frame alone.
+TEST(AStillFadingOutIsDrawnOverItsVideosFrame) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                      &device, nullptr, &context)));
+    if (!device) return;
+    // The still: red in its left half, blue in its right.
+    std::vector<uint8_t> bgra(64 * 36 * 4, 255);
+    for (size_t i = 0; i < 64 * 36; ++i) {
+        const bool left = i % 64 < 32;
+        bgra[i * 4] = left ? 0 : 255;
+        bgra[i * 4 + 1] = 0;
+        bgra[i * 4 + 2] = left ? 255 : 0;
+    }
+    const std::wstring still = TempDir() + L"\\animelogon-hdr-fade-" + RandomHex(6) + L".bmp";
+    CHECK(Write(still, bitmap::Build(64, 36, bgra.data(), bgra.size())));
+    // A frame of the video: white, in NV12's two planes at limited range.
+    const auto plane = [&](DXGI_FORMAT format, UINT width, UINT height, UINT bytesPerPixel, uint8_t value, ComPtr<ID3D11ShaderResourceView> *view) {
+        const std::vector<uint8_t> bytes((size_t)width * height * bytesPerPixel, value);
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = width;
+        d.Height = height;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = format;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_IMMUTABLE;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA data{bytes.data(), width * bytesPerPixel, 0};
+        ComPtr<ID3D11Texture2D> texture;
+        return SUCCEEDED(device->CreateTexture2D(&d, &data, &texture)) &&
+               SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, view->ReleaseAndGetAddressOf()));
+    };
+    ComPtr<ID3D11ShaderResourceView> luma, chroma;
+    CHECK(plane(DXGI_FORMAT_R8_UNORM, 64, 36, 1, 235, &luma) && plane(DXGI_FORMAT_R8G8_UNORM, 32, 18, 2, 128, &chroma));
+    VideoPlayer::Frame frame;
+    frame.luma = luma.Get();
+    frame.chroma = chroma.Get();
+
+    Presenter presenter;
+    CHECK(presenter.UseDevice(device.Get()));
+    Presenter::Target t;
+    t.rect = t.canvas = {0, 0, 64, 36};
+    t.wallpaper.source = plan::Source::Video;
+    t.wallpaper.id = L"0123456789abcdef";
+    t.wallpaper.path = L"x\\hdr.mp4";
+    t.wallpaper.hdr = 1;
+    t.wallpaper.hdrStill = still;
+    presenter.SetTargets({t});
+    presenter.RequestImage(still, still, t.wallpaper.coverGain, t.wallpaper.coverOffset);
+    for (int i = 0; i < 5000 && presenter.ImageStatus(still) == Presenter::ImageState::Reading; ++i) Sleep(1);
+    CHECK(presenter.ImageStatus(still) == Presenter::ImageState::Ready);
+    // What the display shows at a quarter and at three quarters of its width, half way down, with so much of the still.
+    const auto drawn = [&](float stillOver, uint32_t *left, uint32_t *right) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = 64;
+        d.Height = 36;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> to, staging;
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &to)));
+        Presenter::Picture p;
+        p.kind = Presenter::Picture::Kind::Video;
+        p.frame = &frame;
+        p.videoW = 64;
+        p.videoH = 36;
+        p.stillOver = stillOver;
+        CHECK(presenter.Draw(0, p, 0.0f, to.Get()));
+        d.BindFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging)));
+        context->CopyResource(staging.Get(), to.Get());
+        CHECK(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)));
+        const uint32_t *row = (const uint32_t *)((const uint8_t *)map.pData + 18 * map.RowPitch);
+        *left = row[16] & 0xFFFFFF;
+        *right = row[48] & 0xFFFFFF;
+        context->Unmap(staging.Get(), 0);
+    };
+    // Within two steps of eight bits in every colour.
+    const auto about = [](uint32_t got, uint32_t want) {
+        for (int shift = 0; shift < 24; shift += 8)
+            if (std::abs((int)((got >> shift) & 0xFF) - (int)((want >> shift) & 0xFF)) > 2) return false;
+        return true;
+    };
+    uint32_t left = 0, right = 0;
+    drawn(0.0f, &left, &right);  // the frame alone
+    if (!about(left, 0xFFFFFF) || !about(right, 0xFFFFFF)) std::printf("  the frame: %06x, %06x\n", left, right);
+    CHECK(about(left, 0xFFFFFF) && about(right, 0xFFFFFF));
+    drawn(1.0f, &left, &right);  // all of the still: what the display showed before the frame came
+    if (left != 0xFF0000 || right != 0x0000FF) std::printf("  all of the still: %06x, %06x\n", left, right);
+    CHECK(left == 0xFF0000 && right == 0x0000FF);
+    drawn(0.5f, &left, &right);
+    if (!about(left, 0xFF8080) || !about(right, 0x8080FF)) std::printf("  half of the still: %06x, %06x\n", left, right);
+    CHECK(about(left, 0xFF8080) && about(right, 0x8080FF));
+    drawn(0.25f, &left, &right);
+    if (!about(left, 0xFFBFBF) || !about(right, 0xBFBFFF)) std::printf("  a quarter of the still: %06x, %06x\n", left, right);
+    CHECK(about(left, 0xFFBFBF) && about(right, 0xBFBFFF));
+    // The theme's brightness darkens the two alike.
+    Presenter::Target dark = t;
+    dark.wallpaper.brightness = 0.5f;
+    presenter.SetTargets({dark});
+    drawn(0.5f, &left, &right);
+    if (!about(left, 0x804040) || !about(right, 0x404080)) std::printf("  half of the still at half brightness: %06x, %06x\n", left, right);
+    CHECK(about(left, 0x804040) && about(right, 0x404080));
+    presenter.SetTargets({t});
+    // Once the device has let go of the still, the frame alone, whatever is asked for.
+    presenter.KeepImages({});
+    drawn(0.5f, &left, &right);
+    CHECK(about(left, 0xFFFFFF) && about(right, 0xFFFFFF));
+    DeleteFileW(still.c_str());
+}
+
 // The thread that draws the lock screen does not wait for video.exe: the player is back with the video opening,
 // of which it has neither a size nor a frame, and has both once video.exe has read the first frame -- where the
 // graphics card decodes the clip; elsewhere it says why not.
@@ -493,6 +658,12 @@ TEST(AnHdrVideoNotWaitedForIsThereOnceVideoExeHasOpenedIt) {
 TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
     if (!SandboxHere()) return;
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    // The clips' still, for what fades out over their first frames: a white picture of their size.
+    const std::wstring still = TempDir() + L"\\animelogon-hdr-white-" + RandomHex(6) + L".bmp";
+    {
+        const std::vector<uint8_t> white(320 * 180 * 4, 255);
+        CHECK(Write(still, bitmap::Build(320, 180, white.data(), white.size())));
+    }
     for (const wchar_t *clip : {L"av1-10bit.mp4", L"vp9-10bit.webm"}) {
         const Staged &s = Remuxed(clip);
         if (!s.ok) continue;
@@ -504,6 +675,7 @@ TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
         d.wallpaper.id = L"0123456789abcdef";
         d.wallpaper.path = s.path;
         d.wallpaper.hdr = 1;
+        d.wallpaper.hdrStill = still;
         p.displays = {d};
         offscreen::Screen screen;
         std::wstring why;
@@ -535,7 +707,27 @@ TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
         // Past SDR white, as far as the source goes: with the display's peak unknown it is not compressed, and a BT.2020
         // colour converted to BT.709 may have a channel past the source's brightest.
         CHECK(brightest * 80.0f > 400.0f);
+
+        // Its still fading out over it on that display: with all of the still nothing is past SDR white, with half of it
+        // the highlights are part of the way up, and never past where the frame alone has them.
+        CHECK(screen.presenter().LoadImageNow(still, still));
+        const auto brightestWith = [&](float stillOver) {
+            Presenter::Picture with = screen.Shown(0);
+            with.stillOver = stillOver;
+            screen.Show(0, with);
+            std::vector<float> rgba;
+            CHECK(screen.DrawLit(0, 640, 360, 200.0f, &rgba) && rgba.size() == 640 * 360 * 4);
+            float most = 0;
+            for (size_t i = 0; i < rgba.size(); ++i)
+                if (i % 4 != 3) most = std::max(most, rgba[i]);
+            return most * 80.0f;
+        };
+        const float whole = brightestWith(1.0f), half = brightestWith(0.5f), quarter = brightestWith(0.25f), none = brightestWith(0.0f);
+        std::printf("  %ls with its white still over it: all of it %.0f nits, half %.0f, a quarter %.0f, none %.0f\n", clip, whole, half, quarter, none);
+        CHECK(std::fabs(whole - 200.0f) < 2.0f && std::fabs(none - brightest * 80.0f) < 1.0f);
+        CHECK(half > whole + 10.0f && quarter > half + 10.0f && none > quarter + 10.0f);
     }
+    DeleteFileW(still.c_str());
 
     // A loop of 0.2 s crossfades over two frames.
     ComPtr<ID3D11Device> device;

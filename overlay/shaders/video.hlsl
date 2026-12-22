@@ -25,6 +25,10 @@ cbuffer Params : register(b0) {
     float sourcePeak;
     float white;
     float peak;
+    // The video: how much of its still (plan::Wallpaper::hdrStill, in `picture`) lies over the frame -- all of it
+    // while the display shows the still in the video's place, less and less as it fades out over the video's
+    // first frames, 0 from then on.
+    float stillMix;
 };
 
 #include "hdr.hlsli"
@@ -130,6 +134,8 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
         float2 fromAt = uv * fromUvMax;
         rgb = lerp(rgb, Frame(fromLuma, fromChroma, fromAt), liveMix);
     }
+    // Its still is a picture of the video, as large as its frames: it lies where the frame does.
+    if (stillMix > 0) rgb = lerp(rgb, picture.Sample(linearClamp, uv).rgb, stillMix);
     return float4(rgb * (1.0 - dim), 1.0);
 }
 

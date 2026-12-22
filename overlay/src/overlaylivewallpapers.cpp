@@ -198,11 +198,11 @@ void Appearance::tendArriving(double t) {
         if (sounds) musicDue = true;
     }
     // A still stands for its video until a frame of the video itself is on every display that shows it -- the
-    // first may be a moment behind video.exe's word, or the SDR copy's opening -- and is let go of then. So is
-    // one whose video no display shows as a video any longer.
+    // first may be a moment behind video.exe's word, or the SDR copy's opening -- and has faded out over it
+    // (fadeStills), and is let go of then. So is one whose video no display shows as a video any longer.
     bool letGo = false;
     for (auto it = stoodFor.begin(); it != stoodFor.end();) {
-        bool stands = arriving.count(*it) > 0;
+        bool stands = arriving.count(*it) > 0 || stillFades.count(*it) > 0;
         for (size_t i = 0; !stands && i < targets.size() && i < drawn.size(); ++i)
             stands = targets[i].wallpaper.id == *it && targets[i].wallpaper.source == plan::Source::Video && drawn[i] != Kind::Video;
         if (stands) {
@@ -213,6 +213,23 @@ void Appearance::tendArriving(double t) {
         letGo = true;
     }
     if (letGo) requestImages();
+}
+
+// The stills that are fading out over their videos (stillFades), for the picture first seen at `shownAt`: each
+// moves on by the time since the picture before, and one that has faded out is over -- its video is drawn alone
+// from this picture on, and the still is let go of (tendArriving).
+void Appearance::fadeStills(double shownAt) {
+    stillsSeenAt = shownAt;
+    for (auto it = stillFades.begin(); it != stillFades.end();) {
+        stillfade::Step(&it->second, shownAt, kFadeStepMost);
+        if (!stillfade::Over(it->second)) {
+            ++it;
+            continue;
+        }
+        ALOG(L"overlay: the still of HDR video %s had faded out over it %.0f ms after the video's first frame", it->first.c_str(),
+             (PreciseSeconds() - it->second.began) * 1000.0);
+        it = stillFades.erase(it);
+    }
 }
 
 void Appearance::replaceUnplayable() {
@@ -297,12 +314,26 @@ std::vector<Presenter::Picture> Appearance::compose(double t, bool *ready, bool 
                 if (fresh) *changed = true;
                 if (fresh && moved) *moved = true;
                 if (fresh && i == 0 && firstFresh) *firstFresh = true;
+                // Where the display has shown the video's still in its place, the still stays over the video and
+                // fades out: all of it over this first frame, so that nothing jumps, and less with every picture
+                // from the next on (fadeStills).
+                if (drawn[i] == Kind::Wallpaper && stoodFor.count(w.id) && !stillFades.count(w.id)) {
+                    stillfade::Fade &fade = stillFades[w.id];
+                    fade.at = stillsSeenAt;
+                    fade.began = PreciseSeconds();
+                }
+                if (const auto fade = stillFades.find(w.id); fade != stillFades.end()) p.stillOver = stillfade::Shows(fade->second);
             } else if (it != players.end() || arriving.count(w.id)) {
                 // No frame yet. An HDR video video.exe is still opening is waited for as any wallpaper is; a
-                // screen that comes up before it is there shows its still, drawn where the video will be, in
-                // whose place the video comes with its first frame (tendArriving).
+                // screen that comes up before it is there shows its still, drawn where the video will be, over
+                // which the video comes in with its first frame (tendArriving).
                 *ready = false;
-                if (stoodFor.count(w.id) && presenter.ImageStatus(w.hdrStill) == Presenter::ImageState::Ready) p.kind = Kind::Wallpaper;
+                if (stoodFor.count(w.id) && presenter.ImageStatus(w.hdrStill) == Presenter::ImageState::Ready) {
+                    p.kind = Kind::Wallpaper;
+                    // The whole still again -- the video stopped as it came in, and its SDR copy has no frame
+                    // yet: what comes next fades in from the start.
+                    stillFades.erase(w.id);
+                }
             }
             break;
         }

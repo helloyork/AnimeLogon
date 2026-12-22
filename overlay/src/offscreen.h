@@ -119,6 +119,8 @@ public:
 
     Presenter &presenter() { return presenter_; }
     void Show(size_t i, const Presenter::Picture &picture) { pictures_[i] = picture; }
+    // The picture display `i` is drawn from: to give it back changed (Show).
+    const Presenter::Picture &Shown(size_t i) const { return pictures_[i]; }
 
     bool Draw(size_t i, UINT width, UINT height, animelogon::Picture *out) {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> target = Target(width, height), staging;

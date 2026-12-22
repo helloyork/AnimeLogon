@@ -33,6 +33,7 @@
 #include "overlay.h"
 #include "servicecalls.h"
 #include "staticcover.h"
+#include "stillfade.h"
 #include "storefeed.h"
 #include "systemcontrol.h"
 #include "trackfollow.h"
@@ -127,6 +128,7 @@ private:
     bool wantsPlayer(const plan::Wallpaper &w);
     void openPlayers();
     void tendArriving(double t);
+    void fadeStills(double shownAt);
     void replaceUnplayable();
     std::set<std::wstring> requestImagesOf(const std::vector<Presenter::Target> &of);
     void requestImages();
@@ -219,11 +221,17 @@ private:
     // HDR videos video.exe is still opening, by wallpaper id: not waited for, so that the screen is up and
     // answers meanwhile. Each becomes one of `players` when it is open, or gives way to this machine's SDR copy
     // of it or to its still (tendArriving). `stoodFor`: those whose still is read and shown in their place,
-    // from when video.exe is started until a frame of the video itself has been drawn. `soundWaits`: the
+    // from when video.exe is started until the video itself is drawn without it. `soundWaits`: the
     // sound track is such a video's, and begins with its picture.
     std::map<std::wstring, std::shared_ptr<VideoPlayer>> arriving;
     std::set<std::wstring> stoodFor;
     bool soundWaits = false;
+    // A video that comes in where a display has shown its still does not cut in: the still stays over the
+    // video's first frames and fades out (stillfade.h), so the highlights a display in HDR gives the video
+    // come up rather than jump. By wallpaper id, from the video's first frame (compose) until the still has
+    // faded out (fadeStills); `stillsSeenAt` is the moment the picture being drawn is first seen.
+    std::map<std::wstring, stillfade::Fade> stillFades;
+    double stillsSeenAt = -1.0;
     // Where on the videos' clock one starts that came while the screen was up; the others start at 0.
     std::map<std::wstring, double> playsFrom;
 

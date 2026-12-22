@@ -54,6 +54,9 @@ struct Params {
     float hdr;
     float sourcePeak;
     float white, peak;
+    // The video: how much of its still, the picture, lies over the frame (Presenter::Picture::stillOver).
+    float stillMix;
+    float unused[3];
 };
 static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
 
@@ -1310,6 +1313,14 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
                 p.fromUvMax[1] = pic.frame->fromVMax;
                 views[4] = pic.frame->fromLuma;
                 views[5] = pic.frame->fromChroma;
+            }
+            // Its still over it, as far as that has not faded out yet: while the device holds it.
+            if (pic.stillOver > 0.0f) {
+                animelogon::Scaling asTheFrame = animelogon::Scaling::Fill;
+                if (const Texture *still = WallpaperTexture(t, &asTheFrame)) {
+                    p.stillMix = std::min(pic.stillOver, 1.0f);
+                    views[2] = still->view.Get();
+                }
             }
             placed = true;
         }
