@@ -92,6 +92,9 @@ bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double cross
         }
         if (GetTickCount64() >= until) {
             if (why) *why = L"video.exe said nothing within " + std::to_wstring(waitMs) + L" ms";
+            // It is stuck, and would not leave when asked either: ended now, rather than waited for again while
+            // the screen neither draws nor answers a key.
+            main_->host.Stop(0);
             return false;
         }
         Sleep(5);
