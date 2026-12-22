@@ -966,8 +966,7 @@ void TakeTheCardForUnableToDecode(bool unable) { g_cardUnable = unable; }
 
 transcode::Result Import(const transcode::Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                          const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path) {
-    // Without Media Foundation no video comes in, HDR or not: Run says so, as it did before there was anything to
-    // probe, and nothing here calls into it first.
+    // Without Media Foundation no video comes in, HDR or not: Run says so, and nothing here calls into it first.
     if (!transcode::MediaFoundationPresent()) {
         transcode::Options o;
         o.path = path;

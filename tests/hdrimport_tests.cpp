@@ -181,8 +181,11 @@ TEST(TheImporterTellsHdrVideosFromOthers) {
     CHECK(hdrimport::Probe(s).kind == hdrimport::Kind::Hdr);
     const std::wstring scratch = Scratch();
     s.path = scratch + L"\\sdr.mp4";
-    CHECK(!h264fixture::VideoMp4(s.path).empty());
-    CHECK(hdrimport::Probe(s).kind == hdrimport::Kind::Sdr);
+    // The fixture hands back the file's bytes and leaves no file.
+    const std::vector<uint8_t> h264 = h264fixture::VideoMp4(s.path);
+    CHECK(!h264.empty() && Write(s.path, h264));
+    const hdrimport::Probed sdr = hdrimport::Probe(s);
+    CHECK(sdr.kind == hdrimport::Kind::Sdr && sdr.what.find(L"cannot be opened") == std::wstring::npos);
     s.path = Clip(L"av1-10bit.mp4");
     s.file = CreateFileW(s.path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     s.offset = 0;
@@ -192,15 +195,20 @@ TEST(TheImporterTellsHdrVideosFromOthers) {
     secure::RemoveTree(scratch);
 }
 
-// A machine without Media Foundation (Windows N without the Media Feature Pack) ends a process that calls into it. So
-// an import there says what converting any video says, an HDR video included, and makes no such call: a video only
-// Media Foundation could tell apart is taken for SDR, and no AV1 encoder is found.
-TEST(WithoutMediaFoundationAnImportSaysSoAndCallsNothingOfIt) {
+// A machine without Media Foundation (Windows N without the Media Feature Pack) ends a process that calls into it. Taken
+// for such a machine, an import says what converting any video says there, an HDR video included; a video only Media
+// Foundation could tell apart is taken for SDR, with the reason for the log; and no AV1 encoder is found.
+TEST(WithoutMediaFoundationAnImportSaysSo) {
     const std::wstring scratch = Scratch();
     transcode::Source sdr;
     sdr.path = scratch + L"\\sdr.mp4";
-    CHECK(!h264fixture::VideoMp4(sdr.path).empty());
-    transcode::TakeMediaFoundationForAbsent(true);
+    const std::vector<uint8_t> h264 = h264fixture::VideoMp4(sdr.path);
+    CHECK(!h264.empty() && Write(sdr.path, h264));
+    // Media Foundation is there again when the test ends, however it ends.
+    struct Absent {
+        Absent() { transcode::TakeMediaFoundationForAbsent(true); }
+        ~Absent() { transcode::TakeMediaFoundationForAbsent(false); }
+    } absent;
     std::atomic<bool> cancel{false};
     transcode::Source hdr;
     hdr.path = Clip(L"av1-10bit.mp4");
@@ -211,7 +219,6 @@ TEST(WithoutMediaFoundationAnImportSaysSoAndCallsNothingOfIt) {
     const hdrimport::Probed p = hdrimport::Probe(sdr);
     CHECK(p.kind == hdrimport::Kind::Sdr && p.what.find(L"Media Foundation is missing") != std::wstring::npos);
     CHECK(!hdrimport::HasAv1Encoder());
-    transcode::TakeMediaFoundationForAbsent(false);
     secure::RemoveTree(scratch);
 }
 
