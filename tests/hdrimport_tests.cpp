@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/i18n.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -188,6 +189,29 @@ TEST(TheImporterTellsHdrVideosFromOthers) {
     s.size = GetFileSize(s.file, nullptr);
     CHECK(hdrimport::Probe(s).kind == hdrimport::Kind::Sdr);
     CloseHandle(s.file);
+    secure::RemoveTree(scratch);
+}
+
+// A machine without Media Foundation (Windows N without the Media Feature Pack) ends a process that calls into it. So
+// an import there says what converting any video says, an HDR video included, and makes no such call: a video only
+// Media Foundation could tell apart is taken for SDR, and no AV1 encoder is found.
+TEST(WithoutMediaFoundationAnImportSaysSoAndCallsNothingOfIt) {
+    const std::wstring scratch = Scratch();
+    transcode::Source sdr;
+    sdr.path = scratch + L"\\sdr.mp4";
+    CHECK(!h264fixture::VideoMp4(sdr.path).empty());
+    transcode::TakeMediaFoundationForAbsent(true);
+    std::atomic<bool> cancel{false};
+    transcode::Source hdr;
+    hdr.path = Clip(L"av1-10bit.mp4");
+    const std::wstring dir = ImportDir(scratch) + L"\\wallpaper";
+    const transcode::Result r = hdrimport::Import(hdr, dir, L"Clip", cancel, nullptr);
+    CHECK(!r.ok && r.error == i18n::Tr("transcode.error.no_mf"));
+    CHECK(!Exists(dir + L"\\hdr.mp4") && !Exists(dir + L"\\wallpaper.ini"));
+    const hdrimport::Probed p = hdrimport::Probe(sdr);
+    CHECK(p.kind == hdrimport::Kind::Sdr && p.what.find(L"Media Foundation is missing") != std::wstring::npos);
+    CHECK(!hdrimport::HasAv1Encoder());
+    transcode::TakeMediaFoundationForAbsent(false);
     secure::RemoveTree(scratch);
 }
 

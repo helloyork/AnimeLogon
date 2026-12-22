@@ -128,13 +128,7 @@ struct MfScope {
     ~MfScope() { if (ok) MFShutdown(); }
 };
 
-// Windows N without the Media Feature Pack has neither DLL. Both are delay-loaded, and this
-// runs before the first call into either.
-bool MediaFoundationPresent() {
-    for (const wchar_t *dll : {L"mfplat.dll", L"mfreadwrite.dll"})
-        if (!LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return false;
-    return true;
-}
+std::atomic<bool> g_mediaFoundationAbsent{false};
 
 // What went wrong, for the person (`error`) and for the log (`stage`, `hr`).
 struct Failure {
@@ -1493,6 +1487,15 @@ bool WriteAudioWav(const Source &source, const std::wstring &wavPath, const std:
 }
 
 }  // namespace
+
+bool MediaFoundationPresent() {
+    if (g_mediaFoundationAbsent.load()) return false;
+    for (const wchar_t *dll : {L"mfplat.dll", L"mfreadwrite.dll"})
+        if (!LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return false;
+    return true;
+}
+
+void TakeMediaFoundationForAbsent(bool absent) { g_mediaFoundationAbsent = absent; }
 
 SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector<uint8_t> *pcm) {
     pcm->clear();
