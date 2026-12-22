@@ -1,6 +1,7 @@
 # The scene format
 
-A scene is an animated wallpaper described by one XML file, `scene.xml` (format 3), and the
+A scene is an animated wallpaper described by one XML file, `scene.xml` (format 3, or 4 with
+[HDR highlights](#hdr-highlights)), and the
 pictures, masks, video, Lottie animations and shaders it names. Every frame is worked out from
 the moment and the inputs alone, so any moment can be drawn directly: the still picture, a
 preview at a chosen time and the lock screen all draw the same thing. Nothing in a scene runs
@@ -45,7 +46,7 @@ can show of it is made smaller. A picture is still laid out by its own size.
 
 | Attribute | Value |
 |---|---|
-| `format` | `3`. A scene written as format 2 is read as format 3 and means the same. |
+| `format` | `3`, or `4` when anything in it says `hdr` ([HDR highlights](#hdr-highlights)). A scene written as format 2 is read as format 3 and means the same. AnimeLogon writes the lowest format that holds the scene. |
 | `name` | 1 to 64 characters. |
 | `author` | Up to 64 characters. |
 | `width`, `height` | The stage: the scene's own size in points, 16 to 16384. Default 1920 x 1080. |
@@ -125,6 +126,9 @@ the screen's height from there. Its size still follows the stage's scale.
 **Blending.** `blend` says how the node's colours are combined with what is below it; see
 [Blend modes](#blend-modes).
 
+**Highlights.** `hdr` makes a node brighter than white on an HDR display; see
+[HDR highlights](#hdr-highlights).
+
 **Conditions.** `when` on a node or an effect shows it only while a condition holds: a data name
 (`media.state=playing`, `clock.period!=night`, `battery.level`) or a setting (`$snow`,
 `$style=night`, `!$stars`). One condition an element.
@@ -160,6 +164,40 @@ these three too, where Photoshop's layer masks fade the outcome.
   layer is right, or nearly; a coloured one is tinted less than it would be; `difference` and `exclusion` do not invert it;
   and where `color-burn`, `linear-burn`, `vivid-light` or `difference` makes the layers nearly black, it nearly goes. Put
   such layers under the components.
+
+## HDR highlights
+
+```xml
+<scene format="4" name="Lanterns" width="1920" height="1080">
+  <layer source="night" full="true"/>
+  <layer source="lanterns" hdr="4">
+    <wave property="hdr" amplitude="0.5" period="3"/>
+  </layer>
+</scene>
+```
+
+On a display in HDR a scene can be brighter than SDR white, the white of everything else on the screen.
+`hdr` on a node, 1 to 20 and 1 when left out, is how bright its light is as a multiple of SDR white: at
+`hdr="4"` the node's white is four times as bright, and its other colours brighter alike, as light is, not
+as a brighter colour is. It can move (`keys`, `wave`, `wander`, `drive`) and be a setting (`hdr="$glow"`).
+On a group it multiplies its children's, and the group is drawn as one picture first, as with an `opacity`
+below 1.
+
+Every display shows the scene within what it can. A display in HDR whose brightest is known brings the
+scene's brightest within it, and leaves SDR white and everything darker where it is. A display in SDR, the
+settings app and the still picture bring the scene's brightest to white instead, so there the whole scene is
+a little darker near white than without `hdr`; light colours that were white are only near it. Give `hdr`
+to what should glow (lights, the sun, sparks) and leave the rest at 1.
+
+- A scene with `hdr` anywhere is format 4, which AnimeLogon 1.4 and earlier do not import: they say a newer
+  version is needed. A scene without it stays format 3 and is drawn exactly as before.
+- Its frames are drawn with more than eight bits a colour, which takes twice the graphics memory of a
+  scene without highlights.
+- Light past white is kept through `normal` and `add` blending and through `blur`, `glow` and the other
+  effects that move light about. The other blend modes and the effects that work a colour out from one between
+  black and white, such as `grade`, are made for colours up to white: put the bright node above them, or give
+  `hdr` to a group that holds them.
+- A node at `hdr="1"` is exactly as it would be without it.
 
 ## The camera
 

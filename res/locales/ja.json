@@ -1928,6 +1928,8 @@
   "param.node.opacity.detail": "レイヤー全体の不透明度。",
   "param.node.blend": "描画モード",
   "param.node.blend.detail": "下の画像との重ね方。",
+  "param.node.hdr": "HDR 輝度",
+  "param.node.hdr.detail": "HDR ディスプレイでの明るさ。SDR の白に対する倍率で指定します。",
   "param.node.depth": "視差",
   "param.node.depth.detail": "カメラの動きに合わせて動く度合い。0% では動かず、100% で完全に動きます。",
   "param.fill.color": "色",

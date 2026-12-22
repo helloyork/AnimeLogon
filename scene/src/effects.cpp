@@ -99,8 +99,10 @@ struct EffectChain::State {
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
-    static constexpr DXGI_FORMAT kColour = DXGI_FORMAT_B8G8R8A8_UNORM, kStencil = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    static constexpr DXGI_FORMAT kStencil = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr DXGI_FORMAT kFine = DXGI_FORMAT_R16G16B16A16_FLOAT;  // with more than 256 steps a colour
+    // The colour pictures: eight bits, or for a scene with highlights half floats (SetFine).
+    DXGI_FORMAT colour = DXGI_FORMAT_B8G8R8A8_UNORM;
     static constexpr DXGI_FORMAT kMask = DXGI_FORMAT_R8_UNORM;
     static constexpr uint64_t Each(DXGI_FORMAT format) { return format == kFine ? 8 : format == kMask ? 1 : 4; }  // bytes a pixel
     // Offscreen pictures kept between frames by their size (Surface::Fit): the low-resolution ones effects work in,
@@ -226,7 +228,7 @@ struct EffectChain::State {
         if (!made) { pool.pop_back(); return nullptr; }
         return p;
     }
-    Pooled *Roomy(int w, int h, bool fine) { return Exactly(Surface::Side(w, true), Surface::Side(h, true), fine ? kFine : kColour); }
+    Pooled *Roomy(int w, int h, bool fine) { return Exactly(Surface::Side(w, true), Surface::Side(h, true), fine ? kFine : colour); }
     Surface *Take(int w, int h, bool fine = false) {
         Pooled *p = Roomy(w, h, fine);
         if (!p) return nullptr;
@@ -235,13 +237,13 @@ struct EffectChain::State {
     }
     // A picture of the box alone, and its mask, for authors' shaders, which read them at their own uv.
     Surface *TakeExactly(int w, int h) {
-        Pooled *p = Exactly(w, h, kColour);
+        Pooled *p = Exactly(w, h, colour);
         if (!p) return nullptr;
         p->busy = p->exact = true;
         return &p->surface;
     }
     Surface *Borrow(int w, int h, bool mask) {
-        Pooled *p = Exactly(Surface::Side(w, true), Surface::Side(h, true), mask ? kMask : kColour);
+        Pooled *p = Exactly(Surface::Side(w, true), Surface::Side(h, true), mask ? kMask : colour);
         if (!p) return nullptr;
         p->borrowed = true;
         return &p->surface;
@@ -610,7 +612,8 @@ void EffectChain::Spare(uint64_t bytes) { s_->spare = bytes; }
 
 bool EffectChain::Keep(KeptSurface *kept, int w, int h) {
     auto &s = *s_;
-    if (kept->surface_ && kept->chain_ == this && kept->surface_->width == Surface::Side(w, true) && kept->surface_->height == Surface::Side(h, true)) {
+    if (kept->surface_ && kept->chain_ == this && kept->surface_->width == Surface::Side(w, true) && kept->surface_->height == Surface::Side(h, true) &&
+        kept->surface_->format == s.colour) {
         for (auto &p : s.pool) if (&p.surface == kept->surface_) p.used = s.frames;
         return true;
     }
@@ -654,6 +657,10 @@ void EffectChain::Frame() {
 void EffectChain::Trim() {
     if (!s_) return;
     s_->pool.remove_if([](const State::Pooled &p) { return !p.kept; });
+}
+
+void EffectChain::SetFine(bool fine) {
+    if (s_) s_->colour = fine ? State::kFine : DXGI_FORMAT_B8G8R8A8_UNORM;
 }
 
 }  // namespace animelogon::scene

@@ -19,7 +19,8 @@ cbuffer Params : register(b0) {
     float2 liveScale;
     float2 liveOffset;
     // An HDR video's frame (VideoPlayer::Frame::hdr): 0 for NV12 of SDR, 1 PQ, 2 HLG; its brightest, nits; and
-    // the display's Target (displaylight.h): the nits of the composition's 1.0 and the brightest it shows.
+    // the display's Target (displaylight.h): the nits of the composition's 1.0 and the brightest it shows. For a
+    // picture or a piece, 1 when the live scene has highlights (SceneLight), its brightest being sourcePeak.
     float hdr;
     float sourcePeak;
     float white;
@@ -72,6 +73,17 @@ float3 HdrRgb(float y, float2 c) {
     return FromNitsTo(nits, sourcePeak, white, peak);
 }
 
+// A frame or a piece of a scene with highlights (Presenter::Picture::sceneLight): half floats, gamma-encoded with 1 at SDR
+// white, its light going past that as far as sourcePeak is past `white`; brought onto the display as an HDR source is.
+// Premultiplied: its own colour is what is bright. Light added where nothing covers is taken as it is.
+float4 SceneLight(float4 c) {
+    [branch] if (hdr < 0.5) return c;
+    bool covers = c.a > 1.0 / 512;
+    float3 own = covers ? c.rgb / c.a : c.rgb;
+    own = FromNitsTo(SrgbToLinear(max(own, 0)) * white, sourcePeak, white, peak);
+    return float4(covers ? own * c.a : own, c.a);
+}
+
 float3 Frame(Texture2D<float> l, Texture2D<float2> c, float2 at) {
     [branch] if (hdr > 0.5) return HdrRgb(l.Sample(linearClamp, at), c.Sample(linearClamp, at));
     return Rgb(l.Sample(linearClamp, at), c.Sample(linearClamp, at));
@@ -92,7 +104,7 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
         float4 c = any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 0) : picture.Sample(linearClamp, uv);
         if (liveMix > 0) {
             float2 at = pos.xy * liveScale + liveOffset;
-            c = lerp(c, any(at < 0) || any(at > 1) ? float4(0, 0, 0, 0) : scene.Sample(linearClamp, at), liveMix);
+            c = lerp(c, any(at < 0) || any(at > 1) ? float4(0, 0, 0, 0) : SceneLight(scene.Sample(linearClamp, at)), liveMix);
         }
         return float4(c.rgb * (1.0 - dim), c.a);
     }
@@ -106,7 +118,7 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
         float3 rgb = any(uv < 0) || any(uv > 1) ? float3(0,0,0) : picture.Sample(linearClamp, uv).rgb;
         if (liveMix > 0) {
             float2 liveUV = pos.xy * liveScale + liveOffset;
-            float3 liveRGB = any(liveUV < 0) || any(liveUV > 1) ? float3(0,0,0) : scene.Sample(linearClamp, liveUV).rgb;
+            float3 liveRGB = any(liveUV < 0) || any(liveUV > 1) ? float3(0,0,0) : SceneLight(scene.Sample(linearClamp, liveUV)).rgb;
             rgb = lerp(rgb, liveRGB, liveMix);
         }
         return float4(rgb * (1.0 - dim), 1.0);

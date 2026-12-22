@@ -186,6 +186,10 @@ public:
         // The frame is the whole canvas's picture already, drawn as the theme's fit and focal point say.
         bool sceneFramed = false;
         float sceneMix = 0;
+        // A scene with highlights (scenegraph.h Brightest): `scene` and its pieces are half floats, gamma-encoded with
+        // 1 at SDR white, whose light goes this many times as far, brought onto each display as an HDR source is
+        // (displaylight.h). 0 for frames of eight bits.
+        float sceneLight = 0;
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.
         ID3D11ShaderResourceView *front = nullptr;
@@ -358,6 +362,8 @@ private:
     std::map<std::tuple<std::wstring, float, float>, Lit> lit_;
     std::set<std::wstring> hdrFailed_;  // the HDR stills that could not be read, logged once
     float litWhite_ = 0.0f;             // while DrawLit draws: the SDR white it draws at (HDR stills and videos)
+    // How a scene with highlights was last brought onto each display, by target: said in the log when it changes.
+    std::map<size_t, std::wstring> sceneLit_;
     bool hdrSeen_ = false;              // a display was in HDR when the displays were last looked at
     // The compositions HDR displays are drawn into before their last pass, by size.
     struct Composition {

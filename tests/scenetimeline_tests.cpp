@@ -76,7 +76,8 @@ std::string Text(const char *format, ...) {
 std::string Keys(const std::string &attributes, const std::string &keys) { return "<keys property=\"x\"" + attributes + ">" + keys + "</keys>"; }
 }  // namespace
 
-// Whatever format a scene was read as, it is written as format 3; format 2 is read as 3, and format 4 is not read.
+// Whatever format a scene was read as, it is written as format 3 (4 with highlights, scenelight_tests.cpp); format 2 is
+// read as 3, and format 5 is not read.
 TEST(SceneFormatThreeIsWrittenWhateverWasRead) {
     sg::Document two, three;
     const std::string text = "<scene format=\"2\" name=\"t\">" + kSky + "<layer id=\"a\" source=\"sky\">" +
@@ -90,7 +91,7 @@ TEST(SceneFormatThreeIsWrittenWhateverWasRead) {
     sg::Document again;
     CHECK(Read(Scene(kSky + "<layer source=\"sky\"/>", " length=\"8\""), &again) && sg::Write(again).find("length=\"8\"") != std::string::npos);
     std::wstring why;
-    CHECK(!sg::Parse("<scene format=\"4\" name=\"x\"><fill/></scene>", sg::Mode::Package, &again, &why) && why.find(L"newer") != std::wstring::npos);
+    CHECK(!sg::Parse("<scene format=\"5\" name=\"x\"><fill/></scene>", sg::Mode::Package, &again, &why) && why.find(L"newer") != std::wstring::npos);
     CHECK(!sg::Parse("<scene format=\"1\" name=\"x\"><fill/></scene>", sg::Mode::Package, &again, &why) && why.find(L"format 3") != std::wstring::npos);
     CHECK(sg::kFormat == 3);
 }

@@ -359,6 +359,10 @@ public:
         DropUnused();
         if (Result over = Over(); !over.why.empty()) return over;
         auto m = std::make_shared<Moment>();
+        // A scene that says `hdr` anywhere is format 4 and any other 3, as scenegraph::Write writes it.
+        const std::wstring format = std::to_wstring(sg::SaysHdr(root) ? sg::kHighlightFormat : sg::kFormat);
+        for (auto &[name, value] : root.attributes)
+            if (name == L"format") value = format;
         m->scene.document = xml::Write(root);
         if (m->scene.document.size() > sg::kMaxTextBytes) return Refuse("project.refused.size");
         sg::Document d;

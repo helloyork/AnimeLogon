@@ -1928,6 +1928,8 @@
   "param.node.opacity.detail": "图层整体的不透明度。",
   "param.node.blend": "混合模式",
   "param.node.blend.detail": "图层与其下方画面叠加的方式。",
+  "param.node.hdr": "HDR 亮度",
+  "param.node.hdr.detail": "在 HDR 显示器上的亮度，以 SDR 白色的倍数计。",
   "param.node.depth": "视差",
   "param.node.depth.detail": "随镜头移动的程度：0% 不移动，100% 完全跟随。",
   "param.fill.color": "颜色",

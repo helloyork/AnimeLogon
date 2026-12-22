@@ -48,9 +48,20 @@ struct DrawConstants {
     float stopAt[8]{};
     float opacity = 1, mode = 0, useMask = 0, stopCount = 0;
     float gradient = 0, premultiplied = 1, whole = 0, inside = 0;
-    float blend = 0, pieced = 0, unused[2]{};
+    float blend = 0, pieced = 0;
+    float bright = 1;  // how many times SDR white the node's white is (scenegraph.h Brightest): 1 on an eight-bit canvas
+    float unused = 0;
     float room[4]{Room::kFree, Room::kFree, Room::kFree, Room::kFree};
 };
+// How the canvas is handed over (pieces.hlsl): as it is, or brought within SDR white for an output of eight bits.
+struct ShownConstants {
+    float brightest = 0;  // 0 for an eight-bit canvas; else how bright its light goes, times SDR white
+    float sdr = 0;        // 1 to bring it within SDR white
+    float unused[2]{};
+};
+// The two kinds of colour picture a scene is drawn in: eight bits, as every scene without highlights is, with
+// nothing past white; and half floats, holding the same gamma-encoded values with room above 1 for its light.
+constexpr DXGI_FORMAT kEightBits = DXGI_FORMAT_B8G8R8A8_UNORM, kHalfFloats = DXGI_FORMAT_R16G16B16A16_FLOAT;
 // A point of a bent layer, both places in fractions of its box.
 struct MeshPoint {
     rig::Place place, rest;
@@ -196,6 +207,12 @@ struct Renderer::State {
     double density = 1;         // the share of particles born this frame, the low quality halving it
     Texture videoPicture;
     Texture canvas;
+    // Whether the scene has highlights (scenegraph.h Brightest, above 1): its canvas, the pictures its layers and
+    // effects are drawn in and its pieces are then half floats, and a node's `hdr` makes it brighter than white. And
+    // how bright its light goes, times SDR white. Worked out for each frame, as a scene being made can change.
+    bool fine = false;
+    double brightest = 1;
+    ComPtr<ID3D11Buffer> shownConstants, plainConstants;  // ShownConstants for the output, and for the canvas: as it is
     ComPtr<ID3D11Texture2D> videoTexture;
     ComPtr<ID3D11ShaderResourceView> videoView;
     std::wstring videoId;
@@ -400,12 +417,16 @@ struct Renderer::State {
         effected = std::move(kept);
     }
 
+    // A colour picture to draw into, of the kind the scene is drawn in (fine).
     bool Make(Texture *t, int w, int h) {
-        if (t->width == w && t->height == h && t->texture) return true;
+        const DXGI_FORMAT format = fine ? kHalfFloats : kEightBits;
+        D3D11_TEXTURE2D_DESC was{};
+        if (t->texture) t->texture->GetDesc(&was);
+        if (t->width == w && t->height == h && t->texture && was.Format == format) return true;
         *t = Texture{};
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = 1;
-        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+        desc.Format = format; desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         if (FAILED(device->CreateTexture2D(&desc, nullptr, &t->texture)) ||
             FAILED(device->CreateShaderResourceView(t->texture.Get(), nullptr, &t->view)) ||
@@ -615,11 +636,13 @@ struct Renderer::State {
         }
         const POINT at = layout.At(i);
         Compose(composeView.Get(), {(float)at.x, (float)at.y, (float)layout.width, (float)layout.height, 0, 1},
-                {at.x + area.left, at.y + area.top, at.x + area.right, at.y + area.bottom}, ps, opaque.Get(), canvas.view.Get());
+                {at.x + area.left, at.y + area.top, at.x + area.right, at.y + area.bottom}, ps, opaque.Get(), canvas.view.Get(),
+                shownConstants.Get());
         return true;
     }
+    // `shown` says how the pictures are handed over (ShownConstants): the plain ones, as they are, unless given.
     void Compose(ID3D11RenderTargetView *target, const D3D11_VIEWPORT &vp, const RECT &cut, ID3D11PixelShader *ps, ID3D11BlendState *blend,
-                 ID3D11ShaderResourceView *scene) {
+                 ID3D11ShaderResourceView *scene, ID3D11Buffer *shown = nullptr) {
         context->OMSetRenderTargets(1, &target, nullptr);
         context->RSSetViewports(1, &vp);
         context->RSSetState(raster.Get());
@@ -632,6 +655,8 @@ struct Renderer::State {
         context->PSSetShader(ps, nullptr, 0);
         ID3D11SamplerState *s = sampler.Get();
         context->PSSetSamplers(0, 1, &s);
+        ID3D11Buffer *constants = shown ? shown : plainConstants.Get();
+        context->PSSetConstantBuffers(0, 1, &constants);
         ID3D11ShaderResourceView *views[3]{light.view.Get(), scene, under.view.Get()};
         context->PSSetShaderResources(0, 3, views);
         context->Draw(3, 0);
@@ -1152,16 +1177,20 @@ struct Renderer::State {
         const Affine m = sg::PlaceIn(ground, p, box);
         if (!p.rig.empty()) return DrawBent(p, m, box, ground.box, depth, target, why);
         if (!p.effects.empty()) return DrawEffected(p, m, box, ground.box, depth, target, why);
-        return DrawContent(p, m, box, ground.box, depth, target, {p.opacity, p.blend, &p.mask}, why);
+        return DrawContent(p, m, box, ground.box, depth, target, {p.opacity, p.blend, &p.mask, BrightOf(p)}, why);
     }
 
-    // How a node's content lands on what is below it.
+    // How a node's content lands on what is below it. A group made brighter (`bright`) is drawn as one picture first,
+    // as a faded one is, so that what is in it is made brighter once.
     struct Look {
         float opacity = 1;
         sg::Blend blend = sg::Blend::Normal;
         const std::wstring *mask = nullptr;
-        bool Plain() const { return opacity >= 1 && blend == sg::Blend::Normal && (!mask || mask->empty()); }
+        float bright = 1;
+        bool Plain() const { return opacity >= 1 && blend == sg::Blend::Normal && (!mask || mask->empty()) && bright == 1; }
     };
+    // How many times SDR white a node's white is: as it says on a canvas of half floats, 1 on one of eight bits.
+    float BrightOf(const sg::Placed &p) const { return fine ? std::max(1.f, At(p.values, L"hdr")[0]) : 1.f; }
 
     // Draws what `p` shows, its box (box.w x box.h in its own units) carried onto `target` by `m`.
     bool DrawContent(const sg::Placed &p, const Affine &m, Size box, Size parentBox, size_t depth, const Texture &target, const Look &look,
@@ -1188,7 +1217,7 @@ struct Renderer::State {
             const Affine from = (warps.empty() ? q : sg::Near(warps, q({.5, .5})) * q).Inverse();
             const float f0[4]{(float)from.a, (float)from.c, (float)from.e, 0}, f1[4]{(float)from.b, (float)from.d, (float)from.f, 0};
             std::copy(f0, f0 + 4, c.fromCanvas0); std::copy(f1, f1 + 4, c.fromCanvas1);
-            c.whole = 1; c.mode = kLayer; c.opacity = look.opacity;
+            c.whole = 1; c.mode = kLayer; c.opacity = look.opacity; c.bright = look.bright;
             c.sourceRect[0] = layer.u; c.sourceRect[1] = layer.v;
             ID3D11ShaderResourceView *mask = nullptr;
             Mask(&c, maskId, &mask);
@@ -1200,8 +1229,8 @@ struct Renderer::State {
         if (p.node->kind == sg::NodeKind::Particles) {
             // Particles fly out of their box, so they are not culled by it; each is blended on its own. With a blend that
             // needs what is below, each would need it with the others on it: they are put together first, one over
-            // another, and blended as one.
-            if (sg::Mixes(look.blend)) {
+            // another, and blended as one. So are those made brighter, which the picture of them all then is.
+            if (sg::Mixes(look.blend) || look.bright != 1) {
                 if (depth >= kLayers) return Fail(why, L"groups are nested too deeply");
                 Surface *own = chain.Borrow(target.width, target.height);
                 if (!own) return Fail(why, L"cannot allocate a layer");
@@ -1211,7 +1240,7 @@ struct Renderer::State {
                 if (!DrawContent(p, m, box, parentBox, depth + 1, layer, {1, sg::Blend::Normal, look.mask}, why)) return false;
                 DrawConstants over;
                 over.canvas[0] = (float)target.width; over.canvas[1] = (float)target.height;
-                over.whole = 1; over.mode = kLayer; over.opacity = look.opacity;
+                over.whole = 1; over.mode = kLayer; over.opacity = look.opacity; over.bright = look.bright;
                 over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
                 if (!Quad(target, over, look.blend, layer.view.Get(), nullptr, why, Part{})) return false;
                 chain.Return(own);
@@ -1254,6 +1283,7 @@ struct Renderer::State {
         DrawConstants c;
         Corners(&c, q, target);
         c.opacity = look.opacity;
+        c.bright = look.bright;
         ID3D11ShaderResourceView *picture = nullptr, *mask = nullptr;
         Mask(&c, maskId, &mask);
         if (p.node->kind == sg::NodeKind::Fill) {
@@ -1358,6 +1388,7 @@ struct Renderer::State {
         DrawConstants c;
         Corners(&c, padded, target);
         c.opacity = p.opacity;
+        c.bright = BrightOf(p);
         Show(&c, *e.picture, W, H, e.margin);
         ID3D11ShaderResourceView *mask = nullptr;
         Mask(&c, p.mask, &mask);
@@ -1504,7 +1535,7 @@ struct Renderer::State {
         }
         if (sides) std::copy(room.sides.begin(), room.sides.end(), c.room);
         if (after.empty()) {
-            if (p.opacity >= 1 && p.blend == sg::Blend::Normal) return Bend(target, q, c, at, texel, picture, mask, sides, why);
+            if (p.opacity >= 1 && p.blend == sg::Blend::Normal && BrightOf(p) == 1) return Bend(target, q, c, at, texel, picture, mask, sides, why);
             // Put together on its own first, so that strands do not show through each other.
             if (depth >= kLayers) return Fail(why, L"groups are nested too deeply");
             Surface *own = chain.Borrow(target.width, target.height);
@@ -1516,7 +1547,7 @@ struct Renderer::State {
             DrawConstants over;
             Corners(&over, spans, target);
             over.whole = warps.empty() ? 0.f : 1.f;
-            over.mode = kLayer; over.opacity = p.opacity;
+            over.mode = kLayer; over.opacity = p.opacity; over.bright = BrightOf(p);
             over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
             if (!Quad(target, over, p.blend, layer.view.Get(), nullptr, why, Part{})) return false;
             chain.Return(own);
@@ -1568,6 +1599,7 @@ struct Renderer::State {
         DrawConstants out;
         Corners(&out, Padded(m, box, (double)M / W, (double)M / H), target);
         out.opacity = p.opacity;
+        out.bright = BrightOf(p);
         Show(&out, *e->bent, W, H, M);
         return Quad(target, out, p.blend, e->bent->view.Get(), nullptr, why, Part{});
     }
@@ -1737,6 +1769,11 @@ struct Renderer::State {
         if (FAILED(device->CreateBuffer(&cb, nullptr, &drawConstants))) return Fail(why, L"cannot create scene constants");
         cb.ByteWidth = sizeof(ShaderConstants);
         if (FAILED(device->CreateBuffer(&cb, nullptr, &shaderConstants))) return Fail(why, L"cannot create scene constants");
+        cb.ByteWidth = sizeof(ShownConstants);
+        const ShownConstants plain;
+        const D3D11_SUBRESOURCE_DATA as{&plain, 0, 0};
+        if (FAILED(device->CreateBuffer(&cb, &as, &shownConstants)) || FAILED(device->CreateBuffer(&cb, &as, &plainConstants)))
+            return Fail(why, L"cannot create scene constants");
         D3D11_SAMPLER_DESC samp{};
         samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         samp.AddressU = samp.AddressV = samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -2054,6 +2091,29 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     }
     const int cw = std::max(1, (int)std::lround(s.width * std::clamp(scale, .25f, 1.f)));
     const int ch = std::max(1, (int)std::lround(s.height * std::clamp(scale, .25f, 1.f)));
+    // A scene with highlights is drawn in half floats; one without, in eight bits as ever. A scene being made can come
+    // to have them or no longer: everything drawn is then drawn again, in the other kind of picture.
+    s.brightest = sg::Brightest(s.d);
+    if (const bool fine = s.brightest > 1; fine != s.fine) {
+        s.fine = fine;
+        s.effected.clear();
+        s.chain.Trim();
+        s.chain.SetFine(fine);
+        s.canvas = s.light = s.under = State::Texture{};
+        s.lastKey.Clear();
+    }
+    D3D11_TEXTURE2D_DESC od{};
+    output->GetDesc(&od);
+    {
+        // Half floats go to an output of half floats as they are, past white and all; to one of eight bits they are
+        // brought within SDR white.
+        ShownConstants shown;
+        if (s.fine) {
+            shown.brightest = (float)s.brightest;
+            shown.sdr = od.Format == kHalfFloats ? 0.f : 1.f;
+        }
+        s.context->UpdateSubresource(s.shownConstants.Get(), 0, nullptr, &shown, 0, 0);
+    }
     if (s.canvas.width != cw || s.canvas.height != ch) {
         // Effect pictures were sized for the old canvas.
         s.effected.clear();
@@ -2081,8 +2141,6 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     const sg::Frame frame = sg::FrameOn(s.d, in.values, in.data, s.attachments, s.ownSize, stage);
     if (!s.rigs.empty()) s.Pose(frame.nodes);
     s.Reaching(in.values);
-    D3D11_TEXTURE2D_DESC od{};
-    output->GetDesc(&od);
     const PieceLayout layout = room ? PieceLayout(s.width, s.height, room) : PieceLayout((int)od.Width, (int)od.Height, 0);
     if (layout.TextureWidth() > od.Width || layout.TextureHeight() > od.Height) return Fail(why, L"the scene output has no room for its pieces");
     // Where each piece begins among the nodes drawn now. One that begins with a node the scene does not have, or
@@ -2097,11 +2155,14 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     }
     const size_t inFrame = begins.empty() ? frame.nodes.size() : begins.front();
     FrameKey key = s.FrameKeyOf(frame, cw, ch, layout, begins);
+    key.Add(od.Format);
     const bool same = key == s.lastKey && (begins.empty() || s.drawnInto.Get() == output);
     const RECT whole{0, 0, layout.width, layout.height};
     const bool full = layout.width == cw && layout.height == ch;
+    // The canvas is copied only to an output of its own kind that it is not to be brought within SDR white in.
+    const bool copies = od.Format == (s.fine ? kHalfFloats : kEightBits);
     const auto give = [&](size_t part, const State::Texture &from, const RECT &area, ID3D11PixelShader *ps) {
-        if (ps || !full) return s.Compose(output, layout, part, area, ps ? ps : part ? s.plainPs.Get() : s.wholePs.Get(), why);
+        if (ps || !full || !copies) return s.Compose(output, layout, part, area, ps ? ps : part ? s.plainPs.Get() : s.wholePs.Get(), why);
         const D3D11_BOX box{(UINT)area.left, (UINT)area.top, 0, (UINT)area.right, (UINT)area.bottom, 1};
         const POINT at = layout.At(part);
         s.context->CopySubresourceRegion(output, 0, (UINT)(at.x + area.left), (UINT)(at.y + area.top), 0, from.texture.Get(), 0, &box);
@@ -2147,7 +2208,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
                 bool lit = false;
                 // Stretched, a piece and what is under it are each blended between pixels, which is not the scene blended.
                 solve[i] = !full || !State::Divides(frame.nodes, begins[i], last(i), &lit);
-                limit[i] = !solve[i] && lit;
+                // Light is cut at white only on a canvas of eight bits.
+                limit[i] = !solve[i] && lit && !s.fine;
                 if (solve[i]) onCanvas = i + 1;
                 else if (limit[i]) onCanvas = i;
             }

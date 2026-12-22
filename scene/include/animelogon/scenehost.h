@@ -47,10 +47,16 @@ struct Options {
     // scene.exe is made on a thread of its own (making.h), and Host::Arrive says when it is there: for a
     // parent that must not wait.
     bool aside = false;
+    // A scene with highlights (scenegraph.h Brightest above 1), for a parent that shows them itself: its frames and
+    // pieces come in half floats, its light past SDR white and all, and this says how far that goes, times SDR white.
+    // TakeSketch and Bitmap still give bytes, brought within SDR white. 0: eight bits, a scene with highlights
+    // brought within SDR white by scene.exe, as every other parent has them.
+    double light = 0;
 };
 // The most memory (commit) a renderer drawing a canvas this large in `room` pieces may hold before its sandbox refuses it
 // any more (host.cpp says what makes it up). `measures`: it times a trial of its own first (Tier::calibrated false).
-uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing);
+// `halfFloats`: its frames are (Options::light).
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing, bool halfFloats = false);
 class Host {
 public:
     Host();

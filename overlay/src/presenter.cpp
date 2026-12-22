@@ -1331,6 +1331,24 @@ bool Presenter::DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Textu
             if (pic.kind == Picture::Kind::Scene && pic.scene && pic.sceneMix > 0) {
                 views[3] = pic.scene;
                 p.mix = pic.sceneMix;
+                if (pic.sceneLight > 1.0f) {
+                    // Its light brought onto this display as an HDR video's is: past SDR white as far as an HDR display
+                    // goes, within white on an SDR one (video.hlsl SceneLight).
+                    const displaylight::Light light = LightOf(i);
+                    const displaylight::Target to = litWhite_ > 0.0f ? displaylight::Target{litWhite_, light.hdr ? light.peak : 0.0f}
+                                                                     : displaylight::TargetOf(light);
+                    p.hdr = 1.0f;
+                    p.white = to.white;
+                    p.peak = to.peak;
+                    p.sourcePeak = pic.sceneLight * to.white;
+                    const std::wstring said = animelogon::Format(L"its light to %.0f nits drawn for SDR white at %.0f nits, peak %.0f nits",
+                                                                 p.sourcePeak, to.white, to.peak);
+                    if (std::wstring &was = sceneLit_[i]; was != said) {
+                        was = said;
+                        ALOG(L"present: a scene with highlights on the display at %ld,%ld: %s%s", t.rect.left, t.rect.top, said.c_str(),
+                             to.peak > 0.0f && p.sourcePeak > to.peak ? L", brought within it by BT.2390" : L", shown as it is");
+                    }
+                }
                 const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, pic.sceneFramed ? animelogon::Scaling::Stretch : fit,
                                               t.wallpaper.focus);
                 p.liveScale[0] = live.scaleX; p.liveScale[1] = live.scaleY;
