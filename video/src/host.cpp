@@ -346,14 +346,19 @@ bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &onStream
     // The child reads the headers and each packet in milliseconds; one that hands back nothing for two minutes
     // while it runs is stuck in the file.
     std::optional<Patience> patience(std::in_place, read, 120000);
+    bool givenUp = false;  // the read that found nothing was one given up, not one the child's end cut short
     auto readAll = [&](void *to, size_t size) {
         auto *p = static_cast<uint8_t *>(to);
         while (size) {
             DWORD got = 0;
             patience->Waits(true);
-            const bool there = ReadFile(read, p, (DWORD)std::min<size_t>(size, 1u << 20), &got, nullptr) && got;
+            const BOOL came = ReadFile(read, p, (DWORD)std::min<size_t>(size, 1u << 20), &got, nullptr);
+            const DWORD error = came ? ERROR_SUCCESS : GetLastError();
             patience->Waits(false);
-            if (!there) return false;
+            if (!came || !got) {
+                givenUp = error == ERROR_OPERATION_ABORTED;
+                return false;
+            }
             p += got;
             size -= got;
         }
@@ -396,12 +401,15 @@ bool Demux(HANDLE file, const std::function<bool(const ipc::Stream &)> &onStream
             break;
         }
     }
-    const bool silent = patience->RanOut();
     patience.reset();  // before the pipe goes: nothing looks at it any more
     CloseHandle(read);
-    if (silent && failure.empty() && !ended) failure = L"the decoder stopped handing back packets";
-    // One that said nothing for so long will not leave by itself either.
-    if (child.process.process()) WaitForSingleObject(child.process.process(), ended ? 5000 : silent ? 0 : 1000);
+    if (givenUp) {
+        // One that said nothing for so long will not leave by itself either: it is ended now.
+        failure = L"the decoder stopped handing back packets";
+        child.process.End(0);
+    } else if (child.process.process()) {
+        WaitForSingleObject(child.process.process(), ended ? 5000 : 1000);
+    }
     const DWORD code = child.process.ExitCode();
     if (!failure.empty()) return Fail(why, failure);
     if (!ended || code != ipc::kDone) {

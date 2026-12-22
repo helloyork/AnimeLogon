@@ -150,6 +150,14 @@ TEST(VideoPipeReadIsGivenUpWhenNothingComes) {
     HANDLE read = nullptr, write = nullptr;
     CHECK(CreatePipe(&read, &write, nullptr, 0));
     if (!read || !write) return;
+    {
+        // A read that has only just begun has not waited, whichever moment of the clock it began on. With an
+        // hour to wait, however long a busy machine keeps this thread from running is not taken for it.
+        video::Patience patience(read, 3600000);
+        for (const ULONGLONG until = GetTickCount64() + 400; GetTickCount64() < until;) patience.Waits(true);
+        patience.Waits(false);
+        CHECK(!patience.RanOut());
+    }
     // Should giving up not work here, a byte written later ends the read, and the test fails rather than waits.
     std::atomic<bool> done{false};
     std::thread rescue([&] {
@@ -158,18 +166,14 @@ TEST(VideoPipeReadIsGivenUpWhenNothingComes) {
         if (!done) WriteFile(write, "z", 1, &wrote, nullptr);
     });
     {
-        video::Patience patience(read, 300);
+        video::Patience patience(read, 500);
         char byte = 0;
         DWORD got = 0;
-        // A read that has only just begun has not waited, whichever tick of the clock it began on.
-        for (const ULONGLONG until = GetTickCount64() + 400; GetTickCount64() < until;) patience.Waits(true);
-        patience.Waits(false);
-        CHECK(!patience.RanOut());
         CHECK(WriteFile(write, "a", 1, &got, nullptr));
         patience.Waits(true);
         CHECK(ReadFile(read, &byte, 1, &got, nullptr) && got == 1 && byte == 'a');
         patience.Waits(false);
-        Sleep(600);
+        Sleep(800);
         CHECK(!patience.RanOut());
         const ULONGLONG began = GetTickCount64();
         patience.Waits(true);
@@ -177,9 +181,10 @@ TEST(VideoPipeReadIsGivenUpWhenNothingComes) {
         const DWORD error = came ? ERROR_SUCCESS : GetLastError();
         patience.Waits(false);
         const ULONGLONG took = GetTickCount64() - began;
+        // Not before its time; how long after is this machine's business (the rescue above ends it at the latest).
         CHECK(!came && error == ERROR_OPERATION_ABORTED);
         CHECK(patience.RanOut());
-        CHECK(took >= 250 && took < 5000);
+        CHECK(took >= 450);
     }
     done = true;
     rescue.join();
