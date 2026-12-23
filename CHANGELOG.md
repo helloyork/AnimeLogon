@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.5.0
+
+Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)
+
 ### Installation
 
 - The setup program and AnimeLogon's programs are code-signed: when setup asks for administrator rights, Windows shows a verified publisher instead of an unknown one. Windows may still show "Windows protected your PC" for a new release that few people have downloaded yet.
@@ -48,6 +52,26 @@ Changes merged into the develop branch for the next release.
 - A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with font sizes each written as several `em` of the one above, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, in the second the font size stops growing, the third is drawn, and in the fourth only that panel is not drawn.
 - A component's request for an address on the internet over `http` or `ws` is not sent when its connection turns out to lead into the local network. (Over `https` and `wss` the certificate already rules that out.)
 - In the settings app, a video wallpaper that cannot be played is shown as its still picture, and the previews of the other themes keep moving. One such video used to leave every preview in the window still until the window was opened again.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.3 or earlier, also read the upgrade notes of the versions below.
+2. **Plug-ins from anyone but AnimeLogon's maintainer stop running**: One that is already installed shows only its still picture, and it cannot be installed again. The plug-ins AnimeLogon's maintainer has released keep working without an update.
+3. **Some HDR videos are now refused**: Earlier versions converted any HDR video to SDR. One that cannot be kept in HDR is now refused, with a message that says what to change; so is one in HEVC on a PC whose graphics card has no AV1 encoder. To use such a video as before, convert it to SDR first.
+4. **Wallpapers imported before stay as they are**: Import an HDR video or picture again to have it in HDR, and a video of more than 60 frames a second to have all its frames.
+5. **Themes made in 1.5 may not import in 1.4**: Themes whose wallpaper is an HDR picture, an HDR video or a scene with HDR highlights need 1.5. When you share one, ask the other person to upgrade.
+
+### Known issues
+
+- Windows may still show "Windows protected your PC" while few people have downloaded this release. Select **More info › Run anyway**.
+- HDR videos, and videos at 120 frames a second, have been tried only on an NVIDIA graphics card.
+- Importing a video that has to be converted can, on rare occasions, stop with an error; importing it again works.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.4.0
 
