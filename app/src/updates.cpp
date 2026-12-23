@@ -35,6 +35,7 @@ namespace {
 
 constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
 constexpr const wchar_t *kSwitch = L"CheckForUpdates";
+constexpr const wchar_t *kStoreClosed = L"SteamOfferClosed";
 // A release's answer is a few tens of kilobytes, most of it its notes.
 constexpr size_t kMostBytes = 2u << 20;
 // SHA256SUMS.txt is a line for each file.
@@ -453,7 +454,29 @@ bool ReadDiscover(std::wstring_view text, DiscoverContent *content) {
         content->link = v[L"link"].Str();
         content->button = ReadLines(v[L"button"]);
     }
+    if (IsStoreLink(v[L"store"].Str())) content->store = v[L"store"].Str();
     return true;
+}
+
+bool OffersStore(bool enabled, Outcome outcome, std::wstring_view store, bool hiddenToday) {
+    return enabled && !store.empty() && !hiddenToday && (outcome == Outcome::Current || outcome == Outcome::Failed);
+}
+
+DWORD DayNumber(const SYSTEMTIME &local) { return local.wYear * 10000u + local.wMonth * 100u + local.wDay; }
+
+bool StoreHiddenToday() {
+    DWORD day = 0, size = sizeof(day);
+    if (RegGetValueW(HKEY_CURRENT_USER, kUserKey, kStoreClosed, RRF_RT_REG_DWORD, nullptr, &day, &size) != ERROR_SUCCESS) return false;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    return day == DayNumber(now);
+}
+
+DWORD HideStoreToday() {
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    const DWORD day = DayNumber(now);
+    return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, kStoreClosed, REG_DWORD, &day, sizeof(day));
 }
 
 namespace {
@@ -511,8 +534,9 @@ DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring fi
                 a.host = kDiscoverHosts[i];
         }
         if (!a.host.empty())
-            ALOG(L"discover: %s says %zu line(s), %s", a.host.c_str(), a.content.text.size(),
-                 a.content.link.empty() ? L"no link" : a.content.link.c_str());
+            ALOG(L"discover: %s says %zu line(s), %s, the Steam edition %s", a.host.c_str(), a.content.text.size(),
+                 a.content.link.empty() ? L"no link" : a.content.link.c_str(),
+                 a.content.store.empty() ? L"not on sale" : a.content.store.c_str());
         std::lock_guard<std::mutex> hold(s->m);
         if (s->stopping) return;
         s->answer = std::move(a);

@@ -2533,6 +2533,8 @@
   "settings.updates.unreachable": "バージョン {version} が公開されていますが、この PC からは今ダウンロード先に接続できません。",
   "settings.updates.failed": "GitHub と GitCode に接続できませんでした。次にこのウィンドウを開いたときにもう一度確認します。",
   "update.available": "新しいバージョン {version}",
+  "steam.offer": "Steam 版を入手",
+  "steam.offer.close": "今日は表示しない",
   "settings.clock": "時計",
   "settings.clock.ampm": "午前/午後を表示",
   "settings.clock.ampm.only12": "12 時間形式でのみ使用されます。",

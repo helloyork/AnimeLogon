@@ -212,6 +212,10 @@
 .topbar .gear.on { background: var(--surface-3); color: var(--text-1); }
 /* The newer-version notice, after what is being done. */
 .topbar .update { white-space: nowrap; flex: none; }
+/* The offer of the Steam edition in its place, with the button that closes it; not in a window so narrow
+   that it would cut the pages' names or the window's title short. */
+.topbar .steam-offer { display: flex; align-items: center; white-space: nowrap; flex: none; }
+@media (max-width: 1000px) { .topbar .steam-offer { display: none; } }
 
 @media (max-width: 900px) {
   .crail { width: 196px; }

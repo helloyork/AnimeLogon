@@ -25,6 +25,8 @@ Changes merged into the develop branch for the next release.
 ### Settings app
 
 - When the settings app or the Editor is started with **Run as administrator**, it starts again without administrator rights.
+- The new version button in the title bar downloads the setup program directly, from GitHub or the GitCode mirror, whichever this PC can reach. It used to open the release page, which is still under **Settings > About**.
+- Once the Steam edition of AnimeLogon is on sale, the title bar shows **Get the Steam edition** when no newer version is available. Closing it hides it for the rest of the day. It is not shown with **Check for updates** off.
 
 ### Component data
 

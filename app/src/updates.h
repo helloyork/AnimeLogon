@@ -11,7 +11,8 @@
 // it, in the order the interface language suggests (the mirror first in Chinese), and the first
 // that sends it is the link. Nothing but the program's name and version is sent.
 //
-// The same requests read what the Discover page shows in a version without Steam (DiscoverCheck below).
+// The same requests read what the Discover page shows in a version without Steam, and whether the
+// Steam edition is on sale (DiscoverCheck below).
 #pragma once
 
 #include <windows.h>
@@ -99,7 +100,12 @@ DWORD SetEnabled(bool on);
 //   {"format": 1,
 //    "text":   {"zh-Hans": "...", "zh-Hant": "...", "en": "...", "ja": "..."},
 //    "link":   "https://store.steampowered.com/app/<id>/AnimeLogon/",
-//    "button": {"zh-Hans": "...", "en": "..."}}
+//    "button": {"zh-Hans": "...", "en": "..."},
+//    "store":  "https://store.steampowered.com/app/<id>/AnimeLogon/"}
+//
+// `store` is the Steam edition's page in Steam's store, written once it can be bought there: the title
+// bar then offers it (OffersStore), which it does not do for `link`, since that may be an article, or
+// a store page that only announces the Steam edition. Left out or empty, the title bar offers nothing.
 //
 // One line, and a button that opens `link`; `link` and `button` may be left out, and `text` and
 // `button` may each be one string for every language. The page shows each in its own language
@@ -128,6 +134,7 @@ struct DiscoverContent {
     // string written for every language. Each is one line, at most kMostDiscoverLine characters.
     std::vector<std::pair<std::wstring, std::wstring>> text, button;
     std::wstring link;  // IsDiscoverLink, or empty for no button
+    std::wstring store;  // IsStoreLink, or empty while the Steam edition is not on sale
 };
 constexpr size_t kMostDiscoverLine = 200;
 
@@ -149,6 +156,16 @@ struct DiscoverAnswer {
     DiscoverContent content;
     std::wstring host;  // the place that answered (github.com, gitcode.com), or empty when none did
 };
+
+// Whether the title bar offers the Steam edition: it is on sale (`store`), the check for a newer version
+// is on and has ended without one, which goes first, and the person has not closed the offer today.
+bool OffersStore(bool enabled, Outcome outcome, std::wstring_view store, bool hiddenToday);
+
+// The day the person last closed that offer, kept per account in HKCU\Software\AnimeLogon
+// ("SteamOfferClosed", the local date as yyyymmdd): it stays away for the rest of that day.
+DWORD DayNumber(const SYSTEMTIME &local);
+bool StoreHiddenToday();
+DWORD HideStoreToday();
 
 // One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
 // answer. GitCode's copy is asked first when `mirrorFirst`. With `file`, that file is read instead of
