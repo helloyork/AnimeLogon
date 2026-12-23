@@ -830,8 +830,7 @@ private:
     updates::Answer update_;
     void CheckForUpdate();
     // What discover.json says, in a version without Steam (updates.h DiscoverCheck): read with the check
-    // for a newer version, for the title bar's offer of the Steam edition, or the first time the
-    // Discover page asks; once a run. The pages it names are kept for "link".
+    // for a newer version, for the title bar's notice, or the first time the Discover page asks; once a run. The pages it names are kept for "link".
     std::unique_ptr<updates::DiscoverCheck> discoverCheck_;
     updates::DiscoverAnswer discover_;
     void ReadDiscover();

@@ -11,13 +11,14 @@ import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
 import { DiscoverElsewhere } from './steam/DiscoverElsewhere';
 import { DiscoverPage } from './steam/DiscoverPage';
+import { inLanguage } from './steam/language';
 import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { EDITOR, send } from './native';
 import { askPresets, takeDroppedPresets } from './editor/ownpresets';
-import { t, type Key } from './i18n';
-import { goBack, hideSteamOffer, onToast, openLink, setTab, useStore, type Tab } from './store';
+import { currentLang, t, type Key } from './i18n';
+import { closeNotice, goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, IconButton, Progress } from './ui/controls';
 import { Dismiss12Regular, Settings20Regular } from '@fluentui/react-icons';
@@ -112,12 +113,16 @@ function AppBar() {
             {t('update.available', { version: s.env.update.version })}
           </Button>
         )}
-        {/* The Steam edition is on sale: its store page. Never beside a newer version, which goes first;
-            closed, it stays away for the rest of the day. */}
-        {!s.setup && s.env.steamOffer && (
-          <div className="steam-offer">
-            <Button size="sm" onClick={() => openLink('steam')}>{t('steam.offer')}</Button>
-            <IconButton size="sm" label={t('steam.offer.close')} icon={<Dismiss12Regular />} onClick={hideSteamOffer} />
+        {/* What discover.json has the title bar say, such as that the Steam edition is out: the native side
+            decides when it shows (app/src/updates.h). */}
+        {!s.setup && s.env.notice && (
+          <div className="bar-notice">
+            <Button size="sm" variant={s.env.notice.primary ? 'primary' : 'secondary'} onClick={() => openLink('notice')}>
+              <span className="ellipsis">{inLanguage(s.env.notice.text, currentLang())}</span>
+            </Button>
+            {s.env.notice.closeDays > 0 && (
+              <IconButton size="sm" label={t(s.env.notice.closeDays === 1 ? 'notice.close_today' : 'notice.close')} icon={<Dismiss12Regular />} onClick={closeNotice} />
+            )}
           </div>
         )}
         {!s.setup && (

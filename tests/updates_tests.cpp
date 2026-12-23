@@ -146,13 +146,6 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     // As the repository has it with nothing to say, and a later format: read, and nothing shown.
     CHECK(updates::ReadDiscover(LR"({"format": 1})", &c) && c.text.empty() && c.link.empty());
     CHECK(updates::ReadDiscover(LR"({"format": 2, "text": "x", "link": "https://example.com/"})", &c) && c.text.empty() && c.link.empty());
-    // The Steam edition's store page: Steam's store only, on its own beside whatever `link` is.
-    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": "x", "store": "https://store.steampowered.com/app/480/"})", &c));
-    CHECK(c.store == L"https://store.steampowered.com/app/480/" && c.link.empty());
-    CHECK(updates::ReadDiscover(LR"({"format": 1, "link": "https://store.steampowered.com/app/480/"})", &c) && c.store.empty());
-    CHECK(updates::ReadDiscover(LR"({"format": 1, "link": "", "store": ""})", &c) && c.store.empty());
-    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": "https://example.com/app/480/"})", &c) && c.store.empty());
-    CHECK(updates::ReadDiscover(LR"({"format": 2, "store": "https://store.steampowered.com/app/480/"})", &c) && c.store.empty());
     // Not a discover.json: the next place is asked.
     CHECK(!updates::ReadDiscover(LR"({"text": "x"})", &c));
     CHECK(!updates::ReadDiscover(LR"({"format": "1", "text": "x"})", &c));
@@ -166,22 +159,82 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
           L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
 }
 
-TEST(TheSteamEditionIsOfferedOnlyWithoutANewerVersion) {
+TEST(DiscoverReadsTheTitleBarsNotice) {
+    updates::DiscoverContent c;
+    const updates::DiscoverContent::Notice &n = c.notice;
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "titleBar": {"text": {"en": "Get it", "ja": "J"}, "link": "https://example.com/a"}})", &c));
+    CHECK(n.link == L"https://example.com/a" && n.text.size() == 2 && n.id.empty() && c.link.empty());
+    CHECK(n.closeDays == 1 && !n.withUpdate && !n.primary && !n.from && !n.until);
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "titleBar": {"text": "Get it", "link": "https://example.com/", "id": "sale",
+        "closeDays": 7, "withUpdate": true, "primary": true, "from": "2027-03-01T17:00Z", "until": "2027-03-08T17:00Z"}})", &c));
+    CHECK(n.id == L"sale" && n.closeDays == 7 && n.withUpdate && n.primary && n.from && n.until);
+    CHECK(*n.until - *n.from == 7ull * 24 * 60 * 60 * 10000000);
+    // Written but empty, as the repository has them, is as if left out.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "titleBar": {"text": "x", "link": "https://example.com/", "from": "", "until": ""}})", &c));
+    CHECK(!n.link.empty() && !n.from && !n.until);
+    // Days as no number of days: kept within what there can be.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "titleBar": {"text": "x", "link": "https://example.com/", "closeDays": -3}})", &c) && n.closeDays == 0);
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "titleBar": {"text": "x", "link": "https://example.com/", "closeDays": 1e300}})", &c));
+    CHECK(n.closeDays == updates::kMostCloseDays);
+    // No link, one it may not open, no label, a moment that is none, and a later format: no notice.
+    for (const wchar_t *none : {LR"({"format": 1})", LR"({"format": 1, "titleBar": "x"})", LR"({"format": 1, "titleBar": {"text": "x", "link": ""}})",
+                                LR"({"format": 1, "titleBar": {"text": "x", "link": "http://example.com/"}})",
+                                LR"({"format": 1, "titleBar": {"text": {}, "link": "https://example.com/"}})",
+                                LR"({"format": 1, "titleBar": {"text": "x", "link": "https://example.com/", "from": "March"}})",
+                                LR"({"format": 1, "titleBar": {"text": "x", "link": "https://example.com/", "until": "2027-02-30"}})",
+                                LR"({"format": 2, "titleBar": {"text": "x", "link": "https://example.com/"}})"})
+        CHECK(updates::ReadDiscover(none, &c) && n.link.empty());
+}
+
+TEST(TheNoticesMomentsAreReadInUtcOrAsDaysHere) {
+    constexpr ULONGLONG kHour = 60ull * 60 * 10000000;
+    SYSTEMTIME st{};
+    st.wYear = 2027, st.wMonth = 3, st.wDay = 1, st.wHour = 17;
+    FILETIME ft;
+    SystemTimeToFileTime(&st, &ft);
+    const ULONGLONG five = (ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    CHECK(updates::ReadMoment(L"2027-03-01T17:00Z", false) == five && updates::ReadMoment(L"2027-03-01T17:00Z", true) == five);
+    CHECK(updates::ReadMoment(L"2027-03-01T18:30Z", false) == five + kHour * 3 / 2);
+    // A day: from its midnight here to the next, which is 23 to 25 hours later.
+    const auto begins = updates::ReadMoment(L"2027-12-31", false), ends = updates::ReadMoment(L"2027-12-31", true);
+    CHECK(begins && ends && *ends - *begins >= 23 * kHour && *ends - *begins <= 25 * kHour);
+    CHECK(ends == updates::ReadMoment(L"2028-01-01", false));
+    for (const wchar_t *none : {L"", L"2027-13-01", L"2027-02-29", L"2027-3-1", L"2027-03-01T17:00", L"2027-03-01T25:00Z", L"2027-03-01 17:00Z", L"2027/03/01"})
+        CHECK(!updates::ReadMoment(none, false));
+}
+
+TEST(TheNoticeShowsWhenItSays) {
     using updates::Outcome;
-    const std::wstring store = L"https://store.steampowered.com/app/480/";
-    CHECK(updates::OffersStore(true, Outcome::Current, store, false));
-    CHECK(updates::OffersStore(true, Outcome::Failed, store, false));     // no release could be read: none to go first
-    CHECK(!updates::OffersStore(true, Outcome::Newer, store, false));     // the newer version goes first
-    CHECK(!updates::OffersStore(true, Outcome::Checking, store, false));  // it may yet be
-    CHECK(!updates::OffersStore(true, Outcome::Current, L"", false));     // not on sale
-    CHECK(!updates::OffersStore(true, Outcome::Current, store, true));    // closed today
-    CHECK(!updates::OffersStore(false, Outcome::Current, store, false));  // the check is off
-    // A day is one number, and the next another, over a month's and a year's end.
+    updates::DiscoverContent::Notice n;
+    const auto shows = [&n](Outcome outcome, ULONGLONG now = 100, LONGLONG today = 50, std::optional<updates::Closed> closed = {}) {
+        return updates::ShowsNotice(n, true, outcome, now, today, closed);
+    };
+    CHECK(!shows(Outcome::Current));  // nothing to say
+    n.link = L"https://example.com/", n.id = L"steam";
+    CHECK(shows(Outcome::Current) && shows(Outcome::Failed));
+    CHECK(!shows(Outcome::Newer) && !shows(Outcome::Checking));  // the newer version goes first, and may yet be found
+    CHECK(!updates::ShowsNotice(n, false, Outcome::Current, 100, 50, {}));
+    n.withUpdate = true;
+    CHECK(shows(Outcome::Newer) && shows(Outcome::Checking));
+    // From its beginning to just before its end.
+    n.from = 100, n.until = 200;
+    CHECK(!shows(Outcome::Current, 99) && shows(Outcome::Current, 100) && shows(Outcome::Current, 199) && !shows(Outcome::Current, 200));
+    n.from.reset(), n.until.reset();
+    // Closed on day 50: back the next day, or after as many days as it says; another notice shows at once.
+    const updates::Closed closed{L"steam", 50};
+    CHECK(!shows(Outcome::Current, 100, 50, closed) && shows(Outcome::Current, 100, 51, closed));
+    CHECK(shows(Outcome::Current, 100, 49, closed));  // the clock was set back
+    n.closeDays = 7;
+    CHECK(!shows(Outcome::Current, 100, 56, closed) && shows(Outcome::Current, 100, 57, closed));
+    CHECK(shows(Outcome::Current, 100, 50, updates::Closed{L"other", 50}));
+    n.closeDays = 0;  // one that cannot be closed shows to those who could close it before
+    CHECK(shows(Outcome::Current, 100, 50, closed));
+    // Days follow each other over a year's end.
     SYSTEMTIME day{};
     day.wYear = 2026, day.wMonth = 12, day.wDay = 31, day.wHour = 23;
-    CHECK(updates::DayNumber(day) == 20261231);
+    const LONGLONG last = updates::LocalDay(day);
     day.wYear = 2027, day.wMonth = 1, day.wDay = 1, day.wHour = 0;
-    CHECK(updates::DayNumber(day) == 20270101);
+    CHECK(updates::LocalDay(day) == last + 1);
 }
 
 TEST(DiscoverReadsGitCodesCopyOutOfItsContentsApi) {

@@ -35,7 +35,8 @@ namespace {
 
 constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
 constexpr const wchar_t *kSwitch = L"CheckForUpdates";
-constexpr const wchar_t *kStoreClosed = L"SteamOfferClosed";
+constexpr const wchar_t *kNoticeClosed = L"NoticeClosed";
+constexpr ULONGLONG kTicksADay = 24ull * 60 * 60 * 10000000;
 // A release's answer is a few tens of kilobytes, most of it its notes.
 constexpr size_t kMostBytes = 2u << 20;
 // SHA256SUMS.txt is a line for each file.
@@ -413,6 +414,12 @@ bool IsLanguageTag(std::wstring_view tag) {
     return true;
 }
 
+ULONGLONG Ticks(const FILETIME &t) { return (ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+
+// The title bar's notice. One that cannot be read as it was meant (a link it may not open, no label, a
+// moment that is none) is left out whole, rather than shown at a wrong time.
+DiscoverContent::Notice ReadNotice(const json::Value &v);
+
 // `text` or `button`: one string for every language (tag ""), or a string for each language tag.
 std::vector<std::pair<std::wstring, std::wstring>> ReadLines(const json::Value &v) {
     std::vector<std::pair<std::wstring, std::wstring>> lines;
@@ -454,29 +461,97 @@ bool ReadDiscover(std::wstring_view text, DiscoverContent *content) {
         content->link = v[L"link"].Str();
         content->button = ReadLines(v[L"button"]);
     }
-    if (IsStoreLink(v[L"store"].Str())) content->store = v[L"store"].Str();
+    content->notice = ReadNotice(v[L"titleBar"]);
     return true;
 }
 
-bool OffersStore(bool enabled, Outcome outcome, std::wstring_view store, bool hiddenToday) {
-    return enabled && !store.empty() && !hiddenToday && (outcome == Outcome::Current || outcome == Outcome::Failed);
+namespace {
+
+DiscoverContent::Notice ReadNotice(const json::Value &v) {
+    DiscoverContent::Notice n;
+    if (!v.IsObject() || !IsDiscoverLink(v[L"link"].Str())) return n;
+    n.text = ReadLines(v[L"text"]);
+    if (n.text.empty()) return n;
+    n.id = OneLine(v[L"id"].Str());
+    if (v[L"closeDays"].IsNumber()) n.closeDays = (int)std::clamp(v[L"closeDays"].Num(), 0.0, (double)kMostCloseDays);
+    n.withUpdate = v[L"withUpdate"].Bool();
+    n.primary = v[L"primary"].Bool();
+    if (!v[L"from"].Str().empty() && !(n.from = ReadMoment(v[L"from"].Str(), false))) return n;
+    if (!v[L"until"].Str().empty() && !(n.until = ReadMoment(v[L"until"].Str(), true))) return n;
+    n.link = v[L"link"].Str();
+    return n;
 }
 
-DWORD DayNumber(const SYSTEMTIME &local) { return local.wYear * 10000u + local.wMonth * 100u + local.wDay; }
+}  // namespace
 
-bool StoreHiddenToday() {
-    DWORD day = 0, size = sizeof(day);
-    if (RegGetValueW(HKEY_CURRENT_USER, kUserKey, kStoreClosed, RRF_RT_REG_DWORD, nullptr, &day, &size) != ERROR_SUCCESS) return false;
-    SYSTEMTIME now;
-    GetLocalTime(&now);
-    return day == DayNumber(now);
+std::optional<ULONGLONG> ReadMoment(std::wstring_view text, bool dayEnds) {
+    // Digits where the shape has a 0, and otherwise the shape's own characters.
+    const auto shaped = [&](std::wstring_view shape) {
+        if (text.size() != shape.size()) return false;
+        for (size_t i = 0; i < shape.size(); ++i)
+            if (shape[i] == L'0' ? text[i] < L'0' || text[i] > L'9' : text[i] != shape[i]) return false;
+        return true;
+    };
+    const bool day = shaped(L"0000-00-00");
+    if (!day && !shaped(L"0000-00-00T00:00Z")) return {};
+    const auto number = [&](size_t at, size_t digits) {
+        WORD n = 0;
+        for (size_t i = at; i < at + digits; ++i) n = (WORD)(n * 10 + (text[i] - L'0'));
+        return n;
+    };
+    SYSTEMTIME st{};
+    st.wYear = number(0, 4), st.wMonth = number(5, 2), st.wDay = number(8, 2);
+    if (!day) st.wHour = number(11, 2), st.wMinute = number(14, 2);
+    FILETIME ft;
+    if (!SystemTimeToFileTime(&st, &ft)) return {};
+    if (!day) return Ticks(ft);
+    if (dayEnds) {
+        const ULONGLONG next = Ticks(ft) + kTicksADay;
+        ft = {(DWORD)next, (DWORD)(next >> 32)};
+        if (!FileTimeToSystemTime(&ft, &st)) return {};
+    }
+    SYSTEMTIME utc;
+    if (!TzSpecificLocalTimeToSystemTime(nullptr, &st, &utc) || !SystemTimeToFileTime(&utc, &ft)) return {};
+    return Ticks(ft);
 }
 
-DWORD HideStoreToday() {
-    SYSTEMTIME now;
-    GetLocalTime(&now);
-    const DWORD day = DayNumber(now);
-    return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, kStoreClosed, REG_DWORD, &day, sizeof(day));
+LONGLONG LocalDay(const SYSTEMTIME &local) {
+    FILETIME ft{};
+    SystemTimeToFileTime(&local, &ft);
+    return (LONGLONG)(Ticks(ft) / kTicksADay);
+}
+
+bool ShowsNotice(const DiscoverContent::Notice &notice, bool enabled, Outcome outcome, ULONGLONG now, LONGLONG today,
+                 const std::optional<Closed> &closed) {
+    if (!enabled || notice.link.empty()) return false;
+    if ((notice.from && now < *notice.from) || (notice.until && now >= *notice.until)) return false;
+    if (!notice.withUpdate && outcome != Outcome::Current && outcome != Outcome::Failed) return false;
+    // A clock set back since then does not keep it away.
+    return !closed || closed->id != notice.id || today < closed->day || today >= closed->day + notice.closeDays;
+}
+
+bool ShowsNotice(const DiscoverContent::Notice &notice, Outcome outcome) {
+    std::optional<Closed> closed;
+    wchar_t value[kMostDiscoverLine + 32] = L"";
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, kUserKey, kNoticeClosed, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS) {
+        wchar_t *end = value;
+        const LONGLONG day = _wcstoi64(value, &end, 10);
+        if (end != value && *end == L' ') closed = Closed{end + 1, day};
+    }
+    SYSTEMTIME local;
+    GetLocalTime(&local);
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    return ShowsNotice(notice, Enabled(), outcome, Ticks(now), LocalDay(local), closed);
+}
+
+DWORD CloseNotice(const DiscoverContent::Notice &notice) {
+    SYSTEMTIME local;
+    GetLocalTime(&local);
+    const std::wstring value = std::to_wstring(LocalDay(local)) + L" " + notice.id;
+    return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, kNoticeClosed, REG_SZ, value.c_str(),
+                                  (DWORD)((value.size() + 1) * sizeof(wchar_t)));
 }
 
 namespace {
@@ -534,9 +609,9 @@ DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring fi
                 a.host = kDiscoverHosts[i];
         }
         if (!a.host.empty())
-            ALOG(L"discover: %s says %zu line(s), %s, the Steam edition %s", a.host.c_str(), a.content.text.size(),
+            ALOG(L"discover: %s says %zu line(s), %s; in the title bar, %s", a.host.c_str(), a.content.text.size(),
                  a.content.link.empty() ? L"no link" : a.content.link.c_str(),
-                 a.content.store.empty() ? L"not on sale" : a.content.store.c_str());
+                 a.content.notice.link.empty() ? L"nothing" : a.content.notice.link.c_str());
         std::lock_guard<std::mutex> hold(s->m);
         if (s->stopping) return;
         s->answer = std::move(a);

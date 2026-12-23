@@ -7,11 +7,25 @@
     "ja": "壁紙の共有は Steam 版 AnimeLogon で提供されます。"
   },
   "link": "",
-  "store": "",
   "button": {
     "zh-Hans": "壁纸分享将随 Steam 版 AnimeLogon 提供",
     "zh-Hant": "桌布分享將隨 Steam 版 AnimeLogon 提供",
     "en": "Wallpaper sharing comes with AnimeLogon on Steam",
     "ja": "壁紙の共有は Steam 版 AnimeLogon で提供されます"
+  },
+  "titleBar": {
+    "id": "steam",
+    "text": {
+      "zh-Hans": "获取 Steam 版",
+      "zh-Hant": "取得 Steam 版",
+      "en": "Get the Steam edition",
+      "ja": "Steam 版を入手"
+    },
+    "link": "",
+    "closeDays": 1,
+    "withUpdate": false,
+    "primary": false,
+    "from": "",
+    "until": ""
   }
 }

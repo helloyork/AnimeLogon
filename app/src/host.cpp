@@ -714,7 +714,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kDiscoverDone:
         if (discoverCheck_) discover_ = discoverCheck_->answer();
         SendDiscover();
-        if (!discover_.content.store.empty()) SendEnvironment();
+        if (!discover_.content.notice.link.empty()) SendEnvironment();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));

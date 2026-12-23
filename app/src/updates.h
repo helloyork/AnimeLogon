@@ -11,14 +11,15 @@
 // it, in the order the interface language suggests (the mirror first in Chinese), and the first
 // that sends it is the link. Nothing but the program's name and version is sent.
 //
-// The same requests read what the Discover page shows in a version without Steam, and whether the
-// Steam edition is on sale (DiscoverCheck below).
+// The same requests read what the Discover page shows in a version without Steam, and a notice for its
+// title bar (DiscoverCheck below).
 #pragma once
 
 #include <windows.h>
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -91,7 +92,7 @@ private:
 bool Enabled();
 DWORD SetEnabled(bool on);
 
-// --- the Discover page without Steam ---------------------------------------------------------
+// --- the Discover page and the title bar's notice, without Steam -------------------------------
 //
 // A version without Steam has no Workshop to show on its Discover page. What the page shows instead
 // is read from discover.json at the root of the repository's master branch, so that it can change
@@ -101,15 +102,28 @@ DWORD SetEnabled(bool on);
 //    "text":   {"zh-Hans": "...", "zh-Hant": "...", "en": "...", "ja": "..."},
 //    "link":   "https://store.steampowered.com/app/<id>/AnimeLogon/",
 //    "button": {"zh-Hans": "...", "en": "..."},
-//    "store":  "https://store.steampowered.com/app/<id>/AnimeLogon/"}
-//
-// `store` is the Steam edition's page in Steam's store, written once it can be bought there: the title
-// bar then offers it (OffersStore), which it does not do for `link`, since that may be an article, or
-// a store page that only announces the Steam edition. Left out or empty, the title bar offers nothing.
+//    "titleBar": {"text": {"zh-Hans": "...", "en": "..."}, "link": "https://...", ...}}
 //
 // One line, and a button that opens `link`; `link` and `button` may be left out, and `text` and
 // `button` may each be one string for every language. The page shows each in its own language
 // (app/web/src/steam/DiscoverElsewhere.tsx).
+//
+// `titleBar` is a button in the title bar, where a newer version is offered: the Steam edition once it
+// is on sale, or anything else there is to say. What it says, what it opens and when it shows are all
+// written there:
+//
+//   "text"        its label, by language or one string for all
+//   "link"        the page it opens; left out or empty, there is no button
+//   "closeDays"   how many days closing it keeps it away, the day it is closed being the first: 1 (as
+//                 when left out) for the rest of that day, 0 for a button that cannot be closed
+//   "id"          a name for what it says: with another one it shows again to those who closed it
+//   "withUpdate"  true to show beside a newer version's button; otherwise that one shows alone
+//   "primary"     true for the accent color
+//   "from"        when it begins to show, and
+//   "until"       when it stops: "2027-03-01T17:00Z" in UTC, or "2027-03-01", a day on the PC's own
+//                 clock, with `until` that day included
+//
+// It never shows with the check for a newer version turned off, nor in the Steam edition.
 //
 // The same file is on GitCode's mirror, for people GitHub is slow or closed to: the GitCode mirror
 // workflow (.github/workflows/gitcode.yml) copies master's discover.json to the default branch there
@@ -134,9 +148,17 @@ struct DiscoverContent {
     // string written for every language. Each is one line, at most kMostDiscoverLine characters.
     std::vector<std::pair<std::wstring, std::wstring>> text, button;
     std::wstring link;  // IsDiscoverLink, or empty for no button
-    std::wstring store;  // IsStoreLink, or empty while the Steam edition is not on sale
+    // The title bar's notice, as described above; none while `link` is empty.
+    struct Notice {
+        std::vector<std::pair<std::wstring, std::wstring>> text;
+        std::wstring link, id;
+        int closeDays = 1;
+        bool withUpdate = false, primary = false;
+        std::optional<ULONGLONG> from, until;  // FILETIME ticks, UTC: shown from `from` to just before `until`
+    } notice;
 };
 constexpr size_t kMostDiscoverLine = 200;
+constexpr int kMostCloseDays = 36500;
 
 // Reads discover.json. False when `json` is not one (unreadable, not an object, no format number),
 // so that the next place is asked; true otherwise, with what it says in `content`. A later format
@@ -157,15 +179,27 @@ struct DiscoverAnswer {
     std::wstring host;  // the place that answered (github.com, gitcode.com), or empty when none did
 };
 
-// Whether the title bar offers the Steam edition: it is on sale (`store`), the check for a newer version
-// is on and has ended without one, which goes first, and the person has not closed the offer today.
-bool OffersStore(bool enabled, Outcome outcome, std::wstring_view store, bool hiddenToday);
+// A moment as `from` and `until` write it, in FILETIME ticks (UTC). A day alone is its first moment on
+// this PC's clock, or with `dayEnds` the next day's. Nothing when `text` is neither.
+std::optional<ULONGLONG> ReadMoment(std::wstring_view text, bool dayEnds);
 
-// The day the person last closed that offer, kept per account in HKCU\Software\AnimeLogon
-// ("SteamOfferClosed", the local date as yyyymmdd): it stays away for the rest of that day.
-DWORD DayNumber(const SYSTEMTIME &local);
-bool StoreHiddenToday();
-DWORD HideStoreToday();
+// The person's closing of a notice: which one, and the day (LocalDay).
+struct Closed {
+    std::wstring id;
+    LONGLONG day = 0;
+};
+// A day as a number, one more than the day before it.
+LONGLONG LocalDay(const SYSTEMTIME &local);
+
+// Whether the title bar shows the notice at `now` (FILETIME ticks, UTC), on the day `today`: there is
+// one and it is its time, the check for a newer version is on, that check has ended without one unless
+// the notice shows beside it, and the person has not closed it for today.
+bool ShowsNotice(const DiscoverContent::Notice &notice, bool enabled, Outcome outcome, ULONGLONG now, LONGLONG today,
+                 const std::optional<Closed> &closed);
+// The same now, with what this account last closed: HKCU\Software\AnimeLogon, "NoticeClosed", as
+// "<day> <id>".
+bool ShowsNotice(const DiscoverContent::Notice &notice, Outcome outcome);
+DWORD CloseNotice(const DiscoverContent::Notice &notice);
 
 // One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
 // answer. GitCode's copy is asked first when `mirrorFirst`. With `file`, that file is read instead of

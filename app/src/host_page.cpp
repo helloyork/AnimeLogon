@@ -368,8 +368,13 @@ void Host::SendEnvironment() {
                                                                             : L"checking";
         w.Key(L"update").BeginObject().Member(L"state", state).Member(L"version", update_.version)
             .Member(L"host", update_.host).Member(L"link", !update_.download.empty()).EndObject();
-        // Whether the title bar offers the Steam edition, which is on sale; never the Steam edition itself.
-        w.Member(L"steamOffer", !steam_ && updates::OffersStore(on, update_.outcome, discover_.content.store, updates::StoreHiddenToday()));
+        // The title bar's notice while it is to show (never in the Steam edition): its label by language and
+        // how it looks. Its link stays here (op "link").
+        if (const updates::DiscoverContent::Notice &n = discover_.content.notice; !steam_ && updates::ShowsNotice(n, update_.outcome)) {
+            w.Key(L"notice").BeginObject().Key(L"text").BeginObject();
+            for (const auto &[tag, line] : n.text) w.Member(tag, line);
+            w.EndObject().Member(L"closeDays", n.closeDays).Member(L"primary", n.primary).EndObject();
+        }
     }
     // Whether the Feed page is locked, and whether this window may open it without asking (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
@@ -844,8 +849,8 @@ void Host::OnMessage(const json::Value &m) {
         else if (to == L"updatePage") target = update_.page;
         // The Discover page's button: the link discover.json named (checked again: nothing else opens).
         else if (to == L"discover" && updates::IsDiscoverLink(discover_.content.link)) target = discover_.content.link;
-        // The title bar's offer of the Steam edition: its store page, as discover.json names it.
-        else if (to == L"steam" && updates::IsStoreLink(discover_.content.store)) target = discover_.content.store;
+        // The title bar's notice: the page discover.json named for it.
+        else if (to == L"notice" && updates::IsDiscoverLink(discover_.content.notice.link)) target = discover_.content.notice.link;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -865,10 +870,10 @@ void Host::OnMessage(const json::Value &m) {
         if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
         if (on) CheckForUpdate();
         SendEnvironment();
-    } else if (op == L"hideSteamOffer") {
-        // The title bar's offer of the Steam edition, closed: away for the rest of the day.
-        const DWORD e = updates::HideStoreToday();
-        if (e != ERROR_SUCCESS) ALOG(L"discover: closing the offer of the Steam edition was not stored (%lu)", e);
+    } else if (op == L"closeNotice") {
+        // The title bar's notice, closed: away for as many days as it says.
+        const DWORD e = updates::CloseNotice(discover_.content.notice);
+        if (e != ERROR_SUCCESS) ALOG(L"discover: closing the title bar's notice was not stored (%lu)", e);
         SendEnvironment();
     } else if (op == L"discover") {
         // The Discover page without Steam: discover.json is read unless it has been, and its answer is
@@ -886,8 +891,8 @@ void Host::OnMessage(const json::Value &m) {
     }
 }
 
-// Asks whether a newer version is out (updates.h), and whether the Steam edition is on sale, unless
-// the person turned that off; a check still running is stopped first. The answer arrives as kUpdateDone.
+// Asks whether a newer version is out (updates.h), and what the title bar's notice says, unless the
+// person turned that off; a check still running is stopped first. The answer arrives as kUpdateDone.
 void Host::CheckForUpdate() {
     if (!updates::Enabled()) return;
     updateCheck_.reset();

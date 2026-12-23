@@ -23,7 +23,9 @@ export interface Environment {
   // Whether a newer version is out (app/src/updates.h): `off` when the person turned the check off;
   // with `newer`, `link` says a place sent its setup program just now, `host` which one.
   update: { state: 'off' | 'checking' | 'current' | 'newer' | 'failed'; version: string; host: string; link: boolean };
-  steamOffer: boolean; // the Steam edition is on sale, no newer version is out and the offer was not closed today (updates.h OffersStore)
+  // The title bar's notice, while it is to show (updates.h ShowsNotice): its label by language, and how many
+  // days closing it keeps it away (0: it cannot be closed).
+  notice?: { text: Record<string, string>; closeDays: number; primary: boolean };
   scenes: boolean;     // this build takes scene wallpapers, so their import and the settings only they use are shown
   web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
   battery: boolean;    // the machine has a battery
