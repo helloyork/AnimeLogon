@@ -15,6 +15,7 @@ namespace mp4copy {
 namespace {
 
 constexpr uint32_t kTimescale = 90000;
+static_assert(kLeastStep * kTimescale >= 10000000, "two pictures kLeastStep apart are a whole tick apart");
 constexpr LONGLONG kTicksPerSecond = 10000000;
 // ftyp: isom, minor version 512, and the brands a player looks for in an H.264 MP4.
 constexpr uint8_t kFtyp[] = {0, 0, 0, 32, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0,

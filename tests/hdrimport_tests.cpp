@@ -235,6 +235,8 @@ TEST(AnHdrVideoThatCannotBeKeptSaysWhatToChange) {
     CHECK(vp9[colours] == 0x50);
     CHECK(refused(import(vp9, L"twelve.webm", colours, {0xD0}, &dir), i18n::Tr("transcode.hdr.error.format")));
     CHECK(refused(import(vp9, L"colours.webm", colours, {0x10}, &dir), i18n::Tr("transcode.hdr.error.color")));
+    // The last picture, 167 ms from the start, said to be shown with the first: no slip of a recorder's.
+    CHECK(refused(import(vp9, L"back.webm", after(vp9, std::string("\x81\x00\xA7\x00", 4)) - 3, {0, 0}, &dir), i18n::Tr("transcode.hdr.error.times")));
     // A file cut short is broken, not of a kind to convert: what is wrong with it follows the general message.
     std::vector<uint8_t> cut(vp9.begin(), vp9.begin() + (ptrdiff_t)colours + 40);
     const transcode::Result broken = import(cut, L"cut.webm", 0, {}, &dir);
@@ -250,6 +252,33 @@ TEST(AnHdrVideoThatCannotBeKeptSaysWhatToChange) {
     mp4copy::Facts facts;
     std::wstring why;
     CHECK(f != INVALID_HANDLE_VALUE && mp4copy::CheckHdr(f, &facts, &why) && !facts.colour.mastering && facts.colour.maxCll == 1000);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    secure::RemoveTree(scratch);
+}
+
+// A picture given the time of the one before it, as some recorders do now and then, does not keep an HDR video out: it is
+// shown right after that one, and none is left out. The clip's third picture is moved to its second's time, 33 ms.
+TEST(AnHdrVideoWithTwoPicturesAtOneTimeIsImported) {
+    if (!SandboxHere()) return;
+    const std::wstring scratch = Scratch();
+    std::vector<uint8_t> vp9 = ReadAll(Clip(L"vp9-10bit.webm"));
+    const std::string third("\x81\x00\x43\x00", 4);
+    const auto at = std::search(vp9.begin(), vp9.end(), third.begin(), third.end(), [](uint8_t a, char b) { return a == (uint8_t)b; });
+    CHECK(at != vp9.end());
+    if (at == vp9.end()) return;
+    at[2] = 33;
+    transcode::Source source;
+    source.path = scratch + L"\\twice.webm";
+    CHECK(Write(source.path, vp9));
+    const std::wstring dir = ImportDir(scratch) + L"\\wallpaper";
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = hdrimport::Import(source, dir, L"Clip", cancel, nullptr);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(r.ok && HdrVideoOf(r.info) == HdrTransfer::Pq);
+    HANDLE f = CreateFileW((dir + L"\\hdr.mp4").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    mp4copy::Facts facts;
+    std::wstring why;
+    CHECK(f != INVALID_HANDLE_VALUE && mp4copy::CheckHdr(f, &facts, &why) && facts.pictures == 6 && std::fabs(facts.seconds - 0.2) < 0.002);
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     secure::RemoveTree(scratch);
 }

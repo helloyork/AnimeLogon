@@ -49,6 +49,9 @@ bool MasteringHolds(const Colour &colour);
 // The most pictures a second either file may have: 60, with room for how times are rounded.
 constexpr double kMostPicturesASecond = 61.0;
 
+// Two pictures at least this far apart, in 100 ns units, have times of their own in the file, which counts in 1/90000 s.
+constexpr LONGLONG kLeastStep = 112;
+
 class Writer {
 public:
     Writer() = default;

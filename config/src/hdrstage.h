@@ -25,7 +25,7 @@ enum class Refusal {
     Colours,  // not BT.2020 with PQ or HLG
     Size,     // an odd width or height, or one past 8192: Result::width and height
     Rate,     // more pictures a second than mp4copy::kMostPicturesASecond
-    Times,    // two pictures shown at the same time
+    Times,    // pictures shown at the same time, or before the one they follow, beyond what Remux puts right
 };
 
 struct Result {
@@ -51,7 +51,8 @@ struct Options {
 // Writes `hdrMp4` from `source` (a handle the caller keeps open). False with `why` and Result::refusal when the
 // source is not an AV1 or VP9 video of 10 bits, 4:2:0, in BT.2020 colours with PQ or HLG, of an even size up to 8192
 // each way and at most 60 pictures a second, or video.exe cannot read it. A mastering display it names that no
-// hdr.mp4 may name (mp4copy::MasteringHolds) is left out.
+// hdr.mp4 may name (mp4copy::MasteringHolds) is left out. A picture whose time is that of the one before it, or earlier
+// by less than a picture lasts, as some recorders write now and then, is shown right after that one instead.
 bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why,
            const Options &options = {});
 

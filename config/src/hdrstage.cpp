@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 
+#include "animelogon/log.h"
 #include "animelogon/text.h"
 #include "animelogon/videohost.h"
 #include "hdrstream.h"
@@ -90,6 +91,8 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     bool colourFromStream = false;
     int64_t firstTime = ipc::kNoTime;
     size_t pictures = 0;
+    LONGLONG latest = 0;  // the time of the picture before, as it is written
+    size_t moved = 0;     // the pictures given another time than their own
     double tick = 0;  // 100 ns units per time base unit
 
     result->refusal = Refusal::Other;
@@ -244,6 +247,13 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
             time = (LONGLONG)std::llround((double)(at - firstTime) * tick);
         }
         const LONGLONG length = stream.frameRate > 0 ? (LONGLONG)std::llround(1e7 / stream.frameRate) : 0;
+        // Neither codec stores its pictures in another order than they are shown in, so each comes after the one before.
+        // One that does not by less than a picture lasts is a slip of whatever wrote the file, and goes right after it.
+        if (pictures && time <= latest && latest - time < (length > 0 ? length : 10000000 / 60)) {
+            time = latest + mp4copy::kLeastStep;
+            ++moved;
+        }
+        latest = time;
         if (!writer.Add(sample, time, length, key)) return Fail(&problem, L"cannot write " + hdrMp4);
         ++pictures;
         if (options.progress && stream.duration > 0 && pictures % 16 == 0) options.progress(std::clamp(time / 1e7 / stream.duration, 0.0, 1.0));
@@ -298,9 +308,13 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     }
     if ((double)writer.Pictures() * 1e7 / (double)writer.Duration() > mp4copy::kMostPicturesASecond) {
         DeleteFileW(hdrMp4.c_str());
-        refuse(Refusal::Rate, L"the video has more than 61 pictures a second");
+        // Too many only because of the pictures that had no time of their own: then those are what is wrong with it.
+        const bool repeats = (double)(writer.Pictures() - moved) * 1e7 / (double)writer.Duration() <= mp4copy::kMostPicturesASecond;
+        if (repeats) refuse(Refusal::Times, L"too many pictures are shown at the same time");
+        else refuse(Refusal::Rate, L"the video has more than 61 pictures a second");
         return Fail(why, problem);
     }
+    if (moved) ALOG(L"import: %zu of %zu pictures had the time of the one before, and are shown right after it", moved, writer.Pictures());
 
     // Read back as the elevated side will read it.
     HANDLE written = CreateFileW(hdrMp4.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
