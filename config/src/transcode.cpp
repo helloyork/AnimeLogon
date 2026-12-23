@@ -47,6 +47,26 @@ UINT32 KeyFrameInterval(UINT32 fpsNum, UINT32 fpsDen) {
     return std::max<UINT32>(1, (UINT32)std::lround((double)fpsNum / fpsDen));
 }
 
+namespace {
+
+// `fps` as a fraction: the nearest common rate within 0.5 % (60 and 59.94 are both that close to 60.01), else in
+// thousandths.
+void RateOf(double fps, UINT32 *num, UINT32 *den) {
+    static constexpr std::pair<UINT32, UINT32> kCommon[] = {
+        {24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {48, 1}, {50, 1}, {60000, 1001}, {60, 1},
+        {72, 1}, {90, 1}, {100, 1}, {120000, 1001}, {120, 1}, {144, 1}, {165, 1}, {240, 1}};
+    const std::pair<UINT32, UINT32> *nearest = nullptr;
+    double best = 0;
+    for (const auto &rate : kCommon) {
+        const double common = (double)rate.first / rate.second, off = std::abs(fps - common);
+        if (off <= common * 0.005 && (!nearest || off < best)) nearest = &rate, best = off;
+    }
+    *num = nearest ? nearest->first : (UINT32)std::lround(fps * 1000);
+    *den = nearest ? nearest->second : 1000;
+}
+
+}  // namespace
+
 bool FrameRateFromTimes(std::vector<LONGLONG> times, UINT32 *num, UINT32 *den) {
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end()), times.end());
@@ -64,24 +84,7 @@ bool FrameRateFromTimes(std::vector<LONGLONG> times, UINT32 *num, UINT32 *den) {
     for (LONGLONG g : gaps)
         if (std::llabs(g - median) * 2 <= median) sum += (double)g, ++steady;
     if (steady * 2 < gaps.size()) return false;
-    const double fps = 1e7 * (double)steady / sum;
-    static constexpr std::pair<UINT32, UINT32> kCommon[] = {
-        {24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {48, 1}, {50, 1}, {60000, 1001}, {60, 1},
-        {72, 1}, {90, 1}, {100, 1}, {120000, 1001}, {120, 1}, {144, 1}, {165, 1}, {240, 1}};
-    // The nearest common rate within 0.5 %: 60 and 59.94 are both that close to 60.01.
-    const std::pair<UINT32, UINT32> *nearest = nullptr;
-    double best = 0;
-    for (const auto &rate : kCommon) {
-        const double common = (double)rate.first / rate.second, off = std::abs(fps - common);
-        if (off <= common * 0.005 && (!nearest || off < best)) nearest = &rate, best = off;
-    }
-    if (nearest) {
-        *num = nearest->first;
-        *den = nearest->second;
-        return true;
-    }
-    *num = (UINT32)std::lround(fps * 1000);
-    *den = 1000;
+    RateOf(1e7 * (double)steady / sum, num, den);
     return *num > 0;
 }
 
@@ -1699,6 +1702,10 @@ Result Run(const Source &source, const std::wstring &outputDir, const std::wstri
     info.height = (int)video.h;
     info.frameRateNum = video.fpsNum;
     info.frameRateDen = video.fpsDen;
+    // Media Foundation gives 48 and 120 frames a second as 10000000/208333 and 10000000/83333, larger numbers than
+    // wallpaper.ini may hold (wallpaper.h).
+    if (video.fpsDen && std::max(video.fpsNum, video.fpsDen) > 1000000)
+        RateOf((double)video.fpsNum / video.fpsDen, &info.frameRateNum, &info.frameRateDen);
     info.durationMs = video.duration > 0 ? video.duration / 10000 : (video.lastTs / 10000);
     info.hasAudio = hasAudio;
 
