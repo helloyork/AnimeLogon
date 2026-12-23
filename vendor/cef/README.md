@@ -1,12 +1,12 @@
 # Chromium Embedded Framework (CEF)
 
-What draws web wallpapers (`web.exe`). Version **150.0.25+g326fdac+chromium-150.0.7871.290**, CEF's
+What draws web wallpapers (`web.exe`). Version **150.0.26+g3457369+chromium-150.0.7871.323**, CEF's
 long-term support branch 7871.
 
 Taken from the Windows x64 minimal distribution,
-`cef_binary_150.0.25+g326fdac+chromium-150.0.7871.290_windows64_minimal.tar.bz2`
+`cef_binary_150.0.26+g3457369+chromium-150.0.7871.323_windows64_minimal.tar.xz`
 (https://cef-builds.spotifycdn.com/, SHA-256
-`a07d1cc919bf21c7ac7567592c3efc219cc7da30a69ad1903fc1cfed687b0d20`):
+`c9a56b734303c9958177cb2d64a8cfca3995e19a28cbcfabe586a2d9e69e5ac9`):
 
 | Here | From the distribution |
 |---|---|
@@ -18,8 +18,8 @@ Taken from the Windows x64 minimal distribution,
 The build makes the import library for its own architecture from `libcef.def` (`lib.exe /def`), so
 the ARM64 build needs no ARM64 files here: libcef.dll exports the same C functions on both. Its
 runtime comes from the Windows ARM64 minimal distribution,
-`cef_binary_150.0.25+g326fdac+chromium-150.0.7871.290_windowsarm64_minimal.tar.bz2` (SHA-256
-`913560760a2e4de6d853325e415d55cdb40d77d0354bf13c78d4f631bcb68480`).
+`cef_binary_150.0.26+g3457369+chromium-150.0.7871.323_windowsarm64_minimal.tar.xz` (SHA-256
+`dcc81c896bc6e5b479faf965edfe05fe5eccee5f74f42bddba65aa2adaa5168c`).
 
 The runtime (`libcef.dll` and the files beside it) is not in the repository. `cmake/CefRuntime.cmake`
 names the distribution of each architecture with its hash, downloads it when a build is configured
