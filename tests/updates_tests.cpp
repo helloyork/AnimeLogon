@@ -146,6 +146,13 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     // As the repository has it with nothing to say, and a later format: read, and nothing shown.
     CHECK(updates::ReadDiscover(LR"({"format": 1})", &c) && c.text.empty() && c.link.empty());
     CHECK(updates::ReadDiscover(LR"({"format": 2, "text": "x", "link": "https://example.com/"})", &c) && c.text.empty() && c.link.empty());
+    // The Steam edition's store page: Steam's store only, on its own beside whatever `link` is.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "text": "x", "store": "https://store.steampowered.com/app/480/"})", &c));
+    CHECK(c.store == L"https://store.steampowered.com/app/480/" && c.link.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "link": "https://store.steampowered.com/app/480/"})", &c) && c.store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "link": "", "store": ""})", &c) && c.store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": "https://example.com/app/480/"})", &c) && c.store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 2, "store": "https://store.steampowered.com/app/480/"})", &c) && c.store.empty());
     // Not a discover.json: the next place is asked.
     CHECK(!updates::ReadDiscover(LR"({"text": "x"})", &c));
     CHECK(!updates::ReadDiscover(LR"({"format": "1", "text": "x"})", &c));
@@ -157,6 +164,24 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     CHECK(std::wstring(updates::kDiscoverUrls[1]) == L"https://raw.gitcode.com/nominaawa/AnimeLogon/raw/main/discover.json");
     CHECK(std::wstring(updates::kDiscoverUrls[2]) ==
           L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
+}
+
+TEST(TheSteamEditionIsOfferedOnlyWithoutANewerVersion) {
+    using updates::Outcome;
+    const std::wstring store = L"https://store.steampowered.com/app/480/";
+    CHECK(updates::OffersStore(true, Outcome::Current, store, false));
+    CHECK(updates::OffersStore(true, Outcome::Failed, store, false));     // no release could be read: none to go first
+    CHECK(!updates::OffersStore(true, Outcome::Newer, store, false));     // the newer version goes first
+    CHECK(!updates::OffersStore(true, Outcome::Checking, store, false));  // it may yet be
+    CHECK(!updates::OffersStore(true, Outcome::Current, L"", false));     // not on sale
+    CHECK(!updates::OffersStore(true, Outcome::Current, store, true));    // closed today
+    CHECK(!updates::OffersStore(false, Outcome::Current, store, false));  // the check is off
+    // A day is one number, and the next another, over a month's and a year's end.
+    SYSTEMTIME day{};
+    day.wYear = 2026, day.wMonth = 12, day.wDay = 31, day.wHour = 23;
+    CHECK(updates::DayNumber(day) == 20261231);
+    day.wYear = 2027, day.wMonth = 1, day.wDay = 1, day.wHour = 0;
+    CHECK(updates::DayNumber(day) == 20270101);
 }
 
 TEST(DiscoverReadsGitCodesCopyOutOfItsContentsApi) {

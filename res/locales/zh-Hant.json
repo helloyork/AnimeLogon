@@ -2533,6 +2533,8 @@
   "settings.updates.unreachable": "版本 {version} 已發佈，但此電腦目前無法連線到其下載位址。",
   "settings.updates.failed": "無法連線到 GitHub 和 GitCode，將在下次開啟此視窗時重新檢查。",
   "update.available": "新版本 {version}",
+  "steam.offer": "取得 Steam 版",
+  "steam.offer.close": "今天不再顯示",
   "settings.clock": "時鐘",
   "settings.clock.ampm": "顯示上午/下午",
   "settings.clock.ampm.only12": "僅適用於 12 小時制。",

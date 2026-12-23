@@ -368,6 +368,8 @@ void Host::SendEnvironment() {
                                                                             : L"checking";
         w.Key(L"update").BeginObject().Member(L"state", state).Member(L"version", update_.version)
             .Member(L"host", update_.host).Member(L"link", !update_.download.empty()).EndObject();
+        // Whether the title bar offers the Steam edition, which is on sale; never the Steam edition itself.
+        w.Member(L"steamOffer", !steam_ && updates::OffersStore(on, update_.outcome, discover_.content.store, updates::StoreHiddenToday()));
     }
     // Whether the Feed page is locked, and whether this window may open it without asking (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
@@ -842,6 +844,8 @@ void Host::OnMessage(const json::Value &m) {
         else if (to == L"updatePage") target = update_.page;
         // The Discover page's button: the link discover.json named (checked again: nothing else opens).
         else if (to == L"discover" && updates::IsDiscoverLink(discover_.content.link)) target = discover_.content.link;
+        // The title bar's offer of the Steam edition: its store page, as discover.json names it.
+        else if (to == L"steam" && updates::IsStoreLink(discover_.content.store)) target = discover_.content.store;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -861,22 +865,17 @@ void Host::OnMessage(const json::Value &m) {
         if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
         if (on) CheckForUpdate();
         SendEnvironment();
+    } else if (op == L"hideSteamOffer") {
+        // The title bar's offer of the Steam edition, closed: away for the rest of the day.
+        const DWORD e = updates::HideStoreToday();
+        if (e != ERROR_SUCCESS) ALOG(L"discover: closing the offer of the Steam edition was not stored (%lu)", e);
+        SendEnvironment();
     } else if (op == L"discover") {
-        // The Discover page without Steam: discover.json is read the first time, then its answer is
+        // The Discover page without Steam: discover.json is read unless it has been, and its answer is
         // kept for the run. The Steam edition shows the Workshop there instead.
         if (steam_ || editor_) return;
         if (discover_.done) SendDiscover();
-        else if (!discoverCheck_) {
-            // In the sandbox, ANIMELOGON_FAKE_DISCOVER may name a file read instead, to try out its states.
-            std::wstring file;
-            wchar_t named[MAX_PATH * 2] = L"";
-            const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
-            if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
-            // GitCode's copy first in Chinese, as the update check asks (CheckForUpdate).
-            const i18n::Lang lang = i18n::Current();
-            const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
-            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, mirrorFirst, file, hwnd_, kDiscoverDone);
-        }
+        else ReadDiscover();
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {
             Problem(i18n::Tr("msg.sandbox.uninstall"));
@@ -887,8 +886,8 @@ void Host::OnMessage(const json::Value &m) {
     }
 }
 
-// Asks whether a newer version is out (updates.h), unless the person turned that off; a check
-// still running is stopped first. The answer arrives as kUpdateDone.
+// Asks whether a newer version is out (updates.h), and whether the Steam edition is on sale, unless
+// the person turned that off; a check still running is stopped first. The answer arrives as kUpdateDone.
 void Host::CheckForUpdate() {
     if (!updates::Enabled()) return;
     updateCheck_.reset();
@@ -896,6 +895,21 @@ void Host::CheckForUpdate() {
     const i18n::Lang lang = i18n::Current();
     const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
     updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
+    if (!steam_) ReadDiscover();
+}
+
+// Reads discover.json (updates.h), once a run. The answer arrives as kDiscoverDone.
+void Host::ReadDiscover() {
+    if (discoverCheck_) return;
+    // In the sandbox, ANIMELOGON_FAKE_DISCOVER may name a file read instead, to try out its states.
+    std::wstring file;
+    wchar_t named[MAX_PATH * 2] = L"";
+    const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
+    if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
+    // GitCode's copy first in Chinese, as the update check asks (CheckForUpdate).
+    const i18n::Lang lang = i18n::Current();
+    const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+    discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, mirrorFirst, file, hwnd_, kDiscoverDone);
 }
 
 // Tells the Discover page what discover.json said: its line and its button's label by language, and

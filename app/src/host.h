@@ -829,10 +829,12 @@ private:
     std::unique_ptr<updates::Check> updateCheck_;
     updates::Answer update_;
     void CheckForUpdate();
-    // What the Discover page shows without Steam (updates.h DiscoverCheck): read the first time the
-    // page asks, once a run; the store page it names is kept for "link".
+    // What discover.json says, in a version without Steam (updates.h DiscoverCheck): read with the check
+    // for a newer version, for the title bar's offer of the Steam edition, or the first time the
+    // Discover page asks; once a run. The pages it names are kept for "link".
     std::unique_ptr<updates::DiscoverCheck> discoverCheck_;
     updates::DiscoverAnswer discover_;
+    void ReadDiscover();
     void SendDiscover();
     // What the page is to show once it can, when the icon or the other window asked: what IsShowTarget
     // takes, or in the Editor a theme's id; or nothing.

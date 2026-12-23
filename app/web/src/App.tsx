@@ -17,10 +17,10 @@ import { SetupPage } from './setup/SetupPage';
 import { EDITOR, send } from './native';
 import { askPresets, takeDroppedPresets } from './editor/ownpresets';
 import { t, type Key } from './i18n';
-import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
+import { goBack, hideSteamOffer, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, IconButton, Progress } from './ui/controls';
-import { Settings20Regular } from '@fluentui/react-icons';
+import { Dismiss12Regular, Settings20Regular } from '@fluentui/react-icons';
 import { UacShield } from './icons';
 
 // Something on the page failed to draw: say so and offer to start the page again, rather than
@@ -104,13 +104,21 @@ function AppBar() {
       )}
       <div className="bar-end">
         <BusyBar />
-        {/* A newer version is out: its release page, where a check found it answering just now; with
-            no such place, the settings' About, which says so. */}
+        {/* A newer version is out: its setup program, downloaded in the browser from where the check
+            found it answering just now; with no such place, the settings' About, which says so. */}
         {!s.setup && s.env.update.state === 'newer' && (
           <Button size="sm" variant="primary" className="update"
-            onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
+            onClick={() => (s.env.update.link ? openLink('update') : setTab('settings'))}>
             {t('update.available', { version: s.env.update.version })}
           </Button>
+        )}
+        {/* The Steam edition is on sale: its store page. Never beside a newer version, which goes first;
+            closed, it stays away for the rest of the day. */}
+        {!s.setup && s.env.steamOffer && (
+          <div className="steam-offer">
+            <Button size="sm" onClick={() => openLink('steam')}>{t('steam.offer')}</Button>
+            <IconButton size="sm" label={t('steam.offer.close')} icon={<Dismiss12Regular />} onClick={hideSteamOffer} />
+          </div>
         )}
         {!s.setup && (
           <nav className="nav" aria-label={t('nav.discover')}><PageButton tab="discover" name="nav.discover" /></nav>

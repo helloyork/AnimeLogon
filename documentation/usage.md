@@ -51,7 +51,7 @@ System tray** hides the icon and sets the number of themes listed.
 
 | When | Connects to | Purpose |
 |---|---|---|
-| The AnimeLogon window opens | GitHub and the GitCode mirror | Checks for a new version. Can be turned off under **Settings > About > Check for updates**. |
+| The AnimeLogon window opens | GitHub and the GitCode mirror | Checks for a new version, and whether the Steam edition is on sale. Can be turned off under **Settings > About > Check for updates**. |
 | **Discover** opens | GitHub and the GitCode mirror | Reads the message shown on the page. |
 | A wallpaper is imported from Wallpaper Engine | Steam (`api.steampowered.com`, `steamcommunity.com`) | Reads the name of the Workshop item's author for the theme's credits. Sends the item's ID and the author's Steam ID. |
 | A component with network access is on the lock screen | The addresses listed when the component is installed | Retrieves the data the component shows. What is sent depends on the component. |
@@ -60,3 +60,6 @@ System tray** hides the icon and sets the number of themes listed.
 The requests to GitHub and GitCode send only the program's name and version. AnimeLogon collects no usage
 data. When a new version is available, the window links
 to its setup program on whichever of the two sites is reachable.
+
+Once the Steam edition is on sale and no new version is available, the title bar shows **Get the Steam
+edition**, which opens its page in the Steam store. Closing it hides it for the rest of the day.

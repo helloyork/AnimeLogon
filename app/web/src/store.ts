@@ -110,7 +110,7 @@ export interface State {
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, examples: [], importable: { video: [], picture: [], scene: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, steamOffer: false, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, examples: [], importable: { video: [], picture: [], scene: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
   lib: null,
   open: null,
   project: null,
@@ -875,10 +875,13 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
 // `updatePage` are the newer version's setup program and release page, where the check found them;
-// `store` is AnimeLogon's page in Steam's store, as discover.json names it (the Discover page without Steam).
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'discover' | 'tutorials') => send('link', { to });
+// `discover` is the page the Discover page's button opens without Steam, and `steam` the Steam edition's in
+// Steam's store, both as discover.json names them.
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'discover' | 'steam' | 'tutorials') => send('link', { to });
 // The check for a newer version, on or off; turned on, it asks now.
 export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
+// Closes the title bar's offer of the Steam edition for the rest of the day.
+export const hideSteamOffer = () => send('hideSteamOffer');
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,
 // or with `wallpaper` one as the open theme's wallpaper.
 export function workshopFlow(wallpaper: boolean) {
