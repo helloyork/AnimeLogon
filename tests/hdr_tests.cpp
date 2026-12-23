@@ -625,7 +625,7 @@ TEST(AnHdrVideoNotWaitedForIsThereOnceVideoExeHasOpenedIt) {
         VideoPlayer player;
         std::wstring why;
         const ULONGLONG began = GetTickCount64();
-        CHECK(player.BeginHdr(s.path, device.Get(), 0.0, VideoPlayer::kPq, 20000, &why));
+        CHECK(player.BeginHdr(s.path, device.Get(), 0.0, {VideoPlayer::kPq}, 20000, &why));
         const ULONGLONG back = GetTickCount64() - began;
         int looks = 0;
         VideoPlayer::Arrival state = player.Arrive();
@@ -737,7 +737,7 @@ TEST(HdrFramesAreDrawnForTheDisplayTheyAreOn) {
                                             (UINT)std::size(levels), D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
         VideoPlayer player;
         std::wstring why;
-        if (player.OpenHdr(s.path, device.Get(), 1.0, VideoPlayer::kPq, 5000, &why)) {
+        if (player.OpenHdr(s.path, device.Get(), 1.0, {VideoPlayer::kPq}, 5000, &why)) {
             CHECK(player.hdr() && player.width() == 320 && std::abs(player.crossfadeSeconds() - 2 / 30.0) < 0.002);
             bool blended = false;
             double latest = 0;

@@ -66,7 +66,7 @@ bool OpenVideo(VideoPlayer &player, const plan::Wallpaper &w, ID3D11Device *devi
         // something is wrong.
         constexpr DWORD kHdrOpenMs = 3000;
         std::wstring why;
-        if (player.OpenHdr(w.path, device, w.crossfade, w.hdr, kHdrOpenMs, &why)) return true;
+        if (player.OpenHdr(w.path, device, w.crossfade, {w.hdr, w.width, w.height}, kHdrOpenMs, &why)) return true;
         return OpenSdrCopy(player, w, device, manager, why);
     }
     return player.Open(scene ? w.videoPath : w.path, device, manager, scene ? 0.0 : w.crossfade);
@@ -132,7 +132,7 @@ void Appearance::openPlayers() {
             // its keys. The video is one of `players` once it is open (tendArriving), and its still, read
             // meanwhile, is what its displays show if the screen comes up before that (compose).
             std::wstring why;
-            if (player->BeginHdr(w.path, presenter.device(), w.crossfade, w.hdr, kHdrArriveMs, &why)) {
+            if (player->BeginHdr(w.path, presenter.device(), w.crossfade, {w.hdr, w.width, w.height}, kHdrArriveMs, &why)) {
                 arriving[w.id] = player;
                 if (!w.hdrStill.empty()) {
                     stoodFor.insert(w.id);

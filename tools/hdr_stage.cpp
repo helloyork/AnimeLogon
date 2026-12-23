@@ -65,6 +65,7 @@ bool Still(const std::wstring &hdrMp4, const std::wstring &bmp, std::wstring *wh
     video::Host host;
     video::Options o;
     o.file = f;
+    o.memory = video::MemoryFor(ipc::kMaxSide, ipc::kMaxSide);
     bool ok = host.Start(device.Get(), o, why);
     const ULONGLONG until = GetTickCount64() + 10000;
     while (ok) {

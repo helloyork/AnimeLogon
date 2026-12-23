@@ -665,6 +665,7 @@ Card FirstFrameOnCard(const std::wstring &hdrMp4, const SdrPicture &picture, int
     video::Host host;
     video::Options o;
     o.file = f;
+    o.memory = video::MemoryFor((uint32_t)width, (uint32_t)height);
     bool ok = host.Start(device.Get(), o, why);
     const ULONGLONG until = GetTickCount64() + kCardWaitMs;
     while (ok) {

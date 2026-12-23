@@ -33,12 +33,14 @@ public:
     // for, and failed() when it could not, or has not within `withinMs` -- failure() then says how video.exe
     // ended (ExitMeaning) or that it was not there. video.exe is made on a thread of its own (videohost.h
     // Options::aside): Windows may take seconds over it while it starts, and whoever draws the screen shows
-    // something else meanwhile. `transfer` is what wallpaper.ini says (VideoPlayer::Frame::hdr), for a stream
-    // that does not say it itself. False with `why` when video.exe could not be started at all.
-    bool Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why);
+    // something else meanwhile. `said` is what wallpaper.ini says of the video. False with `why` when video.exe
+    // could not be started at all.
+    bool Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const VideoPlayer::Said &said, DWORD withinMs,
+               std::wstring *why);
     // Begin, and waits until the video is open or has failed, which it has after `waitMs` at the latest. False
     // with `why`.
-    bool Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
+    bool Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const VideoPlayer::Said &said, DWORD waitMs,
+              std::wstring *why);
     // As VideoPlayer::FrameAt; false while the video is opening. Copies what the children have handed over
     // since, on the calling thread's immediate context: the thread that draws.
     bool FrameAt(double t, VideoPlayer::Frame *frame, bool *changed, bool hold);
@@ -96,6 +98,7 @@ private:
     double Period() const;
 
     std::wstring path_;
+    unsigned long long memory_ = 0;  // what each child may use, by the picture's size
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     std::unique_ptr<Source> main_, tail_;

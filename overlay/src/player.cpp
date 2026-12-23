@@ -60,20 +60,20 @@ Shape ShapeOf(IMFMediaType *type) {
 VideoPlayer::VideoPlayer() = default;
 VideoPlayer::~VideoPlayer() { Close(); }
 
-bool VideoPlayer::OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs,
+bool VideoPlayer::OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD waitMs,
                           std::wstring *why) {
     Close();
     auto hdr = std::make_unique<HdrVideo>();
-    if (!hdr->Open(path, device, crossfadeSeconds, transfer, waitMs, why)) return false;
+    if (!hdr->Open(path, device, crossfadeSeconds, said, waitMs, why)) return false;
     hdr_ = std::move(hdr);
     return true;
 }
 
-bool VideoPlayer::BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs,
+bool VideoPlayer::BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD withinMs,
                            std::wstring *why) {
     Close();
     auto hdr = std::make_unique<HdrVideo>();
-    if (!hdr->Begin(path, device, crossfadeSeconds, transfer, withinMs, why)) return false;
+    if (!hdr->Begin(path, device, crossfadeSeconds, said, withinMs, why)) return false;
     hdr_ = std::move(hdr);
     return true;
 }

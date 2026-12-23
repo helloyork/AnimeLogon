@@ -136,6 +136,19 @@ TEST(VideoStreamIsCheckedBeforeTexturesAreMadeForIt) {
     CHECK(video::Acceptable(big, &why));
 }
 
+// The decoder is given memory by the size of the picture: at least a quarter more than the most it was seen to take
+// (an RTX 5080, AV1 of 10 bits), and for a small picture, or one whose size is not known, what it always had.
+TEST(VideoDecoderHasMemoryForItsPicturesSize) {
+    const auto megabytes = [](uint32_t w, uint32_t h) { return (double)(video::MemoryFor(w, h) >> 20); };
+    CHECK(megabytes(0, 0) == 512 && megabytes(320, 180) == 512 && megabytes(1920, 1080) == 512);
+    CHECK(megabytes(3840, 2160) >= 448 * 1.25);
+    CHECK(megabytes(5120, 2160) >= 572 * 1.25);
+    CHECK(megabytes(5120, 2880) >= 741 * 1.25);
+    CHECK(megabytes(7680, 4320) >= 1546 * 1.25);
+    CHECK(megabytes(ipc::kMaxSide, ipc::kMaxSide) > megabytes(7680, 4320));
+    CHECK(megabytes(UINT32_MAX, UINT32_MAX) == megabytes(ipc::kMaxSide, ipc::kMaxSide));
+}
+
 // A child that has gone wrong may say anything of a frame. The parent counts the frames itself and keeps the
 // rest within what a frame can be, so that no time or count the lock screen reckons with is the child's to choose.
 TEST(VideoFramesAreHeldToWhatAFrameCanBe) {
@@ -356,7 +369,7 @@ SERIAL_TEST(VideoDecoderStillBeingMadeHoldsNobody) {
             HdrVideo player;
             before = GetTickCount64();
             why.clear();
-            CHECK(!player.Open(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 300, &why));
+            CHECK(!player.Open(file.wstring(), warp.Get(), 0.0, {VideoPlayer::kPq}, 300, &why));
             CHECK(GetTickCount64() - before >= 300 && GetTickCount64() - before < 15000);
             if (why.find(L"still being started after 300 ms") == std::wstring::npos) std::printf("  the player: %ls\n", why.c_str());
             CHECK(why.find(L"still being started after 300 ms") != std::wstring::npos);
@@ -369,8 +382,8 @@ SERIAL_TEST(VideoDecoderStillBeingMadeHoldsNobody) {
         {
             VideoPlayer gone, player;
             why.clear();
-            CHECK(gone.BeginHdr(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 60000, &why));
-            CHECK(player.BeginHdr(file.wstring(), warp.Get(), 0.0, VideoPlayer::kPq, 1500, &why));
+            CHECK(gone.BeginHdr(file.wstring(), warp.Get(), 0.0, {VideoPlayer::kPq}, 60000, &why));
+            CHECK(player.BeginHdr(file.wstring(), warp.Get(), 0.0, {VideoPlayer::kPq}, 1500, &why));
             before = GetTickCount64();
             VideoPlayer::Frame frame;
             bool changed = false;

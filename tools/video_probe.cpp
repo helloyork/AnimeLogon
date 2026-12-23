@@ -117,6 +117,8 @@ int wmain(int argc, wchar_t **argv) {
     video::Options options;
     options.file = file;
     options.loop = loop;
+    // As much as any size may have: what a video takes of it is what is asked here.
+    options.memory = video::MemoryFor(ipc::kMaxSide, ipc::kMaxSide);
     const double started = Now();
     if (!host.Start(device.Get(), options, &why)) {
         CloseHandle(file);

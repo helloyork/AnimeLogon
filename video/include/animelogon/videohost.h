@@ -19,6 +19,12 @@
 
 namespace animelogon::video {
 
+// The job memory limit for a child that decodes pictures of this size: what the decoder and the card's driver keep
+// outside the card's own memory grows with the picture, some 45 MB for every million pixels on the cards measured, 450
+// at 3840 x 2160 and 1550 at 7680 x 4320. The limit leaves room over that for other drivers, and is 512 MB at least,
+// also for a size of 0, one not known.
+unsigned long long MemoryFor(uint32_t width, uint32_t height);
+
 struct Options {
     // The video, opened by the parent for reading (secure::OpenPlainFile); Start gives the child a
     // read-only copy of the handle, and the caller keeps its own.
@@ -27,8 +33,8 @@ struct Options {
     // What each time round plays, in seconds of the stream (videoprotocol.h step 4); `to` 0 for its end.
     // SetRange changes it later.
     double from = 0, to = 0;
-    // The child's job memory limit. FFmpeg's demuxer and the decoder's state; the frames are on the card.
-    unsigned long long memory = 512ull * 1024 * 1024;
+    // The child's job memory limit: MemoryFor the video's size, where the parent knows it.
+    unsigned long long memory = MemoryFor(0, 0);
     // The child and its sandbox are made on a thread of their own (sandbox.h Options::aside), for a parent that
     // must not wait: while Windows starts, making them has been seen to take seconds. Start then returns at
     // once, and Open says Waiting until the child is there and has read the stream.

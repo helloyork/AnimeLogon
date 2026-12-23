@@ -46,6 +46,7 @@ bool HdrVideo::Start(Source &s, double from, double to, std::wstring *why) {
     o.loop = true;
     o.from = from;
     o.to = to;
+    o.memory = memory_;
     // Made aside: while Windows starts it can take seconds over the child's sandbox, and the thread that draws
     // the logon screen and answers its keys is not to wait for that.
     o.aside = true;
@@ -75,11 +76,13 @@ bool HdrVideo::MakeSlots(Source &s) {
     return true;
 }
 
-bool HdrVideo::Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why) {
+bool HdrVideo::Begin(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const VideoPlayer::Said &said, DWORD withinMs,
+                     std::wstring *why) {
     path_ = path;
     device_ = device;
     device_->GetImmediateContext(&context_);
-    transfer_ = transfer;
+    transfer_ = said.transfer;
+    memory_ = animelogon::video::MemoryFor((uint32_t)std::max(said.width, 0), (uint32_t)std::max(said.height, 0));
     crossfadeAsked_ = crossfadeSeconds;
     main_ = std::make_unique<Source>();
     if (!Start(*main_, 0, 0, why)) return false;
@@ -89,8 +92,9 @@ bool HdrVideo::Begin(const std::wstring &path, ID3D11Device *device, double cros
     return true;
 }
 
-bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why) {
-    if (!Begin(path, device, crossfadeSeconds, transfer, waitMs, why)) return false;
+bool HdrVideo::Open(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const VideoPlayer::Said &said, DWORD waitMs,
+                    std::wstring *why) {
+    if (!Begin(path, device, crossfadeSeconds, said, waitMs, why)) return false;
     // The child is made in some tens of milliseconds, reads the headers and decodes the first frame: some 250 ms
     // in all, or it ends at once where the card does not decode the stream.
     for (Tend(); opening_; Tend()) Sleep(5);

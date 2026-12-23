@@ -254,6 +254,11 @@ bool Host::Abandon() {
     return true;
 }
 
+unsigned long long MemoryFor(uint32_t width, uint32_t height) {
+    const unsigned long long pixels = (unsigned long long)std::min(width, ipc::kMaxSide) * std::min(height, ipc::kMaxSide);
+    return std::max(512ull << 20, (256ull << 20) + pixels * 64);
+}
+
 bool Host::Start(ID3D11Device *device, const Options &options, std::wstring *why) {
     if (!Abandon()) s_.reset();
     if (!device || !options.file || options.file == INVALID_HANDLE_VALUE) return Fail(why, L"no device or no video");

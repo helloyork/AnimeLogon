@@ -43,13 +43,18 @@ public:
     // A file that does not say how long it is loops with a cut.
     bool Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
               double crossfadeSeconds = 0.0);
-    // An HDR video's hdr.mp4, in video.exe (hdrvideo.h), waiting up to `waitMs` for its first frame; `transfer`
-    // (kPq or kHlg) is what wallpaper.ini says. False with `why`, which says how video.exe ended.
-    bool OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD waitMs, std::wstring *why);
+    // What wallpaper.ini says of an HDR video.
+    struct Said {
+        int transfer = 0;           // kPq or kHlg, for a stream that does not say it itself
+        int width = 0, height = 0;  // by which video.exe is given memory (videohost.h MemoryFor); 0 when not known
+    };
+    // An HDR video's hdr.mp4, in video.exe (hdrvideo.h), waiting up to `waitMs` for its first frame. False with
+    // `why`, which says how video.exe ended.
+    bool OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD waitMs, std::wstring *why);
     // The same without the wait, for the thread that draws the screen: video.exe is started and this returns.
     // Arrive then says how far it is, and until it is Open the player has no frame, no size and no length.
     // False with `why` when video.exe could not be started at all.
-    bool BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, int transfer, DWORD withinMs, std::wstring *why);
+    bool BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD withinMs, std::wstring *why);
     enum class Arrival {
         Opening,  // video.exe is being made, or has not read the first frame yet
         Open,

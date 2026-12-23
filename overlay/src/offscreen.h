@@ -96,7 +96,8 @@ public:
                 if (!player) {
                     player = std::make_unique<VideoPlayer>();
                     std::wstring said;
-                    const bool opened = w.hdr ? player->OpenHdr(w.path, device_.Get(), 0.0, w.hdr, 5000, &said) : player->Open(w.path, device_.Get(), nullptr);
+                    const bool opened = w.hdr ? player->OpenHdr(w.path, device_.Get(), 0.0, {w.hdr, w.width, w.height}, 5000, &said)
+                                              : player->Open(w.path, device_.Get(), nullptr);
                     if (!opened) return *why = L"the video cannot be opened" + (said.empty() ? std::wstring() : L" (" + said + L")"), false;
                 }
                 frames_.push_back(std::make_unique<VideoPlayer::Frame>());
