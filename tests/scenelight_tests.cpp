@@ -417,6 +417,29 @@ TEST(SceneHighlightsAreBroughtOntoEachDisplay) {
                 std::printf("  SDR display, hdr 1.00001: white %d, grey %d\n", r, g);
                 CHECK(r >= 254 && std::abs(g - 127.5) < 1.5);
             }
+            // A frame that holds what is no number and what is without end, in its light and in its cover -- the
+            // renderer is sandboxed, and half floats can hold either -- leaves nothing of the kind in an HDR display's
+            // picture, where it would stay and spread through what is blended or blurred over it.
+            const uint16_t one = DirectX::PackedVector::XMConvertFloatToHalf(1.f);
+            const uint16_t odd[4][4] = {{0x7E00, 0x7E00, 0x7E00, 0x7E00},   // no number at all
+                                        {0x7C00, 0x7C00, 0x7C00, one},      // light without end, covering
+                                        {0x7C00, one, 0xFC00, 0x7C00},      // cover without end
+                                        {one, 0xFE00, one, 0xFE00}};        // cover that is no number
+            for (int y = 0; y < 36; ++y)
+                for (int x = 0; x < 64; ++x) std::memcpy(&halves[((size_t)y * 64 + x) * 4], odd[(x / 4 + y / 4) % 4], sizeof(odd[0]));
+            ComPtr<ID3D11Texture2D> oddFrame;
+            ComPtr<ID3D11ShaderResourceView> oddView;
+            CHECK(SUCCEEDED(screen.presenter().device()->CreateTexture2D(&td, &data, &oddFrame)) &&
+                  SUCCEEDED(screen.presenter().device()->CreateShaderResourceView(oddFrame.Get(), nullptr, &oddView)));
+            live.scene = oddView.Get();
+            live.sceneLight = 4;
+            screen.Show(0, live);
+            std::vector<float> litOdd;
+            CHECK(screen.DrawLit(0, 64, 36, 200.0f, &litOdd) && litOdd.size() == 64 * 36 * 4);
+            size_t noNumber = 0;
+            for (const float v : litOdd) noNumber += !std::isfinite(v);
+            if (noNumber) std::printf("  HDR display: %zu of %zu values of the picture are no number or without end\n", noNumber, litOdd.size());
+            CHECK(noNumber == 0);
         }
         DeleteFileW(still.c_str());
     }

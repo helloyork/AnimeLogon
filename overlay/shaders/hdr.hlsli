@@ -53,10 +53,11 @@ float ToneMap(float nits, float sourcePeak, float targetPeak) {
     if (!(sourcePeak > targetPeak) || !(targetPeak > 0.0) || nits <= 0.0) return max(nits, 0.0);
     float top = NitsToPq(sourcePeak), most = NitsToPq(targetPeak) / top;
     float e = min(NitsToPq(nits) / top, 1.0), knee = max(1.5 * most - 0.5, 0.0);
-    if (e < knee) return nits;
-    // A source whose peak is so little past the target's that both are one value in PQ has nothing to bend: the
-    // knee is at the peak itself, and the curve from there on would be 0 divided by 0. Cut off at the target.
+    // A source whose peak is so little past the target's that PQ, in floats, does not tell the two apart has nothing
+    // to bend: the knee is at the peak itself or, by rounding, past it, where the curve would be 0 divided by 0 and
+    // light past the source's peak would be let through as it is. Cut off at the target.
     if (knee >= 1.0) return min(nits, targetPeak);
+    if (e < knee) return nits;
     float t = (e - knee) / (1.0 - knee), t2 = t * t, t3 = t2 * t;
     float bent = (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + t) * (1.0 - knee) + (-2 * t3 + 3 * t2) * most;
     return PqToNits(bent * top).x;

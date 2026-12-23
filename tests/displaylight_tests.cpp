@@ -129,6 +129,24 @@ TEST(ASourceBarelyBrighterThanItsTargetIsCutOffAtItAndStaysANumber) {
             FromNitsTo(white, (float)(sdr.white * above), sdr, out);
             for (const float c : out) CHECK(Near(c, 1.0, 2e-3));
         }
+    // Every source peak among the floats next above a target: by rounding the knee comes out at 1 for some of them
+    // and past 1 for a few, and for none of them is light past the source's peak let through, or light well below
+    // the target changed.
+    for (const float target : {80.0f, 100.0f, 203.0f, 1000.0f, 4000.0f}) {
+        int none = 0, through = 0, changed = 0;
+        float source = target;
+        for (int i = 0; i < 20000; ++i) {
+            source = std::nextafter(source, 1e9f);
+            const float past = ToneMap(source * 2.0f, source, target), low = ToneMap(target * 0.5f, source, target);
+            none += !std::isfinite(past) || !std::isfinite(low);
+            through += past > target * 1.001f;
+            changed += low != target * 0.5f;
+        }
+        if (none || through || changed)
+            std::printf("  target %.2f: of 20000 source peaks next above it, %d gave no number, %d let light past it through, %d changed low light\n",
+                        target, none, through, changed);
+        CHECK(none == 0 && through == 0 && changed == 0);
+    }
 }
 
 TEST(HdrSourcesAreBroughtWithinWhatEitherKindOfDisplayShows) {

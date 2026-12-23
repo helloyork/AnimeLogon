@@ -82,6 +82,11 @@ float3 HdrRgb(float y, float2 c) {
 // Premultiplied: its own colour is what is bright. Light added where nothing covers is taken as it is.
 float4 SceneLight(float4 c) {
     [branch] if (hdr < 0.5) return c;
+    // The frame is drawn by the sandboxed renderer, a scene's own shaders among what draws it, and half floats can
+    // hold what is no number and what is without end: either would stay in an HDR display's picture and spread
+    // through whatever is blended or blurred over it. Held to what a frame holds: light from nothing to far more
+    // than any scene says, cover from none to all (max and saturate make nothing of what is no number).
+    c = float4(min(max(c.rgb, 0), 64), saturate(c.a));
     bool covers = c.a > 1.0 / 512;
     float3 own = covers ? c.rgb / c.a : c.rgb;
     own = FromNitsTo(SrgbToLinear(max(own, 0)) * white, sourcePeak, white, peak);
