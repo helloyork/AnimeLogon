@@ -49,6 +49,7 @@ Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/re
 
 - A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
 - The log no longer names the function of a component that a key press led to.
+- Closing a media player while AnimeLogon was reading what it played could, on rare occasions, close the settings app, or leave the lock screen without media information for a moment.
 - A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with font sizes each written as several `em` of the one above, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, in the second the font size stops growing, the third is drawn, and in the fourth only that panel is not drawn.
 - A component's request for an address on the internet over `http` or `ws` is not sent when its connection turns out to lead into the local network. (Over `https` and `wss` the certificate already rules that out.)
 - In the settings app, a video wallpaper that cannot be played is shown as its still picture, and the previews of the other themes keep moving. One such video used to leave every preview in the window still until the window was opened again.

@@ -48,6 +48,7 @@ using namespace animelogon;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
+using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackInfo;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 constexpr DWORD kTickMs = 1000;
@@ -155,6 +156,12 @@ uint64_t FileTimeOf(const winrt::Windows::Foundation::DateTime &t) {
     return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
 }
 
+// While an app closes, its session is still listed and Windows may give nothing for its playback or its timeline:
+// calling either then would end the program, so each is looked at first.
+GlobalSystemMediaTransportControlsSessionPlaybackStatus StatusOf(const GlobalSystemMediaTransportControlsSessionPlaybackInfo &playback) {
+    return playback ? playback.PlaybackStatus() : GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed;
+}
+
 // The session what plays is read from and the lock screen's presses go to (mediasessions.h Choose):
 // the one playing, not merely the one Windows calls current, kept while another plays as well.
 class Picker {
@@ -167,7 +174,7 @@ public:
         for (const GlobalSystemMediaTransportControlsSession &session : manager.GetSessions()) {
             mediasessions::Seen s;
             s.app = std::wstring(session.SourceAppUserModelId());
-            switch (session.GetPlaybackInfo().PlaybackStatus()) {
+            switch (StatusOf(session.GetPlaybackInfo())) {
             case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing: s.state = data::MediaState::Playing; break;
             case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused: s.state = data::MediaState::Paused; break;
             default: break;
@@ -193,7 +200,7 @@ data::Media Read(const GlobalSystemMediaTransportControlsSession &session, bool 
     data::Media m;
     if (!session) return m;
     const auto playback = session.GetPlaybackInfo();
-    switch (playback.PlaybackStatus()) {
+    switch (StatusOf(playback)) {
     case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing: m.state = data::MediaState::Playing; break;
     case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused: m.state = data::MediaState::Paused; break;
     default: return m;  // stopped, closed, changing: nothing to show
@@ -211,6 +218,7 @@ data::Media Read(const GlobalSystemMediaTransportControlsSession &session, bool 
     }
     if (const auto rate = playback.PlaybackRate()) m.rate = std::max(0.0, rate.Value());
     const auto timeline = session.GetTimelineProperties();
+    if (!timeline) return data::Media{};
     const double start = std::chrono::duration<double>(timeline.StartTime()).count();
     const double end = std::chrono::duration<double>(timeline.EndTime()).count();
     m.duration = end > start ? end - start : 0.0;
@@ -332,8 +340,9 @@ bool Carry(const GlobalSystemMediaTransportControlsSession &session, const alc::
     const data::Media now = Read(session, false);
     const double to = alc::SeekTo(a, PositionAt(now, NowTicks()), now.duration);
     if (now.state == data::MediaState::None || to < 0.0) return false;
-    const int64_t start = session.GetTimelineProperties().StartTime().count();
-    return session.TryChangePlaybackPositionAsync(start + (int64_t)std::llround(to * 1e7)).get();
+    const auto timeline = session.GetTimelineProperties();
+    if (!timeline) return false;
+    return session.TryChangePlaybackPositionAsync(timeline.StartTime().count() + (int64_t)std::llround(to * 1e7)).get();
 }
 
 }  // namespace
