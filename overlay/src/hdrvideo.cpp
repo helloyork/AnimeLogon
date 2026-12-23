@@ -144,7 +144,7 @@ bool HdrVideo::Opened(std::wstring *why) {
         return false;
     }
     main_->opened = true;
-    main_->host.SetMost(Most());
+    main_->host.SetMost(Most(1.0 / frameSeconds_, turns_));
     ALOG(L"video: %s, %dx%d, %.3f fps, %.3f s, %s by %s in video.exe (%lu), %s, %s range, source peak %.0f nits, open %llu ms after it was asked for",
          path_.c_str(), width_, height_, 1.0 / frameSeconds_, duration_, s.codec == ipc::kAv1 ? L"AV1" : L"VP9", s.decoder,
          main_->host.ProcessId(), transfer_ == VideoPlayer::kHlg ? L"HLG" : L"PQ", fullRange_ ? L"full" : L"limited", peak_,
@@ -177,16 +177,17 @@ bool HdrVideo::Opened(std::wstring *why) {
 
 double HdrVideo::Period() const { return period_; }
 
-double HdrVideo::Most() const {
-    // Not for one as fast as the display but for how either is rounded (60 and 59.94).
-    return turns_ > 0 && 1.0 / frameSeconds_ > turns_ * 1.05 ? turns_ : 0;
+double HdrVideo::Most(double frameRate, double turns) {
+    // Two frames a turn leave one up to this much faster enough to catch up with.
+    constexpr double kWellFaster = 1.25;
+    return turns > 0 && frameRate > turns * kWellFaster ? turns : 0;
 }
 
 void HdrVideo::SetTurns(double aSecond) {
     if (aSecond == turns_) return;
     turns_ = aSecond;
-    if (main_ && main_->opened) main_->host.SetMost(Most());
-    if (tail_ && tail_->opened) tail_->host.SetMost(Most());
+    if (main_ && main_->opened) main_->host.SetMost(Most(1.0 / frameSeconds_, turns_));
+    if (tail_ && tail_->opened) tail_->host.SetMost(Most(1.0 / frameSeconds_, turns_));
 }
 
 void HdrVideo::Take(Source &s) {
@@ -270,7 +271,7 @@ bool HdrVideo::FrameAt(double t, VideoPlayer::Frame *frame, bool *changed, bool 
         if (step == animelogon::video::Host::Step::Opened && tail_->host.Stream().width == (uint32_t)width_ &&
             tail_->host.Stream().height == (uint32_t)height_ && MakeSlots(*tail_)) {
             tail_->opened = tailReady_ = true;
-            tail_->host.SetMost(Most());
+            tail_->host.SetMost(Most(1.0 / frameSeconds_, turns_));
         } else if (step != animelogon::video::Host::Step::Waiting) {
             ALOG(L"video: the end of the loop could not be opened (%s) -- it loops with a cut", said.c_str());
             tail_.reset();

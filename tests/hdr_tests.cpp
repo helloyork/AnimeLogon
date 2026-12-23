@@ -27,6 +27,7 @@
 #include "h264_fixture.h"
 #include "hdrstage.h"
 #include "hdrstream.h"
+#include "hdrvideo.h"
 #include "mp4copy.h"
 #include "offscreen.h"
 #include "plan.h"
@@ -341,6 +342,16 @@ TEST(TheElevatedSideTakesAnHdrVideoAndRefusesWhatDoesNotAgree) {
     CHECK(scratch::ReadText(store::In(t, ThemeFilePath(result.themeId)), 1 << 20).find("format=\"5\"") == std::string::npos);
     CHECK(store::CommitPackage(t, package(L"wallpaper.mp4", stage(good, {{L"hdr.mp4", hdr}})), nullptr) != commit::kOk);
     secure::RemoveTree(scratchDir);
+}
+
+// Asked for as many frames as it is drawn, a video.exe behind can catch up (hdrvideo.h).
+TEST(AnHdrVideoIsThinnedOnlyWhereItIsWellFasterThanTheDisplay) {
+    // One of 120 at 60 Hz and one of 60 at 30 Hz: a frame a turn.
+    CHECK(HdrVideo::Most(120, 60) == 60 && HdrVideo::Most(60, 30) == 30);
+    // As fast as the display, or slower: every frame, also where the display's rate reads low.
+    CHECK(HdrVideo::Most(120, 120) == 0 && HdrVideo::Most(60, 60) == 0 && HdrVideo::Most(60, 54) == 0 && HdrVideo::Most(24, 60) == 0);
+    // The display's rate not known yet.
+    CHECK(HdrVideo::Most(120, 0) == 0);
 }
 
 // Where video.exe cannot play an HDR video, the lock screen shows its still, as an image; failing that the

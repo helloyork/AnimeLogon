@@ -48,6 +48,9 @@ public:
     // How often a second FrameAt is asked, the display's refresh rate: a video with more frames than that is handed
     // over with only as many, since each time takes no more than two and one that fell behind has to catch up.
     void SetTurns(double aSecond);
+    // The most frames of a second of a video of `frameRate` to have handed over at `turns` a second, 0 for all: fewer
+    // than it has only where it is well faster than the display, as the display's rate may read a few hertz low.
+    static double Most(double frameRate, double turns);
 
     // The size, the frame rate and the lengths are known once it is open.
     int width() const { return width_; }
@@ -100,8 +103,6 @@ private:
     void Take(Source &s);
     bool Latest(Source &s, double t, VideoPlayer::Frame *frame, bool *changed, bool hold);
     double Period() const;
-    // The most frames of a second of the video to take, by SetTurns; 0 for all.
-    double Most() const;
 
     std::wstring path_;
     unsigned long long memory_ = 0;  // what each child may use, by the picture's size
