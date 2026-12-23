@@ -511,7 +511,7 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
         return *why = L"the decoded picture's size cannot be read", Converted::Failed;
     if (FAILED(MFGetAttributeRatio(current.Get(), MF_MT_FRAME_RATE, &fpsNum, &fpsDen)) || !fpsNum || !fpsDen) fpsNum = 30, fpsDen = 1;
     // Every picture is kept, and an hdr.mp4 may have only so many a second: said before the work, not after it.
-    if ((double)fpsNum / fpsDen > mp4copy::kMostPicturesASecond)
+    if (mp4copy::TooFast((double)fpsNum / fpsDen, mp4copy::kMostPicturesASecond))
         return *why = Format(L"the video has %.2f pictures a second", (double)fpsNum / fpsDen), Converted::TooFast;
     PROPVARIANT span;
     PropVariantInit(&span);
@@ -845,7 +845,10 @@ bool MakeFallback(const std::wstring &hdrMp4, const std::wstring &fallback, cons
     d.height = std::max<UINT32>(2, (UINT32)(height * fit) & ~1u);
     d.fpsNum = hdr.info.frameRateNum ? hdr.info.frameRateNum : 30;
     d.fpsDen = hdr.info.frameRateNum ? std::max(hdr.info.frameRateDen, 1u) : 1;
-    d.frames = (UINT32)hdr.facts.pictures;
+    // One of a size that may have fewer pictures a second than the HDR video has (4K at 120) takes every other one.
+    const UINT32 every = mp4copy::TooFast((double)d.fpsNum / d.fpsDen, mp4copy::MostPicturesASecond(mp4copy::Codec::H264, (int)d.width, (int)d.height)) ? 2 : 1;
+    d.fpsDen *= every;
+    d.frames = (UINT32)((hdr.facts.pictures + every - 1) / every);
     std::vector<uint8_t> last;
     bool started = false, ended = false;
     std::wstring problem;
@@ -861,6 +864,8 @@ bool MakeFallback(const std::wstring &hdrMp4, const std::wstring &fallback, cons
         started = true;
         const uint8_t *luma = nullptr, *chroma = nullptr;
         size_t pitch = 0;
+        for (UINT32 skip = index ? every - 1 : 0; skip && !ended; --skip)
+            if (!frames.Next(&luma, &chroma, &pitch, &ended, &problem) && !ended) return false;
         if (!ended && frames.Next(&luma, &chroma, &pitch, &ended, &problem)) {
             picture.Nv12(luma, chroma, pitch, width, height, nv12, (int)d.width, (int)d.height);
             last.assign(nv12, nv12 + bytes);

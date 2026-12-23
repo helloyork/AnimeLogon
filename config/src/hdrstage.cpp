@@ -293,7 +293,7 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         colour.fullRange = first.fullRange;
         const uint32_t level = vp9::Level(stream.width, stream.height, stream.frameRate > 0 ? stream.frameRate : 30.0);
         if (!level) {
-            if (stream.frameRate > mp4copy::kMostPicturesASecond) result->refusal = Refusal::Rate;
+            if (mp4copy::TooFast(stream.frameRate, mp4copy::kMostPicturesASecond)) result->refusal = Refusal::Rate;
             return Fail(why, L"the video is beyond every VP9 level");
         }
         config = vp9::ConfigRecord(level, colour.fullRange, colour.primaries, colour.transfer, colour.matrix);
@@ -306,12 +306,13 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
         if (writer.TimesRepeat()) result->refusal = Refusal::Times;
         return false;
     }
-    if ((double)writer.Pictures() * 1e7 / (double)writer.Duration() > mp4copy::kMostPicturesASecond) {
+    const auto rate = [&](size_t pictures) { return (double)pictures * 1e7 / (double)writer.Duration(); };
+    if (mp4copy::TooFast(rate(writer.Pictures()), mp4copy::kMostPicturesASecond)) {
         DeleteFileW(hdrMp4.c_str());
         // Too many only because of the pictures that had no time of their own: then those are what is wrong with it.
-        const bool repeats = (double)(writer.Pictures() - moved) * 1e7 / (double)writer.Duration() <= mp4copy::kMostPicturesASecond;
+        const bool repeats = !mp4copy::TooFast(rate(writer.Pictures() - moved), mp4copy::kMostPicturesASecond);
         if (repeats) refuse(Refusal::Times, L"too many pictures are shown at the same time");
-        else refuse(Refusal::Rate, L"the video has more than 61 pictures a second");
+        else refuse(Refusal::Rate, L"the video has more than " + std::to_wstring(mp4copy::kMostPicturesASecond) + L" pictures a second");
         return Fail(why, problem);
     }
     if (moved) ALOG(L"import: %zu of %zu pictures had the time of the one before, and are shown right after it", moved, writer.Pictures());

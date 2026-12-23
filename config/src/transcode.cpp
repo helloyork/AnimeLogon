@@ -106,8 +106,8 @@ constexpr DWORD kAudioRate = 48000;
 constexpr DWORD kAudioChannels = 2;
 constexpr DWORD kAudioFrameBytes = kAudioChannels * 2;
 constexpr UINT32 kMaxDimension = 3840;
-// The logon screen gains nothing above this, and H.264 cannot carry 4K much faster.
-constexpr UINT32 kMaxFps = 60;
+// What a video that may be faster is slowed to where the encoder refuses its rate.
+constexpr UINT32 kSureFps = 60;
 // RIFF sizes are 32-bit, which caps the data chunk.
 constexpr uint64_t kMaxWavData = 0xFFFFFFFFull - 36;
 constexpr LONGLONG kTicksPerSecond = 10000000;
@@ -892,7 +892,7 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
     UINT32 fpsNum = 0, fpsDen = 1;
     if (!ConfigureVideo(reader.Get(), &frame, &fpsNum, &fpsDen, failure)) return false;
     // The rate the frames really come at, where the container's differs: it sets the H.264 track's
-    // rate, its bit rate and the 60 fps limit below.
+    // rate, its bit rate and the limit below.
     {
         UINT32 num = 0, den = 0;
         if (MeasureFrameRate(source, &num, &den) && RatesDiffer(fpsNum, fpsDen, num, den)) {
@@ -935,15 +935,16 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
     }
     bool haveFirst = true;
     const UINT32 w = frame.Width(), h = frame.Height();
-    // Faster sources are resampled onto a 60 fps timeline: each slot takes the first frame
-    // due at or after it.
-    const bool resample = (uint64_t)fpsNum > (uint64_t)kMaxFps * fpsDen;
-    if (resample) {
-        fpsNum = kMaxFps;
+    // Faster sources are resampled onto a timeline of the most a video may have: each slot takes the
+    // first frame due at or after it.
+    bool resample = false;
+    const auto slowTo = [&](UINT32 most) {
+        if ((uint64_t)fpsNum <= (uint64_t)most * fpsDen) return false;
+        fpsNum = most;
         fpsDen = 1;
-    }
-    const LONGLONG slot = 10000000LL * fpsDen / fpsNum;
-    LONGLONG firstTs = -1, slotsWritten = 0;
+        return resample = true;
+    };
+    slowTo((UINT32)mp4copy::MostPicturesASecond(mp4copy::Codec::H264, (int)w, (int)h));
 
     // Throttling is off: FramePool is what keeps the decoder from running ahead of the encoder.
     ComPtr<IMFAttributes> writerAttrs;
@@ -954,30 +955,44 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
         writerAttrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
     }
     ComPtr<IMFSinkWriter> writer;
-    hr = MFCreateSinkWriterFromURL(videoPath.c_str(), nullptr, writerAttrs.Get(), &writer);
-    if (FAILED(hr)) {
-        *failure = Fail("transcode.error.output", L"creating video.mp4", hr);
-        return false;
-    }
     ComPtr<FramePool> pool;
     auto abandon = [&](const Failure &why) {
         *failure = why;
-        writer->Finalize();
+        if (writer) writer->Finalize();
         writer.Reset();
         DeleteFileW(videoPath.c_str());
         return false;
     };
     DWORD stream = 0;
-    if (!ConfigureWriter(writer.Get(), w, h, fpsNum, fpsDen, gpu != nullptr, fullRange, &stream, failure))
-        return abandon(*failure);
-    if (gpu) {
-        // Given a device manager the sink writer may still settle on the processor's encoder, when
-        // the card's refuses the format (too large for it, say): the processor path, done slowly.
-        std::wstring which;
-        if (!HardwareEncoderChosen(writer.Get(), stream, &which))
-            return abandon(Fail("transcode.error.encoder", L"choosing the graphics card's encoder", MF_E_UNSUPPORTED_D3D_TYPE));
-        ALOG(L"transcode: encoding on %s", which.c_str());
+    const auto makeWriter = [&] {
+        writer.Reset();
+        hr = MFCreateSinkWriterFromURL(videoPath.c_str(), nullptr, writerAttrs.Get(), &writer);
+        if (FAILED(hr)) {
+            *failure = Fail("transcode.error.output", L"creating video.mp4", hr);
+            return false;
+        }
+        if (!ConfigureWriter(writer.Get(), w, h, fpsNum, fpsDen, gpu != nullptr, fullRange, &stream, failure)) return false;
+        if (gpu) {
+            // Given a device manager the sink writer may still settle on the processor's encoder, when
+            // the card's refuses the format (too large for it, say): the processor path, done slowly.
+            std::wstring which;
+            if (!HardwareEncoderChosen(writer.Get(), stream, &which)) {
+                *failure = Fail("transcode.error.encoder", L"choosing the graphics card's encoder", MF_E_UNSUPPORTED_D3D_TYPE);
+                return false;
+            }
+            ALOG(L"transcode: encoding on %s", which.c_str());
+        }
+        return true;
+    };
+    if (!makeWriter()) {
+        // An encoder may take the size and not so many frames a second of it.
+        const UINT32 num = fpsNum, den = fpsDen;
+        if (!slowTo(kSureFps)) return abandon(*failure);
+        ALOG(L"transcode: the encoder does not take %ux%u at %u/%u fps (0x%08lX); trying %u", w, h, num, den, (unsigned long)failure->hr, kSureFps);
+        if (!makeWriter()) return abandon(*failure);
     }
+    const LONGLONG slot = 10000000LL * fpsDen / fpsNum;
+    LONGLONG firstTs = -1, slotsWritten = 0;
     ALOG(L"transcode: %ux%u at %u/%u fps, %s", w, h, fpsNum, fpsDen, EncoderSettings(writer.Get(), stream).c_str());
     hr = writer->BeginWriting();
     if (FAILED(hr)) return abandon(Fail("transcode.error.begin", L"starting to write", hr));
@@ -1118,9 +1133,10 @@ bool CopyVideo(const Source &source, const std::wstring &videoPath, const std::a
         return *why = L"the source has no picture", false;
     if (subtype != MFVideoFormat_H264) return *why = L"the picture is not H.264", false;
     if (MFGetAttributeUINT32(native.Get(), MF_MT_VIDEO_ROTATION, 0) != 0) return *why = L"the picture is rotated", false;
-    UINT32 fpsNum = 0, fpsDen = 0;
+    UINT32 fpsNum = 0, fpsDen = 0, saidW = 0, saidH = 0;
     MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, &fpsNum, &fpsDen);
-    if (fpsNum && fpsDen && (uint64_t)fpsNum > (uint64_t)kMaxFps * fpsDen + fpsDen / 2)
+    MFGetAttributeSize(native.Get(), MF_MT_FRAME_SIZE, &saidW, &saidH);
+    if (fpsNum && fpsDen && mp4copy::TooFast((double)fpsNum / fpsDen, mp4copy::MostPicturesASecond(mp4copy::Codec::H264, (int)saidW, (int)saidH)))
         return *why = Format(L"the picture runs at %.3f frames a second", (double)fpsNum / fpsDen), false;
     // The coded pictures as they are, not decoded.
     if (FAILED(hr = reader->SetCurrentMediaType(kVideo, nullptr, native.Get())))
@@ -1182,7 +1198,7 @@ bool CopyVideo(const Source &source, const std::wstring &videoPath, const std::a
     const double seconds = writer.Duration() / 1e7;
     const double rate = seconds > 0 ? writer.Pictures() / seconds : 0;
     const double bits = seconds > 0 ? writer.Bytes() * 8.0 / seconds : 0;
-    if (rate > kMaxFps + 0.5 || bits > kMaxCopyBitsPerSecond) {
+    if (mp4copy::TooFast(rate, mp4copy::MostPicturesASecond(mp4copy::Codec::H264, p.width, p.height)) || bits > kMaxCopyBitsPerSecond) {
         DeleteFileW(videoPath.c_str());
         return *why = Format(L"the picture averages %.2f frames and %.1f Mbit a second", rate, bits / 1e6), false;
     }

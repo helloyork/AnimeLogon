@@ -3009,7 +3009,7 @@
   "transcode.hdr.error.format": "此 HDR 影片不是 10 位元 4:2:0。HDR 影片須為 10 位元 4:2:0。請先將影片轉換為 10 位元 4:2:0 的 AV1，然後再匯入。",
   "transcode.hdr.error.hevc_decoder": "此 HDR 影片為 HEVC 編碼，Windows 須安裝「HEVC 視訊延伸模組」才能解碼。請從 Microsoft Store 安裝該延伸模組，或將影片轉換為 AV1，然後再匯入。",
   "transcode.hdr.error.hevc_encoder": "此 HDR 影片為 HEVC 編碼。AnimeLogon 僅使用顯示卡的 AV1 編碼器將 HEVC 轉換為 AV1，而此電腦的顯示卡不具備該編碼器。請先將影片轉換為 AV1，然後再匯入。",
-  "transcode.hdr.error.rate": "此 HDR 影片的影格速率超過每秒 60 格。HDR 影片最高支援每秒 60 格。請先將影片轉換為每秒 60 格或更低，然後再匯入。",
+  "transcode.hdr.error.rate": "此 HDR 影片的影格速率超過每秒 120 格。HDR 影片最高支援每秒 120 格。請先將影片轉換為每秒 120 格或更低，然後再匯入。",
   "transcode.hdr.error.read": "無法匯入此 HDR 影片。HDR 影片須為 AV1 或 VP9 編碼、10 位元 4:2:0，並封裝為 MP4、WebM 或 Matroska 檔案。",
   "transcode.hdr.error.size": "此 HDR 影片的尺寸為 {width} × {height}。HDR 影片的寬度和高度須為偶數，且均不超過 8192 像素。請先調整影片尺寸，然後再匯入。",
   "transcode.hdr.error.times": "此 HDR 影片中有多個畫面的時間戳記相同，無法匯入。請先使用其他工具重新轉換該影片，然後再匯入。",

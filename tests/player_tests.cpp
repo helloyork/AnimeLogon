@@ -31,6 +31,7 @@
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
+#include "mp4copy.h"
 #include "nv12.h"
 #include "player.h"
 #include "transcode.h"
@@ -136,7 +137,7 @@ ComPtr<IMFSample> SampleOf(const uint8_t *bytes, size_t size, LONGLONG time, LON
 // `frames` frames of the quadrants at `w` x `h`, as H.264 in an MP4, by Media Foundation's sink
 // writer -- the encoder the settings app's transcoder uses.
 bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh,
-              bool fullRange = false) {
+              bool fullRange = false, UINT32 fps = kFps) {
     ComPtr<IMFAttributes> attrs;
     MFCreateAttributes(&attrs, 1);
     attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
@@ -147,6 +148,7 @@ bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT3
         coded->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
         raw->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
     }
+    for (IMFMediaType *t : {coded.Get(), raw.Get()}) MFSetAttributeRatio(t, MF_MT_FRAME_RATE, fps, 1);
     if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
         FAILED(writer->AddStream(coded.Get(), &video)) ||
         FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
@@ -163,7 +165,7 @@ bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT3
             uv[(size_t)y * w + x * 2 + 1] = c.v;
         }
     for (UINT32 f = 0; f < frames; ++f) {
-        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        const LONGLONG at = f * kTicks / fps, next = (f + 1) * kTicks / fps;
         ComPtr<IMFSample> frame = SampleOf(picture.data(), picture.size(), at, next - at);
         if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
     }
@@ -1078,6 +1080,48 @@ TEST(CopiedVideoPlaysInThePlayer) {
         if (!PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
         if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1280, 720))
             return Stalled(media, gpu.Get(), true);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A video keeps up to 120 pictures a second where H.264 carries so many of its size: one of 120 is copied, and one of
+// 240 encoded at 120. What comes of either is what the elevated side takes, and so is its wallpaper.ini, though Media
+// Foundation gives 120 and 48 a second as fractions of larger numbers than that may hold.
+TEST(AVideoKeepsUpTo120PicturesASecond) {
+    using mp4copy::Codec;
+    CHECK(mp4copy::MostPicturesASecond(Codec::H264, 1920, 1080) == 120 && mp4copy::MostPicturesASecond(Codec::H264, 2560, 1440) == 120);
+    CHECK(mp4copy::MostPicturesASecond(Codec::H264, 1440, 2560) == 120 && mp4copy::MostPicturesASecond(Codec::H264, 3440, 1440) == 60);
+    CHECK(mp4copy::MostPicturesASecond(Codec::H264, 3840, 2160) == 60);
+    CHECK(mp4copy::MostPicturesASecond(Codec::Av1, 3840, 2160) == 120 && mp4copy::MostPicturesASecond(Codec::Vp9, 3840, 2160) == 120);
+    CHECK(!mp4copy::TooFast(59.94, 60) && !mp4copy::TooFast(60.9, 60) && mp4copy::TooFast(61.1, 60) && mp4copy::TooFast(144, 120));
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    if (!media.mf) return Skipped("no Media Foundation");
+    const std::wstring scratch = ScratchDir();
+    for (const UINT32 fps : {48u, 120u, 240u}) {
+        const UINT32 kept = std::min(fps, 120u);
+        const std::wstring clip = scratch + L"\\" + std::to_wstring(fps) + L".mp4", out = scratch + L"\\of" + std::to_wstring(fps);
+        if (!MakeClip(clip, 640, 360, 48, kHigh, false, fps)) {
+            animelogon::secure::RemoveTree(scratch);
+            return Skipped("Media Foundation cannot encode H.264 at this rate here");
+        }
+        transcode::Source source;
+        source.path = clip;
+        std::atomic<bool> cancel{false};
+        const transcode::Result r = transcode::Run(source, out, L"Quadrants", cancel, nullptr);
+        if (!r.ok) std::printf("  %u: %ls\n", fps, r.error.c_str());
+        CHECK(r.ok && r.copied == (fps == kept));
+        CHECK(r.info.frameRateNum == kept && r.info.frameRateDen == 1);
+        animelogon::WallpaperInfo read;
+        std::wstring problem;
+        CHECK(animelogon::ParseWallpaperInfo(animelogon::SerializeWallpaperInfo(r.info), &read, &problem) && read.frameRateNum == kept);
+        CHECK(std::llabs(r.info.durationMs - 48000 / fps) <= 9);
+        HANDLE f = CreateFileW((out + L"\\video.mp4").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        int w = 0, h = 0;
+        std::wstring why;
+        CHECK(f != INVALID_HANDLE_VALUE && mp4copy::Check(f, &w, &h, &why) && w == 640 && h == 360);
+        if (!why.empty()) std::printf("  %u: %ls\n", fps, why.c_str());
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     }
     animelogon::secure::RemoveTree(scratch);
 }

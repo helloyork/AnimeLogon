@@ -5,6 +5,7 @@
 #include "overlaylive.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
@@ -484,6 +485,12 @@ Appearance::Flow Appearance::Draw(double shownAt, double t, bool lit, bool compo
     // anything else does not move it on (videocap.h).
     bool ready = true, changed = false, firstFresh = false, moved = false;
     const bool videoOpen = g_overlay.woke || videoPace.Open(fpsCap, t);
+    // The loop turns with the compositor, whose rate may change while the screen is up: in whole hertz, so that how it
+    // is measured does not count as a change.
+    if (!players.empty()) {
+        const double compositions = presenter.CompositionRate();
+        for (auto &[id, player] : players) player->SetTurns(std::round(compositions > 0 ? compositions : 1.0 / refresh));
+    }
     // The still of an HDR video that came in while the screen was up fades out over it, a step with every
     // picture: drawn for every frame of the display until it is gone, whatever the video's own rate.
     fadeStills(shownAt);

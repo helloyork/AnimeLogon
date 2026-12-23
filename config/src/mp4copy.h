@@ -46,8 +46,15 @@ struct Colour {
 // 10000 cd/m2 above its black. A file may give the primaries without the luminance, which is then 0 and 0.
 bool MasteringHolds(const Colour &colour);
 
-// The most pictures a second either file may have: 60, with room for how times are rounded.
-constexpr double kMostPicturesASecond = 61.0;
+// The most pictures a second either file may have.
+constexpr int kMostPicturesASecond = 120;
+
+// The same for a file of this codec and size. In H.264 a picture may be too large for 120 a second: 2560 x 1440 at 120
+// is within level 5.2, the highest Windows encodes, and 3840 x 2160 is up to 64 a second. Such a one has at most 60.
+int MostPicturesASecond(Codec codec, int width, int height);
+
+// Whether `rate` pictures a second are more than `most`, with room for how times are rounded.
+constexpr bool TooFast(double rate, int most) { return rate > most + 1.0; }
 
 // Two pictures at least this far apart, in 100 ns units, have times of their own in the file, which counts in 1/90000 s.
 constexpr LONGLONG kLeastStep = 112;
@@ -93,7 +100,7 @@ private:
 
 // Whether `file` is a video.mp4 exactly as Writer lays one out, box by box and field by field, with
 // its parameter sets and every picture passing h264::Stream again (slices alone, the first picture
-// an IDR picture, every sync point an intra picture), at no more than 61 pictures a second. For the
+// an IDR picture, every sync point an intra picture), at no more than MostPicturesASecond. For the
 // elevated side, which takes nothing on trust from the user's side (store.cpp). Gives the picture's
 // size. Moves the file position: rewind before reading the file again.
 bool Check(HANDLE file, int *width, int *height, std::wstring *why);
@@ -108,7 +115,7 @@ struct Facts {
 };
 // Whether `file` is an hdr.mp4 exactly as Writer lays one out, box by box and field by field, with every
 // sample passing hdrstream's check for its codec (the first a key frame, every sync point one), its colours
-// BT.2020 with PQ or HLG, of 8192 pixels or fewer each way, at no more than 61 pictures a second. For the
+// BT.2020 with PQ or HLG, of 8192 pixels or fewer each way, at no more than kMostPicturesASecond. For the
 // elevated side, as Check is. Moves the file position.
 bool CheckHdr(HANDLE file, Facts *facts, std::wstring *why);
 

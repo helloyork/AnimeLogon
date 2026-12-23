@@ -225,8 +225,11 @@ TEST(AnHdrVideoThatCannotBeKeptSaysWhatToChange) {
         return !r.ok && r.error == error && !Exists(dir + L"\\hdr.mp4") && !Exists(dir + L"\\wallpaper.ini");
     };
 
-    // mdhd's timescale four times as fine: 120 pictures a second.
-    CHECK(refused(import(av1, L"fast.mp4", after(av1, "mdhd") + 12, {0, 0, 0xF0, 0}, &dir), i18n::Tr("transcode.hdr.error.rate")));
+    // mdhd's timescale eight times as fine: 240 pictures a second. Four times as fine, 120, is taken.
+    CHECK(refused(import(av1, L"fast.mp4", after(av1, "mdhd") + 12, {0, 1, 0xE0, 0}, &dir), i18n::Tr("transcode.hdr.error.rate")));
+    const transcode::Result quick = import(av1, L"quick.mp4", after(av1, "mdhd") + 12, {0, 0, 0xF0, 0}, &dir);
+    if (!quick.ok) std::printf("  %ls\n", quick.error.c_str());
+    CHECK(quick.ok && quick.info.frameRateDen && std::fabs((double)quick.info.frameRateNum / quick.info.frameRateDen - 120) < 0.1);
     // The sample entry's width, 321.
     CHECK(refused(import(av1, L"odd.mp4", after(av1, "av01") + 24, {0x01, 0x41}, &dir),
                   i18n::Tr("transcode.hdr.error.size", {{L"width", L"321"}, {L"height", L"180"}})));

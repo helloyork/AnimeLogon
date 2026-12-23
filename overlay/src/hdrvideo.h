@@ -45,6 +45,10 @@ public:
     // since, on the calling thread's immediate context: the thread that draws.
     bool FrameAt(double t, VideoPlayer::Frame *frame, bool *changed, bool hold);
 
+    // How often a second FrameAt is asked, the display's refresh rate: a video with more frames than that is handed
+    // over with only as many, since each time takes no more than two and one that fell behind has to catch up.
+    void SetTurns(double aSecond);
+
     // The size, the frame rate and the lengths are known once it is open.
     int width() const { return width_; }
     int height() const { return height_; }
@@ -96,6 +100,8 @@ private:
     void Take(Source &s);
     bool Latest(Source &s, double t, VideoPlayer::Frame *frame, bool *changed, bool hold);
     double Period() const;
+    // The most frames of a second of the video to take, by SetTurns; 0 for all.
+    double Most() const;
 
     std::wstring path_;
     unsigned long long memory_ = 0;  // what each child may use, by the picture's size
@@ -111,6 +117,7 @@ private:
     double crossfadeAsked_ = 0;
     int width_ = 0, height_ = 0;
     double frameSeconds_ = 1.0 / 30.0, duration_ = 0, crossfade_ = 0;
+    double turns_ = 0;   // SetTurns; 0 until known
     double period_ = 0;  // a time round; 0 until known, when the file does not say how long it is
     int transfer_ = 1;
     bool fullRange_ = false;

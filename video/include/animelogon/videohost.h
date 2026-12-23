@@ -86,6 +86,8 @@ public:
     void Release();
     // What each time round plays from now on (Options::from, Options::to).
     void SetRange(double from, double to);
+    // The most frames it hands over of a second of the video from now on, 0 for all.
+    void SetMost(double framesASecond);
     bool Ended() const;
 
     DWORD ExitCode() const;      // STILL_ACTIVE while the child runs

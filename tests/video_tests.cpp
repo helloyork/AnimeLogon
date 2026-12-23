@@ -506,6 +506,58 @@ TEST(VideoDecoderHandsBackFramesFromTheCard) {
     }
 }
 
+// Asked for no more than so many frames of a second of the video, the child hands over the first of each such part of a
+// second, the same ones every time round: of 30 a second, every other one at 15, and at 20 two of every three.
+TEST(VideoDecoderHandsOverNoMoreFramesThanAskedFor) {
+    wchar_t clips[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_HDR_CLIPS", clips, MAX_PATH)) wcscpy_s(clips, ANIMELOGON_HDR_CLIPS_DIR);
+    for (wchar_t &c : clips)
+        if (c == L'/') c = L'\\';
+    LetContainersRead(paths::ModuleDir() + L"video");
+    ComPtr<ID3D11Device> device = Device(D3D_DRIVER_TYPE_HARDWARE);
+    if (!device) {
+        std::printf("  skipped: no graphics card here\n");
+        return;
+    }
+    std::wstring why;
+    HANDLE f = secure::OpenPlainFile(std::wstring(clips) + L"\\vp9-10bit.webm", &why);
+    CHECK(f && f != INVALID_HANDLE_VALUE);
+    if (!f || f == INVALID_HANDLE_VALUE) return;
+    {
+        video::Host host;
+        video::Options options;
+        options.file = f;
+        options.loop = true;
+        if (!host.Start(device.Get(), options, &why) || Opened(host, &why) != video::Host::Step::Opened) {
+            std::printf("  skipped: %ls\n", why.c_str());
+            CloseHandle(f);
+            return;
+        }
+        // The frames of the first whole time round after each word: those under way were decoded before it.
+        const auto round = [&](double most) {
+            host.SetMost(most);
+            std::vector<int> of;
+            ID3D11Texture2D *texture = nullptr;
+            ipc::Frame frame;
+            uint32_t began = UINT32_MAX;
+            while (host.Acquire(15000, &texture, &frame)) {
+                texture->Release();
+                host.Release();
+                if (began == UINT32_MAX) began = frame.loop;
+                if (frame.loop > began + 2) break;
+                if (frame.loop == began + 2) of.push_back((int)std::lround(frame.seconds * 30));
+            }
+            return of;
+        };
+        CHECK((round(15) == std::vector<int>{0, 2, 4}));
+        CHECK((round(20) == std::vector<int>{0, 2, 3, 5}));
+        CHECK((round(0) == std::vector<int>{0, 1, 2, 3, 4, 5}));
+        host.Stop();
+        CHECK(host.ExitCode() == (DWORD)ipc::kDone);
+    }
+    CloseHandle(f);
+}
+
 // A time round is told where to begin and end. Where no frame of the file begins in between, the child says so
 // and ends: it would otherwise decode the file over and over, handing over nothing, for as long as it is left to.
 TEST(VideoTimeRoundWithoutAFrameEndsTheDecoder) {

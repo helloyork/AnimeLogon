@@ -102,6 +102,9 @@ public:
     // asked for on every tick, held between the wallpaper's frame rate steps, so a component drawn
     // more often than the wallpaper does not move the video on (videocap.h).
     bool FrameAt(double t, Frame *frame, bool *changed, bool hold = false);
+    // How often a second FrameAt is asked: the display's refresh rate. An HDR video needs to know (hdrvideo.h); an SDR
+    // one skips as many frames as it has to.
+    void SetTurns(double aSecond);
 
     int width() const;
     int height() const;

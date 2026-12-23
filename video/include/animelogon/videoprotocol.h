@@ -25,6 +25,9 @@
 //     time round: from the key frame before `from`, frames before it decoded but not handed over, to the
 //     first frame at or past `to`, which ends the time round instead of the end of the stream. Frame::seconds
 //     still counts from the stream's start.
+//     Of a video with more than Command::most frames a second, which the parent may change at any time too, only
+//     the first in each 1/most of a second is handed over: the parent takes no more than two each time it draws,
+//     and would fall behind one with more. The rest are decoded, as the frames after them need, and let go.
 //
 // Demuxing instead (Command::flags has kDemux), for the settings app, which lays the video out again in a
 // file of its own (config/src/mp4copy.h) without parsing someone else's container itself: the child reads
@@ -43,7 +46,7 @@
 
 namespace animelogon::video::ipc {
 
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 
 // video.exe's exit codes. Every one but kDone, kBadArguments, kNoMapping and kNotSandboxed comes
 // with Status::error saying more.
@@ -79,6 +82,8 @@ struct Command {
     volatile LONG stop = 0;
     // What each time round plays, in seconds of the stream (step 4); `to` 0 for its end.
     volatile double from = 0, to = 0;
+    // The most frames to hand over of a second of the video, 0 for all (step 4).
+    volatile double most = 0;
 };
 
 // Codes as ITU-T H.273 (ISO/IEC 23091-2) numbers them, which is how FFmpeg's AVColorPrimaries,

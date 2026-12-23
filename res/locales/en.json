@@ -3009,7 +3009,7 @@
   "transcode.hdr.error.format": "This HDR video isn't 10-bit 4:2:0, which HDR videos need to be. Convert it to 10-bit 4:2:0 AV1 first, then import it.",
   "transcode.hdr.error.hevc_decoder": "This HDR video is HEVC, which Windows decodes only with HEVC Video Extensions. Install them from the Microsoft Store, or convert the video to AV1, then import it.",
   "transcode.hdr.error.hevc_encoder": "This HDR video is HEVC. AnimeLogon converts HEVC to AV1 only with the graphics card's AV1 encoder, which this PC doesn't have. Convert the video to AV1 first, then import it.",
-  "transcode.hdr.error.rate": "This HDR video has more than 60 frames a second, the most an HDR video can have. Convert it to 60 frames a second or fewer first, then import it.",
+  "transcode.hdr.error.rate": "This HDR video has more than 120 frames a second, the most an HDR video can have. Convert it to 120 frames a second or fewer first, then import it.",
   "transcode.hdr.error.read": "This HDR video can't be imported. HDR videos must be AV1 or VP9, 10-bit 4:2:0, in an MP4, WebM or Matroska file.",
   "transcode.hdr.error.size": "This HDR video is {width} × {height}. An HDR video's width and height must be even numbers, up to 8192 pixels each. Resize it first, then import it.",
   "transcode.hdr.error.times": "Several frames of this HDR video have the same timestamp, so it can't be imported. Convert it again with another tool first, then import it.",

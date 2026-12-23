@@ -362,6 +362,10 @@ void Host::SetRange(double from, double to) {
     s_->child.command->to = to;
 }
 
+void Host::SetMost(double framesASecond) {
+    if (s_) s_->child.command->most = framesASecond;
+}
+
 bool Host::Ended() const { return s_ && s_->child.status->state == ipc::kEnded; }
 
 DWORD Host::ExitCode() const { return s_ ? s_->Code() : STILL_ACTIVE; }

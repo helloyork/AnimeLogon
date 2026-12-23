@@ -439,7 +439,8 @@ bool CheckFile(HANDLE file, Codec codec, Facts *facts, std::wstring *why) {
         at += sizes[i];
     }
     if (!stco.Ended() || at != mdatEnd) return bad(L"chunk offsets");
-    if ((double)n / ((double)duration / kTimescale) > kMostPicturesASecond) return Refuse(why, name + L" has more than 61 pictures a second");
+    const int most = MostPicturesASecond(codec, (int)entryW, (int)entryH);
+    if (TooFast((double)n / ((double)duration / kTimescale), most)) return Refuse(why, Format(L"%s has more than %d pictures a second", name.c_str(), most));
 
     // Every picture, as the stream checks a source's.
     std::vector<uint8_t> picture, kept;
@@ -497,6 +498,13 @@ bool CheckHdr(HANDLE file, Facts *facts, std::wstring *why) {
     const Codec codec = !memcmp(head, kFtypAv1, sizeof(head)) ? Codec::Av1 : !memcmp(head, kFtypVp9, sizeof(head)) ? Codec::Vp9 : Codec::H264;
     if (codec == Codec::H264) return Refuse(why, L"hdr.mp4 does not start as this program writes it");
     return CheckFile(file, codec, facts, why);
+}
+
+int MostPicturesASecond(Codec codec, int width, int height) {
+    // Level 5.2's most macroblocks a second.
+    constexpr int64_t kLevel52 = 2073600;
+    const int64_t macroblocks = (int64_t)((width + 15) / 16) * ((height + 15) / 16);
+    return codec == Codec::H264 && macroblocks * kMostPicturesASecond > kLevel52 ? 60 : kMostPicturesASecond;
 }
 
 bool Times(const std::vector<LONGLONG> &presentation, uint32_t timescale, std::vector<uint64_t> *decode,

@@ -504,6 +504,10 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed, bool hold) {
     return true;
 }
 
+void VideoPlayer::SetTurns(double aSecond) {
+    if (hdr_) hdr_->SetTurns(aSecond);
+}
+
 bool VideoPlayer::Latest(double t, Frame *frame, bool *changed, bool hold) {
     *changed = false;
     std::lock_guard<std::mutex> l(lock_);

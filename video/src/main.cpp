@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
@@ -503,6 +504,18 @@ int wmain(int argc, wchar_t **argv) {
         roundBegan = number;
         return empty;
     };
+    // Whether a frame is let go for Command::most: one of the same 1/most of a second as the last handed over. Asked
+    // once of each frame that is within the time round.
+    double step = 0, stepMost = 0;
+    uint32_t stepLoop = 0;
+    const auto oneTooMany = [&](double seconds) {
+        const double most = command->most;
+        if (!(most > 0)) return stepMost = 0, false;
+        const double now = std::floor((seconds + kBoundSlack) * most);
+        if (now == step && most == stepMost && loop == stepLoop) return true;
+        step = now, stepMost = most, stepLoop = loop;
+        return false;
+    };
     // Each time round starts at `from` (videoprotocol.h step 4): the first one too, which the first frame,
     // decoded above to describe the stream, may come before.
     if (command->from > 0) {
@@ -519,8 +532,8 @@ int wmain(int argc, wchar_t **argv) {
         if (to > 0 && seconds >= to - kBoundSlack) {
             av_frame_unref(dec.frame);
             r = 0;
-        } else if (seconds < from - kBoundSlack) {
-            // Before its start: decoded, as the frames after it need, but not handed over.
+        } else if (seconds < from - kBoundSlack || oneTooMany(seconds)) {
+            // Before its start, or one more than is asked for: decoded, as the frames after it need, but not handed over.
             av_frame_unref(dec.frame);
             r = dec.Next();
             if (r < 0) return FailAv(ipc::kFailed, L"a frame cannot be decoded", r);
