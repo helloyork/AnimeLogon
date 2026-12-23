@@ -371,12 +371,7 @@ bool CheckFile(HANDLE file, Codec codec, Facts *facts, std::wstring *why) {
     if (codec != Codec::H264) {
         if (colour.primaries != 9 || colour.matrix != 9 || (colour.transfer != 16 && colour.transfer != 18))
             return Refuse(why, Format(L"hdr.mp4's colours are not BT.2020 with PQ or HLG (%u, %u, %u)", colour.primaries, colour.transfer, colour.matrix));
-        if (colour.mastering) {
-            for (const auto &point : colour.display)
-                if (point[0] > 50000 || point[1] > 50000) return bad(L"mastering display");
-            if (colour.white[0] > 50000 || colour.white[1] > 50000 || colour.maxLuminance > 100000000u || colour.minLuminance >= colour.maxLuminance)
-                return bad(L"mastering display");
-        }
+        if (colour.mastering && !MasteringHolds(colour)) return bad(L"mastering display");
         if (entryW < 2 || entryH < 2 || entryW > 8192 || entryH > 8192 || (entryW | entryH) & 1)
             return Refuse(why, L"hdr.mp4's picture is not of an even size up to 8192 each way");
     }
@@ -443,7 +438,7 @@ bool CheckFile(HANDLE file, Codec codec, Facts *facts, std::wstring *why) {
         at += sizes[i];
     }
     if (!stco.Ended() || at != mdatEnd) return bad(L"chunk offsets");
-    if ((double)n / ((double)duration / kTimescale) > 61.0) return Refuse(why, name + L" has more than 61 pictures a second");
+    if ((double)n / ((double)duration / kTimescale) > kMostPicturesASecond) return Refuse(why, name + L" has more than 61 pictures a second");
 
     // Every picture, as the stream checks a source's.
     std::vector<uint8_t> picture, kept;
@@ -479,6 +474,12 @@ bool CheckFile(HANDLE file, Codec codec, Facts *facts, std::wstring *why) {
 }
 
 }  // namespace
+
+bool MasteringHolds(const Colour &c) {
+    for (const auto &point : c.display)
+        if (point[0] > 50000 || point[1] > 50000) return false;
+    return c.white[0] <= 50000 && c.white[1] <= 50000 && c.maxLuminance <= 100000000u && c.minLuminance < c.maxLuminance;
+}
 
 bool Check(HANDLE file, int *width, int *height, std::wstring *why) {
     Facts facts;
@@ -586,7 +587,8 @@ bool Writer::Write(const std::vector<uint8_t> &entry, int width, int height, std
     if (h_ == INVALID_HANDLE_VALUE || sizes_.empty()) return Refuse(why, L"no pictures");
     if (width < 2 || height < 2 || width > 0xFFFF || height > 0xFFFF) return Refuse(why, L"no picture size");
     std::vector<uint64_t> decode, present;
-    if (!Times(times_, kTimescale, &decode, &present)) return Refuse(why, L"two pictures are shown at the same time");
+    timesRepeat_ = !Times(times_, kTimescale, &decode, &present);
+    if (timesRepeat_) return Refuse(why, L"two pictures are shown at the same time");
     const size_t n = sizes_.size();
     const LONGLONG first = *std::min_element(times_.begin(), times_.end());
     const LONGLONG last = *std::max_element(times_.begin(), times_.end());

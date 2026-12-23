@@ -215,8 +215,10 @@ bool ParseSequenceHeader(const uint8_t *payload, size_t size, SequenceHeader *s,
     return true;
 }
 
+bool TenBit420(const SequenceHeader &s) { return s.profile == 0 && s.bitDepth == 10 && !s.monochrome && s.subsamplingX && s.subsamplingY; }
+
 bool Acceptable(const SequenceHeader &s, std::wstring *why) {
-    if (s.profile != 0 || s.bitDepth != 10 || s.monochrome || !s.subsamplingX || !s.subsamplingY)
+    if (!TenBit420(s))
         return Refuse(why, Format(L"the AV1 picture is not of profile 0, 10 bits and 4:2:0 (profile %u, %u bits)", s.profile, s.bitDepth));
     if (s.stillPicture || s.reducedStill) return Refuse(why, L"the AV1 stream is a still picture");
     if (s.colourDescription && (s.primaries != kBt2020 || s.matrix != kBt2020 || (s.transfer != kPq && s.transfer != kHlg)))
@@ -339,6 +341,8 @@ bool ParseFrame(const uint8_t *data, size_t size, Frame *f, std::wstring *why) {
     *f = q;
     return true;
 }
+
+bool TenBit420(const Frame &f) { return f.profile == 2 && f.bitDepth == 10 && f.subsamplingX && f.subsamplingY; }
 
 bool SplitSuperframe(const uint8_t *data, size_t size, std::vector<std::pair<const uint8_t *, size_t>> *frames, std::wstring *why) {
     frames->clear();

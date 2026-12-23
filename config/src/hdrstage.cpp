@@ -92,12 +92,24 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     size_t pictures = 0;
     double tick = 0;  // 100 ns units per time base unit
 
+    result->refusal = Refusal::Other;
+    const auto refuse = [&](Refusal r, const std::wstring &text) {
+        result->refusal = r;
+        return Fail(&problem, text);
+    };
+    const auto fits = [&](uint32_t w, uint32_t h) {
+        if (w <= 8192 && h <= 8192 && !((w | h) & 1)) return true;
+        result->width = w;
+        result->height = h;
+        return refuse(Refusal::Size, L"the frame size is not an even one up to 8192 each way");
+    };
+
     const auto onStream = [&](const ipc::Stream &s) {
         stream = s;
         haveStream = true;
         if (s.codec != ipc::kAv1 && s.codec != ipc::kVp9) return Fail(&problem, L"the video is neither AV1 nor VP9");
-        if (!s.width || !s.height || s.width > 8192 || s.height > 8192 || (s.width | s.height) & 1)
-            return Fail(&problem, L"the frame size is not an even one up to 8192 each way");
+        if (!s.width || !s.height) return Fail(&problem, L"the container gives no frame size");
+        if (!fits(s.width, s.height)) return false;
         if (s.timeBase[0] <= 0 || s.timeBase[1] <= 0) return Fail(&problem, L"the container gives no time base");
         tick = (double)s.timeBase[0] * 1e7 / (double)s.timeBase[1];
         if (s.transfer != ipc::kTransferPq && s.transfer != ipc::kTransferHlg && s.transfer != ipc::kUnspecified)
@@ -114,8 +126,7 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
             colour.white[1] = Units(s.white[1], 50000.0f);
             colour.maxLuminance = (uint32_t)std::llround(s.maxLuminance * 10000.0);
             colour.minLuminance = (uint32_t)std::llround(s.minLuminance * 10000.0);
-            colour.mastering = true;
-            colourFromStream = true;
+            colour.mastering = colourFromStream = mp4copy::MasteringHolds(colour);
         }
         if (s.lightLevel) {
             colour.lightLevel = true;
@@ -140,8 +151,13 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     // Parses what `sequence` wrote.
     const auto parse = [&](const std::vector<uint8_t> &written) {
         std::vector<av1::Obu> one;
-        return av1::Split(written.data(), written.size(), true, &one, &problem) && one.size() == 1 &&
-               av1::ParseSequenceHeader(one[0].payload, one[0].payloadBytes, &seq, &problem) && av1::Acceptable(seq, &problem);
+        if (!av1::Split(written.data(), written.size(), true, &one, &problem) || one.size() != 1 ||
+            !av1::ParseSequenceHeader(one[0].payload, one[0].payloadBytes, &seq, &problem))
+            return false;
+        if (av1::Acceptable(seq, &problem)) return true;
+        if (!av1::TenBit420(seq)) result->refusal = Refusal::Format;
+        else if (!seq.stillPicture && !seq.reducedStill) result->refusal = Refusal::Colours;
+        return false;
     };
 
     // AV1: the packet's OBUs as a sample is written, the sequence header first on a key frame.
@@ -211,6 +227,8 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
                 if (!f.key) return Fail(&problem, L"the video does not start with a key frame");
                 first = f;
                 haveFirst = true;
+                if (!vp9::TenBit420(f)) return refuse(Refusal::Format, L"the VP9 picture is not of profile 2, 10 bits and 4:2:0");
+                if (f.colourSpace != vp9::kBt2020) return refuse(Refusal::Colours, L"the VP9 picture's colours are not BT.2020");
             }
             if (!vp9::CheckSample(data, p.bytes, first.width, first.height, first.fullRange, &key, &problem)) return false;
             sample.assign(data, data + p.bytes);
@@ -236,8 +254,10 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     // On failure, cancelled or not, the writer deletes what it began.
     if (!animelogon::video::Demux(source, onStream, onPacket, &demuxed)) return Fail(why, !problem.empty() ? problem : demuxed);
     if (!haveStream || !pictures) return Fail(why, L"the video has no pictures");
+    // A mastering display without its luminance, or with numbers it cannot have, says nothing.
+    if (colour.mastering && !mp4copy::MasteringHolds(colour)) colour.mastering = false;
     // What is known of the light from elsewhere, where the file says nothing of it.
-    if (options.known && !colour.mastering && options.known->mastering) {
+    if (options.known && !colour.mastering && options.known->mastering && mp4copy::MasteringHolds(*options.known)) {
         std::copy(&options.known->display[0][0], &options.known->display[0][0] + 6, &colour.display[0][0]);
         colour.white[0] = options.known->white[0];
         colour.white[1] = options.known->white[1];
@@ -262,13 +282,25 @@ bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hd
     } else {
         colour.fullRange = first.fullRange;
         const uint32_t level = vp9::Level(stream.width, stream.height, stream.frameRate > 0 ? stream.frameRate : 30.0);
-        if (!level) return Fail(why, L"the video is beyond every VP9 level");
+        if (!level) {
+            if (stream.frameRate > mp4copy::kMostPicturesASecond) result->refusal = Refusal::Rate;
+            return Fail(why, L"the video is beyond every VP9 level");
+        }
         config = vp9::ConfigRecord(level, colour.fullRange, colour.primaries, colour.transfer, colour.matrix);
     }
     // An AV1 file's size is its sequence header's, as the elevated side checks it.
     const int width = stream.codec == ipc::kAv1 ? (int)seq.maxWidth : (int)stream.width;
     const int height = stream.codec == ipc::kAv1 ? (int)seq.maxHeight : (int)stream.height;
-    if (!writer.FinishHdr(config, colour, width, height, why)) return false;
+    if (!fits((uint32_t)width, (uint32_t)height)) return Fail(why, problem);
+    if (!writer.FinishHdr(config, colour, width, height, why)) {
+        if (writer.TimesRepeat()) result->refusal = Refusal::Times;
+        return false;
+    }
+    if ((double)writer.Pictures() * 1e7 / (double)writer.Duration() > mp4copy::kMostPicturesASecond) {
+        DeleteFileW(hdrMp4.c_str());
+        refuse(Refusal::Rate, L"the video has more than 61 pictures a second");
+        return Fail(why, problem);
+    }
 
     // Read back as the elevated side will read it.
     HANDLE written = CreateFileW(hdrMp4.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);

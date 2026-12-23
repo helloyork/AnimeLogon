@@ -26,6 +26,7 @@
 #include "h264_fixture.h"
 #include "hdrimport.h"
 #include "hdrstage.h"
+#include "hdrstream.h"
 #include "mp4copy.h"
 #include "remux.h"
 #include "scratch.h"
@@ -192,6 +193,105 @@ TEST(TheImporterTellsHdrVideosFromOthers) {
     s.size = GetFileSize(s.file, nullptr);
     CHECK(hdrimport::Probe(s).kind == hdrimport::Kind::Sdr);
     CloseHandle(s.file);
+    secure::RemoveTree(scratch);
+}
+
+// An HDR video that cannot be an HDR wallpaper says what to change about it, and leaves no hdr.mp4: it is not converted
+// to SDR instead. The clips are made into such videos by the bytes that say so.
+TEST(AnHdrVideoThatCannotBeKeptSaysWhatToChange) {
+    if (!SandboxHere()) return;
+    const std::wstring scratch = Scratch();
+    const std::vector<uint8_t> av1 = ReadAll(Clip(L"av1-10bit.mp4")), vp9 = ReadAll(Clip(L"vp9-10bit.webm"));
+    // Where `what` last is in `in`, past it.
+    const auto after = [](const std::vector<uint8_t> &in, const std::string &what) {
+        const auto at = std::find_end(in.begin(), in.end(), what.begin(), what.end(), [](uint8_t a, char b) { return a == (uint8_t)b; });
+        CHECK(at != in.end());
+        return (size_t)(at - in.begin()) + what.size();
+    };
+    const auto import = [&](std::vector<uint8_t> bytes, const wchar_t *name, size_t at, const std::vector<uint8_t> &with, std::wstring *dir) {
+        CHECK(at + with.size() <= bytes.size());
+        std::copy(with.begin(), with.end(), bytes.begin() + (ptrdiff_t)at);
+        transcode::Source source;
+        source.path = scratch + L"\\" + name;
+        CHECK(Write(source.path, bytes));
+        *dir = ImportDir(scratch) + L"\\wallpaper";
+        std::atomic<bool> cancel{false};
+        return hdrimport::Import(source, *dir, L"Clip", cancel, nullptr);
+    };
+    std::wstring dir;
+    const auto refused = [&](const transcode::Result &r, const std::wstring &error) {
+        if (r.ok || r.error != error) std::printf("  said: %ls\n", r.ok ? L"imported" : r.error.c_str());
+        return !r.ok && r.error == error && !Exists(dir + L"\\hdr.mp4") && !Exists(dir + L"\\wallpaper.ini");
+    };
+
+    // mdhd's timescale four times as fine: 120 pictures a second.
+    CHECK(refused(import(av1, L"fast.mp4", after(av1, "mdhd") + 12, {0, 0, 0xF0, 0}, &dir), i18n::Tr("transcode.hdr.error.rate")));
+    // The sample entry's width, 321.
+    CHECK(refused(import(av1, L"odd.mp4", after(av1, "av01") + 24, {0x01, 0x41}, &dir),
+                  i18n::Tr("transcode.hdr.error.size", {{L"width", L"321"}, {L"height", L"180"}})));
+    // After the VP9 key frame's sync code: 12 bits instead of 10, then BT.601's colours instead of BT.2020's.
+    const size_t colours = after(vp9, "\x92\x49\x83\x42");
+    CHECK(vp9[colours] == 0x50);
+    CHECK(refused(import(vp9, L"twelve.webm", colours, {0xD0}, &dir), i18n::Tr("transcode.hdr.error.format")));
+    CHECK(refused(import(vp9, L"colours.webm", colours, {0x10}, &dir), i18n::Tr("transcode.hdr.error.color")));
+    // A file cut short is broken, not of a kind to convert: what is wrong with it follows the general message.
+    std::vector<uint8_t> cut(vp9.begin(), vp9.begin() + (ptrdiff_t)colours + 40);
+    const transcode::Result broken = import(cut, L"cut.webm", 0, {}, &dir);
+    CHECK(!broken.ok && broken.error.find(i18n::Tr("transcode.hdr.error.read")) == 0 && broken.error.size() > i18n::Tr("transcode.hdr.error.read").size());
+
+    // A mastering display without its luminance does not keep a video out: it is left out of hdr.mp4.
+    const std::string luminance("\x00\x03\xE8\x00\x00\x00\x00\x02", 8);
+    CHECK(av1[after(av1, luminance.substr(1)) - 8] == 0);
+    const transcode::Result dark = import(av1, L"dark.mp4", after(av1, luminance) - 8, std::vector<uint8_t>(8, 0), &dir);
+    if (!dark.ok) std::printf("  %ls\n", dark.error.c_str());
+    CHECK(dark.ok && HdrVideoOf(dark.info) == HdrTransfer::Pq);
+    HANDLE f = CreateFileW((dir + L"\\hdr.mp4").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    mp4copy::Facts facts;
+    std::wstring why;
+    CHECK(f != INVALID_HANDLE_VALUE && mp4copy::CheckHdr(f, &facts, &why) && !facts.colour.mastering && facts.colour.maxCll == 1000);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    secure::RemoveTree(scratch);
+}
+
+// Which pictures an HDR video may have, as the AV1 sequence header and the VP9 key frame say them, and which mastering
+// displays an hdr.mp4 may name.
+TEST(OnlyTenBitPicturesAndWholeMasteringDisplaysAreTaken) {
+    hdrstream::av1::SequenceHeader a;
+    a.bitDepth = 10, a.subsamplingX = a.subsamplingY = true;
+    CHECK(hdrstream::av1::TenBit420(a));
+    a.bitDepth = 8;
+    CHECK(!hdrstream::av1::TenBit420(a));
+    a.bitDepth = 10, a.profile = 1, a.subsamplingX = a.subsamplingY = false;
+    CHECK(!hdrstream::av1::TenBit420(a));
+    hdrstream::vp9::Frame v;
+    v.profile = 2, v.bitDepth = 10;
+    CHECK(hdrstream::vp9::TenBit420(v));
+    v.bitDepth = 12;
+    CHECK(!hdrstream::vp9::TenBit420(v));
+    v.profile = 0, v.bitDepth = 8;
+    CHECK(!hdrstream::vp9::TenBit420(v));
+
+    mp4copy::Colour c;
+    c.maxLuminance = 10000000, c.minLuminance = 1;
+    CHECK(mp4copy::MasteringHolds(c));
+    c.minLuminance = c.maxLuminance;
+    CHECK(!mp4copy::MasteringHolds(c));
+    c.maxLuminance = c.minLuminance = 0;
+    CHECK(!mp4copy::MasteringHolds(c));
+    c.maxLuminance = 100000001;
+    CHECK(!mp4copy::MasteringHolds(c));
+    c.maxLuminance = 10000000, c.display[1][0] = 50001;
+    CHECK(!mp4copy::MasteringHolds(c));
+
+    // Two pictures at one time end the file, and the writer says that is why.
+    const std::wstring scratch = Scratch();
+    {
+        mp4copy::Writer w;
+        CHECK(w.Open(scratch + L"\\repeat.mp4", mp4copy::Codec::Av1) && w.Add({1}, 0, 0, true) && w.Add({1}, 333333, 0, false) &&
+              w.Add({1}, 333333, 0, false));
+        std::wstring why;
+        CHECK(!w.FinishHdr({1}, mp4copy::Colour{}, 320, 180, &why) && w.TimesRepeat() && !why.empty());
+    }
     secure::RemoveTree(scratch);
 }
 
