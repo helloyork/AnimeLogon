@@ -105,6 +105,32 @@ TEST(PqAndLinearSourcesEnterAtTheirOwnBrightness) {
     CHECK(out[0] > 1.0f && out[1] < 0.0f && out[2] < 0.0f);
 }
 
+TEST(ASourceBarelyBrighterThanItsTargetIsCutOffAtItAndStaysANumber) {
+    // In floats PQ does not tell a peak from one some 0.004 % above it: the curve's knee is then at the peak itself,
+    // and the bend from there on was 0 divided by 0. Every brightness of such a source comes out a number: as it was
+    // well below the target, and the target at the source's peak and past it.
+    for (const float target : {80.0f, 203.0f, 600.0f, 1000.0f, 1499.98f})
+        for (const double above : {1.0000001, 1.000001, 1.00001, 1.00004, 1.0001, 1.001, 1.01}) {
+            const float source = (float)(target * above);
+            if (!(source > target)) continue;
+            for (const float nits : {target * 0.25f, target * 0.999f, target, std::nextafter(target, source), source, source * 2.0f}) {
+                const float mapped = ToneMap(nits, source, target);
+                if (!std::isfinite(mapped)) std::printf("  ToneMap(%.9g, %.9g, %.9g) is no number\n", nits, source, target);
+                CHECK(std::isfinite(mapped));
+                CHECK(mapped >= 0.0f && mapped <= std::max(target, nits) * 1.001f);
+            }
+            CHECK(Near(ToneMap(target * 0.25f, source, target), target * 0.25f, target * 1e-4));
+            CHECK(Near(ToneMap(source, source, target), target, target * 1e-3));
+            CHECK(Near(ToneMap(source * 2.0f, source, target), target, target * 1e-3));
+            // And onto an SDR display, as a scene whose `hdr` is that little above 1 comes: white is white.
+            const Target sdr = SdrTarget();
+            const float white[3] = {sdr.white, sdr.white, sdr.white};
+            float out[3];
+            FromNitsTo(white, (float)(sdr.white * above), sdr, out);
+            for (const float c : out) CHECK(Near(c, 1.0, 2e-3));
+        }
+}
+
 TEST(HdrSourcesAreBroughtWithinWhatEitherKindOfDisplayShows) {
     // The curve: the ends where they belong, nothing changed below the knee or when the source fits.
     CHECK(Near(ToneMap(1000.0f, 1000.0f, 600.0f), 600.0, 1.0));

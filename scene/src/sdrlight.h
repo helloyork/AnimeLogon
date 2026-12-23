@@ -39,7 +39,9 @@ public:
     // `n` pixels of R G B A half floats, premultiplied, into B G R A bytes, premultiplied as they were.
     void Row(const uint16_t *rgba, uint8_t *bgra, size_t n) const {
         for (size_t i = 0; i < n; ++i, rgba += 4, bgra += 4) {
-            const float a = std::clamp(Half(rgba[3]), 0.0f, 1.0f);
+            // Whoever drew the frame may have left anything in it: cover that is no number is none.
+            const float said = Half(rgba[3]);
+            const float a = said > 0.0f ? std::min(said, 1.0f) : 0.0f;
             const bool covers = a > 1.0f / 512;
             float l[3];
             for (int c = 0; c < 3; ++c) {
@@ -84,7 +86,8 @@ private:
         // Brighter than the scene says it goes: no brighter than SDR white.
         return l > brightest_ ? s * brightest_ / l : s;
     }
-    uint8_t Byte(float l) const { return bytes_[(int)std::lround(std::clamp(l, 0.0f, 1.0f) * kSteps)]; }
+    // Light that is no number is none: the table is never read at a place worked out from one.
+    uint8_t Byte(float l) const { return bytes_[l > 0.0f ? (int)std::lround(std::min(l, 1.0f) * kSteps) : 0]; }
     float brightest_;
     std::vector<float> light_, scale_;
     std::vector<uint8_t> bytes_;

@@ -272,6 +272,42 @@ TEST(SceneHighlightsGoPastWhiteInHalfFloatsAndWithinItInEightBits) {
     }
 }
 
+TEST(AStillOfASceneBarelyBrighterThanWhiteKeepsItsWhite) {
+    // `hdr` so little above 1 that the scene's brightest and SDR white are one value in PQ: in a still of the moment
+    // white stays white and grey stays grey, where the curve between the two had no number to give.
+    const auto half = [](float v) { return DirectX::PackedVector::XMConvertFloatToHalf(v); };
+    const uint16_t white[4] = {half(1), half(1), half(1), half(1)}, grey[4] = {half(0.5f), half(0.5f), half(0.5f), half(1)};
+    const uint16_t halfCovered[4] = {half(0.5f), half(0.5f), half(0.5f), half(0.5f)};
+    for (const double brightest : {1.0000001, 1.000001, 1.00001, 1.00004, 1.0001, 1.001}) {
+        const scene::SdrLight sdr(brightest);
+        uint8_t bgra[4]{};
+        sdr.Row(white, bgra, 1);
+        if (bgra[1] < 254) std::printf("  brightest %.7f: white came out %d\n", brightest, bgra[1]);
+        CHECK(bgra[0] >= 254 && bgra[1] >= 254 && bgra[2] >= 254 && bgra[3] == 255);
+        sdr.Row(grey, bgra, 1);
+        CHECK(std::abs(bgra[1] - 128) <= 1 && bgra[3] == 255);
+        sdr.Row(halfCovered, bgra, 1);
+        CHECK(std::abs(bgra[1] - 128) <= 1 && bgra[3] == 128);
+    }
+    // A frame comes from the sandboxed renderer, which may leave anything in it. Light that is no number, without
+    // end or below nothing is no light, cover that is no number or below nothing is no cover, and no place in a
+    // table is worked out from either.
+    const uint16_t none[4] = {0x7E00, 0x7E00, 0x7E00, 0x7E00}, endless[4] = {0x7C00, 0x7C00, 0x7C00, 0x7C00};
+    const uint16_t noneCovering[4] = {0x7E00, 0xFE00, 0x7C00, half(1)}, below[4] = {0xFC00, 0xBC00, 0x8000, 0xFC00};
+    for (const double brightest : {1.0, 1.00001, 4.0, 20.0}) {
+        const scene::SdrLight sdr(brightest);
+        uint8_t bgra[4] = {9, 9, 9, 9};
+        sdr.Row(none, bgra, 1);
+        CHECK(bgra[0] == 0 && bgra[1] == 0 && bgra[2] == 0 && bgra[3] == 0);
+        sdr.Row(endless, bgra, 1);
+        CHECK(bgra[0] == 0 && bgra[1] == 0 && bgra[2] == 0 && bgra[3] == 255);
+        sdr.Row(noneCovering, bgra, 1);
+        CHECK(bgra[0] == 0 && bgra[1] == 0 && bgra[2] == 0 && bgra[3] == 255);
+        sdr.Row(below, bgra, 1);
+        CHECK(bgra[0] == 0 && bgra[1] == 0 && bgra[2] == 0 && bgra[3] == 0);
+    }
+}
+
 TEST(SceneHighlightsGoIntoThePiecesComponentsLieBetween) {
     // A grey ground, and over the components a white layer four times as bright, half covering.
     Drawn s;
@@ -369,6 +405,18 @@ TEST(SceneHighlightsAreBroughtOntoEachDisplay) {
             Picture cut;
             CHECK(screen.Draw(0, 64, 36, &cut) && cut.bgra.size() == 64 * 36 * 4);
             if (cut.bgra.size() == 64 * 36 * 4) CHECK(cut.bgra[(18 * 64 + 48) * 4 + 2] == 255 && std::abs(cut.bgra[(18 * 64 + 16) * 4 + 2] - 127.5) < 1);
+            // A scene whose `hdr` is so little above 1 that its brightest and the display's white are one value in PQ:
+            // what is at white or past it is white on an SDR display, where the curve had no number to give, and the
+            // grey is as it was.
+            live.sceneLight = 1.00001f;
+            screen.Show(0, live);
+            Picture barely;
+            CHECK(screen.Draw(0, 64, 36, &barely) && barely.bgra.size() == 64 * 36 * 4);
+            if (barely.bgra.size() == 64 * 36 * 4) {
+                const int r = barely.bgra[(18 * 64 + 48) * 4 + 2], g = barely.bgra[(18 * 64 + 16) * 4 + 2];
+                std::printf("  SDR display, hdr 1.00001: white %d, grey %d\n", r, g);
+                CHECK(r >= 254 && std::abs(g - 127.5) < 1.5);
+            }
         }
         DeleteFileW(still.c_str());
     }

@@ -255,6 +255,11 @@ TEST(HdrStillPqCurve) {
     // The same curve and mapping as the logon screen's.
     for (const float pq : {0.1f, 0.4f, 0.58f, 0.75f, 0.9f}) CHECK(Near(hdrstill::PqToNits(pq), displaylight::PqToNits(pq), displaylight::PqToNits(pq) * 1e-4));
     for (const float nits : {50.0f, 203.0f, 400.0f, 900.0f}) CHECK(Near(hdrstill::ToneMap(nits, 1000.0f, 203.0f), displaylight::ToneMap(nits, 1000.0f, 203.0f), 0.01));
+    // A source barely brighter than its target, which PQ does not tell from it in floats, is cut off at the target.
+    for (const float source : {203.0001f, 203.002f, 203.008f, 203.5f}) {
+        CHECK(Near(hdrstill::ToneMap(source, source, 203.0f), 203.0, 0.2));
+        CHECK(Near(hdrstill::ToneMap(100.0f, source, 203.0f), 100.0, 0.01));
+    }
 
     // One pixel and back, to within a code: grey, white, past white, a pure BT.709 red.
     for (const float level : {0.01f, 0.25f, 1.0f, 2.5f, 12.5f, 100.0f}) {
