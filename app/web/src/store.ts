@@ -78,7 +78,7 @@ export interface State {
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number; cancellable: boolean } | null;
   diagnosing: boolean;              // the diagnostics are being written (settings page)
-  noVideo: boolean;                 // a video would not play here: stills from now on
+  unplayable: string[];             // the video wallpapers that would not play here: each is its still from then on
   tick: number;                     // the minute, so pictures with a clock are fetched again
   dialogs: Dialog[];
   lock: { theme: string; ratio?: number } | null;
@@ -129,7 +129,7 @@ let state: State = {
   hover: null,
   busy: null,
   diagnosing: false,
-  noVideo: false,
+  unplayable: [],
   tick: 0,
   dialogs: [],
   lock: null,

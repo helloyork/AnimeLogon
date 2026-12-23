@@ -140,6 +140,10 @@ export interface ThemeEntry {
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
   wallpaperRef: string;
+  // The file of a video wallpaper that the page plays, in the wallpaper's folder (app/src/library.h PageVideo): an
+  // HDR video's is the SDR copy this machine made. Empty where the page shows the wallpaper as a picture: one that
+  // is no video, and an HDR video without that copy.
+  wallpaperVideo: string;
   // Bound to the plugin it was made for (app/src/library.h PluginOf): not copied or exported, its
   // wallpaper not changed, and deleting it uninstalls the plugin.
   plugin: boolean;
@@ -694,7 +698,8 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
+  // `video`: the file of it the page plays, as a theme's wallpaperVideo.
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; video: string; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
   fit: Fit;
   fitModified: boolean;
   focus: Focus;

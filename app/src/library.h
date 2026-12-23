@@ -373,6 +373,11 @@ public:
     // A wallpaper's name as the page shows it, in the window's language: a plugin's as its plugin.xml
     // gives it.
     std::wstring WallpaperName(const std::wstring &ref) const;
+    // The file of video wallpaper `ref` that the page itself plays, as its name in that wallpaper's folder, which the
+    // page is served for this (host_page.cpp): its video.mp4, or an HDR video's SDR copy, fallback.mp4, which is all
+    // of one that a browser plays. Empty for what the page shows as a picture: a wallpaper that is no video, and an
+    // HDR video this machine has made no copy of.
+    std::wstring PageVideo(const std::wstring &ref) const;
 
 private:
     animelogon::ThemeOverrides &Overrides();  // the open theme's

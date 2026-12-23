@@ -32,7 +32,7 @@ export function exposeForTests() {
     L: () => getState().lib,
     T: () => getState().open,
     ENV: () => getState().env,
-    UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().noVideo }),
+    UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().unplayable.length > 0 }),
     PV: () => pv,
     FEED: () => getState().feed,
     PROJECT: () => getState().project,

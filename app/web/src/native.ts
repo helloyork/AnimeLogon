@@ -40,7 +40,8 @@ export function listen(handler: (m: FromNative) => void) {
   webview?.addEventListener('message', e => handler(e.data));
 }
 
-export const videoUrl = (ref: string) => `${MEDIA}${ref}/video.mp4`;
+// A video wallpaper's file that the page plays, which the native side names (types.ts wallpaperVideo).
+export const videoUrl = (ref: string, file: string) => `${MEDIA}${ref}/${file}`;
 export const thumbUrl = (id: string, revision: number, width: number, tick: number) => `${ORIGIN}thumb/${id}.bmp?w=${width}&r=${revision}.${tick}`;
 export const layerUrl = (id: string, revision: number, width: number, tick: number, height = 0) =>
   `${ORIGIN}layer/${id}.png?w=${width}${height ? '&h=' + height : ''}&r=${revision}.${tick}`;

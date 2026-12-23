@@ -19,7 +19,7 @@ import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import { askBody, bodyOf, discard, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
-import { motion } from '../preview';
+import { motion, plays } from '../preview';
 import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
 import { Button, cx } from '../ui/controls';
@@ -427,7 +427,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
   const still = useFetched(lockUrl(id, 'still', query));
-  const video = !!t && t.wallpaperKind === 'video' && motion();
+  // A video the page has a file of to play, unless it failed to play here: otherwise the still stands for it.
+  const video = !!t && t.wallpaperKind === 'video' && !!t.wallpaperVideo && plays(t.wallpaperRef);
   const web = !!t && t.wallpaperKind === 'web';
   // The open project's picture, once it is animated, is drawn as it is now; the stage's frames wait meanwhile.
   const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web || (s.project?.id === id && !!s.project.scene));
@@ -445,6 +446,11 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const regions = useRef<number[][]>([]);
   const pageHas = useRef(false);
   const [started, setStarted] = useState(!(video || scene));
+  // A video that fails to play while this is open leaves its still, which is up already: the components need not
+  // wait for a first frame that will not come.
+  useEffect(() => {
+    if (!video && !scene) setStarted(true);
+  }, [video, scene]);
   const [woke, setWoke] = useState(false);
   // A plugin's program, woken, draws the sign-in screen from its next frames on. Until the first of
   // them is up, the lock screen stays as it was, as the logon screen keeps its own windows until the
@@ -703,7 +709,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         <div className="lock-fill" style={leaving}>
           <img className="lock-fill" src={still || undefined} alt="" />
           {video && (
-            <WallpaperVideo wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} fade={false} onPlaying={() => setStarted(true)}
+            <WallpaperVideo wallpaper={t.wallpaperRef} file={t.wallpaperVideo} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} fade={false} onPlaying={() => setStarted(true)}
               style={fade(started, 0)} slices={slices} />
           )}
           {(scene || pieces > 0) && (

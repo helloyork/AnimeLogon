@@ -12,7 +12,7 @@ import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePiec
 import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
 import type { Covers } from '../covers';
 import { LayerPicture } from '../glass';
-import { motion, type Levels } from '../preview';
+import { motion, plays, type Levels } from '../preview';
 import {
   addToList,
   addToRotation,
@@ -58,7 +58,9 @@ const shapeVars = (id: string) => {
   return { '--arw': String(s.width), '--arh': String(s.height) } as CSSProperties;
 };
 
-const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
+// Whether a theme's wallpaper moves in the page: a video the page has a file of to play (an HDR video only as the SDR
+// copy this machine made), or a scene that is drawn moving.
+const moving = (t: ThemeEntry) => (t.wallpaperKind === 'video' && !!t.wallpaperVideo) || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
 // Every theme, the favourites first.
 function ThemeGrid() {
@@ -193,7 +195,8 @@ function useMovingPanels(id: string, revision: number, tick: number, width: numb
 // level are under the piece that comes next (media.tsx ScenePiece), and the still stays until the pieces are there.
 export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
-  const play = playing && motion() && moving(t);
+  // Not a video that failed to play here: that one stays its still.
+  const play = playing && moving(t) && plays(t.wallpaperRef);
   const wanted = playing && motion() && s.lib!.settings.components ? (framed ? '&moving=1' : '') + (play ? '&blending=1' : '') : '';
   const { panels, covers, asked, pieces = 0, levels = {} } = useMovingPanels(t.id, t.revision, s.tick, width, wanted);
   const without = panels.length ? asked : '';
@@ -229,7 +232,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
   return (
     <>
       <img src={still} alt="" draggable={false} />
-      {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
+      {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} file={t.wallpaperVideo} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && (!wanted || asked) && <SceneFrames theme={t.id} width={width} moving />}
       {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
       {play && s.lib!.settings.components && asked.includes('blending') && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}

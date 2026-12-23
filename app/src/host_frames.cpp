@@ -30,12 +30,8 @@ namespace app {
 
 namespace {
 
-// Whether `ref` names an installed video wallpaper.
-bool IsVideo(const Library &library, const std::wstring &ref) {
-    for (const WallpaperInfo &w : library.wallpapers())
-        if (w.id == ref && !w.builtIn) return w.kind == WallpaperKind::Video && !SdrVideoPath(w).empty();
-    return false;
-}
+// Whether `ref` names an installed video wallpaper that the page plays.
+bool IsVideo(const Library &library, const std::wstring &ref) { return !library.PageVideo(ref).empty(); }
 
 bool IsPlugin(const Library &library, const std::wstring &ref) {
     for (const WallpaperInfo &w : library.wallpapers())
