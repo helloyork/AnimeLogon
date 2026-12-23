@@ -24,6 +24,7 @@
 #include "containers.h"
 #include "exporter.h"
 #include "h264_fixture.h"
+#include "hevc_fixture.h"
 #include "hdrimport.h"
 #include "hdrstage.h"
 #include "hdrstream.h"
@@ -249,6 +250,38 @@ TEST(AnHdrVideoThatCannotBeKeptSaysWhatToChange) {
     mp4copy::Facts facts;
     std::wstring why;
     CHECK(f != INVALID_HANDLE_VALUE && mp4copy::CheckHdr(f, &facts, &why) && !facts.colour.mastering && facts.colour.maxCll == 1000);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    secure::RemoveTree(scratch);
+}
+
+// A HEVC video's encoder pads its picture to whole blocks -- this clip's 180 lines to 192, a graphics card's 1080 to
+// 1088 -- and Windows' decoder says the padded size until it has decoded the first frame. The AV1 made of it has the
+// picture's own. Where Windows has no HEVC decoder or the graphics card no AV1 encoder, there is nothing to convert.
+TEST(AnHevcVideoItsEncoderPaddedBecomesAnHdrVideoOfItsOwnSize) {
+    if (!SandboxHere()) return;
+    const std::wstring scratch = Scratch();
+    transcode::Source source;
+    source.path = scratch + L"\\padded.mp4";
+    CHECK(Write(source.path, std::vector<uint8_t>(std::begin(hevcfixture::kPadded), std::end(hevcfixture::kPadded))));
+    if (hdrimport::Probe(source).kind != hdrimport::Kind::Hevc || !hdrimport::HasAv1Encoder()) {
+        std::printf("  skipped: no HEVC decoder or no AV1 encoder here\n");
+        secure::RemoveTree(scratch);
+        return;
+    }
+    const std::wstring dir = ImportDir(scratch) + L"\\wallpaper";
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = hdrimport::Import(source, dir, L"Clip", cancel, nullptr);
+    if (r.error == i18n::Tr("transcode.hdr.error.hevc_decoder")) {
+        std::printf("  skipped: no HEVC decoder here\n");
+        secure::RemoveTree(scratch);
+        return;
+    }
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(r.ok && r.info.width == 320 && r.info.height == 180 && r.info.codec == HdrCodec::Av1 && HdrVideoOf(r.info) == HdrTransfer::Pq);
+    HANDLE f = CreateFileW((dir + L"\\hdr.mp4").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    mp4copy::Facts facts;
+    std::wstring why;
+    CHECK(f != INVALID_HANDLE_VALUE && mp4copy::CheckHdr(f, &facts, &why) && facts.width == 320 && facts.height == 180 && facts.pictures == 6);
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     secure::RemoveTree(scratch);
 }

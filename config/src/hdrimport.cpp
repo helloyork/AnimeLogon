@@ -509,8 +509,6 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
     LONG stride = 0;
     if (FAILED(reader->GetCurrentMediaType(kVideo, &current)) || !FrameLayout(current.Get(), &frameW, &frameH, &left, &top, &w, &h, &stride))
         return *why = L"the decoded picture's size cannot be read", Converted::Failed;
-    *width = w;
-    *height = h;
     if (FAILED(MFGetAttributeRatio(current.Get(), MF_MT_FRAME_RATE, &fpsNum, &fpsDen)) || !fpsNum || !fpsDen) fpsNum = 30, fpsDen = 1;
     // Every picture is kept, and an hdr.mp4 may have only so many a second: said before the work, not after it.
     if ((double)fpsNum / fpsDen > mp4copy::kMostPicturesASecond)
@@ -520,6 +518,31 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
     double seconds = 0;
     if (SUCCEEDED(reader->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &span))) seconds = span.uhVal.QuadPart / 1e7;
     PropVariantClear(&span);
+
+    // The decoder settles its output only with its first frame: 1080 lines, which most encoders pad to 1088, are said to
+    // be 1088 until then. So the first frame is read here, and the encoder made for the size it has.
+    struct Read {
+        HRESULT hr = S_OK;
+        DWORD flags = 0;
+        LONGLONG at = 0;
+        ComPtr<IMFSample> sample;
+    } first;
+    while (!first.sample && !(first.flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+        if (cancel.load()) return Converted::Cancelled;
+        first.hr = reader->ReadSample(kVideo, 0, nullptr, &first.flags, &first.at, &first.sample);
+        if (FAILED(first.hr) || (first.flags & MF_SOURCE_READERF_ERROR))
+            return *why = Format(L"the HEVC video's first frame cannot be decoded (0x%08lX)", (unsigned long)first.hr), Converted::Failed;
+        if (first.flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+            current.Reset();
+            const UINT32 saidW = w, saidH = h;
+            if (FAILED(reader->GetCurrentMediaType(kVideo, &current)) || !FrameLayout(current.Get(), &frameW, &frameH, &left, &top, &w, &h, &stride))
+                return *why = L"the decoded picture's size cannot be read", Converted::Failed;
+            if (w != saidW || h != saidH) ALOG(L"import: the first frame is %ux%u, not %ux%u", w, h, saidW, saidH);
+            first.flags &= ~(DWORD)MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED;
+        }
+    }
+    *width = w;
+    *height = h;
 
     // A device on the encoder's card, for the encoder.
     ComPtr<IDXGIFactory4> factory;
@@ -584,7 +607,7 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
     const DWORD frameBytes = w * h * 3;  // 16-bit luma, and chroma at half the height
     size_t frames = 0;
     LONGLONG step = (LONGLONG)std::llround(1e7 * fpsDen / fpsNum);
-    for (;;) {
+    for (bool haveFirst = true;; haveFirst = false) {
         if (cancel.load()) {
             writer.Reset();
             DeleteFileW(out.c_str());
@@ -593,7 +616,14 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
         DWORD flags = 0;
         LONGLONG at = 0;
         ComPtr<IMFSample> sample;
-        hr = reader->ReadSample(kVideo, 0, nullptr, &flags, &at, &sample);
+        if (haveFirst) {
+            hr = first.hr;
+            flags = first.flags;
+            at = first.at;
+            sample = std::move(first.sample);
+        } else {
+            hr = reader->ReadSample(kVideo, 0, nullptr, &flags, &at, &sample);
+        }
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
             *why = Format(L"the HEVC video stops decoding after %zu frames (0x%08lX)", frames, (unsigned long)hr);
             break;
