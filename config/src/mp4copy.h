@@ -42,6 +42,12 @@ struct Colour {
     bool lightLevel = false;
     uint16_t maxCll = 0, maxFall = 0;  // cd/m2
 };
+// Whether a mastering display is one an hdr.mp4 may name: chromaticities no greater than 1, and a peak of at most
+// 10000 cd/m2 above its black. A file may give the primaries without the luminance, which is then 0 and 0.
+bool MasteringHolds(const Colour &colour);
+
+// The most pictures a second either file may have: 60, with room for how times are rounded.
+constexpr double kMostPicturesASecond = 61.0;
 
 class Writer {
 public:
@@ -63,6 +69,8 @@ public:
     uint64_t Bytes() const { return bytes_; }
     // From the first picture shown to the end of the last, in 100 ns units; after Finish.
     LONGLONG Duration() const { return duration_; }
+    // Whether Finish failed because two pictures are shown at the same time.
+    bool TimesRepeat() const { return timesRepeat_; }
 
 private:
     bool Write(const std::vector<uint8_t> &entry, int width, int height, std::wstring *why);
@@ -77,6 +85,7 @@ private:
     LONGLONG latest_ = 0;      // the latest presentation time so far
     LONGLONG lastLength_ = 0;  // how long the picture shown then lasts
     LONGLONG duration_ = 0;
+    bool timesRepeat_ = false;
 };
 
 // Whether `file` is a video.mp4 exactly as Writer lays one out, box by box and field by field, with

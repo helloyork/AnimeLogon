@@ -17,9 +17,22 @@
 
 namespace hdrstage {
 
+// What about a video Remux refused is something the person can change by converting it; anything else -- a file that
+// is broken, or no AV1 or VP9 video -- is Other.
+enum class Refusal {
+    Other,
+    Format,   // not 10 bits, 4:2:0
+    Colours,  // not BT.2020 with PQ or HLG
+    Size,     // an odd width or height, or one past 8192: Result::width and height
+    Rate,     // more pictures a second than mp4copy::kMostPicturesASecond
+    Times,    // two pictures shown at the same time
+};
+
 struct Result {
     animelogon::WallpaperInfo info;  // kind video with hdr and codec; no id, no sha256, no sound
     mp4copy::Facts facts;            // what CheckHdr found in the file written
+    Refusal refusal = Refusal::Other;  // when Remux returns false
+    uint32_t width = 0, height = 0;    // for Refusal::Size
 };
 
 struct Options {
@@ -35,8 +48,10 @@ struct Options {
     uint32_t frameWidth = 0, frameHeight = 0;
 };
 
-// Writes `hdrMp4` from `source` (a handle the caller keeps open). False with `why` when the source is not an
-// AV1 or VP9 video of 10 bits, 4:2:0, in BT.2020 colours with PQ or HLG, or video.exe cannot read it.
+// Writes `hdrMp4` from `source` (a handle the caller keeps open). False with `why` and Result::refusal when the
+// source is not an AV1 or VP9 video of 10 bits, 4:2:0, in BT.2020 colours with PQ or HLG, of an even size up to 8192
+// each way and at most 60 pictures a second, or video.exe cannot read it. A mastering display it names that no
+// hdr.mp4 may name (mp4copy::MasteringHolds) is left out.
 bool Remux(HANDLE source, const std::wstring &sourceName, const std::wstring &hdrMp4, Result *result, std::wstring *why,
            const Options &options = {});
 

@@ -418,7 +418,7 @@ std::vector<Av1Encoder> Av1Encoders() {
     return found;
 }
 
-enum class Converted { Ok, NoEncoder, NoDecoder, Failed, Cancelled };
+enum class Converted { Ok, NoEncoder, NoDecoder, TooFast, Failed, Cancelled };
 
 // Whether the encoder the sink writer chose for `stream` is a graphics card's.
 bool HardwareChosen(IMFSinkWriter *writer, DWORD stream, std::wstring *name) {
@@ -512,6 +512,9 @@ Converted ConvertHevc(const std::wstring &source, const std::wstring &out, const
     *width = w;
     *height = h;
     if (FAILED(MFGetAttributeRatio(current.Get(), MF_MT_FRAME_RATE, &fpsNum, &fpsDen)) || !fpsNum || !fpsDen) fpsNum = 30, fpsDen = 1;
+    // Every picture is kept, and an hdr.mp4 may have only so many a second: said before the work, not after it.
+    if ((double)fpsNum / fpsDen > mp4copy::kMostPicturesASecond)
+        return *why = Format(L"the video has %.2f pictures a second", (double)fpsNum / fpsDen), Converted::TooFast;
     PROPVARIANT span;
     PropVariantInit(&span);
     double seconds = 0;
@@ -851,6 +854,21 @@ std::wstring ExtensionName(HdrCodec codec) {
     return i18n::Tr(codec == HdrCodec::Vp9 ? "transcode.hdr.extension.vp9" : "transcode.hdr.extension.av1");
 }
 
+// What the person is told of a video that cannot be laid out as an hdr.mp4: what to change about it, where that is
+// known. Such a video is not converted to SDR instead: that would decode and encode all of it, which takes long.
+std::wstring RefusedError(const hdrstage::Result &hdr, const std::wstring &why) {
+    switch (hdr.refusal) {
+    case hdrstage::Refusal::Format: return i18n::Tr("transcode.hdr.error.format");
+    case hdrstage::Refusal::Colours: return i18n::Tr("transcode.hdr.error.color");
+    case hdrstage::Refusal::Size:
+        return i18n::Tr("transcode.hdr.error.size", {{L"width", std::to_wstring(hdr.width)}, {L"height", std::to_wstring(hdr.height)}});
+    case hdrstage::Refusal::Rate: return i18n::Tr("transcode.hdr.error.rate");
+    case hdrstage::Refusal::Times: return i18n::Tr("transcode.hdr.error.times");
+    case hdrstage::Refusal::Other: break;
+    }
+    return Detailed(i18n::Tr("transcode.hdr.error.read"), why);
+}
+
 // The HDR video `source` (as Probe found it) staged in `outputDir`.
 transcode::Result Stage(const transcode::Source &source, const Probed &probed, const std::wstring &outputDir, const std::wstring &displayName,
                         const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path) {
@@ -881,6 +899,7 @@ transcode::Result Stage(const transcode::Source &source, const Probed &probed, c
             if (c == Converted::Cancelled) return Failed(i18n::Tr("error.cancelled"));
             return Failed(c == Converted::NoEncoder   ? i18n::Tr("transcode.hdr.error.hevc_encoder")
                           : c == Converted::NoDecoder ? i18n::Tr("transcode.hdr.error.hevc_decoder")
+                          : c == Converted::TooFast   ? i18n::Tr("transcode.hdr.error.rate")
                                                       : Detailed(i18n::Tr("transcode.hdr.error.convert"), why));
         }
         remuxing.known = &probed.known;
@@ -898,7 +917,7 @@ transcode::Result Stage(const transcode::Source &source, const Probed &probed, c
     if (remuxFrom != source.path) DeleteFileW(remuxFrom.c_str());
     if (!remuxed) {
         ALOG(L"import: %s: %s", source.path.c_str(), why.c_str());
-        return Failed(cancel.load() ? i18n::Tr("error.cancelled") : Detailed(i18n::Tr("transcode.hdr.error.read"), why));
+        return Failed(cancel.load() ? i18n::Tr("error.cancelled") : RefusedError(hdr, why));
     }
     done += 0.1;
     const mp4copy::Colour &colour = hdr.facts.colour;

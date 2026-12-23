@@ -70,8 +70,10 @@ struct SequenceHeader {
     bool fullRange = false;
 };
 bool ParseSequenceHeader(const uint8_t *payload, size_t size, SequenceHeader *s, std::wstring *why);
-// What a picture of an HDR wallpaper must be: profile 0 (main), 10 bits, 4:2:0, not still pictures, and its colours,
-// where the sequence header says them, BT.2020 with PQ or HLG.
+// Whether its pictures are of profile 0 (main), 10 bits and 4:2:0.
+bool TenBit420(const SequenceHeader &s);
+// What a picture of an HDR wallpaper must be: TenBit420, not still pictures, and its colours, where the sequence
+// header says them, BT.2020 with PQ or HLG.
 bool Acceptable(const SequenceHeader &s, std::wstring *why);
 // `obu`, a sequence header OBU as written here (Append), now saying its frames are at most `width` x `height`: for an
 // encoder that declares a padded size (1920x1088 for 1080 lines) while every frame header carries the true one. The
@@ -107,6 +109,8 @@ struct Frame {
 };
 // The uncompressed header of one frame, as far as the above.
 bool ParseFrame(const uint8_t *data, size_t size, Frame *f, std::wstring *why);
+// Whether a frame that is `described` is of profile 2, 10 bits and 4:2:0.
+bool TenBit420(const Frame &f);
 // The frames of a sample: one, or the frames of a superframe with its index at the end (Annex B).
 bool SplitSuperframe(const uint8_t *data, size_t size, std::vector<std::pair<const uint8_t *, size_t>> *frames, std::wstring *why);
 // VP9's colour space codes (6.2 color_space).
