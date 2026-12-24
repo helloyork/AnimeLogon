@@ -141,8 +141,13 @@ TEST(H264StreamCheckRefusesWhatTheLogonScreenShouldNotDecode) {
     sl = {};
     sl.qpDelta = 26;  // 26 + 26 = 52
     CHECK(auRefused({Slice(sl)}));
-    sl.qpDelta = 0x7FFFFFFF;  // the largest a slice can write
-    CHECK(auRefused({Slice(sl)}));
+    // The largest and the smallest a slice can write. Added to the 0 to 51 of a picture parameter set in 32 bits, the
+    // largest comes round to -2^31 + 50 at most and the smallest does not come round: no number written gets back into
+    // range, whatever width it is added in.
+    for (const int delta : {0x7FFFFFFF, -0x7FFFFFFF}) {
+        sl.qpDelta = delta;
+        CHECK(auRefused({Slice(sl)}));
+    }
     // A slice's own count of the pictures it refers to, one less than it is: 16 at most, however large a number is written.
     sl = {};
     sl.idr = false, sl.frameNum = 1, sl.poc = 2, sl.overrideRefs = true;
