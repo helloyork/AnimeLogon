@@ -10,6 +10,7 @@
 #include "animelogon/resolve.h"
 #include "animelogon/settings.h"
 
+#include "builtthemes.h"
 #include "json.h"
 #include "projectbuild.h"
 #include "steam_workshop.h"
@@ -36,6 +37,17 @@ struct Form {
     Preview preview = Preview::Drawn;
     bool pictures = false;    // the pictures the person chose for its components go with it
 };
+
+// Whether `item` was published on this computer from the project: as itself, or as a theme built from it here. Its folder
+// says which item it is too, but a folder may come from somebody else, and anybody can look up an item's id.
+bool PublishedFrom(const project::Info &project, const std::wstring &item, const steam_workshop::Records &records, const builtthemes::Record &built);
+// The item the project is published as again; or with `copied` the one its folder names without that being known here, as
+// the folder of a copy names the first one's, which the person is asked about. Empty when there is neither.
+struct ProjectItem {
+    std::wstring item;
+    bool copied = false;
+};
+ProjectItem ItemOfProject(const project::Info &project, const steam_workshop::Records &records, const builtthemes::Record &built);
 
 // Reads the dialog's answers from the page's message. False when one is missing or not one the
 // Workshop takes, or when the author did not say that they may share what the theme holds (`rights`).

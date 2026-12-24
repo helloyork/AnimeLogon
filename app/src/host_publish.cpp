@@ -197,16 +197,12 @@ void Host::OpenPublishProject() {
     publishProject_ = projects_.folder()->dir();
     publishTaken_ = projectbuild::Take(*projects_.folder(), projects_.now(), library_.settings());
     if (!publishTaken_) return ClosePublish(), Problem(i18n::Tr("project.refused.none"));
-    // Its own item; one whose first upload failed; or that of the project it was copied from, which the person
-    // is asked about.
-    const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-    std::wstring item = info.OwnItem() ? info.item : records.ItemOf(steam_workshop::Kind::Theme, info.id);
-    if (item.empty() && builtthemes::Load().Has(info.id, info.built)) item = records.ItemOf(steam_workshop::Kind::Theme, info.built);
-    const bool copied = item.empty() && !info.item.empty();
+    const workshop_publish::ProjectItem own =
+        workshop_publish::ItemOfProject(info, steam_workshop::LoadRecords(steam_workshop::RecordsPath()), builtthemes::Load());
     json::Writer w;
     w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", info.id);
     w.Member(L"name", publishName_).Member(L"pictures", (int)library_.PicturesKept(info.id)).Member(L"description", L"");
-    w.Member(L"item", copied ? info.item : item).Member(L"copied", copied).EndObject();
+    w.Member(L"item", own.item).Member(L"copied", own.copied).EndObject();
     Send(w);
     std::wstring error;
     if (ownPreviewFrom_.first == info.id && !ownPreviewFrom_.second.empty() && TakePreview(ownPreviewFrom_.second, &error)) SendPreviewPicture();
@@ -264,6 +260,7 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
     }
     ownComing_.clear();
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+    const builtthemes::Record built = builtthemes::Load();
     std::vector<std::pair<std::wstring, project::Info>> projects;
     for (const std::wstring &dir : Projects::Known())
         if (project::Info info; project::ReadInfo(dir, &info)) projects.emplace_back(dir, info);
@@ -285,10 +282,10 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
             const bool here = made != records.published.end() && made->second.kind == kind && made->second.id != projects_.id() &&
                               (kind == steam_workshop::Kind::Component ? Component(made->second.id) != nullptr : library_.Entry(made->second.id) != nullptr);
             w.Member(L"kind", workshop_item::NameOf(kind)).Member(L"source", here ? made->second.id : std::wstring());
-            // The project it was published from, where that was last opened.
+            // The project it was published from, where that was last opened: not one whose folder alone says so.
             const auto from = std::find_if(projects.begin(), projects.end(), [&](const auto &p) {
-                return kind == steam_workshop::Kind::Theme && ((p.second.OwnItem() && p.second.item == item[L"id"].Str()) ||
-                                                               (made != records.published.end() && made->second.id == p.second.id));
+                return kind == steam_workshop::Kind::Theme && workshop_publish::PublishedFrom(p.second, item[L"id"].Str(), records, built) &&
+                       (made->second.id == p.second.id || (p.second.OwnItem() && p.second.item == item[L"id"].Str()));
             });
             w.Member(L"project", from == projects.end() ? std::wstring() : from->first).EndObject();
         }

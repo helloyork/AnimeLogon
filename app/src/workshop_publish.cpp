@@ -85,6 +85,21 @@ bool Parse(const json::Value &m, steam_workshop::Kind kind, bool rated, Form *ou
 
 }  // namespace
 
+bool PublishedFrom(const project::Info &project, const std::wstring &item, const steam_workshop::Records &records, const builtthemes::Record &built) {
+    const auto it = records.published.find(item);
+    return it != records.published.end() && it->second.kind == steam_workshop::Kind::Theme &&
+           (it->second.id == project.id || built.Has(project.id, it->second.id));
+}
+
+ProjectItem ItemOfProject(const project::Info &project, const steam_workshop::Records &records, const builtthemes::Record &built) {
+    if (project.OwnItem() && PublishedFrom(project, project.item, records, built)) return {project.item};
+    // One whose first upload failed is in no folder yet.
+    std::wstring item = records.ItemOf(steam_workshop::Kind::Theme, project.id);
+    if (item.empty() && built.Has(project.id, project.built)) item = records.ItemOf(steam_workshop::Kind::Theme, project.built);
+    if (!item.empty()) return {item};
+    return {project.item, !project.item.empty()};
+}
+
 bool ParseForm(const json::Value &m, Form *out, steam_workshop::Kind kind) { return m[L"rights"].Bool() && Parse(m, kind, true, out); }
 
 bool ParseDetails(const json::Value &m, Form *out, steam_workshop::Kind kind) {

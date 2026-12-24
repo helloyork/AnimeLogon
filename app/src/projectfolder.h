@@ -227,7 +227,8 @@ struct Info {
     std::wstring built;
     std::vector<std::wstring> old;
     // The Steam Workshop item a project was published as, and that project's id. A copy that became a
-    // project of its own still has the first one's here, until it is published itself.
+    // project of its own still has the first one's here, until it is published itself. As the folder says, again: what
+    // is published over is asked of workshop_publish::ItemOfProject.
     std::wstring item, itemOf;
     bool OwnItem() const { return !item.empty() && itemOf == id; }
     bool operator==(const Info &o) const {

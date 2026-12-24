@@ -152,6 +152,47 @@ TEST(ProjectWithAnInstalledThemesIdIsAnother) {
     }
 }
 
+// Which item a project is published over is what this computer knows, not what its folder says.
+TEST(ProjectsItemIsTheOnePublishedFromItHere) {
+    const std::wstring id = L"00000000000000c1", theme = L"00000000000000c2", other = L"00000000000000c3";
+    project::Info info;
+    info.id = info.itemOf = id;
+    info.item = L"700";
+    info.built = theme;
+    sw::Records records;
+    builtthemes::Record built;
+    const auto is = [&](const wchar_t *item, bool copied) {
+        const wp::ProjectItem i = wp::ItemOfProject(info, records, built);
+        return i.item == item && i.copied == copied;
+    };
+    // Its folder alone says so: moved to another computer, or prepared by somebody.
+    CHECK(is(L"700", true) && !wp::PublishedFrom(info, L"700", records, built));
+    // Another theme's item, or another kind's.
+    records.published[L"700"] = {other, 1, sw::Kind::Theme};
+    CHECK(is(L"700", true) && !wp::PublishedFrom(info, L"700", records, built));
+    records.published[L"700"] = {id, 1, sw::Kind::Component};
+    CHECK(is(L"700", true));
+    // Published from the project here, or as the theme built from it here.
+    records.published[L"700"] = {id, 1, sw::Kind::Theme};
+    CHECK(is(L"700", false) && wp::PublishedFrom(info, L"700", records, built));
+    records.published[L"700"] = {theme, 1, sw::Kind::Theme};
+    CHECK(is(L"700", true));
+    built.Add(id, theme);
+    CHECK(is(L"700", false) && wp::PublishedFrom(info, L"700", records, built));
+    // What is known here goes before what the folder says.
+    info.item = L"800";
+    CHECK(is(L"700", false) && !wp::PublishedFrom(info, L"800", records, built));
+    // A first upload that failed, which the folder does not name; and none at all.
+    info.item = info.itemOf = L"";
+    CHECK(is(L"700", false));
+    records.published.clear();
+    CHECK(is(L"", false));
+    // A copy names the first one's.
+    info.item = L"700";
+    info.itemOf = other;
+    CHECK(is(L"700", true));
+}
+
 // Any number of projects opened since, the first one is still known.
 TEST(ProjectCopiedLongAfterItWasOpened) {
     const Box box;
