@@ -9,5 +9,6 @@ animelogon_add_executable(video SOURCES src/main.cpp
     LIBS ffmpeg::libraries d3d11 dxgi dxguid)
 target_include_directories(video PRIVATE include)
 # In a folder of its own, with FFmpeg's libraries beside it: <AnimeLogon>\video\video.exe.
-set_target_properties(video PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/$<CONFIG>/video)
-animelogon_ffmpeg_runtime(video)
+set(video_folder ${PROJECT_BINARY_DIR}/bin/$<CONFIG>/video)
+set_target_properties(video PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${video_folder})
+animelogon_ffmpeg_runtime(video ${video_folder})

@@ -1,8 +1,8 @@
 # FFmpeg's libraries for video.exe, which decodes HDR video wallpapers (AV1 and VP9) on the graphics
 # card: built from FFmpeg's source by build.ps1 and kept here for both architectures (README.md), so
 # that a build needs nothing from outside the repository. What links against them gets their headers
-# and import libraries; animelogon_ffmpeg_runtime(<target>) delay-loads the DLLs and copies them, with
-# the LGPL's text, beside the target.
+# and import libraries; animelogon_ffmpeg_runtime(<target> <folder>) delay-loads the DLLs and copies
+# them, with the LGPL's text, beside the target.
 string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" ffmpeg_arch)
 if(NOT ffmpeg_arch MATCHES "^(x64|arm64)$")
     message(FATAL_ERROR "No FFmpeg libraries for architecture '${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}'.")
@@ -23,17 +23,25 @@ file(GLOB ffmpeg_dlls CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${ffmpeg_arc
 set(ANIMELOGON_FFMPEG_DLLS ${ffmpeg_dlls} CACHE INTERNAL "")
 
 # `target` loads FFmpeg's DLLs when it asks for them (from its own folder, see video/src/main.cpp)
-# and finds them, and the LGPL 2.1 they come under, beside it after every build.
-function(animelogon_ffmpeg_runtime target)
-    set(commands)
-    foreach(dll ${ANIMELOGON_FFMPEG_DLLS})
-        get_filename_component(name ${dll} NAME)
-        target_link_options(${target} PRIVATE /DELAYLOAD:${name})
-        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dll} "$<TARGET_FILE_DIR:${target}>/${name}")
+# and finds them, and the LGPL 2.1 they come under, beside it: in `folder`, its RUNTIME_OUTPUT_DIRECTORY.
+# They are copied only when they are missing there or older than the ones here, not after every build:
+# a release signs the copies and then builds install.exe, which must find them as they were signed.
+function(animelogon_ffmpeg_runtime target folder)
+    set(copies)
+    foreach(file ${ANIMELOGON_FFMPEG_DLLS} ${ANIMELOGON_FFMPEG_DIR}/COPYING.LGPLv2.1)
+        get_filename_component(name ${file} NAME)
+        if(name MATCHES "\\.dll$")
+            target_link_options(${target} PRIVATE /DELAYLOAD:${name})
+        endif()
+        add_custom_command(OUTPUT ${folder}/${name}
+            COMMAND ${CMAKE_COMMAND} -E copy ${file} ${folder}/${name}
+            COMMAND ${CMAKE_COMMAND} -E touch ${folder}/${name}
+            DEPENDS ${file}
+            COMMENT "Copying ${name} beside ${target}"
+            VERBATIM)
+        list(APPEND copies ${folder}/${name})
     endforeach()
     target_link_libraries(${target} PRIVATE delayimp)
-    add_custom_command(TARGET ${target} POST_BUILD ${commands}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ANIMELOGON_FFMPEG_DIR}/COPYING.LGPLv2.1
-                "$<TARGET_FILE_DIR:${target}>/COPYING.LGPLv2.1"
-        COMMENT "Copying FFmpeg's libraries beside ${target}")
+    add_custom_target(${target}_libraries DEPENDS ${copies})
+    add_dependencies(${target} ${target}_libraries)
 endfunction()
