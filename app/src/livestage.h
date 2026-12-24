@@ -85,6 +85,8 @@ public:
     // Why the scene is not drawn as it is now, in the renderer's words and empty when it is; `own` when
     // the scene itself is the reason, and not the renderer.
     std::wstring Problem(bool *own) const;
+    // The scene shown was said to be too much (Show).
+    bool TooMuch() const { return tooMuch_; }
     // There is a renderer, or one is being made.
     bool Running() const { return live_ != nullptr || opening_ != nullptr; }
     DWORD ProcessId() const { return live_ ? live_->ProcessId() : 0; }

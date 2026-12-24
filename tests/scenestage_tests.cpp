@@ -690,10 +690,10 @@ TEST(LiveStageLeavesASceneThatIsTooMuch) {
         stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
         CHECK(!stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh) && !stage.Running());
     }
-    CHECK(!stage.Problem(&own).empty() && own && read == 0);
+    CHECK(!stage.Problem(&own).empty() && own && read == 0 && stage.TooMuch());
     CHECK(page.Edit(LR"({"do":"remove","ids":["fill-3"]})") && !page.projects.TooMuch());
     stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
-    CHECK(stage.Problem(&own).empty());
+    CHECK(stage.Problem(&own).empty() && !stage.TooMuch());
 }
 
 // One there is not the memory to read is a scene that cannot be drawn, and is not tried again until it is another.

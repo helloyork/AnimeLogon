@@ -74,7 +74,8 @@ bool Host::ProjectAnimated(const std::wstring &theme) const { return projects_.o
 
 void Host::ShowStage() {
     if (!ProjectAnimated(projects_.id())) StopStage();
-    else if (stage_.Running()) stage_.Show(StageScene(), StagePixels(), projects_.TooMuch());
+    // One that was too much is told that it no longer is, for what is said of it.
+    else if (stage_.Running() || stage_.TooMuch()) stage_.Show(StageScene(), StagePixels(), projects_.TooMuch());
     SayStage();
     ShowArea(false);
 }
