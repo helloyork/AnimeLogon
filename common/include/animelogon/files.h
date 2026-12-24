@@ -69,6 +69,8 @@ constexpr uint64_t kMaxFontBytes = 32ull * 1024 * 1024;
 constexpr uint64_t kMaxImageBytes = 64ull * 1024 * 1024;
 constexpr uint64_t kMaxVideoBytes = 1ull << 30;
 constexpr size_t kMaxInfoBytes = 4096;
+// The longest name a file is shown by.
+constexpr size_t kMaxNameChars = 128;
 // A picture for a component: its longer side at most this many pixels (as a component's own images,
 // alc::kMaxImageSide), so its file is at most kMaxPictureFileBytes.
 constexpr int kMaxPictureSide = 2048;
@@ -128,6 +130,11 @@ std::wstring FontFormat(const uint8_t *head, size_t size);
 std::wstring MediaFormat(const uint8_t *head, size_t size);
 bool IsImageFormat(const std::wstring &format);
 bool IsVideoFormat(const std::wstring &format);
+
+// `text` as a file may be shown by it, in just the form Parse takes a name: without control characters and
+// slashes, its ends trimmed, at most kMaxNameChars, never cut inside a pair; `otherwise` when that leaves nothing.
+// What a file or a theme is called is anyone's to choose, and goes through here before it becomes a File::name.
+std::wstring ShownName(const std::wstring &text, const std::wstring &otherwise);
 
 std::string Serialize(const File &file);
 bool Parse(std::string_view text, File *out, std::wstring *why = nullptr);

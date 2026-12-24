@@ -8,6 +8,8 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 已经合入 develop 分支、将随下一个版本发布的变化。
 
+- 名称中含有斜杠的主题（例如「AC/DC」）自带音乐时，现在可以从主题包导入；音乐或问候音频名称中含有斜杠的主题同样可以导入。
+
 ## 1.5.0
 
 2026-12-24 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)

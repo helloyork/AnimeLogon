@@ -67,15 +67,29 @@ namespace {
 
 bool IsFontFormat(const std::wstring &f) { return f == L"ttf" || f == L"otf" || f == L"ttc"; }
 
+bool IsShownChar(wchar_t c) { return c >= 32 && c != 127 && c != L'\\' && c != L'/'; }
+
 // Shown as text, never used as a path.
 bool IsShownText(const std::wstring &value) {
-    if (value.empty() || value.size() > 128) return false;
+    if (value.empty() || value.size() > kMaxNameChars) return false;
     for (wchar_t c : value)
-        if (c < 32 || c == 127 || c == L'\\' || c == L'/') return false;
+        if (!IsShownChar(c)) return false;
     return true;
 }
 
 }  // namespace
+
+std::wstring ShownName(const std::wstring &text, const std::wstring &otherwise) {
+    std::wstring name;
+    for (wchar_t c : text)
+        if (IsShownChar(c)) name += c;
+    name = std::wstring(Trim(name));
+    if (name.size() > kMaxNameChars) {
+        name.resize(IS_HIGH_SURROGATE(name[kMaxNameChars - 1]) ? kMaxNameChars - 1 : kMaxNameChars);
+        name = std::wstring(Trim(name));
+    }
+    return name.empty() ? otherwise : name;
+}
 
 std::string Serialize(const File &f) {
     std::string out = f.kind == Kind::Font      ? "kind = font\r\n"

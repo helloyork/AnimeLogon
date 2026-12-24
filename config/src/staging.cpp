@@ -699,7 +699,7 @@ Result StageFont(const std::vector<uint8_t> &bytes, const std::wstring &id, cons
         return Error(animelogon::i18n::Tr("package.error.font", {{L"name", shown}}));
     }
     f.format = format;
-    f.name = f.family.substr(0, 120) + L"." + format;
+    f.name = files::ShownName(f.family.substr(0, 120), L"font") + L"." + format;
     const std::wstring sub = dir + L"\\fonts\\" + id;
     if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\font.bin", bytes.data(), bytes.size()) ||
         !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
@@ -953,10 +953,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // Each is shown as the theme's name (as text, files.h) with the format it came in; when the package
     // carries more than one, numbered in the order the theme's placements name them (the archive's own
     // order follows their ids), so that its photos can be told apart by name.
-    std::wstring stem = t.name;
-    stem.erase(std::remove_if(stem.begin(), stem.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
-               stem.end());
-    stem = stem.empty() ? std::wstring(L"picture") : stem.substr(0, 120);
+    const std::wstring stem = files::ShownName(t.name.substr(0, 120), L"picture");
     const std::vector<const package::Entry *> pictures = reader.Pictures();
     std::set<std::wstring> carried;
     for (const package::Entry *picture : pictures) {
@@ -1015,7 +1012,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), file.c_str(), why.c_str());
             return Error(animelogon::i18n::Tr("package.error.picture_file", {{L"name", file}}));
         }
-        if (!paths::CreateDirectories(sub) || !WriteShape(sub, kept, shape, stem.substr(0, 80) + L" " + leaf))
+        if (!paths::CreateDirectories(sub) || !WriteShape(sub, kept, shape, files::ShownName(stem.substr(0, 80) + L" " + leaf, leaf)))
             return Error(animelogon::i18n::Tr("error.temp_file"));
     }
 
@@ -1304,11 +1301,7 @@ Result Component(const std::wstring &source, const std::wstring &dir, const std:
 
 Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds,
              const std::wstring &shownAs) {
-    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
-    // Shown as text: no folder, no control characters, a sensible length.
-    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
-    if (name.size() > 128) name.resize(128);
-    if (name.empty()) name = L"sound";
+    const std::wstring name = files::ShownName(shownAs.empty() ? FileName(source) : shownAs, L"sound");
     std::vector<uint8_t> pcm;
     const transcode::SoundResult decoded = transcode::DecodeSound(source, maxSeconds, &pcm);
     if (decoded == transcode::SoundResult::TooLong)
@@ -1330,11 +1323,7 @@ Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeco
 }
 
 Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family) {
-    std::wstring name = FileName(source);
-    // Shown as text: no folder, no control characters, a sensible length.
-    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
-    if (name.size() > 128) name.resize(128);
-    if (name.empty()) name = L"font";
+    const std::wstring name = files::ShownName(FileName(source), L"font");
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &data) &&
         (((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > files::kMaxFontBytes)
@@ -1361,12 +1350,7 @@ Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *i
 
 Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs,
                image::Status *status) {
-    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
-    // Shown as text: no folder, no control characters, a sensible length.
-    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
-               name.end());
-    if (name.size() > 128) name.resize(128);
-    if (name.empty()) name = L"picture";
+    const std::wstring name = files::ShownName(shownAs.empty() ? FileName(source) : shownAs, L"picture");
     if (status) *status = image::Status::Failed;
     std::vector<uint8_t> bytes;
     std::wstring why;
@@ -1406,12 +1390,7 @@ Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring
 }
 
 Result Shape(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs) {
-    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
-    // Shown as text: no folder, no control characters, a sensible length.
-    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
-               name.end());
-    if (name.size() > 128) name.resize(128);
-    if (name.empty()) name = L"shape";
+    const std::wstring name = files::ShownName(shownAs.empty() ? FileName(source) : shownAs, L"shape");
     std::vector<uint8_t> bytes, file;
     files::Shape shape;
     std::wstring why, staged;
@@ -1432,10 +1411,7 @@ Result Shape(const std::wstring &source, const std::wstring &dir, std::wstring *
 
 Result PageFile(const std::wstring &source, const std::wstring &dir, bool images, bool videos, std::wstring *id,
                 std::wstring *kind) {
-    std::wstring name = FileName(source);
-    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
-    if (name.size() > 128) name.resize(128);
-    if (name.empty()) name = L"file";
+    const std::wstring name = files::ShownName(FileName(source), L"file");
     HANDLE in = CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (in == INVALID_HANDLE_VALUE) return Error(animelogon::i18n::Tr("page_file.error.read", {{L"name", name}}));
     struct Close {

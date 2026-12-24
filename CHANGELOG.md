@@ -9,6 +9,8 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+- A theme with a slash in its name, such as “AC/DC”, can now be imported from a theme package that brings its own music. So can one whose music or greeting sounds have names with a slash.
+
 ## 1.5.0
 
 Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)
