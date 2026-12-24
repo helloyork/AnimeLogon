@@ -53,6 +53,7 @@ with AnimeLogon for built-in components.
 | `Documents\AnimeLogon\Projects\` | Projects, one folder each, unless another location was selected. Kept when AnimeLogon is uninstalled. |
 | `%LOCALAPPDATA%\AnimeLogon\presets\` | Presets saved by the user. Deleted with the themes and settings if that is selected when uninstalling, at the user's next sign-in. |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | Recently opened projects. |
+| `%LOCALAPPDATA%\AnimeLogon\built.ini` | The themes in the library built from each project. Building a project again replaces only these. |
 
 ## State
 

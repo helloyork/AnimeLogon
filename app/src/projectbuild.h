@@ -96,6 +96,10 @@ struct Window {
 // `theme` (optional) receives its id. Where the theme built before was on the logon screen, in the theme
 // list or on a display, the new one is, with what the person adjusted on it; the old one goes, with what
 // only it used. Unless it is Done, the library, settings.ini and the project are as they were.
-Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme = nullptr);
+// The theme built before is the one the folder names, but only when it was built from this project on this computer
+// (builtthemes.h): any other theme it names is left alone, and named no more. `replaced` (optional) receives its id,
+// empty when there was none, and whether or not it is still in the library.
+Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme = nullptr,
+               std::wstring *replaced = nullptr);
 
 }  // namespace app::projectbuild

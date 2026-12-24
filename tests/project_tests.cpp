@@ -14,6 +14,7 @@
 #include "animelogon/layers.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
+#include "builtthemes.h"
 #include "junction.h"
 #include "pictures.h"
 #include "sceneimport.h"
@@ -1200,4 +1201,109 @@ TEST(ProjectReadsAPictureFile) {
     const scenedraft::PixelsRef p = projectbuild::ReadPicture(box.file, &why);
     CHECK(p && p->width == 640 && p->height == 360 && p->format == scenedraft::Format::Color);
     CHECK(!projectbuild::ReadPicture(paths::SettingsPath(), &why) && !why.empty());
+}
+
+// What a project's folder says it was built as is somebody else's word when they made the folder: a theme that was not
+// built from this very project here keeps its settings and its place, and stays.
+TEST(ProjectReplacesOnlyWhatWasBuiltFromItHere) {
+    const Box box;
+    Page page;
+    // The person's own project, built and put on the logon screen, with something adjusted there.
+    CHECK(page.New(box.file, L"Harbour"));
+    std::wstring mine;
+    CHECK(page.Build(&mine) == Outcome::Done);
+    const std::wstring first = page.projects.id(), dir = page.projects.folder()->dir();
+    CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{first, {mine}}}));
+    page.Close();
+    CHECK(page.library.Apply(mine, L"") && page.library.Open(mine) && page.library.SetBrightness(0.5f, 0) && page.library.Save());
+    page.library.Close();
+
+    // It comes back from somebody else as another project, which still names the theme, and an installed one as an earlier.
+    const std::wstring returned = box.dir + L"\\returned";
+    fs::copy(dir, returned, fs::copy_options::recursive);
+    const std::string settings = Bytes(paths::SettingsPath());
+    const auto prepare = [&](const std::wstring &built, const std::vector<std::wstring> &old) {
+        project::Info info;
+        CHECK(project::ReadInfo(returned, &info));
+        info.id = L"00000000000000e1";
+        info.name = L"Gift";
+        info.built = built;
+        info.old = old;
+        const std::string text = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(returned + L"\\project.ini", text.data(), text.size()));
+    };
+    std::wstring gift, replaced = L"-";
+    const auto build = [&] {
+        const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+        const std::wstring import = staging::NewImportDir();
+        const std::atomic<bool> cancel{false};
+        CHECK(taken && projectbuild::Stage(*taken, import, cancel, {}).ok);
+        const Outcome outcome = projectbuild::Commit(page.library, *page.projects.folder(), import, page.Window(), &gift, &replaced);
+        secure::RemoveTree(import);
+        return outcome;
+    };
+    theme::Theme t;
+    prepare(mine, {kTheme, mine});
+    CHECK(page.Open(returned) && page.projects.id() == L"00000000000000e1" && page.projects.folder()->info().built == mine);
+    page.asked.clear();
+    CHECK(build() == Outcome::Done && gift != mine && replaced.empty() && page.asked.size() == 1);
+    CHECK(LoadTheme(mine, &t, nullptr) && LoadTheme(kTheme, &t, nullptr) && Bytes(paths::SettingsPath()) == settings);
+    // The folder names it no more, so no later building goes back to it.
+    CHECK(page.projects.folder()->info().built == gift && page.projects.folder()->info().old.empty());
+    // What was built from it here is replaced, as ever.
+    const std::wstring before = gift;
+    CHECK(build() == Outcome::Done && replaced == before && !LoadTheme(before, &t, nullptr) && LoadTheme(mine, &t, nullptr) && LoadTheme(kTheme, &t, nullptr));
+    CHECK(Bytes(paths::SettingsPath()) == settings);
+    page.Close();
+
+    // The person's own goes on replacing its own, with what was adjusted on it.
+    std::wstring next;
+    CHECK(page.Open(dir) && page.projects.id() == first && page.Build(&next) == Outcome::Done && !LoadTheme(mine, &t, nullptr));
+    CHECK(LoadSettings(false).theme == next && LoadSettings(false).OverridesFor(next).brightness == 0.5f);
+    CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{first, {next}}, {L"00000000000000e1", {gift}}}));
+}
+
+// Without a record of it that can be read, a theme built before stays beside the new one; the building goes on.
+TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    std::wstring last;
+    CHECK(page.Build(&last) == Outcome::Done);
+    const std::wstring path = builtthemes::Path(), line = page.projects.id() + L" = ";
+    size_t kept = 1;
+    theme::Theme t;
+    for (const int how : {0, 1, 2}) {
+        const std::string text = how == 1 ? std::string("\x01\xFF[=\n==\r\n") + ToUtf8(page.projects.id()) + " = ../../x " + std::string(16, 'Z')
+                                          : ToUtf8(line + last + L"\r\n") + std::string(builtthemes::kMaxBytes, ' ');
+        if (how == 0) CHECK(DeleteFileW(path.c_str()));
+        else CHECK(scratch::WriteFileBytes(path, text.data(), text.size()));
+        CHECK(builtthemes::Load().themes.empty());
+        const std::wstring was = last;
+        CHECK(page.Build(&last) == Outcome::Done && LoadTheme(was, &t, nullptr) && Built(L"Harbour").size() == ++kept);
+    }
+    // From then on it is replaced again.
+    CHECK(page.Build(&last) == Outcome::Done && Built(L"Harbour").size() == kept);
+
+    // One no longer in the library is forgotten the next time anything is built.
+    builtthemes::Record r = builtthemes::Load();
+    r.Add(L"00000000000000e2", L"00000000000000e3");
+    r.Add(page.projects.id(), L"00000000000000e4");
+    CHECK(builtthemes::Save(r) && builtthemes::Load() == r);
+    CHECK(page.Build(&last) == Outcome::Done);
+    CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{page.projects.id(), {last}}}));
+}
+
+TEST(BuiltThemesAreBounded) {
+    const auto id = [](int n) { return Format(L"%016x", n); };
+    builtthemes::Record r;
+    for (int i = 0; i < 40; ++i) r.Add(id(1), id(100 + i));
+    CHECK(r.themes[id(1)].size() == builtthemes::kMaxThemes && r.Has(id(1), id(139)) && !r.Has(id(1), id(100)) && !r.Has(id(2), id(139)));
+    r.Add(id(1), L"..");
+    r.Add(L"x", id(1));
+    CHECK(r.themes.size() == 1 && !r.Has(id(1), L"..") && !r.Has(L"", L""));
+    for (int i = 0; i < 1100; ++i)
+        for (int k = 0; k < 16; ++k) r.Add(id(2 + i), id(5000 + k));
+    CHECK(r.themes.size() == builtthemes::kMaxProjects && ToUtf8(builtthemes::Format(r)).size() < builtthemes::kMaxBytes);
+    CHECK(builtthemes::Parse(builtthemes::Format(r)) == r);
 }

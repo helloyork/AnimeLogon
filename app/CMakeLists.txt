@@ -130,6 +130,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/json.cpp
         src/projectfolder.cpp
         src/projectbuild.cpp
+        src/builtthemes.cpp
         src/projects.cpp
         src/inflate.cpp
         src/psdfile.cpp

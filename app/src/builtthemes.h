@@ -1,0 +1,39 @@
+// Which themes of this computer's library were built from which project, as this person's Editor built them:
+// %LOCALAPPDATA%\AnimeLogon\built.ini, or the sandbox's own (paths.h). A project's folder says it too
+// (projectfolder.h Info::built), but a folder may come from somebody else, who can write there what they like: only what
+// is here as well is ever replaced, removed or taken for the project's when it is built or published. The settings
+// app's own file, not a public format.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace app::builtthemes {
+
+// More than anybody has: what is past them is left out, the oldest themes of a project first.
+constexpr size_t kMaxProjects = 1000, kMaxThemes = 16, kMaxBytes = 512 * 1024;
+
+struct Record {
+    std::map<std::wstring, std::vector<std::wstring>> themes;  // by the project's id, the last built last
+
+    bool Has(const std::wstring &project, const std::wstring &theme) const;
+    void Add(const std::wstring &project, const std::wstring &theme);
+    // Leaves out the themes `there` is false for, and the projects left without any.
+    void Prune(const std::function<bool(const std::wstring &theme)> &there);
+    bool operator==(const Record &o) const { return themes == o.themes; }
+};
+
+// A line for each project: its id, `=` and its themes' ids. Lines that do not read so are passed over.
+Record Parse(std::wstring_view text);
+std::wstring Format(const Record &record);
+
+std::wstring Path();
+// Empty when there is none, or it cannot be read or is larger than kMaxBytes.
+Record Load();
+// Replaces the file whole. False when it could not be written.
+bool Save(const Record &record);
+
+}  // namespace app::builtthemes

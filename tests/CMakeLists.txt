@@ -258,6 +258,7 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/builtthemes.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp

@@ -221,8 +221,11 @@ struct Info {
     // where no installed theme has it.
     std::wstring id;
     std::wstring name;              // and the name of the theme built from it
-    std::wstring built;             // the theme it was last built as, in this computer's library; or empty
-    std::vector<std::wstring> old;  // earlier ones that could not be removed yet
+    // The theme it was last built as, in this computer's library, or empty; and earlier ones that could not be removed
+    // yet. As the folder says, which may come from somebody else: only to be shown. What changes or removes one asks
+    // builtthemes.h as well.
+    std::wstring built;
+    std::vector<std::wstring> old;
     // The Steam Workshop item a project was published as, and that project's id. A copy that became a
     // project of its own still has the first one's here, until it is published itself.
     std::wstring item, itemOf;

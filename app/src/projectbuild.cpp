@@ -19,6 +19,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "builtthemes.h"
 #include "commit.h"
 #include "exporter.h"
 #include "projects.h"
@@ -459,7 +460,7 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     return r;
 }
 
-Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme) {
+Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme, std::wstring *replaced) {
     std::set<std::wstring> before;
     for (const ThemeEntry &e : library.themes()) before.insert(e.id);
     const int code = window.elevated(L"--commit-package " + commit::Quote(dir));
@@ -486,7 +487,16 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
         return args;
     };
     project::Info info = folder.info();
-    if (library.Entry(info.built)) {
+    // What the folder says of themes built before is somebody else's word when the folder came from them.
+    builtthemes::Record record = builtthemes::Load();
+    const auto unknown = [&](const std::wstring &id) { return !record.Has(info.id, id); };
+    if (!info.built.empty() && unknown(info.built)) {
+        ALOG(L"project: theme %s was not built from %s here -- it is left alone", info.built.c_str(), info.id.c_str());
+        info.built.clear();
+    }
+    info.old.erase(std::remove_if(info.old.begin(), info.old.end(), unknown), info.old.end());
+    const std::wstring previous = info.built;
+    if (!previous.empty() && library.Entry(previous)) {
         const std::wstring was = SerializeSettings(library.settings());
         library.Move(info.built, made);
         if (SerializeSettings(library.settings()) != was && !window.save()) {
@@ -500,6 +510,10 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     }
     info.built = made;
     if (theme) *theme = made;
+    if (replaced) *replaced = previous;
+    // Without it the theme stays in the library when the project is built again.
+    record.Add(info.id, made);
+    if (!builtthemes::Save(record)) ALOG(L"project: %s could not be written", builtthemes::Path().c_str());
     folder.Change(info);
     ALOG(L"project: %s is theme %s", info.id.c_str(), made.c_str());
     // The one before, and any an earlier building could not remove.
@@ -511,6 +525,10 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     }
     info.old = kept;
     folder.Change(info);
+    // Those that went now, and any that went meanwhile some other way.
+    const builtthemes::Record all = record;
+    record.Prune([&library](const std::wstring &id) { return library.Entry(id) != nullptr; });
+    if (!(record == all) && !builtthemes::Save(record)) ALOG(L"project: %s could not be written", builtthemes::Path().c_str());
     return Outcome::Done;
 }
 

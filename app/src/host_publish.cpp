@@ -25,6 +25,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "builtthemes.h"
 #include "exporter.h"
 #include "importable.h"
 #include "scratch.h"
@@ -200,7 +201,7 @@ void Host::OpenPublishProject() {
     // is asked about.
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     std::wstring item = info.OwnItem() ? info.item : records.ItemOf(steam_workshop::Kind::Theme, info.id);
-    if (item.empty() && !info.built.empty()) item = records.ItemOf(steam_workshop::Kind::Theme, info.built);
+    if (item.empty() && builtthemes::Load().Has(info.id, info.built)) item = records.ItemOf(steam_workshop::Kind::Theme, info.built);
     const bool copied = item.empty() && !info.item.empty();
     json::Writer w;
     w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", info.id);
@@ -554,7 +555,9 @@ void Host::PublishItem(const std::wstring &item) {
     // An item whose details were changed stays that of the theme or component it was.
     if (publishId_.empty()) return;
     std::wstring id = publishId_;
-    if (project::Info info; !publishProject_.empty() && project::ReadInfo(publishProject_, &info) && library_.Entry(info.built)) id = info.built;
+    if (project::Info info; !publishProject_.empty() && project::ReadInfo(publishProject_, &info) && library_.Entry(info.built) &&
+        builtthemes::Load().Has(publishId_, info.built))
+        id = info.built;
     steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     records.published[item] = {id, (long long)std::time(nullptr), publishKind_};
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))

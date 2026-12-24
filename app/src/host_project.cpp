@@ -544,9 +544,8 @@ void Host::ProjectDone() {
         projectbuild::Window window;
         window.elevated = [this](const std::wstring &args) { return SandboxDeclines() ? (int)commit::kDeclined : commit::RunElevated(hwnd_, args); };
         window.save = [this] { return Save(); };
-        const std::wstring old = projectTaken_->info.built;
-        std::wstring theme;
-        const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme) : projectbuild::Outcome::Failed;
+        std::wstring theme, old;  // `old`: the theme it takes the place of
+        const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme, &old) : projectbuild::Outcome::Failed;
         ok = outcome == projectbuild::Outcome::Done;
         if (outcome == projectbuild::Outcome::Failed) why = i18n::Tr("msg.write_failed");
         if (ok) {
