@@ -38,6 +38,7 @@ public:
     // `aside`: the renderer's process is made on a thread of its own (making.h) and this returns without
     // waiting for it, which on a busy PC can take a second and more. Until it is there Update and PatchMask
     // are kept for it as ever, Frame gives none and ProcessId is 0; one that cannot be made is Failed.
+    // `refused`: it failed for what the state is, which neither another renderer nor another time would change.
     bool Open(const scenedraft::State &state, const scenedraft::Source &pixels, int width, int height, std::wstring *why,
               RenderQuality quality = RenderQuality::High, bool aside = false, bool *refused = nullptr);
     // Its process is still being made (Open with `aside`).
@@ -62,6 +63,9 @@ public:
     // Whether the renderer has gone, has given up, or has done nothing with what it was sent for
     // several seconds. It does not come back: open another.
     bool Failed(std::wstring *why) const;
+    // The last Open or Update was refused only because `pixels` had nothing for a name just then, as while another
+    // program holds the file: the same state may be taken later.
+    bool Unread() const { return unread_; }
 
     // For tools and tests: the renderer's process, and the video memory it uses in all and for
     // pictures and masks.
@@ -73,6 +77,7 @@ public:
 private:
     struct State;
     std::unique_ptr<State> s_;
+    bool unread_ = false;
 };
 
 }  // namespace animelogon::scene

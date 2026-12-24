@@ -122,10 +122,13 @@ private:
     // Lets go of the renderer being made, which goes on its thread.
     void Abandon();
     void Lost(const std::wstring &why);
+    // Its pictures could not be read just now, or there was not the memory to: tried again after a while, each time a
+    // longer one, with the renderer there is if there is one.
+    void Unread(const std::wstring &why);
     // The scene itself cannot be drawn: nothing is tried again until there is another, or the stage was let rest.
     void Refused(const std::wstring &why);
-    // Gives the renderer the scene as it is; false when it could not take it, there not being the memory to read it too.
-    bool Give(std::wstring *why);
+    // Gives the renderer the scene as it is, and says what came of it.
+    void Give();
 
     // Where the pixels are, for the threads that make renderers, until Stop: a picture being read there
     // when Stop comes is read to the end first, and none is read after, as the pixels may go then.
@@ -141,7 +144,7 @@ private:
         bool abandoned = false;                  // nobody takes it
         std::unique_ptr<animelogon::scene::Live> live;  // null when it could not be made
         std::wstring why;
-        bool refused = false;  // for what the scene is, which another renderer would not change
+        enum { Lost, Unread, Refused } end = Lost;  // why there is none
     };
 
     std::unique_ptr<animelogon::scene::Live> live_;
@@ -173,6 +176,7 @@ private:
     bool tooMuch_ = false;
     int failures_ = 0;
     ULONGLONG retry_ = 0;
+    ULONGLONG again_ = 0;  // when the renderer there is gets the scene it could not be given; 0 when it has it
     ULONGLONG opened_ = 0;  // when the renderer being made, or not yet drawn, was asked for
 };
 

@@ -24,6 +24,8 @@ constexpr int kMostCells = 2048;
 // How long after a renderer failed the next is tried: at once the first time, since most often the
 // graphics card was only reset.
 constexpr ULONGLONG kRetryMs[] = {0, 1000, 5000, 15000};
+// The same after its pictures could not be read, which is work for the disk each time.
+constexpr ULONGLONG kReadAgainMs[] = {1000, 5000, 15000, 60000};
 
 // Lets go of a renderer on a thread of its own: its process is given up to 200 ms to end
 // (scene::Host), which the window does not wait for.
@@ -146,8 +148,9 @@ void LiveStage::Began(const sd::State &state) {
     shown_.push_back({live_->Revision(), std::move(document), state.pixels});
     painted_ = {};
     // What was wrong with the scene before; a renderer that was lost is back once it has drawn.
-    if (own_) problem_.clear();
+    if (own_ || again_) problem_.clear();
     own_ = false;
+    again_ = 0;
     // What only earlier documents showed is read again if they come back.
     const auto tidy = [&](auto *kept) {
         for (auto it = kept->begin(); it != kept->end();) {
@@ -164,6 +167,7 @@ void LiveStage::Began(const sd::State &state) {
 void LiveStage::Lost(const std::wstring &why) {
     ALOG(L"stage: the project's scene is not drawn (%s)", why.c_str());
     LetGo(&live_);
+    again_ = 0;
     shown_.clear();
     // The next one most often draws at once, which is nothing to tell anyone.
     if (failures_) problem_ = why;
@@ -173,24 +177,38 @@ void LiveStage::Lost(const std::wstring &why) {
     ++failures_;
 }
 
+void LiveStage::Unread(const std::wstring &why) {
+    ALOG(L"stage: the project's scene cannot be read for now (%s)", why.c_str());
+    if (failures_) problem_ = why;
+    if (failures_) own_ = false;
+    (live_ ? again_ : retry_) = GetTickCount64() + kReadAgainMs[std::min<size_t>((size_t)failures_, std::size(kReadAgainMs) - 1)];
+    ++failures_;
+}
+
 void LiveStage::Refused(const std::wstring &why) {
     ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
     problem_ = why;
     own_ = true;
+    again_ = 0;
     if (!live_) retry_ = ~0ull;
 }
 
-bool LiveStage::Give(std::wstring *why) {
+void LiveStage::Give() {
+    std::wstring why;
     try {
-        return live_->Update(*scene_, Reading(), why);
+        if (live_->Update(*scene_, Reading(), &why)) return Began(*scene_);
     } catch (const std::bad_alloc &) {
-        *why = L"there is not the memory to read it";
-        return false;
+        return Unread(L"there is not the memory");
     }
+    if (live_->Failed(nullptr)) return Lost(why);
+    if (live_->Unread()) return Unread(why);
+    // Not one the renderer can show: the picture stays, until a scene comes that it can.
+    Refused(why);
 }
 
 bool LiveStage::Open(int width, int height, RenderQuality quality) {
     LetGo(&live_);
+    again_ = 0;
     Abandon();
     shown_.clear();
     if (GetTickCount64() < retry_) return false;
@@ -213,12 +231,16 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
         auto live = std::make_unique<scene::Live>();
         std::wstring why;
         bool refused = false;
+        auto end = Opening::Lost;
         try {
-            if (!live->Open(*opening->state, read, width, height, &why, quality, false, &refused)) live.reset();
+            if (!live->Open(*opening->state, read, width, height, &why, quality, false, &refused)) {
+                end = refused ? Opening::Refused : live->Unread() ? Opening::Unread : Opening::Lost;
+                live.reset();
+            }
         } catch (const std::bad_alloc &) {
             live.reset();
-            why = L"there is not the memory to read it";
-            refused = true;
+            why = L"there is not the memory";
+            end = Opening::Unread;
         }
         std::unique_lock<std::mutex> hold(opening->mutex);
         // Let go of while it was made: it goes here, as it would have on a thread of its own.
@@ -229,7 +251,7 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
         }
         opening->live = std::move(live);
         opening->why = std::move(why);
-        opening->refused = refused;
+        opening->end = end;
         opening->done = true;
     };
     opening_ = opening;
@@ -245,19 +267,20 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
 bool LiveStage::Adopt() {
     std::unique_ptr<scene::Live> made;
     std::wstring why;
-    bool refused = false;
+    auto end = Opening::Lost;
     {
         std::lock_guard<std::mutex> hold(opening_->mutex);
         if (!opening_->done) return false;
-        refused = opening_->refused;
+        end = opening_->end;
         made = std::move(opening_->live);
         why = std::move(opening_->why);
     }
     const sd::StateRef state = opening_->state;
     opening_.reset();
     if (!made) {
+        if (end == Opening::Lost) Lost(why);
+        else if (end == Opening::Unread) Unread(why);
         // Another scene may have come since.
-        if (!refused) Lost(why);
         else if (scene_ == state || *scene_ == *state) Refused(why);
         return false;
     }
@@ -268,14 +291,8 @@ bool LiveStage::Adopt() {
     Began(*state);
     // What was edited while it was made goes to it now, as an edit to a renderer that runs does.
     if (scene_ != state && !(*scene_ == *state)) {
-        if (Give(&why)) {
-            Began(*scene_);
-        } else if (live_->Failed(nullptr)) {
-            Lost(why);
-            return false;
-        } else {
-            Refused(why);
-        }
+        Give();
+        if (!live_) return false;
     }
     // A stroke under way goes on where it was.
     if (painted.pixels) Paint(painted.asset, painted.pixels, {0, 0, painted.pixels->width, painted.pixels->height});
@@ -303,16 +320,16 @@ void LiveStage::Show(const sd::StateRef &scene, const sd::Source &pixels, bool t
         if (problem_.empty()) Refused(L"its pictures take more video memory than a scene may");
         return;
     }
-    if (scene_ == given_ || (given_ && *scene_ == *given_)) return;
+    const bool again = live_ && again_ && GetTickCount64() >= again_;
+    if (!again && (scene_ == given_ || (given_ && *scene_ == *given_))) return;
     given_ = scene_;
     // Another scene may be one that can be drawn.
     if (!live_) retry_ = 0;
     if (!live_) return;
-    std::wstring why;
-    if (Give(&why)) return Began(*scene_);
-    if (live_->Failed(nullptr)) return Lost(why);
-    // Not one the renderer can show: the picture stays, until a scene comes that it can.
-    Refused(why);
+    const auto painted = painted_;
+    Give();
+    // A stroke that was under way before the scene could be read goes on where it was.
+    if (again && live_ && !again_ && painted.pixels) Paint(painted.asset, painted.pixels, {0, 0, painted.pixels->width, painted.pixels->height});
 }
 
 void LiveStage::Paint(const std::wstring &asset, const sd::PixelsRef &pixels, const RECT &area) {
@@ -363,15 +380,20 @@ std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, co
     const bool other = width != width_ || height != height_ || quality != quality_;
     // One being made at another size is of no more use; one of this size is shown once it is there.
     if (opening_ && other) Abandon();
-    if (opening_ && !Adopt()) return last;
-    if ((!live_ || other) && !Open(width, height, quality)) return last;
-    if (opening_) return last;
+    // The last one is not of now while a renderer is made or will be: whoever has it asks again.
+    const auto waits = [&] {
+        if (retry_ != ~0ull) last_->current = false;
+        return last;
+    };
+    if (opening_ && !Adopt()) return waits();
+    if ((!live_ || other) && !Open(width, height, quality)) return waits();
+    if (opening_) return waits();
     scene::Inputs inputs = given;
     for (const auto &[name, value] : held_) sg::SetInputNumber(&inputs.data, name, value);
     std::wstring why;
     if (live_->Failed(&why)) {
         Lost(why);
-        return last;
+        return waits();
     }
     if (const std::wstring refused = live_->Refused(); !refused.empty()) {
         problem_ = refused;
@@ -399,7 +421,7 @@ std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, co
     // Not Live's `current`: what moves by itself, as the time of day does, makes no frame stale, unless it is held, or
     // was and the frame is of then.
     const auto right = [&](const std::wstring &name, double value) { return sg::InputNumber(frame.inputs.data, name) == value; };
-    last_->current = frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
+    last_->current = !again_ && frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
                     frame.inputs.values == inputs.values && frame.inputs.pieces == inputs.pieces &&
                     std::all_of(held_.begin(), held_.end(), [&](const auto &h) { return right(h.first, h.second); }) &&
                     std::none_of(loose_.begin(), loose_.end(), [&](const auto &l) { return right(l.first, l.second) && sg::InputNumber(inputs.data, l.first) != l.second; });
@@ -408,13 +430,13 @@ std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, co
     lastInputs_ = frame.inputs;
     any_ = true;
     *fresh = true;
-    failures_ = 0;
+    if (!again_) failures_ = 0;
     // Said once it has drawn: a renderer whose process was made but stopped at once says only that it stopped (Lost).
     if (opened_) {
         ALOG(L"stage: its renderer runs, its first frame %llu ms after it was asked for", GetTickCount64() - opened_);
         opened_ = 0;
     }
-    if (!own_) problem_.clear();
+    if (!own_ && !again_) problem_.clear();
     return last_;
 }
 
@@ -520,6 +542,7 @@ void LiveStage::Rest() {
     LetGo(&live_);
     Abandon();
     shown_.clear();
+    again_ = 0;
     // What was refused is tried once more when it is looked at again.
     if (retry_ == ~0ull) retry_ = 0;
 }

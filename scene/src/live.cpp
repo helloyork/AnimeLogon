@@ -432,6 +432,7 @@ Live::~Live() = default;
 bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int height, std::wstring *why, RenderQuality quality,
                 bool aside, bool *refused) {
     if (refused) *refused = false;
+    unread_ = false;
     s_.reset();
     auto s = std::make_unique<State>();
     if (!Device(&s->device, why)) return false;
@@ -448,12 +449,13 @@ bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int
     s->progress = Awake();
     s_ = std::move(s);
     if (Update(state, pixels, why)) return true;
-    if (refused) *refused = !Failed(nullptr);
+    if (refused) *refused = !Failed(nullptr) && !unread_;
     s_.reset();
     return false;
 }
 
 bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring *why) {
+    unread_ = false;
     if (Failed(why)) return false;
     State &s = *s_;
     s.Pump();
@@ -476,7 +478,7 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
     const auto get = [&](const std::wstring &asset, const std::wstring &name, sd::Format format, sd::PixelsRef *out) {
         sd::PixelsRef &ref = asked[name];
         if (!ref && pixels) ref = pixels(name);
-        if (!ref) return Fail(why, L"there are no pixels for " + asset);
+        if (!ref) return unread_ = true, Fail(why, L"there are no pixels for " + asset);
         if (!sd::Valid(*ref)) return Fail(why, L"the pixels of " + asset + L" are not of a size a scene can have");
         if (ref->format != format)
             return Fail(why, asset + (format == sd::Format::Mask ? L" is a mask, and its pixels are a picture's" : L" is a picture, and its pixels are a mask's"));
@@ -496,6 +498,7 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
                 sd::PixelsRef ref = pixels && !name.empty() ? pixels(name) : nullptr;
                 auto r = std::make_shared<rig::Rig>();
                 std::wstring reason = L"not a rig";
+                unread_ = !ref && !name.empty();
                 if (!ref || ref->format != sd::Format::Rig || !sd::Valid(*ref) || !rig::Read(ref->bytes.data(), ref->bytes.size(), r.get(), &reason))
                     return Fail(why, L"the rig " + a.id + L" cannot be used: " + (ref ? reason : L"it is missing"));
                 f.file = std::move(ref);
