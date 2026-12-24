@@ -96,8 +96,11 @@ std::wstring PlainText(const std::wstring &html, size_t max) {
             text += L' ';
             i = end;
         } else if (c == L'&') {
-            const size_t end = html.find(L';', i);
-            const std::wstring entity = end == std::wstring::npos || end - i > 10 ? L"" : html.substr(i + 1, end - i - 1);
+            // Its end is looked for only as far as the longest one read here goes: text that is all '&' would
+            // otherwise be gone through again for each.
+            const size_t length = std::wstring_view(html).substr(i, 11).find(L';');
+            const size_t end = i + length;
+            const std::wstring entity = length == std::wstring_view::npos ? L"" : html.substr(i + 1, length - 1);
             wchar_t decoded = 0;
             if (entity == L"amp") decoded = L'&';
             else if (entity == L"lt") decoded = L'<';

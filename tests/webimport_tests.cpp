@@ -222,6 +222,22 @@ TEST(WebProjectJsonBecomesSettings) {
           p.settings.settings.empty());
 }
 
+// Words that are a megabyte of '&' without a ';' take no longer to read than any others: each is looked at only as far
+// as the longest reference goes. The bound is far above what that takes, and far below looking to the end each time.
+TEST(WebProjectLabelsFullOfAmpersandsAreReadAtOnce) {
+    std::string text(700000, '&');
+    const std::string json = R"({"type": "web", "file": "index.html", "general": {"properties": {"a": {"order": 0, "type": "bool", "value": true, "text": ")" +
+                             text + R"("}}}})";
+    staging::WebProject p;
+    std::wstring type, why;
+    const ULONGLONG start = GetTickCount64();
+    CHECK(staging::ReadWebProject(json, &p, &type, &why));
+    const ULONGLONG took = GetTickCount64() - start;
+    std::printf("  %zu bytes in %llu ms\n", json.size(), took);
+    CHECK(took < 3000);
+    CHECK(p.settings.settings.size() == 1 && p.settings.settings[0].label.fallback.find(L"&&&") == 0);
+}
+
 TEST(WebImportCountsVideoAndSoundItCannotPlay) {
     const std::wstring root = Scratch();
     CHECK(Put(root + L"\\a.mp4", Mp4With("avc1")));
