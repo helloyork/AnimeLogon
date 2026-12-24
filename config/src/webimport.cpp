@@ -377,6 +377,11 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     *missed = Missed::Stopped;
     const std::wstring scratch = NewImportDir(true);
     if (scratch.empty()) return *why = L"no directory to run in", false;
+    // Removed however this ends, after the host below has stopped the program that runs in it.
+    const struct Remove {
+        const std::wstring &dir;
+        ~Remove() { secure::RemoveTree(dir); }
+    } remove{scratch};
     web::Options options;
     options.pak = pak;
     options.page = ToUtf8(page);
@@ -425,7 +430,6 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
              said.empty() ? L"" : L": ", said.c_str());
     }
     host.Stop();
-    secure::RemoveTree(scratch);
     // Any frame is the page as it shows: when it has not settled in time, the last one.
     *drawn = !latest.empty();
     *missed = *drawn ? Missed::Nothing : stopped ? Missed::Stopped : Missed::Nothing;
