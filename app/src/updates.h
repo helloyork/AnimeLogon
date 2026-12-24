@@ -45,6 +45,10 @@ bool ReadRelease(std::wstring_view json, Release *out);
 // program and is the last file to reach the mirror. False when it names no setup program of a plain
 // version.
 bool ReadSums(std::wstring_view sums, Release *out);
+// Whether the mirror's latest release counts beside GitHub's. The mirror holds copies of GitHub's
+// releases, made after each is published, so it is at most as new: a later version there is no
+// release, and is not offered.
+bool MirrorCounts(std::wstring_view github, std::wstring_view mirror);
 
 // The places a release is found at.
 struct Place {

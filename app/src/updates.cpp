@@ -113,6 +113,8 @@ bool ReadSums(std::wstring_view sums, Release *out) {
     return false;
 }
 
+bool MirrorCounts(std::wstring_view github, std::wstring_view mirror) { return !Newer(mirror, github); }
+
 std::wstring DownloadLink(const Place &place, const std::wstring &version) {
     return std::wstring(place.downloadBase) + L"v" + version + L"/" + SetupName(version);
 }
@@ -278,6 +280,14 @@ Check::Check(std::wstring own, bool mirrorFirst, HWND window, UINT done) : state
         std::thread second([&] { answered[1] = s->Ask(*order[1], &found[1]); });
         answered[0] = s->Ask(*order[0], &found[0]);
         second.join();
+        // A mirror ahead of GitHub is not believed (MirrorCounts). When GitHub does not answer, the
+        // mirror is all there is.
+        const int hub = mirrorFirst ? 1 : 0, mirror = 1 - hub;
+        if (answered[hub] && answered[mirror] && !MirrorCounts(found[hub].version, found[mirror].version)) {
+            ALOG(L"update: the mirror names %s, later than GitHub's %s; left out", found[mirror].version.c_str(),
+                 found[hub].version.c_str());
+            answered[mirror] = false;
+        }
 
         Answer a;
         std::wstring newest;

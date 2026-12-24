@@ -25,6 +25,7 @@ Changes merged into the develop branch for the next release.
 - Exporting, building or publishing a project is refused when one of its files is a link to a file elsewhere, and the message names it. An exported theme is read back before it replaces an existing file, so exporting takes longer.
 - The Editor no longer opens a project whose folder contains a symbolic link or a junction among the project's own files and folders, for example a `pixels` folder kept on another drive; the message names it. Move the files back into the project folder, or keep the whole project folder on the other drive. The project folder itself can still be a link.
 - ThorVG, which draws the Lottie animations of scenes and components, is updated to 1.1.4, with its security fixes.
+- The update notice no longer offers a version that only the GitCode mirror names while GitHub, which answered, has an older one as its latest: the mirror holds copies of GitHub's releases and is never ahead of it.
 
 ## 1.5.0
 
