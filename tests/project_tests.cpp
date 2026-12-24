@@ -856,6 +856,7 @@ TEST(ProjectBuiltAsksOnlyOfComponentsTheLibraryLacks) {
     CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
     CHECK(Bytes(box.dir + L"\\p\\components\\" + id + L"\\component.alc").find("What plays") != std::string::npos);
 
+    const std::atomic<bool> going{false}, stopped{true};
     std::vector<ComponentCapabilities> list;
     const auto staged = [&] {
         const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
@@ -869,15 +870,15 @@ TEST(ProjectBuiltAsksOnlyOfComponentsTheLibraryLacks) {
     };
     // The library has it.
     std::wstring dir = staged();
-    CHECK(BuildCapabilities(dir, &list) && list.empty());
+    CHECK(BuildCapabilities(dir, &list, going) && list.empty());
     // It is not the id that counts: with other files under it, what is staged was never confirmed.
     install("What plays, and more");
-    CHECK(BuildCapabilities(dir, &list) && list.size() == 1);
+    CHECK(BuildCapabilities(dir, &list, going) && list.size() == 1);
     secure::RemoveTree(dir);
     // But then the library's own files are those a project is built with, not the project's older ones.
     dir = staged();
     CHECK(Bytes(dir + L"\\components\\" + id + L"\\component.alc").find("and more") != std::string::npos);
-    CHECK(BuildCapabilities(dir, &list) && list.empty());
+    CHECK(BuildCapabilities(dir, &list, going) && list.empty());
     secure::RemoveTree(dir);
 
     // Only the project has it, as when its folder was given to somebody.
@@ -886,10 +887,12 @@ TEST(ProjectBuiltAsksOnlyOfComponentsTheLibraryLacks) {
     page.library.Reload();
     CHECK(page.library.Open(page.projects.id()));
     dir = staged();
-    CHECK(BuildCapabilities(dir, &list) && list.size() == 1 && list[0].name == L"Cover" && list[0].capabilities.size() == 2);
-    // One that cannot be read is no reason to go on without asking.
+    CHECK(BuildCapabilities(dir, &list, going) && list.size() == 1 && list[0].name == L"Cover" && list[0].capabilities.size() == 2);
+    // Stopped, it says nothing of what there is to ask.
     list.clear();
-    CHECK(scratch::WriteFileBytes(dir + L"\\components\\" + id + L"\\component.alc", "<div>", 5) && !BuildCapabilities(dir, &list) && list.empty());
+    CHECK(!BuildCapabilities(dir, &list, stopped) && list.empty());
+    // One that cannot be read is no reason to go on without asking.
+    CHECK(scratch::WriteFileBytes(dir + L"\\components\\" + id + L"\\component.alc", "<div>", 5) && !BuildCapabilities(dir, &list, going) && list.empty());
     secure::RemoveTree(dir);
 
     // Built, the library has it under another id, and it is asked about no more, however often the project is built.
@@ -899,7 +902,7 @@ TEST(ProjectBuiltAsksOnlyOfComponentsTheLibraryLacks) {
         CHECK(page.Build(&built) == Outcome::Done && LoadTheme(built, &t, nullptr));
         CHECK(std::any_of(t.components.begin(), t.components.end(), [&](const theme::Instance &c) { return !IsBuiltInComponent(c.ref) && c.ref != id; }));
         dir = staged();
-        CHECK(BuildCapabilities(dir, &list) && list.empty());
+        CHECK(BuildCapabilities(dir, &list, going) && list.empty());
         secure::RemoveTree(dir);
     }
 }

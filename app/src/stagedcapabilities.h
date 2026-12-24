@@ -4,6 +4,7 @@
 // components\<name>\component.alc (config/src/staging.h).
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -33,8 +34,9 @@ bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabiliti
 // builds a project again, or uses their own components in one, is not asked about them. The library has one when it
 // holds the same files, whatever id it has there, which is when --commit-package installs none for it: a project's
 // own component gets another id in the library than the project knows it by. Reads the library's components when
-// there is something to ask about: for a thread other than the window's.
-bool BuildCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list);
+// there is something to ask about: for a thread other than the window's. `cancel` is looked at before each of them:
+// false, with `list` as it was, once it is set.
+bool BuildCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list, const std::atomic<bool> &cancel);
 
 // The page's `capabilities` message (app/web/src/dialogs/Capabilities.tsx): `what` is "component"
 // or "theme" (a project being built is one), `count` how many components or themes it is for.

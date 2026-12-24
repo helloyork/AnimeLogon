@@ -489,7 +489,7 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
             r = projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
             // What the components it brings can do is confirmed before they are installed, as a theme package's is;
             // one of which that cannot be told is not installed.
-            if (r.ok && !cancel_ && !BuildCapabilities(projectDir_, &buildAsks_)) {
+            if (r.ok && !BuildCapabilities(projectDir_, &buildAsks_, cancel_) && !cancel_) {
                 r = {};
                 r.error = i18n::Tr("component.error.capabilities");
             }

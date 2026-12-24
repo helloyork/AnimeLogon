@@ -82,17 +82,24 @@ bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabiliti
     return true;
 }
 
-bool BuildCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list) {
+bool BuildCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list, const std::atomic<bool> &cancel) {
     std::optional<std::set<std::string>> library;  // the key of each component the library has, once one is asked about
-    return StagedCapabilities(dir, list, [&library](const std::wstring &folder) {
+    std::vector<ComponentCapabilities> out = *list;
+    const bool told = StagedCapabilities(dir, &out, [&](const std::wstring &folder) {
+        if (cancel) return false;
         if (!library) {
             library.emplace();
-            for (const ComponentEntry &e : ListComponents())
+            for (const ComponentEntry &e : ListComponents()) {
+                if (cancel) return false;
                 if (!e.builtIn && e.format2) library->insert(Format2KeyOf(ComponentDir(e.id)));
+            }
             library->erase("");  // one that cannot be read
         }
         return library->count(Format2KeyOf(folder)) != 0;
     });
+    if (!told || cancel) return false;
+    *list = std::move(out);
+    return true;
 }
 
 void WriteCapabilities(json::Writer &w, const std::wstring &what, int count, const std::vector<ComponentCapabilities> &list) {
