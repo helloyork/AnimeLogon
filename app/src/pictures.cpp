@@ -286,7 +286,7 @@ bool SourceOf(const Library &library, const std::wstring &id, StillSource *out) 
 Picture ReadStill(const StillSource &s) {
     Picture still, full;
     if (!s.video) {
-        LoadPicture(s.path, kStillWidth, &still);
+        LoadStill(s.path, kStillWidth, &still);
     } else if (FirstFrame(s.path, &full)) {
         if (full.width > kStillWidth) {
             const UINT h = std::max<UINT>(1, (UINT)((uint64_t)full.height * kStillWidth / full.width));

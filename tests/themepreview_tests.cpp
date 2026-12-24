@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/resolve.h"
 #include "animelogon/settings.h"
@@ -146,25 +147,8 @@ bool MakeVideo(const std::wstring &video, const std::wstring &sound) {
     return Write(sound, CanonicalWav(reinterpret_cast<const uint8_t *>(pcm.data()), pcm.size() * 2));
 }
 
-// The B G R A of a canonical image.bmp (bitmap.h): 54 bytes of header, then the rows top to bottom.
-std::vector<uint8_t> Bmp(UINT w, UINT h, const std::vector<uint8_t> &bgra) {
-    std::vector<uint8_t> out(54 + bgra.size());
-    BITMAPFILEHEADER file{};
-    BITMAPINFOHEADER info{};
-    file.bfType = 0x4D42;
-    file.bfOffBits = 54;
-    file.bfSize = (DWORD)out.size();
-    info.biSize = sizeof(info);
-    info.biWidth = (LONG)w;
-    info.biHeight = -(LONG)h;
-    info.biPlanes = 1;
-    info.biBitCount = 32;
-    info.biCompression = BI_RGB;
-    memcpy(out.data(), &file, sizeof(file));
-    memcpy(out.data() + sizeof(file), &info, sizeof(info));
-    memcpy(out.data() + 54, bgra.data(), bgra.size());
-    return out;
-}
+// The B G R A as the library keeps a picture (bitmap.h).
+std::vector<uint8_t> Bmp(UINT w, UINT h, const std::vector<uint8_t> &bgra) { return bitmap::Build((int)w, (int)h, bgra.data(), bgra.size()); }
 
 // A JPEG's size, and its pixel at (x, y) as B G R.
 bool ReadJpeg(const std::wstring &path, UINT *w, UINT *h, UINT x, UINT y, uint8_t bgr[3]) {

@@ -22,8 +22,13 @@ struct Picture {
     std::vector<uint8_t> bgra;
 };
 
-// Decodes an image file, scaled down to fit `maxWidth` when it is wider. Needs COM.
+// Decodes an image file, scaled down to fit `maxWidth` when it is wider. False for one that is still larger than
+// kMostPixels then, and where there is not the memory for it. Needs COM.
+constexpr uint64_t kMostPixels = 128ull << 20;
 bool LoadPicture(const std::wstring &path, UINT maxWidth, Picture *out);
+// The same for a still that a wallpaper is kept with, which is a canonical bitmap (bitmap.h) and nothing else: a project's
+// folder may hold any file under that name.
+bool LoadStill(const std::wstring &path, UINT maxWidth, Picture *out);
 bool SavePicture(const std::wstring &path, const Picture &picture);
 
 class SkinPreview {

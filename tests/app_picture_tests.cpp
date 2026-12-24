@@ -1657,3 +1657,52 @@ TEST(ApertureStaysInTheFrame) {
     CHECK(is(ApertureIn(1920, 1088, -32768, -1, 4000, 4000), 0, 0, 1920, 1088));
     CHECK(is(ApertureIn(16, 16, 32767, 20, 100, 100), 15, 15, 1, 1) && is(ApertureIn(16, 16, 10, 0, LONG_MAX, LONG_MAX), 10, 0, 6, 16));
 }
+
+// A picture whose height nothing bounds is not decoded, and what stands for a wallpaper's still has to be one.
+TEST(PicturesTooLargeAreNotDecoded) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t temp[MAX_PATH];
+    CHECK(GetTempPathW(MAX_PATH, temp) > 0);
+    const std::wstring path = std::wstring(temp) + L"animelogon-tall-" + std::to_wstring(GetCurrentProcessId()) + L".bmp";
+    // A file of nothing but zeros after its header, which takes no room on the disk.
+    const auto write = [&](int32_t width, int32_t height, uint16_t bits, uint64_t row) {
+        std::vector<uint8_t> head(62);
+        BITMAPFILEHEADER file{};
+        BITMAPINFOHEADER info{};
+        const uint32_t offset = bits == 1 ? 62 : 54;
+        file.bfType = 0x4D42;
+        file.bfOffBits = offset;
+        file.bfSize = (DWORD)(offset + row * height);
+        info.biSize = sizeof(info);
+        info.biWidth = width;
+        info.biHeight = height;
+        info.biPlanes = 1;
+        info.biBitCount = bits;
+        std::memcpy(head.data(), &file, sizeof(file));
+        std::memcpy(head.data() + sizeof(file), &info, sizeof(info));
+        const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        CHECK(h != INVALID_HANDLE_VALUE);
+        DWORD n = 0;
+        LARGE_INTEGER end;
+        end.QuadPart = (LONGLONG)(offset + row * height);
+        CHECK(WriteFile(h, head.data(), offset, &n, nullptr) && SetFilePointerEx(h, end, nullptr, FILE_BEGIN) && SetEndOfFile(h));
+        CloseHandle(h);
+    };
+    Picture p;
+    // One bit a pixel: 8 MB of file, 2 GB of picture.
+    write(256, 2000000, 1, 32);
+    CHECK(!LoadPicture(path, 640, &p) && p.bgra.empty() && !LoadStill(path, 640, &p));
+    write(64, 2000, 1, 8);
+    CHECK(LoadPicture(path, 640, &p) && p.width == 64 && p.height == 2000);
+    CHECK(!LoadStill(path, 640, &p));
+    // As the store writes one.
+    const std::vector<uint8_t> white(32 * 16 * 4, 255), still = bitmap::Build(32, 16, white.data(), white.size());
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD n = 0;
+    CHECK(WriteFile(h, still.data(), (DWORD)still.size(), &n, nullptr));
+    CloseHandle(h);
+    CHECK(LoadStill(path, 16, &p) && p.width == 16 && p.height == 8);
+    CHECK(!LoadStill(path + L".none", 16, &p));
+    DeleteFileW(path.c_str());
+    if (SUCCEEDED(co)) CoUninitialize();
+}
