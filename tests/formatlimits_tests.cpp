@@ -20,6 +20,7 @@
 #include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/image.h"
+#include "animelogon/log.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -359,4 +360,33 @@ TEST(ImportsCutShortAreRemovedADayLater) {
     CHECK(Held(fresh) == 1 && Held(made) == 1 && Exists(file) && Exists(link) && Exists(outside + L"\\kept.txt"));
     for (const std::wstring &other : others) CHECK(Held(other) == 1);
     RemoveDirectoryW(link.c_str());
+}
+
+// The .alc files beside a component.alc are counted before they are read, not once all are held: a great many are refused
+// as too many, and a few large ones once they come to too much, although component.alc names none of them.
+TEST(ComponentFilesBesideItAreCountedAsTheyAreRead) {
+    const Com com;
+    const Scratch s;
+    const std::wstring file = s.dir + L"\\plain.altheme", dir = s.Import(), log = s.dir + L"\\helper.log", before = animelogon::log::Path();
+    Pack(file, {{"a", Alcomp("A", 0)}});
+    CHECK(staging::Package(file, dir, std::atomic<bool>{false}, nullptr).ok);
+    for (int i = 0; i < 6; ++i) CHECK(Put(dir + L"\\components\\a\\part" + std::to_wstring(i) + L".alc", std::vector<uint8_t>(1000, ' ')));
+    const scratch::PlainTarget t(s.dir + L"\\data");
+    // What the helper said as it refused it under `limits`.
+    const auto said = [&](const format2::Limits &limits) {
+        DeleteFileW(log.c_str());
+        animelogon::log::Open(log);
+        CHECK(store::CommitPackage(t, dir, nullptr, limits) == commit::kFailed && Held(t.Root()) == 0);
+        animelogon::log::Open(before);
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(log, &bytes, 1 << 20));
+        return std::string(bytes.begin(), bytes.end());
+    };
+    format2::Limits limits;
+    CHECK(said(limits).find("does not import it") != std::string::npos);
+    limits.files = 5;
+    CHECK(said(limits).find("too many files") != std::string::npos);
+    limits = {};
+    limits.bytes = 3000;
+    CHECK(said(limits).find("the component is too large") != std::string::npos);
 }

@@ -564,6 +564,7 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
         if (Exists(dir + L"\\" + d)) dirs.push_back(d);
     // component.alc, and beside it the .alc files it imports.
     std::vector<std::wstring> top{L"component.alc"};
+    const size_t most = size->limits().files;
     {
         WIN32_FIND_DATAW fd;
         HANDLE find = FindFirstFileExW((dir + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
@@ -571,21 +572,25 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
             do {
                 const std::wstring name = fd.cFileName;
                 if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && alc::IsImportName(name)) top.push_back(name);
-            } while (FindNextFileW(find, &fd));
+            } while (top.size() - 1 <= most && FindNextFileW(find, &fd));
             FindClose(find);
         }
     }
+    // Before any of them is read.
+    if (top.size() - 1 > most) return Fail(why, L"the component has too many files");
     if (!HoldsExactly(dir, top, dirs, why)) return false;
     {
         Handle h = OpenSource(dir + L"\\component.alc", why);
         if (!h) return false;
         if (!secure::ReadHandleBytes(h.get(), &out->alc, alc::kMaxBytes)) return Fail(why, L"component.alc is unreadable or too large");
+        if (!size->AddAlc(out->alc.size())) return TooMuch(*size, why);
     }
     std::map<std::wstring, std::vector<uint8_t>> imported;
     for (size_t i = 1; i < top.size(); ++i) {
         Handle h = OpenSource(dir + L"\\" + top[i], why);
         if (!h) return false;
         if (!secure::ReadHandleBytes(h.get(), &imported[top[i]], alc::kMaxBytes)) return Fail(why, top[i] + L" is unreadable or too large");
+        if (!size->AddFile(imported[top[i]].size())) return TooMuch(*size, why);
     }
     const alc::Imports imports = [&imported](const std::wstring &name, std::string *utf8, std::wstring *said) {
         const auto it = imported.find(name);
@@ -600,11 +605,9 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
     std::wstring reason;
     if (!alc::Parse(std::string_view((const char *)out->alc.data(), out->alc.size()), &parsed, &reason, imports))
         return Fail(why, L"component.alc " + reason);
-    if (!size->AddAlc(out->alc.size())) return TooMuch(*size, why);
     for (auto &[name, bytes] : imported) {
         if (std::find(parsed.imports.begin(), parsed.imports.end(), name) == parsed.imports.end())
             return Fail(why, name + L" should not be there: component.alc does not import it");
-        if (!size->AddFile(bytes.size())) return TooMuch(*size, why);
         out->files.emplace_back(name, std::move(bytes));
     }
     std::vector<std::wstring> pending(dirs.begin(), dirs.end());
