@@ -284,9 +284,9 @@ struct ShapeImpl : Shape
             tvg::free(dash.pattern);
             dash.pattern = nullptr;
         }
+        dash.length = 0.0f;
         if (cnt > 0) {
             if (!dash.pattern) dash.pattern = tvg::malloc<float>(sizeof(float) * cnt);
-            dash.length = 0.0f;
             for (uint32_t i = 0; i < cnt; ++i) {
                 dash.pattern[i] = pattern[i] < 0.0f ? 0.0f : pattern[i];
                 dash.length += dash.pattern[i];
@@ -339,8 +339,7 @@ struct ShapeImpl : Shape
 
     void resetPath()
     {
-        rs.path.cmds.clear();
-        rs.path.pts.clear();
+        rs.path.clear();
         impl.mark(RenderUpdateFlag::Path);
     }
 
@@ -374,9 +373,7 @@ struct ShapeImpl : Shape
         auto dup = to<ShapeImpl>(shape);
 
         //Path
-        dup->rs.path.clear();
-        dup->rs.path.cmds.push(rs.path.cmds);
-        dup->rs.path.pts.push(rs.path.pts);
+        dup->rs.path = rs.path;
 
         //Fill
         delete(dup->rs.fill);
@@ -401,8 +398,7 @@ struct ShapeImpl : Shape
     void reset()
     {
         PAINT(this)->reset();
-        rs.path.cmds.clear();
-        rs.path.pts.clear();
+        rs.path.clear();
 
         rs.color.a = 0;
         rs.rule = FillRule::NonZero;

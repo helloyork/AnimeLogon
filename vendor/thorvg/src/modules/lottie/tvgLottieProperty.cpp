@@ -121,9 +121,9 @@ void LottieColorStop::release()
 
     if (!frames) return;
 
-    ARRAY_FOREACH(p, *frames) {
-        tvg::free((*p).value.data);
-        delete((*p).value.input);
+    for (auto& p : *frames) {
+        tvg::free(p.value.data);
+        delete (p.value.input);
     }
     tvg::free(frames->data);
     tvg::free(frames);
@@ -168,8 +168,8 @@ Result LottieColorStop::operator()(float frameNo, Fill* fill, LottieExpressions*
     if (frame->interpolator) t = frame->interpolator->progress(t);
 
     if (frame->hold) {
-        if (t < 1.0f) fill->colorStops(frame->value.data, count);
-        else fill->colorStops((frame + 1)->value.data, count);
+        if (t < 1.0f) return fill->colorStops(frame->value.data, count);
+        return fill->colorStops((frame + 1)->value.data, count);
     }
 
     auto s = frame->value.data;
@@ -348,39 +348,31 @@ void LottiePathSet::modifiedPath(float frameNo, RenderPath& out, Matrix* transfo
     float t;
 
     if (dispatch(frameNo, path, frame, t)) {
-        if (modifier) {
-            RenderPath in;
-            path->convert(in);
-            modifier->path(in, out, transform);
-            in.dismiss();
-        } else {
-            _copy(path, out.cmds);
-            _copy(path, out.pts, transform);
-        }
+        RenderPath in;
+        path->convert(in);
+        modifier->path(in, out, transform);
+        in.dismiss();
         return;
     }
 
     // interpolation
+    RenderPath in;
+    in.cmds.data = frame->value.cmds;
+    in.cmds.count = frame->value.cmdsCnt;
+    in.pts.reserve(frame->value.ptsCnt);
+
     auto s = frame->value.pts;
     auto e = (frame + 1)->value.pts;
-    auto backup = frame->value.pts;
-    frame->value.pts = tvg::malloc<Point>(frame->value.ptsCnt * sizeof(Point));
-    auto p = frame->value.pts;
 
-    for (auto i = 0; i < frame->value.ptsCnt; ++i, ++s, ++e, ++p) {
-        *p = tvg::lerp(*s, *e, t);
-        if (transform) *p *= *transform;
+    for (auto i = 0; i < frame->value.ptsCnt; ++i, ++s, ++e) {
+        auto pt = tvg::lerp(*s, *e, t);
+        if (transform) pt *= *transform;
+        in.pts.push(pt);
     }
 
-    if (modifier) {
-        RenderPath in;
-        frame->value.convert(in);
-        modifier->path(in, out, nullptr);
-        in.dismiss();
-    }
+    modifier->path(in, out, nullptr);
 
-    std::swap(frame->value.pts, backup);
-    tvg::free(backup);
+    in.cmds.data = nullptr;
 }
 
 void LottiePathSet::release()
@@ -396,9 +388,9 @@ void LottiePathSet::release()
 
     if (!frames) return;
 
-    ARRAY_FOREACH(p, *frames) {
-        tvg::free((*p).value.cmds);
-        tvg::free((*p).value.pts);
+    for (auto& p : *frames) {
+        tvg::free(p.value.cmds);
+        tvg::free(p.value.pts);
     }
     tvg::free(frames->data);
     tvg::free(frames);
@@ -451,9 +443,9 @@ void LottieTextDoc::release()
 
     if (!frames) return;
 
-    ARRAY_FOREACH(p, *frames) {
-        tvg::free((*p).value.text);
-        tvg::free((*p).value.name);
+    for (auto& p : *frames) {
+        tvg::free(p.value.text);
+        tvg::free(p.value.name);
     }
     delete(frames);
     frames = nullptr;

@@ -43,7 +43,7 @@ AnimeLogon 的名称和 Logo 不在上述许可证的授权范围内。`res/anim
 | 文件夹 | 软件 | 许可证 | 用途 |
 |---|---|---|---|
 | [`vendor/webview2`](../vendor/webview2) | Microsoft Edge WebView2 SDK：头文件和加载器 | BSD 3-Clause | 设置程序的窗口。`WebView2Loader.dll` 随 AnimeLogon 安装。 |
-| [`vendor/thorvg`](../vendor/thorvg/SOURCE.md) | ThorVG 1.1.2，包含 RapidJSON | MIT | `scene.exe` 和 `parser.exe` 中的 Lottie 动画 |
+| [`vendor/thorvg`](../vendor/thorvg/SOURCE.md) | ThorVG 1.1.4，包含 RapidJSON | MIT | `scene.exe` 和 `parser.exe` 中的 Lottie 动画 |
 | [`vendor/directxtex`](../vendor/directxtex/SOURCE.md) | DirectXTex：BC7 和 BC4 压缩 | MIT | 导入场景时的纹理压缩 |
 | [`vendor/lua`](../vendor/lua/SOURCE.md) | Lua 5.4.9 | MIT | `backend.exe` 和 `frontend.exe` 中的组件脚本；设置程序中的脚本验证 |
 | [`vendor/yoga`](../vendor/yoga/SOURCE.md) | Yoga 3.2.2 | MIT | 格式 2 组件的布局 |

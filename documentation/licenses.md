@@ -49,7 +49,7 @@ The AnimeLogon name and logo are not licensed under the licenses above. All righ
 | Folder | Software | License | Use |
 |---|---|---|---|
 | [`vendor/webview2`](../vendor/webview2) | Microsoft Edge WebView2 SDK: headers and loader | BSD 3-Clause | Window of the settings app. `WebView2Loader.dll` is installed with AnimeLogon. |
-| [`vendor/thorvg`](../vendor/thorvg/SOURCE.md) | ThorVG 1.1.2, with RapidJSON | MIT | Lottie animations in `scene.exe` and `parser.exe` |
+| [`vendor/thorvg`](../vendor/thorvg/SOURCE.md) | ThorVG 1.1.4, with RapidJSON | MIT | Lottie animations in `scene.exe` and `parser.exe` |
 | [`vendor/directxtex`](../vendor/directxtex/SOURCE.md) | DirectXTex: BC7 and BC4 compression | MIT | Texture compression when a scene is imported |
 | [`vendor/lua`](../vendor/lua/SOURCE.md) | Lua 5.4.9 | MIT | Component scripts in `backend.exe` and `frontend.exe`; script validation in the settings app |
 | [`vendor/yoga`](../vendor/yoga/SOURCE.md) | Yoga 3.2.2 | MIT | Layout of format 2 components |

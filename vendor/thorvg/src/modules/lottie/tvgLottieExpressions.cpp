@@ -164,9 +164,9 @@ static jerry_value_t _color(RGB32 rgb)
 {
     //OPTIMIZE: used a typed buffer instead of a object hash
     auto value = jerry_object();
-    auto r = jerry_number((float)rgb.r);
-    auto g = jerry_number((float)rgb.g);
-    auto b = jerry_number((float)rgb.b);
+    auto r = jerry_number(rgb.r / 255.0f);
+    auto g = jerry_number(rgb.g / 255.0f);
+    auto b = jerry_number(rgb.b / 255.0f);
     jerry_object_set_index(value, 0, r);
     jerry_object_set_index(value, 1, g);
     jerry_object_set_index(value, 2, b);
@@ -227,7 +227,11 @@ static RGB32 _color(jerry_value_t obj)
     auto r = jerry_object_get_index(obj, 0);
     auto g = jerry_object_get_index(obj, 1);
     auto b = jerry_object_get_index(obj, 2);
-    out = {jerry_value_as_int32(r), jerry_value_as_int32(g), jerry_value_as_int32(b)};
+    out = {
+      remap255<int32_t>(jerry_value_as_number(r)),
+      remap255<int32_t>(jerry_value_as_number(g)),
+      remap255<int32_t>(jerry_value_as_number(b))
+    };
     jerry_value_free(r);
     jerry_value_free(g);
     jerry_value_free(b);
@@ -343,9 +347,9 @@ static jerry_value_t _buildGroup(LottieGroup* group, float frameNo)
     auto obj = jerry_function_external(_content);
 
     //attach a transform
-    ARRAY_FOREACH(p, group->children) {
-        if ((*p)->type == LottieObject::Type::Transform) {
-            _buildTransform(obj, frameNo, static_cast<LottieTransform*>(*p));
+    for (auto& p : group->children) {
+        if (p->type == LottieObject::Type::Transform) {
+            _buildTransform(obj, frameNo, static_cast<LottieTransform*>(p));
             break;
         }
     }
@@ -647,9 +651,11 @@ static jerry_value_t _interp(float t, const jerry_value_t args[], int argsCnt)
     auto tMax = 1.0f;
     int idx = 0;
 
-    tMin = _number(args[1]);
-    tMax = _number(args[2]);
-    idx += 2;
+    if (argsCnt > 4) {
+        tMin = _number(args[1]);
+        tMax = _number(args[2]);
+        idx += 2;
+    }
 
     t = (t - tMin) / (tMax - tMin);
     if (t < 0) t = 0.0f;
@@ -668,7 +674,7 @@ static jerry_value_t _interp(float t, const jerry_value_t args[], int argsCnt)
 static jerry_value_t _linear(const jerry_call_info_t* info, const jerry_value_t args[], const jerry_length_t argsCnt)
 {
     auto t = _number(args[0]);
-    return _interp(t, args, jerry_value_as_uint32(argsCnt));
+    return _interp(t, args, argsCnt);
 }
 
 
@@ -676,7 +682,7 @@ static jerry_value_t _ease(const jerry_call_info_t* info, const jerry_value_t ar
 {
     auto t = _number(args[0]);
     t = (t < 0.5f) ? (4 * t * t * t) : (1.0f - powf(-2.0f * t + 2.0f, 3) * 0.5f);
-    return _interp(t, args, jerry_value_as_uint32(argsCnt));
+    return _interp(t, args, argsCnt);
 }
 
 
@@ -685,7 +691,7 @@ static jerry_value_t _easeIn(const jerry_call_info_t* info, const jerry_value_t 
 {
     auto t = _number(args[0]);
     t = t * t * t;
-    return _interp(t, args, jerry_value_as_uint32(argsCnt));
+    return _interp(t, args, argsCnt);
 }
 
 
@@ -693,7 +699,7 @@ static jerry_value_t _easeOut(const jerry_call_info_t* info, const jerry_value_t
 {
     auto t = _number(args[0]);
     t = 1.0f - powf(1.0f - t, 3);
-    return _interp(t, args, jerry_value_as_uint32(argsCnt));
+    return _interp(t, args, argsCnt);
 }
 
 
@@ -1589,7 +1595,11 @@ LottieExpressions::Context& LottieExpressions::context()
     ScopedLock lock(_lockKey);
 
     for (auto context : contexts) {
-        if (context->tid == tid) return *context;
+        if (context->tid == tid) {
+            // a thread id can be reused by a new thread, which has no jerry context bound yet
+            jerry_port_context_set(context->ctx);
+            return *context;
+        }
     }
 
     auto context = new Context;
