@@ -2192,6 +2192,7 @@
   "project.refused.unreadable": "无法读取正在编辑的壁纸。",
   "project.refused.value": "此处无法使用该值。",
   "project.refused.video_memory": "所有图片和遮罩合计最多占用 {n} MB 显存。",
+  "project.refused.link": "工程文件夹中的“{name}”是链接。请将其替换为文件或文件夹本身，然后重试。",
   "project.shapes_lost": "重建后的网格无法保留以下形状：{names}",
   "psd.mode.bitmap": "位图",
   "psd.mode.cmyk": "CMYK 颜色",

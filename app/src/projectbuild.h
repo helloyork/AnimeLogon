@@ -48,6 +48,9 @@ std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Mom
 // from may be in `workDir`, an existing directory the caller removes afterwards.
 bool Items(const Snapshot &project, const std::wstring &workDir, bool pictures, const std::atomic<bool> &cancel,
            std::vector<animelogon::package::Item> *items, std::wstring *error);
+// `path` is replaced only by a package that was read back as an importer reads it. That takes as long as importing it, and
+// room for what it holds unpacked, in the temporary directory, until it is done. A file of the project's that is a link
+// is not packed, by this or by what is below.
 bool WriteTheme(const Snapshot &project, const std::wstring &path, bool pictures, const std::atomic<bool> &cancel, std::wstring *error);
 
 // Whether a project is built with a scene for its wallpaper, and why: its picture was animated, and no picture

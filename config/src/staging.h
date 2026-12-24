@@ -132,6 +132,9 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // written; only tests give limits of their own.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"", const format2::Limits &limits = {});
+// The same for a package made here, to see that it reads as one wherever it is brought in: what this computer has installed
+// is not asked, and what is staged is not to be committed.
+Result Readable(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel);
 
 // The theme a plugin comes with (plugin.h, theme/), staged as Package stages a theme package's --
 // dir\theme.xml in package form, dir\components\..., dir\fonts\<id>\ -- for the settings app to commit

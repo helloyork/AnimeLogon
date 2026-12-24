@@ -1519,6 +1519,51 @@ TEST(BuiltThemesAreBounded) {
     CHECK(ToUtf8(builtthemes::Format(f)).size() <= builtthemes::kMaxBytes && builtthemes::Parse(builtthemes::Format(f)).themes == f.themes);
 }
 
+// A file of the project's that is a link is not packed: what it leads to is not the project's to give away. And a file is
+// written only when it reads as a theme.
+TEST(ProjectPacksNoLinks) {
+    const Box box;
+    Page page;
+    const std::wstring id = L"00000000000000d3", font(64, L'b');
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir(), out = box.dir + L"\\out.altheme";
+    const std::atomic<bool> cancel{false};
+    const auto write = [&] {
+        const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+        page.why.clear();
+        return taken && projectbuild::WriteTheme(*taken, out, true, cancel, &page.why);
+    };
+    const auto files = [&] { return std::distance(fs::directory_iterator(box.dir), fs::directory_iterator()); };
+    CHECK(write());
+    const std::string good = Bytes(out);
+    const auto before = files();
+    const std::wstring wallpaper = page.projects.Wallpapers().empty() ? L"" : page.library.Edited(page.projects.id()).wallpaper;
+    const std::wstring folder = L"wallpapers\\" + wallpaper, image = folder + L"\\image.bmp";
+    CHECK(GetFileAttributesW((dir + L"\\" + image).c_str()) != INVALID_FILE_ATTRIBUTES);
+    // A second name of a file elsewhere, though it is a picture. What was exported before stays.
+    const std::wstring away = box.dir + L"\\away.bmp";
+    CHECK(MoveFileW((dir + L"\\" + image).c_str(), away.c_str()) && CreateHardLinkW((dir + L"\\" + image).c_str(), away.c_str(), nullptr));
+    CHECK(!write() && page.why.find(image) != std::wstring::npos && Bytes(out) == good);
+    CHECK(DeleteFileW((dir + L"\\" + image).c_str()) && MoveFileW(away.c_str(), (dir + L"\\" + image).c_str()) && write());
+    // A folder that is elsewhere.
+    CHECK(MoveFileW((dir + L"\\" + folder).c_str(), away.c_str()));
+    CHECK(_wsystem((L"mklink /J \"" + dir + L"\\" + folder + L"\" \"" + away + L"\" >nul").c_str()) == 0);
+    CHECK(!write() && page.why.find(folder) != std::wstring::npos && Bytes(out) == good);
+    CHECK(RemoveDirectoryW((dir + L"\\" + folder).c_str()) && MoveFileW(away.c_str(), (dir + L"\\" + folder).c_str()) && write());
+    // Through a link to the whole project it is packed as ever: the folder is the author's.
+    const std::wstring link = box.dir + L"\\link";
+    page.Close();
+    CHECK(_wsystem((L"mklink /J \"" + link + L"\" \"" + dir + L"\" >nul").c_str()) == 0);
+    CHECK(page.Open(link) && write());
+    page.Close();
+    CHECK(RemoveDirectoryW(link.c_str()) && page.Open(dir));
+    // Not a picture: nothing is written, and nothing is left of what was tried.
+    std::string bytes = Bytes(dir + L"\\" + image);
+    CHECK(scratch::WriteFileBytes(dir + L"\\" + image, "secret", 6));
+    CHECK(!write() && !page.why.empty() && Bytes(out) == good && files() == before);
+    CHECK(scratch::WriteFileBytes(dir + L"\\" + image, bytes.data(), bytes.size()) && write() && files() == before);
+}
+
 // Other themes are given a project's components only when the library has them and what they show.
 TEST(ProjectsOwnComponentsAreToldFromTheLibrarys) {
     const Box box;
@@ -1613,4 +1658,7 @@ TEST(ComponentWithANamespaceIsUsedAgainByPackagesAndProjects) {
     const staging::Result refused = staging::Package(file, dir, cancel, {});
     CHECK(!refused.ok && refused.error.find(L"test.counter") != std::wstring::npos && !fs::exists(dir + L"\\theme.xml"));
     secure::RemoveTree(dir);
+    // Written out it is all the same: whoever gets it may have no such component.
+    const auto still = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+    CHECK(still && projectbuild::WriteTheme(*still, box.dir + L"\\still.altheme", false, cancel, &page.why));
 }

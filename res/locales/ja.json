@@ -2192,6 +2192,7 @@
   "project.refused.unreadable": "編集中の壁紙を読み取れませんでした。",
   "project.refused.value": "この値はここでは使用できません。",
   "project.refused.video_memory": "すべての画像とマスクで使用できるビデオ メモリは合計 {n} MB までです。",
+  "project.refused.link": "プロジェクト フォルダー内の「{name}」はリンクです。ファイルまたはフォルダー自体に置き換えてから、もう一度お試しください。",
   "project.shapes_lost": "作り直したメッシュでは次のシェイプを保持できません：{names}",
   "psd.mode.bitmap": "モノクロ 2 階調",
   "psd.mode.cmyk": "CMYK カラー",

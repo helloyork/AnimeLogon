@@ -2192,6 +2192,7 @@
   "project.refused.unreadable": "無法讀取正在編輯的桌布。",
   "project.refused.value": "此處無法使用該值。",
   "project.refused.video_memory": "所有圖片和遮罩合計最多佔用 {n} MB 顯示記憶體。",
+  "project.refused.link": "專案資料夾中的「{name}」是連結。請將其替換為檔案或資料夾本身，然後再試一次。",
   "project.shapes_lost": "重建後的網格無法保留以下形狀：{names}",
   "psd.mode.bitmap": "點陣圖",
   "psd.mode.cmyk": "CMYK 色彩",

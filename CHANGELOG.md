@@ -24,6 +24,7 @@ Changes merged into the develop branch for the next release.
 - A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
 - Applying a project's components to other themes is refused, with a message, when the project contains components or files that are not installed. Before, those themes showed no components on the lock screen.
 - A project whose pictures and masks take more than 1024 MB of video memory can be opened and made smaller; its wallpaper is not shown in the Editor until they fit.
+- Exporting, building or publishing a project is refused when one of its files is a link to a file elsewhere, and the message names it. An exported theme is read back before it replaces an existing file, so exporting takes longer.
 
 ## 1.5.0
 

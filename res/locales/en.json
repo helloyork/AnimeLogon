@@ -2192,6 +2192,7 @@
   "project.refused.unreadable": "The wallpaper being edited couldn't be read.",
   "project.refused.value": "This value can't be used here.",
   "project.refused.video_memory": "All pictures and masks together can take at most {n} MB of video memory.",
+  "project.refused.link": "\"{name}\" in the project folder is a link. Replace it with the file or folder itself, then try again.",
   "project.shapes_lost": "The rebuilt mesh can’t keep these shapes: {names}",
   "psd.mode.bitmap": "Bitmap",
   "psd.mode.cmyk": "CMYK Color",
