@@ -1,8 +1,10 @@
 // Which themes of this computer's library were built from which project, as this person's Editor built them:
 // %LOCALAPPDATA%\AnimeLogon\built.ini, or the sandbox's own (paths.h). A project's folder says it too
-// (projectfolder.h Info::built), but a folder may come from somebody else, who can write there what they like: only what
-// is here as well is ever replaced, removed or taken for the project's when it is built or published. The settings
-// app's own file, not a public format.
+// (projectfolder.h Info::built), but a folder may come from somebody else, who can write there what they like. So of the
+// themes a folder names, only those that are here under the id the folder has are replaced or removed when it is built,
+// or lend it their Workshop item when it is published. The id is the folder's word too: Projects::Open gives it another
+// where it is that of an installed theme or of another project known here, but a folder with the id of a project whose
+// own folder cannot be read then passes for that one. The settings app's own file, not a public format.
 #pragma once
 
 #include <functional>
