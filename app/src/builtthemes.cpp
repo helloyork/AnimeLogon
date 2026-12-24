@@ -8,7 +8,10 @@
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+
+#include "projectfolder.h"
 
 using namespace animelogon;
 
@@ -71,9 +74,10 @@ std::wstring Format(const Record &record) {
 std::wstring Path() { return paths::UserDataDir() + L"\\built.ini"; }
 
 namespace {
-// False when the file is there and cannot be read. One that is not there is an empty record.
-bool Read(Record *out) {
+// False when the file is there and cannot be read. One that is not there is an empty record, and `none`.
+bool Read(Record *out, bool *none = nullptr) {
     *out = {};
+    if (none) *none = false;
     std::vector<uint8_t> bytes;
     if (secure::ReadFileBytes(Path(), &bytes, kMaxBytes)) {
         *out = Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
@@ -81,7 +85,10 @@ bool Read(Record *out) {
     }
     if (GetFileAttributesW(Path().c_str()) == INVALID_FILE_ATTRIBUTES) {
         const DWORD e = GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return true;
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {
+            if (none) *none = true;
+            return true;
+        }
     }
     ALOG(L"project: %s could not be read", Path().c_str());
     return false;
@@ -101,6 +108,23 @@ bool Save(const Record &record) {
     return false;
 }
 }  // namespace
+
+void FillOnce(const std::vector<std::wstring> &folders) {
+    Record r;
+    bool none = false;
+    if (!Read(&r, &none) || !none) return;
+    std::vector<project::Info> projects;
+    for (const std::wstring &dir : folders)
+        if (project::Info info; project::ReadInfo(dir, &info)) projects.push_back(std::move(info));
+    for (const project::Info &p : projects) {
+        if (ThemeExists(p.id) || std::count_if(projects.begin(), projects.end(), [&](const project::Info &o) { return o.id == p.id; }) != 1) continue;
+        for (const std::wstring &old : p.old)
+            if (ThemeExists(old)) r.Add(p.id, old);
+        if (ThemeExists(p.built)) r.Add(p.id, p.built);
+    }
+    ALOG(L"project: %zu of %zu projects opened before were built here", r.themes.size(), projects.size());
+    if (!Save(r)) ALOG(L"project: %s could not be written", Path().c_str());
+}
 
 Record Load() {
     Record r;

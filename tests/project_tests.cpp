@@ -1312,6 +1312,57 @@ TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
     CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{page.projects.id(), {last}}}));
 }
 
+// Projects opened here before there was a record are taken at their word once: when the next one is opened.
+TEST(BuiltThemesAreFilledOnceFromTheProjectsOpenedBefore) {
+    const Box box;
+    Page page;
+    const auto make = [&](const std::wstring &name) {
+        return page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\" + name), Projects::Plain(), name, &page.why));
+    };
+    const std::wstring path = builtthemes::Path();
+    // Nobody had any project: a record all the same.
+    CHECK(make(L"one") && !Bytes(path).empty() && builtthemes::Load().themes.empty());
+    std::wstring built, next;
+    CHECK(page.Build(&built) == Outcome::Done);
+    const std::wstring id = page.projects.id(), one = page.projects.folder()->dir();
+    page.Close();
+    // Those that give nothing: one that shares its id with another folder, one with a theme's id, one of a theme that is
+    // not there, and one whose folder cannot be read.
+    const auto say = [&](const std::wstring &name, const std::wstring &as, const std::wstring &theme) {
+        project::Info info;
+        CHECK(project::ReadInfo(box.dir + L"\\" + name, &info));
+        info.id = as;
+        info.built = theme;
+        const std::string text = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(box.dir + L"\\" + name + L"\\project.ini", text.data(), text.size()));
+    };
+    for (const wchar_t *name : {L"two", L"three", L"four", L"five", L"six"}) CHECK(make(name));
+    page.Close();
+    say(L"two", L"00000000000000e2", kTheme);
+    say(L"three", L"00000000000000e2", kTheme);
+    say(L"four", kTheme, kTheme);
+    say(L"five", L"00000000000000e5", L"00000000000000e6");
+    CHECK(DeleteFileW((box.dir + L"\\six\\project.ini").c_str()));
+
+    // As before the update. Somebody else's folder, opened first of all after it, is not among them.
+    const std::wstring gift = box.dir + L"\\gift";
+    fs::copy(one, gift, fs::copy_options::recursive);
+    say(L"gift", L"00000000000000e7", kTheme);
+    CHECK(DeleteFileW(path.c_str()) && page.Open(gift));
+    CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{id, {built}}}));
+    CHECK(page.Open(one) && page.Build(&next) == Outcome::Done);
+    theme::Theme t;
+    CHECK(!LoadTheme(built, &t, nullptr) && LoadTheme(next, &t, nullptr) && LoadTheme(kTheme, &t, nullptr));
+    page.Close();
+
+    // One that is there is never filled again, empty or not to be read.
+    for (const std::string &text : {std::string("; nothing\r\n"), std::string(builtthemes::kMaxBytes + 1, ' ')}) {
+        CHECK(scratch::WriteFileBytes(path, text.data(), text.size()) && page.Open(one));
+        CHECK(Bytes(path) == text && builtthemes::Load().themes.empty());
+        page.Close();
+    }
+}
+
 // Another window builds a project while this one waits for permission to remove a theme: what it records is kept.
 TEST(ProjectBuiltWhileAnotherWindowBuilds) {
     const Box box;

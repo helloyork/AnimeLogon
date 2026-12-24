@@ -33,6 +33,11 @@ Record Parse(std::wstring_view text);
 std::wstring Format(const Record &record);
 
 std::wstring Path();
+// Where there is no file yet, writes one of what the projects in `folders` say they were built as: those this person
+// opened here before the file was kept, whose word is taken this once. Only themes the library has are taken, and nothing
+// from a project with an installed theme's id, or with an id that another folder has too. Written even when that is
+// nothing, so that it is done once; a file that is there is left as it is, whether or not it can be read.
+void FillOnce(const std::vector<std::wstring> &folders);
 // Empty when there is none, or it cannot be read or is larger than kMaxBytes.
 Record Load();
 // Makes `change` in the file as it is now, not as it was when it was last loaded: another window may have built a

@@ -14,6 +14,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 
+#include "builtthemes.h"
 #include "projectbuild.h"
 #include "scratch.h"
 
@@ -396,6 +397,8 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
         return Refuse("project.refused.none", why);
     }
     const std::vector<std::wstring> known = Known();
+    // Before this folder is one of them.
+    builtthemes::FillOnce(known);
     const bool copy = std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
         project::Info other;
         return project::ReadInfo(d, &other) && other.id == f->info().id && !SameFolder(d, dir);
