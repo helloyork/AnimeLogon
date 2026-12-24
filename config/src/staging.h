@@ -42,7 +42,7 @@ struct Result {
 
 using Progress = std::function<void(double)>;
 
-// What `work` gives, or, when there is not the memory to finish it, a result that says so: what a file decodes to is
+// What `work` gives, or, when there is not the memory to finish it or to start a thread for it, a result that says so: what a file decodes to is
 // its author's to choose, and an import that has no room for it is one that failed, not the end of the program. What
 // it staged until then is the caller's to remove with the import directory, as after any other failure.
 Result Guarded(const std::function<Result()> &work);

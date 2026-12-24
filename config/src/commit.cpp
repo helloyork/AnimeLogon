@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mutex>
 #include <new>
+#include <system_error>
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
@@ -300,8 +301,10 @@ int Contained(const std::function<int()> &helper) {
         return helper();
     } catch (const std::bad_alloc &) {
         ALOG(L"commit: there is not the memory to finish -- this helper leaves");
-        return kFailed;
+    } catch (const std::system_error &e) {
+        ALOG(L"commit: a thread cannot be started (%s) -- this helper leaves", FromUtf8(e.what()).c_str());
     }
+    return kFailed;
 }
 
 int Run(const std::vector<std::wstring> &args) {

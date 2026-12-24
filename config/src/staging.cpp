@@ -12,6 +12,7 @@
 #include <map>
 #include <new>
 #include <set>
+#include <system_error>
 #include <vector>
 
 #include "animelogon/alc.h"
@@ -73,8 +74,11 @@ Result Guarded(const std::function<Result()> &work) {
         return work();
     } catch (const std::bad_alloc &) {
         ALOG(L"import: there is not the memory to finish");
-        return Error(animelogon::i18n::Tr("error.memory"));
+    } catch (const std::system_error &e) {
+        // What a thread that cannot be started throws, for want of memory as a rule.
+        ALOG(L"import: a thread cannot be started: %s", animelogon::FromUtf8(e.what()).c_str());
     }
+    return Error(animelogon::i18n::Tr("error.memory"));
 }
 
 // An import stopped from the busy bar, which shows nothing of what it had staged.

@@ -87,7 +87,7 @@ int Execute(const Command &command, const store::Target &target);
 // serving: what a command had written by then is not taken back, as it is when the command itself fails, so it
 // goes on with nothing more. The window starts another helper for the next change, on a prompt of its own.
 int Run(const std::vector<std::wstring> &args);
-// What `helper` gives, or kFailed and a line in the log when there is not the memory for it: what Run ends on.
+// What `helper` gives, or kFailed and a line in the log when there is not the memory for it, or for a thread of it: what Run ends on.
 int Contained(const std::function<int()> &helper);
 
 // One command line, as the arguments after the program name (`args` of RunElevated), parsed and

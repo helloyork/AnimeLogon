@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <new>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -266,8 +268,14 @@ TEST(PackageComponentsAreHeldToATotal) {
 // that asked.
 TEST(ImportWithoutTheMemoryForItFails) {
     const auto out = []() -> staging::Result { throw std::bad_alloc(); };
-    const staging::Result r = staging::Guarded(out);
-    CHECK(!r.ok && r.error == i18n::Tr("error.memory"));
+    // What std::thread throws when Windows has no memory for another thread.
+    const auto noThread = []() -> staging::Result { throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again)); };
+    for (const std::function<staging::Result()> &work : {std::function<staging::Result()>(out), std::function<staging::Result()>(noThread)}) {
+        const staging::Result r = staging::Guarded(work);
+        CHECK(!r.ok && r.error == i18n::Tr("error.memory"));
+    }
+    CHECK(commit::Contained([]() -> int { throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again)); }) ==
+          commit::kFailed);
     const staging::Result fine = staging::Guarded([] {
         staging::Result made;
         made.ok = true;
