@@ -1072,8 +1072,13 @@ static bool DriveThere(wchar_t letter) {
         DWORD size = ARRAYSIZE(share);
         if (WNetGetConnectionW(name, share, &size) == ERROR_CONNECTION_UNAVAIL) return false;
     }
+    // A card reader without a card is no reason for Windows to ask for one.
+    DWORD mode = 0;
+    const BOOL quiet = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mode);
     // Somebody may be let into a folder there and not see its root.
-    return GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+    const bool there = GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+    if (quiet) SetThreadErrorMode(mode, nullptr);
+    return there;
 }
 
 std::vector<Projects::Listed> Projects::ReadList() {
