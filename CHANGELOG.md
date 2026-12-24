@@ -19,7 +19,8 @@ Changes merged into the develop branch for the next release.
 - Building a project in the Editor that brings components not in the library now shows what they are allowed to do before installing them, as importing a theme does.
 - When the window's page is loaded again while it asks for component permissions, or whether to install a plugin, the question comes back. Before, imports, exports and builds were refused until the window was closed.
 - Building a project in the Editor now replaces only a theme built on this computer from that project. Projects opened on this computer before this update build as before. For one that was not, for example one copied from another computer or kept on a drive that is not connected, the theme it names from an earlier build stays in the library, as it is, beside the new one.
-- Publishing a project selects the Workshop item to update only when that item was published on this computer from that project or a theme built from it. Otherwise, for example the first time after a project is moved to another computer, you choose between that item and a new one.
+- When the theme a project was last built as was built in another folder, for example before the project was moved, building it asks whether to replace that theme or keep both.
+- Publishing a project selects the Workshop item to update only when that item was published on this computer from that project, in the folder it is in now, or from a theme built from it there. Otherwise, for example the first time after a project is moved, you choose between that item and a new one.
 - A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
 
 ## 1.5.0

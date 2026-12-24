@@ -154,43 +154,92 @@ TEST(ProjectWithAnInstalledThemesIdIsAnother) {
 
 // Which item a project is published over is what this computer knows, not what its folder says.
 TEST(ProjectsItemIsTheOnePublishedFromItHere) {
-    const std::wstring id = L"00000000000000c1", theme = L"00000000000000c2", other = L"00000000000000c3";
+    const std::wstring id = L"00000000000000c1", theme = L"00000000000000c2", other = L"00000000000000c3", here = L"D:\\here", away = L"E:\\away";
     project::Info info;
     info.id = info.itemOf = id;
     info.item = L"700";
-    info.built = theme;
     sw::Records records;
     builtthemes::Record built;
     const auto is = [&](const wchar_t *item, bool copied) {
-        const wp::ProjectItem i = wp::ItemOfProject(info, records, built);
-        return i.item == item && i.copied == copied;
+        const wp::ProjectItem i = wp::ItemOfProject(info, here, records, built);
+        return i.item == item && i.copied == copied && (item == std::wstring() || wp::PublishedFrom(info, here, item, records, built) == !copied);
     };
     // Its folder alone says so: moved to another computer, or prepared by somebody.
-    CHECK(is(L"700", true) && !wp::PublishedFrom(info, L"700", records, built));
+    CHECK(is(L"700", true));
     // Another theme's item, or another kind's.
     records.published[L"700"] = {other, 1, sw::Kind::Theme};
-    CHECK(is(L"700", true) && !wp::PublishedFrom(info, L"700", records, built));
+    CHECK(is(L"700", true));
     records.published[L"700"] = {id, 1, sw::Kind::Component};
     CHECK(is(L"700", true));
-    // Published from the project here, or as the theme built from it here.
+    // Published from a project of its id, but nobody knows where, or somewhere else: whether its folder names it or not.
     records.published[L"700"] = {id, 1, sw::Kind::Theme};
-    CHECK(is(L"700", false) && wp::PublishedFrom(info, L"700", records, built));
-    records.published[L"700"] = {theme, 1, sw::Kind::Theme};
     CHECK(is(L"700", true));
-    built.Add(id, theme);
-    CHECK(is(L"700", false) && wp::PublishedFrom(info, L"700", records, built));
+    built.Publish(id, L"700", away);
+    CHECK(is(L"700", true));
+    info.item = info.itemOf = L"";
+    CHECK(is(L"700", true));
+    // Published from it here, as after a first upload that failed.
+    built.Publish(id, L"700", here);
+    CHECK(is(L"700", false));
     // What is known here goes before what the folder says.
     info.item = L"800";
-    CHECK(is(L"700", false) && !wp::PublishedFrom(info, L"800", records, built));
-    // A first upload that failed, which the folder does not name; and none at all.
+    info.itemOf = id;
+    CHECK(is(L"700", false) && !wp::PublishedFrom(info, here, L"800", records, built));
+
+    // Published as the theme built from it, here or elsewhere.
+    built.items.clear();
     info.item = info.itemOf = L"";
-    CHECK(is(L"700", false));
-    records.published.clear();
+    records.published[L"700"] = {theme, 1, sw::Kind::Theme};
     CHECK(is(L"", false));
-    // A copy names the first one's.
-    info.item = L"700";
-    info.itemOf = other;
+    built.Add(id, theme, away);
     CHECK(is(L"700", true));
+    built.Add(id, theme, here);
+    CHECK(is(L"700", false));
+    // A copy names the first one's; and with nothing known there is none.
+    info.id = other;
+    info.item = L"700";
+    info.itemOf = id;
+    CHECK(is(L"700", true));
+    info.item.clear();
+    CHECK(is(L"", false));
+
+    // Built again, its items are the new theme's, but not those published from a project of its id elsewhere.
+    const std::wstring next = L"00000000000000c4";
+    records.published = {{L"700", {theme, 1, sw::Kind::Theme}}, {L"701", {id, 1, sw::Kind::Theme}}, {L"702", {id, 1, sw::Kind::Theme}}};
+    built = {};
+    built.Publish(id, L"701", away);
+    built.Publish(id, L"702", here);
+    CHECK(wp::MoveItems(id, here, theme, next, built, &records));
+    CHECK(records.published[L"700"].id == next && records.published[L"701"].id == id && records.published[L"702"].id == next);
+    CHECK(!wp::MoveItems(id, here, L"", next, built, &records));
+}
+
+// Those published before there was a record are taken from workshop.ini, for the projects opened here before.
+TEST(ProjectsItemsAreFilledOnce) {
+    const Box box;
+    Page page;
+    const std::wstring dir = box.dir + L"\\one";
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(dir), Projects::Plain(), L"One", &page.why)));
+    std::wstring theme;
+    CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done);
+    project::Info info = page.projects.folder()->info();
+    info.item = L"701";
+    info.itemOf = info.id;
+    CHECK(page.projects.folder()->Change(info));
+    page.Close();
+    sw::Records records;
+    records.published = {{L"700", {info.id, 1, sw::Kind::Theme}}, {L"701", {theme, 1, sw::Kind::Theme}}, {L"702", {kTheme, 1, sw::Kind::Theme}}};
+    CHECK(sw::SaveRecords(sw::RecordsPath(), records) && DeleteFileW(builtthemes::Path().c_str()) && page.Open(dir));
+    const builtthemes::Record built = builtthemes::Load();
+    const std::wstring here = builtthemes::RealFolder(dir);
+    CHECK(built.items.size() == 2 && built.PublishedIn(info.id, L"700", here) && built.PublishedIn(info.id, L"701", here) && built.BuiltIn(info.id, theme, here));
+    // A project moved, and said to be: what was published from it is its own again.
+    page.Close();
+    const std::wstring moved = box.dir + L"\\moved";
+    fs::rename(dir, moved);
+    CHECK(page.Open(moved) && wp::ItemOfProject(info, builtthemes::RealFolder(moved), records, builtthemes::Load()).copied);
+    CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done && page.questions.size() == 1);
+    CHECK(!wp::ItemOfProject(page.projects.folder()->info(), builtthemes::RealFolder(moved), records, builtthemes::Load()).copied);
 }
 
 // Any number of projects opened since, the first one is still known.

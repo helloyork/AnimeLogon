@@ -91,13 +91,18 @@ enum class Outcome {
 struct Window {
     std::function<int(const std::wstring &)> elevated;  // commit::RunElevated
     std::function<bool()> save;                         // the library, as the window saves it
+    std::wstring replaces;  // what FromAnotherFolder said, once the person agreed to its being replaced
 };
+// The theme that building the project in `dir` again would replace, when that was built from a project of its id in another
+// folder: from where this one was before it was moved, or from one it only passes for. The person is asked about it
+// first. Empty when there is none.
+std::wstring FromAnotherFolder(const std::wstring &dir);
 // Puts what Stage left in `dir` into the library as the theme `folder`, writable, is built as, and
 // `theme` (optional) receives its id. Where the theme built before was on the logon screen, in the theme
 // list or on a display, the new one is, with what the person adjusted on it; the old one goes, with what
 // only it used. Unless it is Done, the library, settings.ini and the project are as they were.
 // The theme built before is the one the folder names, but only when it was built from this project on this computer
-// (builtthemes.h): any other theme it names is left alone, and named no more. `replaced` (optional) receives its id,
+// (builtthemes.h), in the folder it is in now or with Window::replaces: any other theme it names is left alone, and named no more. `replaced` (optional) receives its id,
 // empty when there was none, and whether or not it is still in the library.
 Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme = nullptr,
                std::wstring *replaced = nullptr);

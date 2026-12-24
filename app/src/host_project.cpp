@@ -53,6 +53,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 
+#include "builtthemes.h"
 #include "commit.h"
 #include "examples.h"
 #include "importable.h"
@@ -483,6 +484,8 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
     }
     const std::wstring name = projectTaken_->info.name;
     buildAsks_.clear();
+    buildReplaces_.clear();
+    buildReplaceAsked_ = false;
     ProjectWork(op, i18n::Tr("busy.packing", {{L"name", name}}), seq, [this, path, pictures](const staging::Progress &progress) {
         staging::Result r;
         if (path.empty()) {
@@ -509,6 +512,20 @@ void Host::ProjectDone() {
         Busy(L"", 0);
         ALOG(L"project: what its components can do waits to be confirmed");
         return;
+    }
+    if (projectOp_ == L"projectBuild" && projectResult_.ok && !cancel_ && !std::exchange(buildReplaceAsked_, true)) {
+        theme::Theme t;
+        pendingReplace_ = projectbuild::FromAnotherFolder(projectTaken_->folder->dir());
+        if (!pendingReplace_.empty() && LoadTheme(pendingReplace_, &t, nullptr)) {
+            // Waits as the question before it does; ConfirmReplace comes back here.
+            asking_ = {};
+            asking_.BeginObject().Member(L"type", L"replaceTheme").Member(L"name", t.name).EndObject();
+            Send(asking_);
+            Busy(L"", 0);
+            ALOG(L"project: whether it replaces theme %s, built in another folder, waits to be answered", pendingReplace_.c_str());
+            return;
+        }
+        pendingReplace_.clear();
     }
     importing_ = false;
     Busy(L"", 0);
@@ -544,6 +561,7 @@ void Host::ProjectDone() {
         projectbuild::Window window;
         window.elevated = [this](const std::wstring &args) { return SandboxDeclines() ? (int)commit::kDeclined : commit::RunElevated(hwnd_, args); };
         window.save = [this] { return Save(); };
+        window.replaces = buildReplaces_;
         std::wstring theme, old;  // `old`: the theme it takes the place of
         const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme, &old) : projectbuild::Outcome::Failed;
         ok = outcome == projectbuild::Outcome::Done;
@@ -552,8 +570,8 @@ void Host::ProjectDone() {
             // The Workshop item the theme was published as is the new one's, as when a theme is renamed. So is
             // the project's own, published while the library had no theme of it.
             steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-            const bool moved = records.Move(steam_workshop::Kind::Theme, projectTaken_->info.id, theme);
-            if (((!old.empty() && records.Move(steam_workshop::Kind::Theme, old, theme)) || moved) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+            if (workshop_publish::MoveItems(folder->info().id, builtthemes::RealFolder(folder->dir()), old, theme, builtthemes::Load(), &records) &&
+                !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
                 ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
         }
         pictures_.Forget();
@@ -565,6 +583,14 @@ void Host::ProjectDone() {
     projectDir_.clear();
     SendProject();
     AnswerProject(op, projectSeq_, ok, why, {});
+}
+
+void Host::ConfirmReplace(bool accepted) {
+    if (pendingReplace_.empty()) return;
+    asking_ = {};
+    if (accepted) buildReplaces_ = pendingReplace_;
+    pendingReplace_.clear();
+    ProjectDone();
 }
 
 void Host::StopProject() {

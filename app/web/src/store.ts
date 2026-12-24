@@ -47,6 +47,7 @@ export type Dialog = { id: number } & (
   | { kind: 'import' }  // what to import
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
+  | { kind: 'replaceTheme'; name: string }  // whether a theme built in another folder is replaced by the one being built
   | { kind: 'export'; theme: string; pictures: number; fonts: boolean }  // whether a theme's or the project's pictures are exported with it, and a theme's fonts beside it
   // A theme or component of the person's, to the Steam Workshop, or with '' an item's details; `form` and
   // `error` after an upload that failed.
@@ -1002,6 +1003,7 @@ function receive(m: FromNative) {
     }
     case 'pluginWarning': openOnlyDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openOnlyDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'replaceTheme': openOnlyDialog({ kind: 'replaceTheme', name: m.name }); break;
     case 'export': openDialog({ kind: 'export', theme: m.theme, pictures: m.pictures, fonts: m.fonts }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;

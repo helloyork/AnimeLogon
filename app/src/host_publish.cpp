@@ -198,7 +198,7 @@ void Host::OpenPublishProject() {
     publishTaken_ = projectbuild::Take(*projects_.folder(), projects_.now(), library_.settings());
     if (!publishTaken_) return ClosePublish(), Problem(i18n::Tr("project.refused.none"));
     const workshop_publish::ProjectItem own =
-        workshop_publish::ItemOfProject(info, steam_workshop::LoadRecords(steam_workshop::RecordsPath()), builtthemes::Load());
+        workshop_publish::ItemOfProject(info, builtthemes::RealFolder(publishProject_), steam_workshop::LoadRecords(steam_workshop::RecordsPath()), builtthemes::Load());
     json::Writer w;
     w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", info.id);
     w.Member(L"name", publishName_).Member(L"pictures", (int)library_.PicturesKept(info.id)).Member(L"description", L"");
@@ -282,10 +282,11 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
             const bool here = made != records.published.end() && made->second.kind == kind && made->second.id != projects_.id() &&
                               (kind == steam_workshop::Kind::Component ? Component(made->second.id) != nullptr : library_.Entry(made->second.id) != nullptr);
             w.Member(L"kind", workshop_item::NameOf(kind)).Member(L"source", here ? made->second.id : std::wstring());
-            // The project it was published from, where that was last opened: not one whose folder alone says so.
+            // The project it was published from, in the folder it was in then: not one that only says so, or has its id.
             const auto from = std::find_if(projects.begin(), projects.end(), [&](const auto &p) {
-                return kind == steam_workshop::Kind::Theme && workshop_publish::PublishedFrom(p.second, item[L"id"].Str(), records, built) &&
-                       (made->second.id == p.second.id || (p.second.OwnItem() && p.second.item == item[L"id"].Str()));
+                const auto of = built.items.find(item[L"id"].Str());
+                return kind == steam_workshop::Kind::Theme && made != records.published.end() && of != built.items.end() &&
+                       of->second.project == p.second.id && builtthemes::SameFolder(of->second.folder, builtthemes::RealFolder(p.first));
             });
             w.Member(L"project", from == projects.end() ? std::wstring() : from->first).EndObject();
         }
@@ -552,13 +553,20 @@ void Host::PublishItem(const std::wstring &item) {
     // An item whose details were changed stays that of the theme or component it was.
     if (publishId_.empty()) return;
     std::wstring id = publishId_;
+    const std::wstring folder = publishProject_.empty() ? std::wstring() : builtthemes::RealFolder(publishProject_);
     if (project::Info info; !publishProject_.empty() && project::ReadInfo(publishProject_, &info) && library_.Entry(info.built) &&
-        builtthemes::Load().Has(publishId_, info.built))
+        builtthemes::Load().BuiltIn(publishId_, info.built, folder))
         id = info.built;
     steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     records.published[item] = {id, (long long)std::time(nullptr), publishKind_};
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
         ALOG(L"publish: %s could not be written", steam_workshop::RecordsPath().c_str());
+    // It is the project's from now on, wherever that was before; or no project's, published as another theme of the library.
+    builtthemes::Change([&](builtthemes::Record *r) {
+        const auto was = r->items.find(item);
+        if (!publishProject_.empty()) r->Publish(publishId_, item, folder);
+        else if (was != r->items.end() && !r->Has(was->second.project, id)) r->items.erase(was);
+    });
 }
 
 void Host::ProjectPublished(const std::wstring &item) {

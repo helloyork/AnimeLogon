@@ -772,6 +772,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"capabilities") {
         // What the components coming in can do: confirmed, or not.
         ConfirmCapabilities(m[L"accept"].Bool());
+    } else if (op == L"replaceTheme") {
+        // Whether a project's theme takes the place of the one built in another folder.
+        ConfirmReplace(m[L"accept"].Bool());
     } else if (op == L"removePlugin") {
         RemovePlugin(m[L"id"].Str());
     } else if (op == L"pluginLog") {

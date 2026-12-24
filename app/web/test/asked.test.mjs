@@ -36,6 +36,13 @@ test('a later question is the only one that can be answered', () => {
   assert.deepEqual(getState().dialogs.map(d => d.components[0].name), ['Weather']);
 });
 
+test('whether a theme is replaced is asked once, of the theme last named', () => {
+  say({ type: 'replaceTheme', name: 'Harbour' });
+  say({ type: 'replaceTheme', name: 'Quay' });
+  assert.deepEqual(getState().dialogs.filter(d => d.kind === 'replaceTheme').map(d => d.name), ['Quay']);
+  getState().dialogs = getState().dialogs.filter(d => d.kind !== 'replaceTheme');
+});
+
 test('dialogs of other kinds stay', () => {
   say({ type: 'pluginWarning', plugins: [] });
   say({ type: 'pluginWarning', plugins: [] });

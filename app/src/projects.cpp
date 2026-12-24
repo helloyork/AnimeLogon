@@ -399,7 +399,11 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     const std::vector<std::wstring> known = Known();
     // Before this folder is one of them.
     builtthemes::FillOnce(known);
-    const bool copy = std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
+    // The one things here were built or published from is the original, though a copy was opened while it could not be read.
+    const builtthemes::Record built = builtthemes::Load();
+    const auto home = built.homes.find(f->info().id);
+    const bool original = home != built.homes.end() && builtthemes::SameFolder(home->second, builtthemes::RealFolder(dir));
+    const bool copy = !original && std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
         project::Info other;
         return project::ReadInfo(d, &other) && other.id == f->info().id && !SameFolder(d, dir);
     });
@@ -1011,13 +1015,14 @@ static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.tx
 std::vector<std::wstring> Projects::Recent() {
     std::vector<std::wstring> dirs;
     for (Listed &p : ReadList())
-        if (p.listed && dirs.size() < kMostRecent) dirs.push_back(std::move(p.dir));
+        if (p.there && p.listed && dirs.size() < kMostRecent) dirs.push_back(std::move(p.dir));
     return dirs;
 }
 
 std::vector<std::wstring> Projects::Known() {
     std::vector<std::wstring> dirs;
-    for (Listed &p : ReadList()) dirs.push_back(std::move(p.dir));
+    for (Listed &p : ReadList())
+        if (p.there) dirs.push_back(std::move(p.dir));
     return dirs;
 }
 
@@ -1031,8 +1036,8 @@ std::vector<Projects::Listed> Projects::ReadList() {
         if (!listed) line.remove_prefix(1);
         const std::wstring dir(line);
         project::Info info;
-        // One that has been moved or deleted is not listed; it comes back if it does.
-        if (paths::IsPlainAbsolute(dir) && project::ReadInfo(dir, &info)) list.push_back({dir, listed});
+        // One that has been moved or deleted, or is on a drive that is not there, is kept: it comes back if that does.
+        if (paths::IsPlainAbsolute(dir)) list.push_back({dir, listed, project::ReadInfo(dir, &info)});
         at = end + 1;
     }
     return list;
@@ -1042,7 +1047,11 @@ void Projects::Remember(const std::wstring &dir) {
     std::vector<Listed> list = ReadList();
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Listed &p) { return SamePath(p.dir, dir); }), list.end());
     list.insert(list.begin(), {dir, true});
-    if (list.size() > kMostKnown) list.resize(kMostKnown);
+    // Those that are not there go first, the longest ago opened first.
+    while (list.size() > kMostKnown) {
+        const auto gone = std::find_if(list.rbegin(), list.rend(), [](const Listed &p) { return !p.there; });
+        list.erase(gone == list.rend() ? std::prev(list.end()) : std::prev(gone.base()));
+    }
     WriteList(list);
 }
 

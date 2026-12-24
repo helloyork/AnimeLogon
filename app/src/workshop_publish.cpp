@@ -85,19 +85,39 @@ bool Parse(const json::Value &m, steam_workshop::Kind kind, bool rated, Form *ou
 
 }  // namespace
 
-bool PublishedFrom(const project::Info &project, const std::wstring &item, const steam_workshop::Records &records, const builtthemes::Record &built) {
+bool PublishedFrom(const project::Info &project, const std::wstring &folder, const std::wstring &item, const steam_workshop::Records &records,
+                   const builtthemes::Record &built) {
     const auto it = records.published.find(item);
     return it != records.published.end() && it->second.kind == steam_workshop::Kind::Theme &&
-           (it->second.id == project.id || built.Has(project.id, it->second.id));
+           (built.PublishedIn(project.id, item, folder) || built.BuiltIn(project.id, it->second.id, folder));
 }
 
-ProjectItem ItemOfProject(const project::Info &project, const steam_workshop::Records &records, const builtthemes::Record &built) {
-    if (project.OwnItem() && PublishedFrom(project, project.item, records, built)) return {project.item};
-    // One whose first upload failed is in no folder yet.
-    std::wstring item = records.ItemOf(steam_workshop::Kind::Theme, project.id);
-    if (item.empty() && built.Has(project.id, project.built)) item = records.ItemOf(steam_workshop::Kind::Theme, project.built);
-    if (!item.empty()) return {item};
-    return {project.item, !project.item.empty()};
+ProjectItem ItemOfProject(const project::Info &project, const std::wstring &folder, const steam_workshop::Records &records,
+                          const builtthemes::Record &built) {
+    if (project.OwnItem() && PublishedFrom(project, folder, project.item, records, built)) return {project.item};
+    // Its folder does not name one whose first upload failed, or that was published as the theme from the library.
+    ProjectItem own, asked{project.item, true};
+    long long latest = -1, latestAsked = -1;
+    for (const auto &[item, published] : records.published) {
+        if (published.kind != steam_workshop::Kind::Theme) continue;
+        if (PublishedFrom(project, folder, item, records, built)) {
+            if (published.time > latest) own.item = item, latest = published.time;
+        } else if (project.item.empty() && (published.id == project.id || built.Has(project.id, published.id)) && published.time > latestAsked) {
+            asked.item = item, latestAsked = published.time;
+        }
+    }
+    return !own.item.empty() || asked.item.empty() ? own : asked;
+}
+
+bool MoveItems(const std::wstring &project, const std::wstring &folder, const std::wstring &replaced, const std::wstring &theme,
+               const builtthemes::Record &built, steam_workshop::Records *records) {
+    bool moved = !replaced.empty() && records->Move(steam_workshop::Kind::Theme, replaced, theme);
+    for (auto &[item, published] : records->published)
+        if (published.kind == steam_workshop::Kind::Theme && published.id != theme && built.PublishedIn(project, item, folder)) {
+            published.id = theme;
+            moved = true;
+        }
+    return moved;
 }
 
 bool ParseForm(const json::Value &m, Form *out, steam_workshop::Kind kind) { return m[L"rights"].Bool() && Parse(m, kind, true, out); }

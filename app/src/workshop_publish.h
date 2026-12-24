@@ -38,16 +38,24 @@ struct Form {
     bool pictures = false;    // the pictures the person chose for its components go with it
 };
 
-// Whether `item` was published on this computer from the project: as itself, or as a theme built from it here. Its folder
-// says which item it is too, but a folder may come from somebody else, and anybody can look up an item's id.
-bool PublishedFrom(const project::Info &project, const std::wstring &item, const steam_workshop::Records &records, const builtthemes::Record &built);
-// The item the project is published as again; or with `copied` the one its folder names without that being known here, as
-// the folder of a copy names the first one's, which the person is asked about. Empty when there is neither.
+// Whether `item` was published on this computer from the project while it was in `folder` (builtthemes::RealFolder): as
+// itself, or as a theme built from it there. The project's folder says which item it is too, but it may come from somebody
+// else, with the id of a project of the person's, and anybody can look up an item's id.
+bool PublishedFrom(const project::Info &project, const std::wstring &folder, const std::wstring &item, const steam_workshop::Records &records,
+                   const builtthemes::Record &built);
+// The item the project is published as again; or with `copied` one the person is asked about: that its folder names, as
+// the folder of a copy names the first one's, or one published from a project of its id in another folder. Empty when
+// there is neither.
 struct ProjectItem {
     std::wstring item;
     bool copied = false;
 };
-ProjectItem ItemOfProject(const project::Info &project, const steam_workshop::Records &records, const builtthemes::Record &built);
+ProjectItem ItemOfProject(const project::Info &project, const std::wstring &folder, const steam_workshop::Records &records, const builtthemes::Record &built);
+
+// The project in `folder` was built as `theme`, in place of `replaced` where that is not empty: the items of both are the
+// new theme's. False when there were none.
+bool MoveItems(const std::wstring &project, const std::wstring &folder, const std::wstring &replaced, const std::wstring &theme,
+               const builtthemes::Record &built, steam_workshop::Records *records);
 
 // Reads the dialog's answers from the page's message. False when one is missing or not one the
 // Workshop takes, or when the author did not say that they may share what the theme holds (`rights`).

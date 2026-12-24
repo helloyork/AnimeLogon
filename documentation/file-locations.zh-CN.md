@@ -50,7 +50,7 @@
 | `文档\AnimeLogon\Projects\` | 工程，每个工程一个文件夹；可以选择其他位置。卸载 AnimeLogon 时保留。 |
 | `%LOCALAPPDATA%\AnimeLogon\presets\` | 用户保存的预设。卸载时如果选择删除主题和设置，则在该用户下次登录时一并删除。 |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | 最近打开的工程。 |
-| `%LOCALAPPDATA%\AnimeLogon\built.ini` | 主题库中由各工程构建的主题。再次构建工程时只替换这些主题。 |
+| `%LOCALAPPDATA%\AnimeLogon\built.ini` | 主题库中由各工程生成的主题、由各工程发布的 Steam 创意工坊条目，以及当时工程所在的文件夹。再次生成时只替换这些主题。 |
 
 ## 状态
 

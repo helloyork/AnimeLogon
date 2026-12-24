@@ -109,6 +109,8 @@ struct Page {
     app::Library library{projects};
     std::wstring why;
     std::vector<std::wstring> made, asked;
+    std::vector<std::wstring> questions;  // the themes built in another folder it was asked about replacing, and the answer
+    bool replace = true;
     int answer = -1;  // what the elevated side says instead of doing what it is asked, or -1
     std::function<void()> meanwhile;  // what another window does while the elevated side is at work
 
@@ -161,6 +163,10 @@ struct Page {
                                : commit::RunLine(args, scratch::PlainTarget(paths::DataDir()), commit::AccountsOf(GetCurrentProcess()));
         };
         w.save = [this] { return library.Save(); };
+        if (const std::wstring theme = app::projectbuild::FromAnotherFolder(projects.folder()->dir()); !theme.empty()) {
+            questions.push_back(theme);
+            if (replace) w.replaces = theme;
+        }
         return w;
     }
     app::projectbuild::Outcome Build(std::wstring *theme = nullptr) {

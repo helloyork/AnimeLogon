@@ -192,7 +192,8 @@ public:
     void Write(json::Writer &w, bool dragging = false) const;
 
     // --- projects the person had open, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt, a folder a
-    // line. It has more than are listed, and those taken off the list after a `-`, for a copy to be told by.
+    // line. It has more than are listed, those taken off the list after a `-`, and those that cannot be read for now, for
+    // a copy to be told by.
     static std::vector<std::wstring> Recent();  // those listed
     static std::vector<std::wstring> Known();   // every one that is still where it was
     static void Remember(const std::wstring &dir);
@@ -240,6 +241,7 @@ private:
     struct Listed {
         std::wstring dir;
         bool listed = true;
+        bool there = true;  // it could be read
     };
     static std::vector<Listed> ReadList();
     static void WriteList(const std::vector<Listed> &list);

@@ -331,6 +331,9 @@ private:
     // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
     // of it is installed.
     void ConfirmCapabilities(bool accepted);
+    // The person's answer to whether the theme being built replaces the one built in another folder
+    // (projectbuild::FromAnotherFolder): the building goes on either way, and leaves that one alone unless `accepted`.
+    void ConfirmReplace(bool accepted);
     // A component staged by ImportComponent: installed on one administrator's prompt.
     struct PendingComponent {
         std::wstring dir, name;
@@ -1061,6 +1064,9 @@ private:
     bool pendingThemes_ = false;
     // A project staged to be built waits likewise (ProjectDone), still an import under way; and what is asked about it.
     bool pendingBuild_ = false;
+    // Then for whether it replaces this theme (ConfirmReplace), asked once a building; and the theme, once agreed to.
+    std::wstring pendingReplace_, buildReplaces_;
+    bool buildReplaceAsked_ = false;
     // What the page was asked about the one that waits, or about pendingPlugins_: sent again to a page that says it is
     // ready, which has nothing open. Empty once it is answered.
     json::Writer asking_;

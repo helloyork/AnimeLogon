@@ -460,6 +460,16 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     return r;
 }
 
+std::wstring FromAnotherFolder(const std::wstring &dir) {
+    project::Info info;
+    theme::Theme t;
+    if (!project::ReadInfo(dir, &info) || info.built.empty()) return {};
+    const builtthemes::Record record = builtthemes::Load();
+    return record.Has(info.id, info.built) && !record.BuiltIn(info.id, info.built, builtthemes::RealFolder(dir)) && LoadTheme(info.built, &t, nullptr)
+               ? info.built
+               : std::wstring();
+}
+
 Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme, std::wstring *replaced) {
     std::set<std::wstring> before;
     for (const ThemeEntry &e : library.themes()) before.insert(e.id);
@@ -489,7 +499,10 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     project::Info info = folder.info();
     // What the folder says of themes built before is somebody else's word when the folder came from them.
     const builtthemes::Record record = builtthemes::Load();
-    const auto unknown = [&](const std::wstring &id) { return !record.Has(info.id, id); };
+    const std::wstring here = builtthemes::RealFolder(folder.dir());
+    const auto unknown = [&](const std::wstring &id) {
+        return !record.BuiltIn(info.id, id, here) && !(id == window.replaces && record.Has(info.id, id));
+    };
     if (!info.built.empty() && unknown(info.built)) {
         ALOG(L"project: theme %s was not built from %s here -- it is left alone", info.built.c_str(), info.id.c_str());
         info.built.clear();
@@ -512,7 +525,10 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     if (theme) *theme = made;
     if (replaced) *replaced = previous;
     // Where this fails the theme stays in the library when the project is built again.
-    builtthemes::Change([&](builtthemes::Record *r) { r->Add(info.id, made); });
+    builtthemes::Change([&](builtthemes::Record *r) {
+        if (!previous.empty() && previous == window.replaces) r->Moved(info.id, previous, here);
+        r->Add(info.id, made, here);
+    });
     folder.Change(info);
     ALOG(L"project: %s is theme %s", info.id.c_str(), made.c_str());
     // The one before, and any an earlier building could not remove.

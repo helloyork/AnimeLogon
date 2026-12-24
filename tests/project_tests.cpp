@@ -581,7 +581,8 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     scenegraph::Document d;
     CHECK(page.library.LoadScene(second, &d) && d.nodes[0].effects[0].params == (scenegraph::Attributes{{L"strength", L"0.9"}}));
 
-    // The folder copied elsewhere and the first one gone: the same project, and the same theme from it.
+    // The folder copied elsewhere and the first one gone: the same project, and the same theme from it, once the person
+    // has said so.
     const std::wstring dir = page.projects.folder()->dir(), copy = box.dir + L"\\elsewhere\\copy";
     const std::string last = page.Now();
     page.Close();
@@ -589,7 +590,8 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     fs::copy(dir, copy, fs::copy_options::recursive);
     secure::RemoveTree(dir);
     CHECK(page.Open(copy) && page.Now() == last && Projects::Recent() == std::vector<std::wstring>{copy});
-    CHECK(page.Build() == Outcome::Done && Built(L"Harbour").size() == 1 && Made().size() == 1);
+    CHECK(page.questions.empty() && page.Build() == Outcome::Done && Built(L"Harbour").size() == 1 && Made().size() == 1);
+    CHECK(page.questions == std::vector<std::wstring>{second} && page.Build() == Outcome::Done && page.questions.size() == 1 && Built(L"Harbour").size() == 1);
 
     // Written to a file: what an importer reads, and takes while it takes scenes.
     const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
@@ -1289,7 +1291,8 @@ TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
         else CHECK(Bytes(path) == text);
     }
     // Another program holds it open.
-    const std::string whole = ToUtf8(line + last + L"\r\n00000000000000e2 = " + last + L"\r\n");
+    const std::wstring here = builtthemes::RealFolder(page.projects.folder()->dir());
+    const std::string whole = ToUtf8(line + last + L"\r\n00000000000000e2 = " + last + L"\r\n" + page.projects.id() + L" " + last + L" = " + here + L"\r\n");
     CHECK(scratch::WriteFileBytes(path, whole.data(), whole.size()) && builtthemes::Load().themes.size() == 2);
     const HANDLE held = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(held != INVALID_HANDLE_VALUE);
@@ -1363,6 +1366,78 @@ TEST(BuiltThemesAreFilledOnceFromTheProjectsOpenedBefore) {
     }
 }
 
+// A theme built from the project in another folder is replaced only once the person has said so.
+TEST(ProjectInAnotherFolderAsksBeforeItReplaces) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    std::wstring first, second, third;
+    CHECK(page.Build(&first) == Outcome::Done && page.Build(&first) == Outcome::Done && page.questions.empty());
+    const std::wstring id = page.projects.id(), dir = page.projects.folder()->dir(), away = box.dir + L"\\away", copy = box.dir + L"\\copy";
+    page.Close();
+    // The same folder written another way.
+    std::wstring upper = dir;
+    CharUpperW(upper.data());
+    CHECK(page.Open(upper + L"\\..\\HARBOUR") && page.Build(&first) == Outcome::Done && page.questions.empty());
+    page.Close();
+    CHECK(builtthemes::SameFolder(builtthemes::RealFolder(dir), builtthemes::RealFolder(upper + L"\\")) && !builtthemes::SameFolder(L"", L""));
+
+    // A copy, opened while the original is not there: declined, it is built beside, and is not asked again.
+    fs::copy(dir, copy, fs::copy_options::recursive);
+    fs::rename(dir, away);
+    CHECK(Projects::Recent().empty() && page.Open(copy) && page.projects.id() == id);
+    page.replace = false;
+    theme::Theme t;
+    CHECK(page.Build(&second) == Outcome::Done && page.questions == std::vector<std::wstring>{first} && LoadTheme(first, &t, nullptr));
+    CHECK(page.Build(&second) == Outcome::Done && page.questions.size() == 1 && Built(L"Harbour").size() == 2);
+    page.Close();
+    // The original comes back, where it was: it is the project still, and the copy another one.
+    fs::rename(away, dir);
+    CHECK(page.Open(dir) && page.projects.id() == id && page.Build(&third) == Outcome::Done && page.questions.size() == 1);
+    CHECK(!LoadTheme(first, &t, nullptr) && LoadTheme(second, &t, nullptr));
+    CHECK(page.Open(copy) && page.projects.id() != id);
+    page.Close();
+
+    // Moved for good: asked once.
+    fs::rename(dir, away);
+    CHECK(page.Open(away) && page.projects.id() == id);
+    page.replace = true;
+    const std::wstring was = third;
+    CHECK(page.Build(&third) == Outcome::Done && page.questions == (std::vector<std::wstring>{first, was}) && !LoadTheme(was, &t, nullptr));
+    CHECK(page.Build(&third) == Outcome::Done && page.questions.size() == 2 && LoadTheme(second, &t, nullptr));
+}
+
+// A project that cannot be read for now is not listed, and is known again once it can be.
+TEST(ProjectThatCannotBeReadStaysKnown) {
+    const Box box;
+    Page page;
+    using List = std::vector<std::wstring>;
+    const auto make = [&](const std::wstring &name) {
+        return page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\" + name), Projects::Plain(), name, &page.why));
+    };
+    const std::wstring a = box.dir + L"\\a", b = box.dir + L"\\b", c = box.dir + L"\\c";
+    CHECK(make(L"a"));
+    const std::wstring id = page.projects.id();
+    CHECK(make(L"b"));
+    page.Close();
+    fs::rename(a, box.dir + L"\\away");
+    CHECK(make(L"c") && Projects::Recent() == (List{c, b}) && Projects::Known() == (List{c, b}));
+    page.Close();
+    Projects::Unlist(b);
+    fs::rename(box.dir + L"\\away", a);
+    CHECK(Projects::Recent() == (List{c, a}) && Projects::Known() == (List{c, b, a}));
+    fs::copy(a, box.dir + L"\\copy", fs::copy_options::recursive);
+    CHECK(page.Open(box.dir + L"\\copy") && page.projects.id() != id);
+    page.Close();
+    // Of more than are kept, those that are not there go first.
+    std::string text = Bytes(paths::UserDataDir() + L"\\projects.txt");
+    for (int n = 0; n < 300; ++n) text = ToUtf8(box.dir + L"\\gone" + std::to_wstring(n) + L"\r\n") + text;
+    CHECK(scratch::WriteFileBytes(paths::UserDataDir() + L"\\projects.txt", text.data(), text.size()));
+    CHECK(page.Open(b) && Projects::Known() == (List{b, box.dir + L"\\copy", c, a}));
+    const std::string kept = Bytes(paths::UserDataDir() + L"\\projects.txt");
+    CHECK(std::count(kept.begin(), kept.end(), '\n') == 200);
+}
+
 // Another window builds a project while this one waits for permission to remove a theme: what it records is kept.
 TEST(ProjectBuiltWhileAnotherWindowBuilds) {
     const Box box;
@@ -1394,6 +1469,22 @@ TEST(BuiltThemesAreBounded) {
         for (int k = 0; k < 16; ++k) r.Add(id(2 + i), id(5000 + k));
     CHECK(r.themes.size() == builtthemes::kMaxProjects && ToUtf8(builtthemes::Format(r)).size() < builtthemes::kMaxBytes);
     CHECK(builtthemes::Parse(builtthemes::Format(r)) == r);
+
+    // With folders and items, and no more of them than fit.
+    builtthemes::Record f;
+    const std::wstring folder = L"\\\\?\\Volume{0}\\My = projects\\\x6d77";
+    f.Add(id(1), id(2), folder);
+    f.Add(id(1), id(3));
+    f.Publish(id(1), L"700", folder);
+    f.Publish(id(1), L"seven", folder);
+    CHECK(f.items.size() == 1 && builtthemes::Parse(builtthemes::Format(f)) == f);
+    CHECK(f.BuiltIn(id(1), id(2), folder) && !f.BuiltIn(id(1), id(3), folder) && !f.BuiltIn(id(1), id(3), L"") && !f.BuiltIn(id(1), id(2), folder + L"x"));
+    CHECK(f.PublishedIn(id(1), L"700", folder) && !f.PublishedIn(id(2), L"700", folder));
+    f.Prune([&](const std::wstring &t) { return t == id(3); });
+    CHECK(f.folders.empty() && f.themes.size() == 1);
+    for (int i = 0; i < 1100; ++i) f.Add(id(2 + i), id(5000), folder + std::wstring(1000, L'x')), f.Publish(id(1), std::to_wstring(1000 + i), folder);
+    CHECK(f.items.size() == builtthemes::kMaxItems && f.folders.size() <= builtthemes::kMaxProjects);
+    CHECK(ToUtf8(builtthemes::Format(f)).size() <= builtthemes::kMaxBytes && builtthemes::Parse(builtthemes::Format(f)).themes == f.themes);
 }
 
 // A component's namespace is its own, but the library's own copy of a component is no other: a package that brings the
