@@ -77,6 +77,9 @@ Result Guarded(const std::function<Result()> &work) {
     }
 }
 
+// An import stopped from the busy bar, which shows nothing of what it had staged.
+static Result Stopped() { return Error(animelogon::i18n::Tr("error.cancelled")); }
+
 std::wstring WithDetail(const std::wstring &message, const std::wstring &detail) {
     return detail.empty() ? message : message + L"\n" + animelogon::i18n::Tr("import.error.detail", {{L"why", detail}});
 }
@@ -307,7 +310,8 @@ std::wstring RealPath(const std::wstring &dir) {
 
 // A format 2 component a theme package carries as its own archive, staged into `dir` the way
 // Component stages an .alcomp; defined with that below.
-Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing, format2::Size *size);
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing, format2::Size *size,
+                       const std::atomic<bool> *cancel);
 
 constexpr UINT kFrameWidth = 960;
 
@@ -802,6 +806,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     uint64_t decoded = 0;
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
     for (const std::wstring &file : named) {
+        if (cancel) return Stopped();
         if (theme::IsPackageFormat2Ref(file)) {
             // components\<name>\ for components/<name>.alcomp, holding what --commit-component takes.
             const std::wstring leaf = file.substr(file.find(L'/') + 1);
@@ -815,11 +820,11 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             }
             if (!CreateDirectoryW(sub.c_str(), nullptr)) return Error(animelogon::i18n::Tr("error.temp_file"));
             format2::Size size(limits, decoded);
-            const Result r = PackedFormatTwo(packed, sub, L"", &size);
+            const Result r = PackedFormatTwo(packed, sub, L"", &size, &cancel);
             decoded += size.bytes();
             if (!r.ok) {
                 ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), r.error.c_str());
-                if (size.over() == format2::Over::Package) return r;  // said of the theme, not of this component
+                if (cancel || size.over() == format2::Over::Package) return r;  // said of the theme, not of this component
                 return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", r.error}}));
             }
             continue;
@@ -913,6 +918,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // removed, so that the staging holds only what is committed.
     const bool oneMusicFile = theme::IsPackageMusicRef(t.music);
     for (size_t n = 0; n < musicFiles.size(); ++n) {
+        if (cancel) return Stopped();
         const std::wstring &file = musicFiles[n];
         const std::wstring leaf = file.substr(file.find(L'/') + 1);
         const std::wstring packed = dir + L"\\music-" + leaf;
@@ -932,6 +938,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // greeting's sound chosen in the settings app must be, and shown as the name theme.xml gives it or
     // else as its file is named.
     for (size_t n = 0; n < t.greeting.sounds.size(); ++n) {
+        if (cancel) return Stopped();
         const theme::GreetingSound &s = t.greeting.sounds[n];
         const std::wstring leaf = s.ref.substr(s.ref.find(L'/') + 1);
         const std::wstring packed = dir + L"\\greeting-" + leaf, soundDir = dir + L"\\greeting\\" + std::to_wstring(n + 1);
@@ -947,6 +954,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // The font files, each staged in dir\fonts\<id>\ as a font file chosen for the library is, once
     // it reads as a font of the format its name says and its bytes are what its name says.
     for (const package::Entry *font : reader.Fonts()) {
+        if (cancel) return Stopped();
         std::wstring id, format;
         package::IsFontEntry(font->name, &id, &format);
         const std::wstring shown = FromUtf8(font->name);
@@ -981,6 +989,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     for (const std::wstring &id : carried)  // one no value names is refused below; numbered all the same
         if (!number.count(id)) number.emplace(id, (int)number.size() + 1);
     for (const package::Entry *picture : pictures) {
+        if (cancel) return Stopped();
         std::wstring entryId;
         package::IsPictureEntry(picture->name, &entryId);
         const std::wstring shown = FromUtf8(picture->name);
@@ -1014,6 +1023,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // The layers' shapes, each decoded here and staged in dir\layers\<name>\ as one chosen for the library
     // is, shown as the theme's name with its file's.
     for (const std::wstring &file : shapes) {
+        if (cancel) return Stopped();
         const std::wstring leaf = file.substr(file.find(L'/') + 1);
         const std::wstring sub = dir + L"\\layers\\" + leaf.substr(0, leaf.rfind(L'.'));
         files::Shape shape;
@@ -1030,6 +1040,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             return Error(animelogon::i18n::Tr("error.temp_file"));
     }
 
+    if (cancel) return Stopped();
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
     Result r;
@@ -1171,18 +1182,20 @@ bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes,
 }
 
 Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest,
-                      const std::wstring &replacing, format2::Size *size);
+                      const std::wstring &replacing, format2::Size *size, const std::atomic<bool> *cancel);
 
-Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing, format2::Size *size) {
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing, format2::Size *size,
+                       const std::atomic<bool> *cancel) {
     std::vector<uint8_t> alcBytes;
     Files files;
     std::string manifest;
     std::wstring why;
     if (!FromArchive(archive, &alcBytes, &files, &manifest, &why)) return Error(why);
-    return WriteFormatTwo(alcBytes, files, dir, &manifest, replacing, size);
+    return WriteFormatTwo(alcBytes, files, dir, &manifest, replacing, size, cancel);
 }
 
-Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing, const format2::Limits &limits) {
+Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing, const format2::Limits &limits,
+                 const std::atomic<bool> *cancel) {
     format2::Size size(limits);
     std::vector<uint8_t> alcBytes;
     Files files;
@@ -1195,7 +1208,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std:
             ALOG(L"import: %s %s", source.c_str(), why.c_str());
             return Error(archive.Compressed() ? animelogon::i18n::Tr("component.error.compressed") : animelogon::i18n::Tr("component.error.archive"));
         }
-        return PackedFormatTwo(archive, dir, replacing, &size);
+        return PackedFormatTwo(archive, dir, replacing, &size, cancel);
     }
     // A component.alc stands for its folder.
     const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
@@ -1204,7 +1217,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std:
     if (!GatherImports(folder, &files, &total, &why) || !Gather(folder, L"assets", IsAsset, &files, &total, &why) ||
         !Gather(folder, L"lib", IsModule, &files, &total, &why))
         return Error(why);
-    return WriteFormatTwo(alcBytes, files, dir, nullptr, replacing, &size);
+    return WriteFormatTwo(alcBytes, files, dir, nullptr, replacing, &size, cancel);
 }
 
 // The component as --commit-component takes it: component.alc, the files it imports, its assets and
@@ -1214,7 +1227,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std:
 // `size` counts what is written, each file before it is: a small picture decodes to a large bitmap, and what the
 // elevated helper would refuse for its size is not written out first.
 Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest,
-                      const std::wstring &replacing, format2::Size *size) {
+                      const std::wstring &replacing, format2::Size *size, const std::atomic<bool> *cancel) {
     std::wstring why;
     alc::Component parsed;
     const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
@@ -1251,6 +1264,7 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     }
     if (!size->AddAlc(alcBytes.size())) return TooMuch(*size);
     for (const auto &[name, bytes] : files) {
+        if (cancel && *cancel) return Stopped();
         if (!size->AddFile(bytes.size())) return TooMuch(*size);
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -1319,9 +1333,10 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
 
 }  // namespace
 
-Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing, const format2::Limits &limits) {
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing, const format2::Limits &limits,
+                 const std::atomic<bool> *cancel) {
     const std::wstring ext = Extension(source);
-    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir, replacing, limits);
+    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir, replacing, limits, cancel);
     std::vector<uint8_t> bytes;
     skin::Skin parsed;
     std::wstring why;
@@ -1538,7 +1553,7 @@ Result PluginComponents(const std::wstring &source, const std::wstring &dir, std
         const std::wstring sub = dir + L"\\components\\" + name;
         if (!paths::CreateDirectories(sub)) return Error(animelogon::i18n::Tr("error.temp_file"));
         format2::Size size;
-        const Result written = WriteFormatTwo(alcBytes, parts, sub, &manifest, PluginComponentId(c.manifest.id, name), &size);
+        const Result written = WriteFormatTwo(alcBytes, parts, sub, &manifest, PluginComponentId(c.manifest.id, name), &size, nullptr);
         if (!written.ok) return refused(file, written.error);
         // Read once more for its settings: WriteFormatTwo has read it the same way, without error.
         alc::Component parsed;

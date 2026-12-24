@@ -170,9 +170,10 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
 // under dir\lib\. `replacing` is the installed component it is to take the place of, if any, whose
 // namespace it may keep. One that comes to more than `limits` allow is refused as Package refuses it. Needs COM on
-// the calling thread.
+// the calling thread. `cancel` (optional) is looked at before each of its files, as Package looks at its own before
+// each thing it brings in.
 Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"",
-                 const format2::Limits &limits = {});
+                 const format2::Limits &limits = {}, const std::atomic<bool> *cancel = nullptr);
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with

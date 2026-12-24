@@ -12,6 +12,7 @@ Changes merged into the develop branch for the next release.
 - A theme with a slash in its name, such as “AC/DC”, can now be imported from a theme package that brings its own music. So can one whose music or greeting sounds have names with a slash.
 - The format 2 components in one theme package can come to at most 1 GB in total once their pictures and sounds are decoded. A package with more, like a component of more than 512 MB, is refused with a message that says so as soon as the limit is reached.
 - When there is not enough memory to finish an import, it fails with a message that says so. Before, AnimeLogon closed.
+- Stopping the import of a theme package takes effect while its components, pictures and sounds are read. Before, all of them were read first.
 
 ## 1.5.0
 

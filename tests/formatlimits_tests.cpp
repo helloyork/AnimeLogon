@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/alc.h"
@@ -274,4 +275,37 @@ TEST(ImportWithoutTheMemoryForItFails) {
     CHECK(fine.ok && fine.name == L"Sky" && fine.error.empty());
     CHECK(commit::Contained([]() -> int { throw std::bad_alloc(); }) == commit::kFailed);
     CHECK(commit::Contained([] { return (int)commit::kBadArgs; }) == commit::kBadArgs);
+}
+
+// Stopped from the busy bar, an import goes no further than what it is at: not on to a package's next component, nor to
+// a component's next picture.
+TEST(ImportStoppedAtAComponentGoesNoFurther) {
+    const Com com;
+    const Scratch s;
+    const std::wstring file = s.dir + L"\\many.altheme", one = s.dir + L"\\one.alcomp";
+    // The first is read in no time; the second takes seconds.
+    const std::vector<uint8_t> large = Alcomp("Bb", 24, 2048);
+    Pack(file, {{"a", Alcomp("A", 1, 16)}, {"b", large}, {"c", Alcomp("Ccc", 1, 16)}});
+    CHECK(Put(one, large));
+    const std::wstring dir = s.Import(), alone = s.Import();
+    // Sets `cancel` as soon as `path` is there.
+    const auto once = [](const std::wstring &path, std::atomic<bool> &cancel, const std::atomic<bool> &done) {
+        while (!Exists(path) && !done) Sleep(1);
+        cancel = true;
+    };
+    for (const bool package : {true, false}) {
+        std::atomic<bool> cancel{false}, done{false};
+        std::thread stop(once, package ? dir + L"\\components\\b\\images" : alone + L"\\images", std::ref(cancel), std::ref(done));
+        const staging::Result r = package ? staging::Package(file, dir, cancel, nullptr) : staging::Component(one, alone, L"", {}, &cancel);
+        done = true;
+        stop.join();
+        CHECK(!r.ok && r.error == i18n::Tr("error.cancelled"));
+    }
+    CHECK(Exists(dir + L"\\components\\a\\component.alc") && !Exists(dir + L"\\components\\b\\component.alc") &&
+          !Exists(dir + L"\\components\\c") && !Exists(dir + L"\\theme.xml"));
+    CHECK(!Exists(alone + L"\\component.alc"));
+    // Stopped before it began, nothing is staged.
+    const std::atomic<bool> stopped{true};
+    const std::wstring none = s.Import();
+    CHECK(!staging::Package(file, none, stopped, nullptr).ok && Held(none) == 0);
 }

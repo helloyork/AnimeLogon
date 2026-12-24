@@ -243,7 +243,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
                 const bool package = !wallpaper && EndsWith(j.source, L".altheme");
                 results[i] = staging::Guarded([&] {
                     return j.plugin      ? staging::Plugin(j.source, j.dir)
-                           : j.component ? staging::Component(j.source, j.dir, j.replaces)
+                           : j.component ? staging::Component(j.source, j.dir, j.replaces, {}, &cancel_)
                            : j.web       ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
                            : scene       ? staging::Scene(j.source, j.dir, cancel_, progressed)
                            : package     ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
