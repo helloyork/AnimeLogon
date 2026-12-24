@@ -90,9 +90,15 @@ void ForBands(int count, const std::function<void(int, int)> &rows) {
     const int band = ((count + threads - 1) / threads + 1) & ~1;
     if (threads == 1 || count < 64) return rows(0, count);
     std::vector<std::thread> running;
+    // Waited for however this ends: they work on what the caller holds, and there may not be the memory for all of them.
+    const struct Join {
+        std::vector<std::thread> &running;
+        ~Join() {
+            for (std::thread &t : running) t.join();
+        }
+    } join{running};
     for (int from = band; from < count; from += band) running.emplace_back(rows, from, std::min(count, from + band));
     rows(0, std::min(count, band));
-    for (std::thread &t : running) t.join();
 }
 
 }  // namespace
