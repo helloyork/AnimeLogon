@@ -340,6 +340,21 @@ TEST(ProjectPublishedAsWhoeverGetsItHasIt) {
         return Everything(paths::DataDir()) == library && Everything(project) == folder && Everything(paths::UserDataDir()) == person && page.Now() == now;
     };
     CHECK(CreateDirectoryW(work.c_str(), nullptr));
+// What a folder says of itself is held to what the program would have written.
+TEST(ProjectInfoIsCleaned) {
+    const auto read = [](const std::wstring &name, const std::string &more = "") {
+        project::Info info;
+        CHECK(project::ParseInfo("format = 1\r\nid = 00000000000000c1\r\nname = " + ToUtf8(name) + "\r\n" + more, &info));
+        return info;
+    };
+    CHECK(read(L"Harbour").name == L"Harbour" && read(L"\x202E" L"gnp.exe\x2066 a\x0007" L"b").name == L"gnp.exe a b");
+    CHECK(read(std::wstring(500, L'x')).name == std::wstring(theme::kMaxLabel, L'x'));
+    CHECK(read(std::wstring(theme::kMaxLabel - 1, L'x') + L"\xD83D\xDE00").name == std::wstring(theme::kMaxLabel - 1, L'x'));
+    const std::wstring unnamed = read(L"").name;
+    CHECK(!unnamed.empty() && read(L"\x200F\x202E  ").name == unnamed);
+    CHECK(read(L"a", "item = 700\r\n").item == L"700" && read(L"a", "item = " + std::string(300, '7') + "\r\n").item.empty() && read(L"a", "item = 0\r\n").item.empty());
+}
+
 
     // Given up, it leaves nothing but what the caller removes.
     auto taken = Take(page);

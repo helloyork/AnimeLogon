@@ -9,12 +9,16 @@
 #include <system_error>
 #include <thread>
 
+#include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+
+#include "steam_client.h"
 
 using namespace animelogon;
 using scenedraft::Pixels;
@@ -403,6 +407,17 @@ bool Parse(std::string_view text, Moment *out) {
     return true;
 }
 
+std::wstring CleanName(std::wstring_view text) {
+    std::wstring name;
+    for (const wchar_t c : text) {
+        const bool turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+        if (!turns) name += c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 ? L' ' : c;
+    }
+    name = std::wstring(Trim(name)).substr(0, theme::kMaxLabel);
+    if (!name.empty() && IS_HIGH_SURROGATE(name.back())) name.pop_back();
+    return std::wstring(Trim(name));
+}
+
 std::string SerializeInfo(const Info &info) {
     std::wstring old;
     for (const std::wstring &id : info.old) old += (old.empty() ? L"" : L" ") + id;
@@ -424,15 +439,16 @@ bool ParseInfo(std::string_view text, Info *out) {
         const std::wstring key(Trim(std::wstring_view(wide).substr(0, eq))), value(Trim(std::wstring_view(wide).substr(eq + 1)));
         if (key == L"format") ParseInt(value, &format);
         else if (key == L"id") info.id = value;
-        else if (key == L"name") info.name = value;
+        else if (key == L"name") info.name = CleanName(value);
         else if (key == L"built" && IsHex(value, 16)) info.built = value;
-        else if (key == L"item" && std::all_of(value.begin(), value.end(), iswdigit)) info.item = value;
+        else if (key == L"item" && steam::IsItemId(value)) info.item = value;
         else if (key == L"item-of" && IsHex(value, 16)) info.itemOf = value;
         else if (key == L"old")
             for (size_t at = 0; at < value.size(); at += 17)
                 if (const std::wstring id = value.substr(at, 16); IsHex(id, 16)) info.old.push_back(id);
     }
     if (format != kFormat || !IsHex(info.id, 16)) return false;
+    if (info.name.empty()) info.name = i18n::Tr("project.unnamed");
     *out = std::move(info);
     return true;
 }

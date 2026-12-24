@@ -235,6 +235,9 @@ struct Info {
         return id == o.id && name == o.name && built == o.built && old == o.old && item == o.item && itemOf == o.itemOf;
     }
 };
+// A project's name as a theme takes one: a line of at most theme::kMaxLabel characters, without control characters and those
+// that turn the direction of what is written after them. Empty when nothing is left.
+std::wstring CleanName(std::wstring_view text);
 std::string SerializeInfo(const Info &info);
 bool ParseInfo(std::string_view text, Info *out);
 // What the folder says it is, without opening it; false when it is no project this program reads.

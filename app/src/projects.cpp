@@ -72,14 +72,6 @@ bool SameFolder(const std::wstring &a, const std::wstring &b) {
     return ids[0].VolumeSerialNumber == ids[1].VolumeSerialNumber && !memcmp(&ids[0].FileId, &ids[1].FileId, sizeof(ids[0].FileId));
 }
 
-// A theme's name: one line, no longer than a theme takes.
-std::wstring ProjectName(const std::wstring &text) {
-    std::wstring name(Trim(text));
-    for (wchar_t &c : name)
-        if (c < 32 || c == 127) c = L' ';
-    return std::wstring(Trim(name.substr(0, theme::kMaxLabel)));
-}
-
 }  // namespace
 
 std::string EditsOf(const ThemeOverrides &overrides) {
@@ -447,7 +439,7 @@ bool Projects::Begin(std::unique_ptr<project::Folder> f, const project::Moment &
     if (!f) return Refuse("project.refused.folder", why);
     project::Info info;
     info.id = RandomHex(8);
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (info.name.empty()) info.name = i18n::Tr("project.unnamed");
     const std::wstring dir = f->dir();
     if (f->Gather(moment, library::Dir()) && f->Write(moment) && f->Change(info)) {
@@ -561,7 +553,7 @@ void Projects::Close() {
 
 bool Projects::Rename(const std::wstring &name, std::wstring *why) {
     project::Info info = open_ ? open_->folder->info() : project::Info{};
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (!open_ || info.name.empty()) return Refuse("project.refused.name", why);
     if (!open_->folder->Change(info)) return Refuse("project.refused.disk", why);
     Stand(true);
@@ -574,7 +566,7 @@ bool Projects::Rename(const std::wstring &dir, const std::wstring &name, std::ws
     if (!f) return Refuse("project.refused.none", why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
     project::Info info = f->info();
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (info.name.empty()) return Refuse("project.refused.name", why);
     return f->Change(info) || Refuse("project.refused.disk", why);
 }
@@ -1105,7 +1097,7 @@ std::wstring Projects::NewDir(const std::wstring &name) {
         if (root.empty()) return L"";
     }
     // As Windows takes a folder's name: no characters it has another use for, no dot at either end.
-    std::wstring leaf = ProjectName(name);
+    std::wstring leaf = project::CleanName(name);
     for (wchar_t &c : leaf)
         if (wcschr(L"\\/:*?\"<>|", c)) c = L' ';
     leaf = Trim(leaf);
