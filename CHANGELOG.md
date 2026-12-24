@@ -9,9 +9,6 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
-- The pictures on the cards in **Themes** and under **Recent** in the Editor show components behind the layers that cover them, as the lock screen does. Components were drawn in front of everything on the cards of animated pictures until their layers had been drawn, again and again in a library with more than six such themes, and on the cards of projects whenever a project was opened or the Editor was closed. A card now leaves such components out until its layers are there. The card of a project saved before is corrected the next time the project is opened and closed.
-- Pointing at a card in **Themes** whose wallpaper then plays no longer makes its components disappear.
-
 ## 1.5.0
 
 Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)
@@ -56,6 +53,8 @@ Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/re
 - A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with font sizes each written as several `em` of the one above, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, in the second the font size stops growing, the third is drawn, and in the fourth only that panel is not drawn.
 - A component's request for an address on the internet over `http` or `ws` is not sent when its connection turns out to lead into the local network. (Over `https` and `wss` the certificate already rules that out.)
 - In the settings app, a video wallpaper that cannot be played is shown as its still picture, and the previews of the other themes keep moving. One such video used to leave every preview in the window still until the window was opened again.
+- The pictures on the cards in **Themes** and under **Recent** in the Editor show components behind the layers that cover them, as the lock screen does. Components were drawn in front of everything on the cards of animated pictures until their layers had been drawn, again and again in a library with more than six such themes, and on the cards of projects whenever a project was opened or the Editor was closed. A card now leaves such components out until its layers are there. The card of a project saved before is corrected the next time the project is opened and closed.
+- Pointing at a card in **Themes** whose wallpaper then plays no longer makes its components disappear.
 
 ### Upgrade notes
 
