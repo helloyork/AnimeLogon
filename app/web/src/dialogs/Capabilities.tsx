@@ -1,5 +1,5 @@
 // The confirmation before components come in that can do more than show things: for a component,
-// and for a theme that brings such components, what each of them can do on the lock screen, as
+// and for a theme, or a project built into one, that brings such components, what each of them can do on the lock screen, as
 // AnimeLogon worked it out from the component itself (common/src/capabilities.cpp), grouped by
 // component. Install goes on to the administrator's prompt; closing the dialog any other way
 // installs nothing (app/src/host.cpp ConfirmCapabilities).

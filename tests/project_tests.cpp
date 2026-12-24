@@ -17,6 +17,8 @@
 #include "junction.h"
 #include "pictures.h"
 #include "sceneimport.h"
+#include "stagedcapabilities.h"
+#include "store.h"
 #include "scenestill.h"
 
 using namespace projectbox;
@@ -829,6 +831,77 @@ TEST(ProjectKeepsWhatItsThemeUses) {
     CHECK(page.library.Music(page.projects.id()).source == music::Source::File && page.Build(&built) == Outcome::Done);
     theme::Theme t;
     CHECK(LoadTheme(built, &t, nullptr) && files::IsFileId(t.music));
+}
+
+// What the components a project brings can do is asked about while the library does not have them, and only then: not
+// of the author's own, and not again once they came in with the first building, under an id of the library's.
+TEST(ProjectBuiltAsksOnlyOfComponentsTheLibraryLacks) {
+    const Box box;
+    const std::wstring id = L"00000000000000d1";
+    const scratch::PlainTarget disk(paths::DataDir());
+    Page page;
+    const auto install = [&](const std::string &words) {
+        const std::wstring file = box.dir + L"\\cover\\component.alc", dir = staging::NewImportDir();
+        const std::string text = "<meta format=\"2\" name=\"Cover\"/>\n<permissions><media allow=\"read cover\" description=\"" + words +
+                                 "\"/></permissions><div><p><img src={Media.cover}/></p></div>";
+        CHECK(paths::CreateDirectories(box.dir + L"\\cover") && scratch::WriteFileBytes(file, text.data(), text.size()) &&
+              staging::Component(file, dir).ok);
+        secure::RemoveTree(ComponentDir(id));
+        CHECK(store::CommitComponent(disk, id, dir) == commit::kOk);
+        secure::RemoveTree(dir);
+        page.library.Reload();
+    };
+    install("What plays");
+    CHECK(page.library.Open(kTheme) && !page.library.AddInstance(id).empty() && page.library.Save());
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
+    CHECK(Bytes(box.dir + L"\\p\\components\\" + id + L"\\component.alc").find("What plays") != std::string::npos);
+
+    std::vector<ComponentCapabilities> list;
+    const auto staged = [&] {
+        const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+        const std::wstring dir = staging::NewImportDir();
+        const std::atomic<bool> cancel{false};
+        CHECK(taken && projectbuild::Stage(*taken, dir, cancel, {}).ok);
+        // Each is staged under the id the project's theme names it by.
+        CHECK(Bytes(dir + L"\\components\\" + id + L"\\component.alc") != "none");
+        list.clear();
+        return dir;
+    };
+    // The library has it.
+    std::wstring dir = staged();
+    CHECK(BuildCapabilities(dir, &list) && list.empty());
+    // It is not the id that counts: with other files under it, what is staged was never confirmed.
+    install("What plays, and more");
+    CHECK(BuildCapabilities(dir, &list) && list.size() == 1);
+    secure::RemoveTree(dir);
+    // But then the library's own files are those a project is built with, not the project's older ones.
+    dir = staged();
+    CHECK(Bytes(dir + L"\\components\\" + id + L"\\component.alc").find("and more") != std::string::npos);
+    CHECK(BuildCapabilities(dir, &list) && list.empty());
+    secure::RemoveTree(dir);
+
+    // Only the project has it, as when its folder was given to somebody.
+    CHECK(page.library.Open(kTheme) && page.library.Reset() && page.library.Save());
+    secure::RemoveTree(ComponentDir(id));
+    page.library.Reload();
+    CHECK(page.library.Open(page.projects.id()));
+    dir = staged();
+    CHECK(BuildCapabilities(dir, &list) && list.size() == 1 && list[0].name == L"Cover" && list[0].capabilities.size() == 2);
+    // One that cannot be read is no reason to go on without asking.
+    list.clear();
+    CHECK(scratch::WriteFileBytes(dir + L"\\components\\" + id + L"\\component.alc", "<div>", 5) && !BuildCapabilities(dir, &list) && list.empty());
+    secure::RemoveTree(dir);
+
+    // Built, the library has it under another id, and it is asked about no more, however often the project is built.
+    for (int i = 0; i < 2; ++i) {
+        std::wstring built;
+        theme::Theme t;
+        CHECK(page.Build(&built) == Outcome::Done && LoadTheme(built, &t, nullptr));
+        CHECK(std::any_of(t.components.begin(), t.components.end(), [&](const theme::Instance &c) { return !IsBuiltInComponent(c.ref) && c.ref != id; }));
+        dir = staged();
+        CHECK(BuildCapabilities(dir, &list) && list.empty());
+        secure::RemoveTree(dir);
+    }
 }
 
 // A project of a theme with a layer: the layer's shape is the project's as well, and stays when the library

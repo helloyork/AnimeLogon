@@ -482,9 +482,19 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
         return AnswerProject(op, seq, false, i18n::Tr("error.temp_dir"), {});
     }
     const std::wstring name = projectTaken_->info.name;
+    buildAsks_.clear();
     ProjectWork(op, i18n::Tr("busy.packing", {{L"name", name}}), seq, [this, path, pictures](const staging::Progress &progress) {
-        if (path.empty()) return projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
         staging::Result r;
+        if (path.empty()) {
+            r = projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
+            // What the components it brings can do is confirmed before they are installed, as a theme package's is;
+            // one of which that cannot be told is not installed.
+            if (r.ok && !cancel_ && !BuildCapabilities(projectDir_, &buildAsks_)) {
+                r = {};
+                r.error = i18n::Tr("component.error.capabilities");
+            }
+            return r;
+        }
         r.ok = projectbuild::WriteTheme(*projectTaken_, path, pictures, cancel_, &r.error);
         return r;
     });
@@ -493,6 +503,13 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
 void Host::ProjectDone() {
     if (worker_.joinable()) worker_.join();
     if (projectOp_.empty()) return;
+    if (projectOp_ == L"projectBuild" && projectResult_.ok && !cancel_ && AskCapabilities(std::exchange(buildAsks_, {}), L"theme", 1)) {
+        // Still under way, so nothing else starts; the bar goes while the page asks, and ConfirmCapabilities comes back here.
+        pendingBuild_ = true;
+        Busy(L"", 0);
+        ALOG(L"project: what its components can do waits to be confirmed");
+        return;
+    }
     importing_ = false;
     Busy(L"", 0);
     const std::wstring op = std::exchange(projectOp_, L"");

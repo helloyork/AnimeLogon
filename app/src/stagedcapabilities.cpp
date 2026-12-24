@@ -3,8 +3,11 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <optional>
+#include <set>
 
 #include "animelogon/alctext.h"
+#include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -45,7 +48,8 @@ bool Same(const std::vector<alc::Capability> &a, const std::vector<alc::Capabili
 
 }  // namespace
 
-bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list) {
+bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list,
+                        const std::function<bool(const std::wstring &folder)> &known) {
     std::vector<std::pair<std::wstring, std::wstring>> staged;
     if (!StagedComponents(dir, &staged)) {
         ALOG(L"import: the components staged in %s cannot be listed (%lu)", dir.c_str(), GetLastError());
@@ -68,7 +72,7 @@ bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabiliti
         }
         const auto said = [&c](const std::wstring &text) { return alc::InterfaceText(c, text); };
         ComponentCapabilities one{c.name.empty() ? folder : said(c.name), said(c.description), alc::CapabilitiesOf(c, said)};
-        if (one.capabilities.empty()) continue;
+        if (one.capabilities.empty() || (known && known(file.substr(0, file.find_last_of(L'\\'))))) continue;
         const bool listed = std::any_of(out.begin(), out.end(), [&](const ComponentCapabilities &o) {
             return o.name == one.name && Same(o.capabilities, one.capabilities);
         });
@@ -76,6 +80,19 @@ bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabiliti
     }
     *list = std::move(out);
     return true;
+}
+
+bool BuildCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list) {
+    std::optional<std::set<std::string>> library;  // the key of each component the library has, once one is asked about
+    return StagedCapabilities(dir, list, [&library](const std::wstring &folder) {
+        if (!library) {
+            library.emplace();
+            for (const ComponentEntry &e : ListComponents())
+                if (!e.builtIn && e.format2) library->insert(Format2KeyOf(ComponentDir(e.id)));
+            library->erase("");  // one that cannot be read
+        }
+        return library->count(Format2KeyOf(folder)) != 0;
+    });
 }
 
 void WriteCapabilities(json::Writer &w, const std::wstring &what, int count, const std::vector<ComponentCapabilities> &list) {

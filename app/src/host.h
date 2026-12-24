@@ -51,14 +51,13 @@
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 #include "updates.h"
+#include "stagedcapabilities.h"
 #include "webpreview.h"
 
 // The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
 class MachineFeed;
 
 namespace app {
-
-struct ComponentCapabilities;  // stagedcapabilities.h
 
 // A folder the person picks, starting where they last picked one through a dialog of the same
 // `client`, else in `start`; empty when they pick none.
@@ -1059,6 +1058,9 @@ private:
     // its own (`dir` not empty), or the themes of importJobs_ (`themes`).
     PendingComponent pendingComponent_;
     bool pendingThemes_ = false;
+    // A project staged to be built waits likewise (ProjectDone), still an import under way; and what is asked about it.
+    bool pendingBuild_ = false;
+    std::vector<ComponentCapabilities> buildAsks_;
     bool pendingAlone_ = false;  // brought in alone, as the one file of its import
     std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any
     std::vector<staging::Result> importResults_;

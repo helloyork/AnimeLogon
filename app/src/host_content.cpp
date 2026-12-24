@@ -135,6 +135,15 @@ void Host::ConfirmCapabilities(bool accepted) {
         SendState();
         return;
     }
+    if (pendingBuild_) {
+        pendingBuild_ = false;
+        // Not confirmed: the building ends as one declined at the administrator's prompt does.
+        if (!accepted) {
+            ALOG(L"project: what its components can do was not confirmed -- nothing installed");
+            cancel_ = true;
+        }
+        return ProjectDone();
+    }
     if (!pendingThemes_) return;
     pendingThemes_ = false;
     // Not confirmed: the import ends as the busy bar's Cancel ends it, with nothing installed.

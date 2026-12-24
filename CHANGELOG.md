@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 - Files left on the drive by an import that was cut short, for example when the computer lost power, are removed when the settings window opens, once they are a day old.
 - The pictures on the cards in **Themes** and under **Recent** in the Editor show components behind the layers that cover them, as the lock screen does. Components were drawn in front of everything on the cards of animated pictures until their layers had been drawn, again and again in a library with more than six such themes, and on the cards of projects whenever a project was opened or the Editor was closed. A card now leaves such components out until its layers are there. The card of a project saved before is corrected the next time the project is opened and closed.
 - Pointing at a card in **Themes** whose wallpaper then plays no longer makes its components disappear.
+- Building a project in the Editor that brings components not in the library now shows what they are allowed to do before installing them, as importing a theme does.
 
 ## 1.5.0
 
