@@ -2,8 +2,10 @@
 
 #include <shlobj.h>
 #include <knownfolders.h>
+#include <winnetwk.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include "animelogon/data.h"
@@ -18,13 +20,15 @@
 #include "projectbuild.h"
 #include "scratch.h"
 
+#pragma comment(lib, "mpr.lib")
+
 using namespace animelogon;
 
 namespace app {
 namespace {
 
 // Painting takes many small steps, each a few names beside the scene's text.
-constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200;
+constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200, kMostGone = 50;
 // The id the changes are written under on their way through settings.ini's form.
 const std::wstring kAnyTheme = L"0000000000000000";
 
@@ -397,8 +401,8 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
         return Refuse("project.refused.none", why);
     }
     const std::vector<std::wstring> known = Known();
-    // Before this folder is one of them.
-    builtthemes::FillOnce(known);
+    // Before this folder is one of them; where that cannot be kept, it does not become one now.
+    const bool filled = builtthemes::FillOnce(known);
     // The one things here were built or published from is the original, though a copy was opened while it could not be read.
     const builtthemes::Record built = builtthemes::Load();
     const auto home = built.homes.find(f->info().id);
@@ -434,7 +438,7 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     if (open_->now.animation) TakeIn(&open_->now);
     open_->folder = std::move(f);
     Stand(true);
-    Remember(dir);
+    if (filled) Remember(dir);
     ALOG(L"project: %s is open (%s)", id().c_str(), dir.c_str());
     return true;
 }
@@ -1026,8 +1030,23 @@ std::vector<std::wstring> Projects::Known() {
     return dirs;
 }
 
+// Whether the drive a path is on can be looked at, without waiting for one that is off: a network drive that is not
+// connected, or a letter nothing has. One whose server does not answer is waited for once.
+static bool DriveThere(wchar_t letter) {
+    const wchar_t upper = (wchar_t)towupper(letter), root[] = {upper, L':', L'\\', 0}, name[] = {upper, L':', 0};
+    if (upper < L'A' || upper > L'Z' || !(GetLogicalDrives() & (1u << (upper - L'A')))) return false;
+    if (GetDriveTypeW(root) == DRIVE_REMOTE) {
+        wchar_t share[1024];
+        DWORD size = ARRAYSIZE(share);
+        if (WNetGetConnectionW(name, share, &size) == ERROR_CONNECTION_UNAVAIL) return false;
+    }
+    // Somebody may be let into a folder there and not see its root.
+    return GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+}
+
 std::vector<Projects::Listed> Projects::ReadList() {
     std::vector<Listed> list;
+    std::map<wchar_t, bool> drives;
     const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
     for (size_t at = 0; at < text.size();) {
         const size_t end = std::min(text.find(L'\n', at), text.size());
@@ -1037,7 +1056,11 @@ std::vector<Projects::Listed> Projects::ReadList() {
         const std::wstring dir(line);
         project::Info info;
         // One that has been moved or deleted, or is on a drive that is not there, is kept: it comes back if that does.
-        if (paths::IsPlainAbsolute(dir)) list.push_back({dir, listed, project::ReadInfo(dir, &info)});
+        if (paths::IsPlainAbsolute(dir)) {
+            const auto [drive, unknown] = drives.try_emplace((wchar_t)towupper(dir[0]), false);
+            if (unknown) drive->second = DriveThere(dir[0]);
+            list.push_back({dir, listed, drive->second && project::ReadInfo(dir, &info)});
+        }
         at = end + 1;
     }
     return list;
@@ -1047,10 +1070,11 @@ void Projects::Remember(const std::wstring &dir) {
     std::vector<Listed> list = ReadList();
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Listed &p) { return SamePath(p.dir, dir); }), list.end());
     list.insert(list.begin(), {dir, true});
-    // Those that are not there go first, the longest ago opened first.
-    while (list.size() > kMostKnown) {
-        const auto gone = std::find_if(list.rbegin(), list.rend(), [](const Listed &p) { return !p.there; });
-        list.erase(gone == list.rend() ? std::prev(list.end()) : std::prev(gone.base()));
+    // Those that are not there go first, the longest ago opened first; many of them are kept by nobody's wish.
+    for (size_t gone = std::count_if(list.begin(), list.end(), [](const Listed &p) { return !p.there; }); gone > kMostGone || list.size() > kMostKnown;) {
+        const auto last = std::find_if(list.rbegin(), list.rend(), [](const Listed &p) { return !p.there; });
+        if (last != list.rend()) --gone;
+        list.erase(last == list.rend() ? std::prev(list.end()) : std::prev(last.base()));
     }
     WriteList(list);
 }

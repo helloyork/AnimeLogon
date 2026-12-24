@@ -239,7 +239,14 @@ TEST(ProjectsItemsAreFilledOnce) {
     fs::rename(dir, moved);
     CHECK(page.Open(moved) && wp::ItemOfProject(info, builtthemes::RealFolder(moved), records, builtthemes::Load()).copied);
     CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done && page.questions.size() == 1);
-    CHECK(!wp::ItemOfProject(page.projects.folder()->info(), builtthemes::RealFolder(moved), records, builtthemes::Load()).copied);
+    const std::wstring there = builtthemes::RealFolder(moved);
+    CHECK(!wp::ItemOfProject(page.projects.folder()->info(), there, records, builtthemes::Load()).copied);
+    // Only the theme's: one published as the project itself was not asked about.
+    CHECK(wp::PublishedFrom(info, there, L"701", records, builtthemes::Load()) && !wp::PublishedFrom(info, there, L"700", records, builtthemes::Load()));
+    records.published.erase(L"701");
+    info.item = info.itemOf = L"";
+    const wp::ProjectItem asked = wp::ItemOfProject(info, there, records, builtthemes::Load());
+    CHECK(asked.copied && asked.item == L"700");
 }
 
 // Any number of projects opened since, the first one is still known.

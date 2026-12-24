@@ -45,8 +45,10 @@ struct Record {
     bool PublishedIn(const std::wstring &project, const std::wstring &item, const std::wstring &folder) const;
     void Add(const std::wstring &project, const std::wstring &theme, const std::wstring &folder = {});
     void Publish(const std::wstring &project, const std::wstring &item, const std::wstring &folder);
-    // The person said that the project was moved: what was published from it where `theme` was built is now from `folder`.
-    void Moved(const std::wstring &project, const std::wstring &theme, const std::wstring &folder);
+    // The person said that `theme`, built from the project in another folder, is replaced by one built in `folder`. The
+    // items published as that theme are now from there, those among `items` that were from where it was built; and the
+    // project itself is there, if that was its home.
+    void Moved(const std::wstring &project, const std::wstring &theme, const std::vector<std::wstring> &items, const std::wstring &folder);
     // Leaves out the themes `there` is false for, and the projects left without anything.
     void Prune(const std::function<bool(const std::wstring &theme)> &there);
     bool operator==(const Record &o) const { return themes == o.themes && folders == o.folders && items == o.items && homes == o.homes; }
@@ -63,8 +65,9 @@ std::wstring Path();
 // opened here before the file was kept, whose word is taken this once. Only themes the library has are taken, and nothing
 // from a project with an installed theme's id, or with an id that another folder has too. Written even when that is
 // nothing, so that it is done once. The items are those workshop.ini has as published from such a project, or that its
-// folder names and workshop.ini has as one of its themes. A file that is there is left as it is, whether or not it can be read.
-void FillOnce(const std::vector<std::wstring> &folders);
+// folder names and workshop.ini has as one of its themes. False when there was no file and none could be written: whatever
+// is opened then must not be among `folders` when it is tried again. A file that is there is left as it is, whether or not it can be read.
+bool FillOnce(const std::vector<std::wstring> &folders);
 // Empty when there is none, or it cannot be read or is larger than kMaxBytes.
 Record Load();
 // Makes `change` in the file as it is now, not as it was when it was last loaded: another window may have built a

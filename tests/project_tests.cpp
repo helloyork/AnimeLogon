@@ -1358,6 +1358,19 @@ TEST(BuiltThemesAreFilledOnceFromTheProjectsOpenedBefore) {
     CHECK(!LoadTheme(built, &t, nullptr) && LoadTheme(next, &t, nullptr) && LoadTheme(kTheme, &t, nullptr));
     page.Close();
 
+    // Listed in two ways, it is one all the same. Where the record cannot be written, what is opened is not known after.
+    const std::wstring list = paths::UserDataDir() + L"\\projects.txt";
+    std::wstring upper = one;
+    CharUpperW(upper.data());
+    const std::string twice = ToUtf8(one + L"\r\n" + upper + L"\r\n");
+    CHECK(scratch::WriteFileBytes(list, twice.data(), twice.size()) && DeleteFileW(path.c_str()));
+    CHECK(paths::CreateDirectories(path + L".new\\in the way") && page.Open(gift));
+    CHECK(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && Bytes(list) == twice);
+    page.Close();
+    secure::RemoveTree(path + L".new");
+    CHECK(page.Open(gift) && builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{id, {next}}}) && Bytes(list) != twice);
+    page.Close();
+
     // One that is there is never filled again, empty or not to be read.
     for (const std::string &text : {std::string("; nothing\r\n"), std::string(builtthemes::kMaxBytes + 1, ' ')}) {
         CHECK(scratch::WriteFileBytes(path, text.data(), text.size()) && page.Open(one));
@@ -1435,7 +1448,15 @@ TEST(ProjectThatCannotBeReadStaysKnown) {
     CHECK(scratch::WriteFileBytes(paths::UserDataDir() + L"\\projects.txt", text.data(), text.size()));
     CHECK(page.Open(b) && Projects::Known() == (List{b, box.dir + L"\\copy", c, a}));
     const std::string kept = Bytes(paths::UserDataDir() + L"\\projects.txt");
-    CHECK(std::count(kept.begin(), kept.end(), '\n') == 200);
+    CHECK(std::count(kept.begin(), kept.end(), '\n') == 54);
+    // Those on a drive that is not there are kept too.
+    page.Close();
+    wchar_t letter = L'D';
+    while (letter < L'Z' && (GetLogicalDrives() & (1u << (letter - L'A')))) ++letter;
+    text = ToUtf8(std::wstring(1, letter) + L":\\far\r\n" + b + L"\r\n");
+    CHECK(scratch::WriteFileBytes(paths::UserDataDir() + L"\\projects.txt", text.data(), text.size()));
+    CHECK(Projects::Recent() == List{b} && page.Open(c));
+    CHECK(Bytes(paths::UserDataDir() + L"\\projects.txt").find(ToUtf8(std::wstring(1, letter) + L":\\far\r\n")) != std::string::npos);
 }
 
 // Another window builds a project while this one waits for permission to remove a theme: what it records is kept.
@@ -1479,6 +1500,17 @@ TEST(BuiltThemesAreBounded) {
     f.Publish(id(1), L"seven", folder);
     CHECK(f.items.size() == 1 && builtthemes::Parse(builtthemes::Format(f)) == f);
     CHECK(f.BuiltIn(id(1), id(2), folder) && !f.BuiltIn(id(1), id(3), folder) && !f.BuiltIn(id(1), id(3), L"") && !f.BuiltIn(id(1), id(2), folder + L"x"));
+    // A home that did not fit is where the rest says.
+    CHECK(builtthemes::Parse(id(1) + L" = " + id(2) + L"\r\n" + id(1) + L" " + id(2) + L" = " + folder + L"\r\nhome " + id(9) + L" = x\r\n").homes ==
+          (std::map<std::wstring, std::wstring>{{id(1), folder}, {id(9), L"x"}}));
+    // Moved: the items named, and the home if it was there.
+    builtthemes::Record m = f;
+    m.Publish(id(1), L"701", folder);
+    m.Moved(id(1), id(2), {L"701", L"999"}, L"there");
+    CHECK(m.homes[id(1)] == L"there" && m.PublishedIn(id(1), L"701", L"there") && m.PublishedIn(id(1), L"700", folder));
+    m.Add(id(1), id(4), folder);
+    m.Moved(id(1), id(4), {}, L"elsewhere");
+    CHECK(m.homes[id(1)] == L"there");
     CHECK(f.PublishedIn(id(1), L"700", folder) && !f.PublishedIn(id(2), L"700", folder));
     f.Prune([&](const std::wstring &t) { return t == id(3); });
     CHECK(f.folders.empty() && f.themes.size() == 1);

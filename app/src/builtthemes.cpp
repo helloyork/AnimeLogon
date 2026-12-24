@@ -24,9 +24,13 @@ std::wstring RealFolder(const std::wstring &dir) {
                                  FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {};
     std::wstring real(32768, L'\0');
-    // A folder on a server is on no volume with an id.
-    DWORD n = GetFinalPathNameByHandleW(h, real.data(), (DWORD)real.size(), FILE_NAME_NORMALIZED | VOLUME_NAME_GUID);
-    if (!n || n >= real.size()) n = GetFinalPathNameByHandleW(h, real.data(), (DWORD)real.size(), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    DWORD n = 0;
+    // A folder on a server is on no volume with an id, and some file systems cannot tell a name but as it was opened.
+    for (const DWORD how : {FILE_NAME_NORMALIZED | VOLUME_NAME_GUID, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS, FILE_NAME_OPENED | VOLUME_NAME_GUID,
+                            FILE_NAME_OPENED | VOLUME_NAME_DOS}) {
+        n = GetFinalPathNameByHandleW(h, real.data(), (DWORD)real.size(), how);
+        if (n && n < real.size()) break;
+    }
     CloseHandle(h);
     real.resize(n < real.size() ? n : 0);
     return real;
@@ -51,12 +55,13 @@ bool Record::PublishedIn(const std::wstring &project, const std::wstring &item, 
     return it != items.end() && it->second.project == project && SameFolder(it->second.folder, folder);
 }
 
-void Record::Moved(const std::wstring &project, const std::wstring &theme, const std::wstring &folder) {
+void Record::Moved(const std::wstring &project, const std::wstring &theme, const std::vector<std::wstring> &published, const std::wstring &folder) {
     const auto was = folders.find({project, theme});
     if (was == folders.end() || folder.empty()) return;
-    for (auto &[item, i] : items)
-        if (i.project == project && SameFolder(i.folder, was->second)) i.folder = folder;
-    homes[project] = folder;
+    for (const std::wstring &item : published)
+        if (const auto i = items.find(item); i != items.end() && i->second.project == project && SameFolder(i->second.folder, was->second)) i->second.folder = folder;
+    const auto home = homes.emplace(project, folder).first;
+    if (SameFolder(home->second, was->second)) home->second = folder;
 }
 
 void Record::Publish(const std::wstring &project, const std::wstring &item, const std::wstring &folder) {
@@ -117,7 +122,10 @@ Record Parse(std::wstring_view text) {
             if (first == L"home") {
                 if (IsWallpaperId(last) && !rest.empty()) homes[last] = rest;
             } else if (first.rfind(L"item ", 0) == 0) out.Publish(last, first.substr(5), std::wstring(rest));
-            else if (out.Has(first, last) && !rest.empty()) out.folders[{first, last}] = rest;
+            else if (out.Has(first, last) && !rest.empty()) {
+                out.folders[{first, last}] = rest;
+                out.homes.emplace(first, rest);
+            }
             continue;
         }
         while (!rest.empty()) {
@@ -126,7 +134,8 @@ Record Parse(std::wstring_view text) {
             rest = Trim(rest.substr(n));
         }
     }
-    out.homes = std::move(homes);
+    // One whose own line did not fit is where the first of its lines says.
+    for (auto &[project, folder] : homes) out.homes[project] = std::move(folder);
     return out;
 }
 
@@ -191,13 +200,17 @@ bool Save(const Record &record) {
 }
 }  // namespace
 
-void FillOnce(const std::vector<std::wstring> &folders) {
+bool FillOnce(const std::vector<std::wstring> &folders) {
     Record r;
     bool none = false;
-    if (!Read(&r, &none) || !none) return;
+    if (!Read(&r, &none) || !none) return true;
     std::vector<std::pair<project::Info, std::wstring>> projects;
     for (const std::wstring &dir : folders)
-        if (project::Info info; project::ReadInfo(dir, &info)) projects.emplace_back(std::move(info), RealFolder(dir));
+        if (project::Info info; project::ReadInfo(dir, &info)) {
+            // Listed twice, written in two ways, it is one.
+            const std::wstring real = RealFolder(dir);
+            if (std::none_of(projects.begin(), projects.end(), [&](const auto &p) { return SameFolder(p.second, real); })) projects.emplace_back(std::move(info), real);
+        }
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     for (const auto &[p, folder] : projects) {
         if (ThemeExists(p.id) || std::count_if(projects.begin(), projects.end(), [&p = p](const auto &o) { return o.first.id == p.id; }) != 1) continue;
@@ -210,7 +223,9 @@ void FillOnce(const std::vector<std::wstring> &folders) {
                 r.Publish(p.id, item, folder);
     }
     ALOG(L"project: %zu of %zu projects opened before were built here", r.themes.size(), projects.size());
-    if (!Save(r)) ALOG(L"project: %s could not be written", Path().c_str());
+    if (Save(r)) return true;
+    ALOG(L"project: %s could not be written", Path().c_str());
+    return false;
 }
 
 Record Load() {

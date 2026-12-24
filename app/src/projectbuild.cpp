@@ -524,9 +524,12 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     info.built = made;
     if (theme) *theme = made;
     if (replaced) *replaced = previous;
+    std::vector<std::wstring> items;
+    for (const auto &[item, published] : steam_workshop::LoadRecords(steam_workshop::RecordsPath()).published)
+        if (published.kind == steam_workshop::Kind::Theme && published.id == previous) items.push_back(item);
     // Where this fails the theme stays in the library when the project is built again.
     builtthemes::Change([&](builtthemes::Record *r) {
-        if (!previous.empty() && previous == window.replaces) r->Moved(info.id, previous, here);
+        if (!previous.empty() && previous == window.replaces) r->Moved(info.id, previous, items, here);
         r->Add(info.id, made, here);
     });
     folder.Change(info);
