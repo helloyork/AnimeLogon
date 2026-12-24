@@ -2443,6 +2443,7 @@
   "scene.area.edge": "邊界",
 
   "scene_import.compressed": ".alscene 必須是未壓縮（儲存）的 zip 檔案。",
+  "scene_import.device_name": "素材 ID「{name}」是 Windows 的保留名稱，無法使用。",
   "scene_import.error": "場景無法匯入：{why}",
   "scene_import.first_frame": "無法讀取影片的第一個影格。",
   "scene_import.invalid": "轉譯器傳回了無效的場景。",

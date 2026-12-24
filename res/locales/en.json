@@ -2443,6 +2443,7 @@
   "scene.area.edge": "Edge",
 
   "scene_import.compressed": "An .alscene file must be an uncompressed (stored) zip file.",
+  "scene_import.device_name": "The asset id “{name}” is a name reserved by Windows and can't be used.",
   "scene_import.error": "The scene can't be imported: {why}",
   "scene_import.first_frame": "The video's first frame couldn't be read.",
   "scene_import.invalid": "The renderer returned an invalid scene.",

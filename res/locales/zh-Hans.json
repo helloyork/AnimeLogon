@@ -2443,6 +2443,7 @@
   "scene.area.edge": "边界",
 
   "scene_import.compressed": ".alscene 必须是未压缩（存储）的 zip 文件。",
+  "scene_import.device_name": "素材 ID“{name}”是 Windows 的保留名称，无法使用。",
   "scene_import.error": "场景无法导入：{why}",
   "scene_import.first_frame": "无法读取视频的第一帧。",
   "scene_import.invalid": "渲染器返回了无效的场景。",

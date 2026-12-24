@@ -232,6 +232,10 @@ std::string Write(const Document &document);
 bool SaysHdr(const xml::Element &scene);
 // Each asset file as written in the package, and the name it has in the library, in a stable order.
 std::vector<std::pair<std::wstring, std::wstring>> StoredNames(const Document &document);
+// Whether each asset's id can be the name of a file, as the library makes it one: not a name Windows keeps for a
+// device, such as "nul" or "com1". `id` (optional) receives the first that cannot. A scene being imported is held
+// to it; Parse lets such an id be, for the scenes installed already.
+bool IdsAreFileNames(const Document &document, std::wstring *id = nullptr);
 // The document as it is kept in the library: file names replaced by their stored names.
 bool Stored(const Document &package, Document *out, std::wstring *why);
 
