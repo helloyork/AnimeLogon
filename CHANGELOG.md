@@ -19,6 +19,7 @@ Changes merged into the develop branch for the next release.
 - Building a project in the Editor that brings components not in the library now shows what they are allowed to do before installing them, as importing a theme does.
 - When the window's page is loaded again while it asks for component permissions, or whether to install a plugin, the question comes back. Before, imports, exports and builds were refused until the window was closed.
 - The first time a project is built after this update, the theme built from it before stays in the library beside the new one, and can be deleted there; from then on each build replaces the last as before. This is because a project now only ever replaces themes built from it on this computer, so that one received from somebody else cannot remove others.
+- A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
 
 ## 1.5.0
 

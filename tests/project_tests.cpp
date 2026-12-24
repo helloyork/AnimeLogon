@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "animelogon/files.h"
+#include "animelogon/image.h"
 #include "animelogon/layers.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
@@ -1306,4 +1307,72 @@ TEST(BuiltThemesAreBounded) {
         for (int k = 0; k < 16; ++k) r.Add(id(2 + i), id(5000 + k));
     CHECK(r.themes.size() == builtthemes::kMaxProjects && ToUtf8(builtthemes::Format(r)).size() < builtthemes::kMaxBytes);
     CHECK(builtthemes::Parse(builtthemes::Format(r)) == r);
+}
+
+// A component's namespace is its own, but the library's own copy of a component is no other: a package that brings the
+// same files is taken, and uses the one installed. One of other files is refused, as is one that would be installed.
+TEST(ComponentWithANamespaceIsUsedAgainByPackagesAndProjects) {
+    const Box box;
+    const std::wstring id = L"00000000000000d1", folder = box.dir + L"\\counter";
+    const scratch::PlainTarget disk(paths::DataDir());
+    const std::atomic<bool> cancel{false};
+    Page page;
+    CHECK(paths::CreateDirectories(folder + L"\\assets"));
+    const auto write = [&](const std::string &answer) {
+        const std::string text = "<meta format=\"2\" name=\"Counter\"/>\n<namespace name=\"test.counter\"><action name=\"count\" "
+                                 "handler={Service.count} description=\"Counts\"/></namespace>\n<script lang=\"lua\" context=\"service\">\n"
+                                 "function Service.count() return \"" + answer + "\" end\n</script>\n<div><p><span>1</span></p></div>";
+        CHECK(scratch::WriteFileBytes(folder + L"\\component.alc", text.data(), text.size()));
+    };
+    std::vector<uint8_t> png;
+    CHECK(image::EncodePng(8, 8, std::vector<uint8_t>(8 * 8 * 4, 255).data(), 8 * 8 * 4, &png, nullptr));
+    CHECK(scratch::WriteFileBytes(folder + L"\\assets\\dot.png", png.data(), png.size()));
+    const auto counters = [] {
+        size_t n = 0;
+        for (const ComponentEntry &e : ListComponents()) n += e.format2 && e.format2->space.name == L"test.counter";
+        return n;
+    };
+    // On its own it is installed, as a new component.
+    write("1");
+    std::wstring dir = staging::NewImportDir();
+    CHECK(staging::Component(folder + L"\\component.alc", dir).ok && store::CommitComponent(disk, id, dir) == commit::kOk && counters() == 1);
+    secure::RemoveTree(dir);
+    // So a second time it would be a second one with the namespace.
+    dir = staging::NewImportDir();
+    CHECK(!staging::Component(folder + L"\\component.alc", dir).ok);
+    secure::RemoveTree(dir);
+
+    // A project with it, the author's own library having it.
+    page.library.Reload();
+    CHECK(page.library.Open(kTheme) && !page.library.AddInstance(id).empty() && page.library.Save());
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
+    CHECK(page.Build() == Outcome::Done && page.Build() == Outcome::Done && counters() == 1);
+    // The package it is given to others as, brought in where the component is.
+    const std::wstring file = box.dir + L"\\mine.altheme";
+    const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+    CHECK(taken && projectbuild::WriteTheme(*taken, file, false, cancel, &page.why));
+    dir = staging::NewImportDir();
+    store::PackageResult made;
+    CHECK(staging::Package(file, dir, cancel, {}).ok && store::CommitPackage(disk, dir, &made) == commit::kOk);
+    CHECK(made.componentsReused == std::vector<std::wstring>{id} && counters() == 1);
+    secure::RemoveTree(dir);
+
+    // Only the project has it: built twice, the library has one.
+    CHECK(page.library.Open(kTheme) && page.library.Reset() && page.library.Save());
+    secure::RemoveTree(ComponentDir(id));
+    page.library.Reload();
+    CHECK(counters() == 0 && page.library.Open(page.projects.id()));
+    CHECK(page.Build() == Outcome::Done && counters() == 1 && page.Build() == Outcome::Done && counters() == 1);
+
+    // Another component that took the namespace: neither a package nor a project gets past it.
+    for (const ComponentEntry &e : ListComponents())
+        if (!e.builtIn) secure::RemoveTree(ComponentDir(e.id));
+    write("2");
+    dir = staging::NewImportDir();
+    CHECK(staging::Component(folder + L"\\component.alc", dir).ok && store::CommitComponent(disk, L"00000000000000d2", dir) == commit::kOk && counters() == 1);
+    secure::RemoveTree(dir);
+    dir = staging::NewImportDir();
+    const staging::Result refused = staging::Package(file, dir, cancel, {});
+    CHECK(!refused.ok && refused.error.find(L"test.counter") != std::wstring::npos && !fs::exists(dir + L"\\theme.xml"));
+    secure::RemoveTree(dir);
 }
