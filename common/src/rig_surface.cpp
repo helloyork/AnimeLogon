@@ -126,7 +126,8 @@ Surface::Spot Surface::At(double bx, double by, int *last) const {
 }
 
 double Edges::At(int side, double along) const {
-    const double at = std::clamp(along * kPlaces - .5, 0.0, kPlaces - 1.0);
+    // A place that is no number stays one through std::clamp, and would be made an index of nothing.
+    const double at = std::isnan(along) ? 0 : std::clamp(along * kPlaces - .5, 0.0, kPlaces - 1.0);
     const int i = std::min((int)at, kPlaces - 2);
     const auto &row = sides[side];
     return (row[i] + (row[i + 1] - row[i]) * (at - i)) / 255;

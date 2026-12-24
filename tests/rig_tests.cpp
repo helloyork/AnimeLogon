@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <set>
 #include "animelogon/draw.h"
 #include "animelogon/rig.h"
@@ -921,4 +922,17 @@ TEST(RigMeshIsFinerWhereAMaskSaysSo) {
     rig::Mesh m;
     std::wstring why;
     CHECK(!rig::BuildMesh(p, nullptr, nullptr, options, &m, &why) && !why.empty());
+}
+
+// A place that is no number is taken as the beginning of the side, and one past either end as that end.
+TEST(RigEdgesAreReadWhateverThePlace) {
+    rig::Edges e;
+    for (int side = 0; side < 4; ++side)
+        for (int i = 0; i < rig::Edges::kPlaces; ++i) e.sides[side][i] = (uint8_t)i;
+    const double infinity = std::numeric_limits<double>::infinity();
+    for (int side = 0; side < 4; ++side) {
+        CHECK(e.At(side, std::numeric_limits<double>::quiet_NaN()) == 0);
+        CHECK(e.At(side, -infinity) == 0 && e.At(side, infinity) == 1);
+        CHECK(e.At(side, -5) == 0 && e.At(side, 5) == 1 && std::abs(e.At(side, .5) - .5) < .01);
+    }
 }
