@@ -473,8 +473,7 @@ bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstrin
     const std::wstring staged = f->dir() + L"\\new", id = NewWallpaperId();
     theme::Theme t;
     if (!theme::Parse(scratch::ReadText(staged + L"\\theme.xml", theme::kMaxBytes), theme::Form::Package, &t, why) ||
-        !paths::CreateDirectories(f->dir() + L"\\wallpapers") ||
-        !MoveFileExW((staged + L"\\wallpaper").c_str(), (f->dir() + L"\\wallpapers\\" + id).c_str(), MOVEFILE_WRITE_THROUGH)) {
+        !f->TakeStaged(id)) {
         project::Folder::Discard(std::move(f));
         return Refuse("project.refused.disk", why);
     }

@@ -13,6 +13,7 @@
 #include "animelogon/files.h"
 #include "animelogon/image.h"
 #include "animelogon/layers.h"
+#include "animelogon/library.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
 #include "builtthemes.h"
@@ -1517,6 +1518,125 @@ TEST(BuiltThemesAreBounded) {
     for (int i = 0; i < 1100; ++i) f.Add(id(2 + i), id(5000), folder + std::wstring(1000, L'x')), f.Publish(id(1), std::to_wstring(1000 + i), folder);
     CHECK(f.items.size() == builtthemes::kMaxItems && f.folders.size() <= builtthemes::kMaxProjects);
     CHECK(ToUtf8(builtthemes::Format(f)).size() <= builtthemes::kMaxBytes && builtthemes::Parse(builtthemes::Format(f)).themes == f.themes);
+}
+
+// What is in a folder, files by what they hold.
+static std::map<std::wstring, std::string> Whole(const std::wstring &dir) {
+    std::map<std::wstring, std::string> all;
+    for (const fs::directory_entry &e : fs::recursive_directory_iterator(dir)) all[e.path().wstring()] = e.is_directory() ? "folder" : Bytes(e.path().wstring());
+    return all;
+}
+
+// Nothing in a project's folder is written or deleted through a link that comes to be there while it is open: what the
+// link leads to stays as it was.
+TEST(ProjectWritesAndDeletesNothingThroughAFolderThatIsALink) {
+    const Box box;
+    const std::wstring dir = box.dir + L"\\p", away = box.dir + L"\\away", id = L"00000000000000e1", file(64, L'c'), stale(64, L'd');
+    const auto put = [](const std::wstring &path, const std::string &text) { return scratch::WriteFileBytes(path, text.data(), text.size()); };
+    // The library has a file, and the pictures of the box.
+    const std::wstring library = animelogon::library::Dir();
+    CHECK(paths::CreateDirectories(library + L"\\files") && put(library + L"\\files\\" + file + L".wav", "sound") && put(library + L"\\files\\" + file + L".ini", "ini"));
+    CHECK(fs::exists(library + L"\\wallpapers\\" + kPicture));
+    // Named as a project's own, though not of this one.
+    CHECK(paths::CreateDirectories(away + L"\\" + id) && put(away + L"\\" + stale, "keep") && put(away + L"\\" + id + L"\\a", "keep") &&
+          put(away + L"\\" + stale + L".new", "keep"));
+    const auto before = Whole(away);
+
+    std::unique_ptr<project::Folder> f = project::Folder::New(dir);
+    project::Info info;
+    info.id = L"00000000000000c1";
+    info.name = L"Mine";
+    project::Moment m = Projects::Plain();
+    CHECK(f && f->Write(m) && f->Change(info));
+    for (const wchar_t *name : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"}) CHECK(MakeJunction(dir + name, away));
+    f->Tidy();
+    CHECK(Whole(away) == before);
+    scenedraft::Pixels p;
+    p.width = p.height = 1;
+    p.bytes = {1, 2, 3, 255};
+    CHECK(f->Put(p).empty() && Whole(away) == before);
+    theme::Theme t;
+    CHECK(theme::Parse(*m.theme, theme::Form::Installed, &t, nullptr));
+    t.wallpaper = kPicture;
+    t.components[0].sets[L"font"] = file;
+    m.theme = project::Text(theme::Normalize(t));
+    CHECK(project::Named(m).count(file) && project::Named(m).count(kPicture));
+    CHECK(!f->Gather(m, library) && Whole(away) == before);
+    CHECK(MakeJunction(dir + L"\\new", away) && f->Staging().empty() && paths::CreateDirectories(away + L"\\wallpaper") && !f->TakeStaged(id) && fs::exists(away + L"\\wallpaper"));
+    CHECK(RemoveDirectoryW((away + L"\\wallpaper").c_str()));
+
+    // With folders of its own it does all of it.
+    for (const wchar_t *name : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components", L"\\new"}) CHECK(RemoveDirectoryW((dir + name).c_str()));
+    const std::wstring pixels = f->Put(p);
+    CHECK(!pixels.empty() && f->Gather(m, library) && f->Write(m));
+    CHECK(Bytes(dir + L"\\files\\" + file + L".wav") == "sound" && fs::exists(dir + L"\\wallpapers\\" + kPicture + L"\\image.bmp"));
+    CHECK(put(dir + L"\\files\\" + stale + L".wav", "x"));
+    f->Tidy();
+    CHECK(!fs::exists(dir + L"\\pixels\\" + pixels) && !fs::exists(dir + L"\\files\\" + stale + L".wav") && fs::exists(dir + L"\\files\\" + file + L".ini"));
+    // Links among what it deletes and discards go themselves.
+    CHECK(MakeJunction(dir + L"\\wallpapers\\" + id, away) && MakeJunction(dir + L"\\wallpapers\\" + kPicture + L"\\in", away));
+    f->Tidy();
+    CHECK(!fs::exists(dir + L"\\wallpapers\\" + id) && Whole(away) == before);
+    CHECK(RemoveDirectoryW((dir + L"\\components").c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(MakeJunction(dir + L"\\components", away));
+    project::Folder::Discard(std::move(f));
+    CHECK(!fs::exists(dir) && Whole(away) == before);
+}
+
+// Nor through a file: a name that leads to another file, or is another name of it, is replaced.
+TEST(ProjectWritesNothingThroughAFileThatIsALink) {
+    const Box box;
+    const std::wstring dir = box.dir + L"\\p", other = box.dir + L"\\other.txt", file(64, L'c'), library = animelogon::library::Dir();
+    const auto put = [](const std::wstring &path, const std::string &text) { return scratch::WriteFileBytes(path, text.data(), text.size()); };
+    CHECK(paths::CreateDirectories(library + L"\\files") && put(library + L"\\files\\" + file + L".ini", "ini"));
+    std::unique_ptr<project::Folder> f = project::Folder::New(dir);
+    project::Info info;
+    info.id = L"00000000000000c1";
+    info.name = L"Mine";
+    project::Moment m = Projects::Plain();
+    CHECK(f && f->Write(m) && f->Change(info) && paths::CreateDirectories(dir + L"\\files") && paths::CreateDirectories(dir + L"\\pixels"));
+    const auto hard = [&](const std::wstring &link) { return CreateHardLinkW(link.c_str(), other.c_str(), nullptr) != 0; };
+    const auto soft = [&](const std::wstring &link) { return CreateSymbolicLinkW(link.c_str(), other.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0; };
+    CHECK(put(other, "mine"));
+    CHECK(soft(box.dir + L"\\probe") || std::printf("  symbolic links cannot be made here: hard links only\n"));
+    const bool softly = DeleteFileW((box.dir + L"\\probe").c_str()) != 0;
+    int turn = 0;
+    for (const std::function<bool(const std::wstring &)> &link : {std::function<bool(const std::wstring &)>(hard), std::function<bool(const std::wstring &)>(soft)}) {
+        if (turn && !softly) break;
+        ++turn;
+        scenedraft::Pixels p;
+        p.width = p.height = 1;
+        p.bytes = {1, 2, (uint8_t)turn, 255};
+        theme::Theme t;
+        CHECK(theme::Parse(*m.theme, theme::Form::Installed, &t, nullptr));
+        t.author = L"Author " + std::to_wstring(turn);
+        t.components[0].sets[L"font"] = file;
+        m.theme = project::Text(theme::Normalize(t));
+        info.name = t.author;
+        // Both what is written first and what it takes the place of.
+        for (const wchar_t *name : {L"\\state", L"\\project.ini", L"\\picture.png"}) {
+            DeleteFileW((dir + name).c_str());
+            CHECK(link(dir + name) && link(dir + name + L".new"));
+        }
+        const std::wstring kept = dir + L"\\files\\" + file + L".ini";
+        DeleteFileW(kept.c_str());
+        CHECK(link(kept + L".new") && link(dir + L"\\pixels\\" + project::NameOf(p) + L".new"));
+        CHECK(f->Write(m) && f->Change(info) && f->WritePicture({1, 2, 3}) && !f->Put(p).empty() && Bytes(other) == "mine");
+        f->Tidy();  // which looks in the library again
+        CHECK(link(kept + L".new") && f->Gather(m, library) && Bytes(kept) == "ini" && Bytes(other) == "mine");
+        CHECK(Bytes(dir + L"\\picture.png") == "\1\2\3" && project::Serialize(m).size() == Bytes(dir + L"\\state").size());
+        project::Info read;
+        CHECK(project::ReadInfo(dir, &read) && read == info);
+    }
+    // What holds the project for a window is a file of its own too.
+    f.reset();
+    CHECK(DeleteFileW((dir + L"\\lock").c_str()) && hard(dir + L"\\lock") && !project::Folder::Open(dir));
+    if (softly) {
+        CHECK(DeleteFileW(other.c_str()) && DeleteFileW((dir + L"\\lock").c_str()) && soft(dir + L"\\lock"));
+        CHECK(!project::Folder::Open(dir) && !fs::exists(other));
+    }
+    DeleteFileW((dir + L"\\lock").c_str());
+    CHECK(project::Folder::Open(dir));
 }
 
 // A file of the project's that is a link is not packed: what it leads to is not the project's to give away. And a file is

@@ -22,6 +22,8 @@
 // rest of it, checked as it is read. Where another program holds a file -- a folder kept in step with a
 // cloud -- the write is tried for half a second; one that fails leaves the old state, and says so.
 //
+// Nothing in the folder is written or deleted through a link: it may come from somebody else.
+//
 // Pixels are kept as they are in memory behind a small header, compressed with XPRESS, which Windows
 // has (the Compression API): lossless, and quick to write, which matters because a mask is saved after
 // each stroke of a brush. A 4K mask of soft strokes takes some 10 ms, where PNG takes four times that,
@@ -282,6 +284,13 @@ public:
     // state(), Tidy and the folder's end wait for what is being written first: the last asked for is the last
     // written, and whatever the state names was written before it was asked for.
     void WriteAside(const Moment &moment, std::function<void()> failed);
+
+    // How the project looks, as a PNG: picture.png.
+    bool WritePicture(const std::vector<uint8_t> &png);
+    // For what a new project is made from: a folder in this one that an import is staged in (staging::Media), made here;
+    // empty when it cannot be. TakeStaged keeps the wallpaper staged there under `id`.
+    std::wstring Staging() const;
+    bool TakeStaged(const std::wstring &id);
 
     // Keeps pixels, unless the project has them already: their name, or empty when they could not be written.
     std::wstring Put(const animelogon::scenedraft::Pixels &pixels);

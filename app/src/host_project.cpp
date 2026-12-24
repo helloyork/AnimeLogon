@@ -58,7 +58,6 @@
 #include "examples.h"
 #include "importable.h"
 #include "psdproject.h"
-#include "scratch.h"
 
 using namespace animelogon;
 
@@ -346,7 +345,6 @@ void Host::KeepProjectPicture() {
     Picture p;
     const theme::Theme t = library_.Edited(id);
     const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
-    const std::wstring path = projects_.folder()->dir() + kProjectPicture;
     if (ProjectAnimated(id)) {
         const std::vector<std::wstring> between = draw == Draw::Everything ? DivisionOf(library_, id, t).Layers() : std::vector<std::wstring>();
         const std::shared_ptr<const plugin::Layers> f = stage_.Last();
@@ -361,7 +359,7 @@ void Host::KeepProjectPicture() {
             }
             parts->placed = true;
             pictures_.Show(id, std::move(parts));
-        } else if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        } else if (GetFileAttributesW((projects_.folder()->dir() + kProjectPicture).c_str()) != INVALID_FILE_ATTRIBUTES) {
             return;
         }
     }
@@ -370,7 +368,7 @@ void Host::KeepProjectPicture() {
     if (!drawn) return;
     const std::vector<uint8_t> png = Png(p);
     // Without one the list shows an empty frame: nothing to trouble the person with.
-    if (png.empty() || !scratch::WriteFileBytes(path, png.data(), png.size())) ALOG(L"project: %s could not be written", path.c_str());
+    if (!projects_.folder()->WritePicture(png)) ALOG(L"project: the picture of %s could not be written", projects_.folder()->dir().c_str());
 }
 
 void Host::NewProject(const json::Value &m, int seq) {
@@ -410,6 +408,11 @@ void Host::NewProject(const json::Value &m, int seq) {
         return ProjectOpened(op, ok, seq, why);
     }
     // The file is brought in as an import is, only into the project: a video may take minutes.
+    const std::wstring staged = folder->Staging();
+    if (staged.empty()) {
+        project::Folder::Discard(std::move(folder));
+        return AnswerProject(op, seq, false, i18n::Tr("project.refused.disk"), {});
+    }
     newProject_ = std::move(folder);
     newProjectName_ = name;
     newProjectScene_ = nullptr;
@@ -417,13 +420,13 @@ void Host::NewProject(const json::Value &m, int seq) {
     if (example) {
         // Its pictures and masks go into the folder's pixels, and the lowest picture is staged as a picture is.
         project::Folder *into = newProject_.get();
-        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, id, dir, name, into](const staging::Progress &progress) {
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, id, staged, name, into](const staging::Progress &progress) {
             staging::Result r;
             examples::Made made;
             const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
             if (!examples::Make(examples::Dir(), id, name, keep, &made, &r.error)) return r;
             progress(0.8);
-            r = staging::MediaOf(made.picture, L"", dir + L"\\new", name);
+            r = staging::MediaOf(made.picture, L"", staged, name);
             if (r.ok) newProjectScene_ = made.scene.moment;
             return r;
         });
@@ -432,12 +435,12 @@ void Host::NewProject(const json::Value &m, int seq) {
         // Its layers are drawn into the folder's pixels here, as the person; the picture of them all is staged as
         // a picture is.
         project::Folder *into = newProject_.get();
-        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name, into](const staging::Progress &progress) {
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, staged, name, into](const staging::Progress &progress) {
             staging::Result r;
             psdproject::Made made;
             const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
             if (!psdproject::Make(source, name, keep, &cancel_, [&progress](double f) { progress(f * 0.95); }, &made, &r.error)) return r;
-            r = staging::MediaOf(made.picture, source, dir + L"\\new", name);
+            r = staging::MediaOf(made.picture, source, staged, name);
             if (r.ok) {
                 newProjectScene_ = made.scene.moment;
                 newProjectNotes_ = std::move(made.notes);
@@ -445,8 +448,8 @@ void Host::NewProject(const json::Value &m, int seq) {
             return r;
         });
     }
-    ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name](const staging::Progress &progress) {
-        return staging::Media(source, dir + L"\\new", cancel_, progress, name);
+    ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, staged, name](const staging::Progress &progress) {
+        return staging::Media(source, staged, cancel_, progress, name);
     });
 }
 
