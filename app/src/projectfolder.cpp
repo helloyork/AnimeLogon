@@ -263,13 +263,9 @@ class Held {
 public:
     Held(const std::wstring &dir, const wchar_t *name, bool make) {
         const std::wstring path = dir + name;
-        if (make) CreateDirectoryW(path.c_str(), nullptr);
-        // Shared for that only with somebody who is already at it.
-        for (const DWORD share : {FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE}) {
-            h_ = CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING,
-                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-            if (h_ != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
-        }
+        Open(path);
+        // Made only where nothing has the name, not even a link that leads nowhere.
+        if (h_ == INVALID_HANDLE_VALUE && make && GetLastError() == ERROR_FILE_NOT_FOUND && CreateDirectoryW(path.c_str(), nullptr)) Open(path);
         if (h_ == INVALID_HANDLE_VALUE) return;
         BY_HANDLE_FILE_INFORMATION i{};
         ok_ = GetFileInformationByHandle(h_, &i) && (i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsLink(h_);
@@ -283,6 +279,14 @@ public:
     explicit operator bool() const { return ok_; }
 
 private:
+    void Open(const std::wstring &path) {
+        // Shared for renaming only with somebody who is already at it.
+        for (const DWORD share : {FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE}) {
+            h_ = CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h_ != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+        }
+    }
     HANDLE h_ = INVALID_HANDLE_VALUE;
     bool ok_ = false;
 };
@@ -302,7 +306,8 @@ bool Replace(const std::wstring &path, const void *bytes, size_t size) {
     for (int attempt = 0; attempt < 10; ++attempt) {
         if (attempt) Sleep(10);
         if (!Clear(fresh)) continue;
-        h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        // Nobody takes it away or renames it until it is whole; it can be read meanwhile.
+        h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h != INVALID_HANDLE_VALUE) break;
         const DWORD e = GetLastError();
         if (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_FILE_EXISTS) break;
@@ -845,6 +850,24 @@ bool Folder::Gather(const Moment &moment, const std::wstring &library) {
 std::wstring Folder::Put(const Pixels &pixels) {
     const std::wstring name = NameOf(pixels);
     if (!writable_ || name.empty()) return L"";
+    // One thread writes a name at a time, and whoever puts the same meanwhile finds it there after: each would write
+    // the same file beside it, and take the other's away.
+    const struct Turn {
+        Folder &f;
+        const std::wstring &name;
+        Turn(Folder &folder, const std::wstring &n) : f(folder), name(n) {
+            std::unique_lock<std::mutex> hold(f.mutex_);
+            f.put_.wait(hold, [this] { return !f.putting_.count(name); });
+            f.putting_.insert(name);
+        }
+        ~Turn() {
+            {
+                std::lock_guard<std::mutex> hold(f.mutex_);
+                f.putting_.erase(name);
+            }
+            f.put_.notify_all();
+        }
+    } turn(*this, name);
     // Written whole under this name, or not there.
     if (GetFileAttributesW(PixelsPath(name).c_str()) == INVALID_FILE_ATTRIBUTES) {
         const std::vector<uint8_t> file = Pack(pixels);

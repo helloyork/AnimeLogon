@@ -33,6 +33,7 @@
 #include <windows.h>
 
 #include <array>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -296,7 +297,7 @@ public:
     std::wstring Staging() const;
     bool TakeStaged(const std::wstring &id);
 
-    // Keeps pixels, unless the project has them already: their name, or empty when they could not be written.
+    // Keeps pixels, unless the project has them already: their name, or empty when they could not be written. From any thread.
     std::wstring Put(const animelogon::scenedraft::Pixels &pixels);
     // The pixels of a name, or null: shared with whoever else here has them. From any thread.
     animelogon::scenedraft::PixelsRef Get(const std::wstring &name) const;
@@ -335,6 +336,8 @@ private:
     Moment state_;
     std::set<std::wstring> gathered_;  // ids looked for in the library already
     mutable std::mutex mutex_;         // what follows
+    std::set<std::wstring> putting_;   // the names Put is writing now
+    std::condition_variable put_;      // one of them is done
     mutable std::map<std::wstring, std::weak_ptr<const animelogon::scenedraft::Pixels>> loaded_;
     mutable std::map<std::wstring, std::array<uint32_t, 3>> heads_;  // HeadFor's, by name
 };

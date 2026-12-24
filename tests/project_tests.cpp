@@ -218,6 +218,31 @@ TEST(ProjectFolderHasOneWriter) {
     CHECK(Everything(box.dir + L"\\q").size() == 1);
 }
 
+// The same pixels put by several threads at once, as the window's and one that cuts a layer out: each is told that they are
+// there, and they are.
+TEST(ProjectTakesTheSamePixelsFromSeveralThreadsAtOnce) {
+    const Box box;
+    const std::unique_ptr<project::Folder> f = project::Folder::New(box.dir + L"\\p");
+    CHECK(f);
+    if (!f) return;
+    int refused = 0, damaged = 0;
+    for (int round = 0; round < 40; ++round) {
+        const Pixels p = Mask(256, (uint8_t)round);
+        std::atomic<int> ready = 0, none = 0;
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i)
+            threads.emplace_back([&] {
+                for (++ready; ready < 4;) std::this_thread::yield();
+                if (f->Put(p) != project::NameOf(p)) ++none;
+            });
+        for (std::thread &t : threads) t.join();
+        refused += none;
+        const scenedraft::PixelsRef there = f->Get(project::NameOf(p));
+        damaged += !there || there->bytes != p.bytes;
+    }
+    CHECK(refused == 0 && damaged == 0);
+}
+
 // Read over and over while it is written over and over: always one of the states written, whole, with
 // its pixels there.
 TEST(ProjectIsWholeWheneverItIsRead) {
@@ -1594,6 +1619,8 @@ TEST(ProjectWritesAndDeletesNothingThroughAFolderThatIsALink) {
     p.width = p.height = 1;
     p.bytes = {1, 2, 3, 255};
     CHECK(f->Put(p).empty() && Whole(away) == before);
+    // Nor is a folder made where a link leads that leads to nothing.
+    CHECK(RemoveDirectoryW((dir + L"\\pixels").c_str()) && MakeJunction(dir + L"\\pixels", away + L"\\gone") && f->Put(p).empty() && Whole(away) == before);
     theme::Theme t;
     CHECK(theme::Parse(*m.theme, theme::Form::Installed, &t, nullptr));
     t.wallpaper = kPicture;
