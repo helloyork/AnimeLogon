@@ -9,23 +9,54 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
-- A theme with a slash in its name, such as “AC/DC”, can now be imported from a theme package that brings its own music. So can one whose music or greeting sounds have names with a slash.
+## 1.5.1
+
+Released 2026-12-25 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.1)
+
+### Importing
+
 - The format 2 components in one theme package can come to at most 1 GB in total once their pictures and sounds are decoded. A package with more, like a component of more than 512 MB, is refused with a message that says so as soon as the limit is reached.
-- When there is not enough memory to finish an import, it fails with a message that says so. Before, AnimeLogon closed.
 - Stopping the import of a theme package takes effect while its components, pictures and sounds are read. Before, all of them were read first.
 - Files left on the drive by an import that was cut short, for example when the computer lost power, are removed when the settings window opens, once they are a day old.
+
+### The Editor
+
 - Building a project in the Editor that brings components not in the library now shows what they are allowed to do before installing them, as importing a theme does.
-- When the window's page is loaded again while it asks for component permissions, or whether to install a plugin, the question comes back. Before, imports, exports and builds were refused until the window was closed.
 - Building a project in the Editor now replaces only a theme built on this computer from that project. Projects opened on this computer before this update build as before. For one that was not, for example one copied from another computer, kept on a drive that is not connected or in a network folder (`\\server\...`), the theme it names from an earlier build stays in the library, as it is, beside the new one.
 - When the theme a project was last built as was built in another folder, for example before the project was moved, building it asks whether to replace that theme or keep both.
 - Publishing a project selects the Workshop item to update only when that item was published on this computer from that project, in the folder it is in now, or from a theme built from it there. Otherwise, for example the first time after a project is moved, you choose between that item and a new one.
-- A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
-- Applying a project's components to other themes is refused, with a message, when the project contains components or files that are not installed. Before, those themes showed no components on the lock screen.
-- A project whose pictures and masks take more than 1024 MB of video memory can be opened and made smaller; its wallpaper is not shown in the Editor until they fit.
+- A project whose pictures and masks take more than 1024 MB of video memory can be opened and made smaller; its wallpaper does not move in the Editor until they fit.
 - Exporting, building or publishing a project is refused when one of its files is a link to a file elsewhere, and the message names it. An exported theme is read back before it replaces an existing file, so exporting takes longer.
 - The Editor no longer opens a project whose folder contains a symbolic link or a junction among the project's own files and folders, for example a `pixels` folder kept on another drive; the message names it. Move the files back into the project folder, or keep the whole project folder on the other drive. The project folder itself can still be a link.
-- ThorVG, which draws the Lottie animations of scenes and components, is updated to 1.1.4, with its security fixes.
+
+### Fixed
+
+- A theme with a slash in its name, such as “AC/DC”, can now be imported from a theme package that brings its own music. So can one whose music or greeting sounds have names with a slash.
+- When there is not enough memory to finish an import, it fails with a message that says so. Before, AnimeLogon closed.
+- When the window's page is loaded again while it asks for component permissions, or whether to install a plugin, the question comes back. Before, imports, exports and builds were refused until the window was closed.
+- A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
+- Applying a project's components to other themes is refused, with a message, when the project contains components or files that are not installed. Before, those themes showed no components on the lock screen.
 - The update notice no longer offers a version that only the GitCode mirror names while GitHub, which answered, has an older one as its latest: the mirror holds copies of GitHub's releases and is never ahead of it.
+- ThorVG, which draws the Lottie animations of scenes and components, is updated to 1.1.4, with its security fixes.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.4 or earlier, also read the upgrade notes of the versions below.
+2. **Projects with links among their files no longer open**: The Editor refuses a project that keeps one of its own files or folders elsewhere through a symbolic link or a junction, for example its `pixels` folder on another drive. Move the files back into the project folder, or keep the whole project folder on the other drive.
+3. **Theme packages with very large components are refused**: A theme package whose format 2 components come to more than 1 GB in total, once their pictures and sounds are decoded, can no longer be imported. Themes already in the library stay as they are.
+4. **Projects that were moved or copied**: After a project is moved, building it asks whether to replace the theme built before, and publishing it asks whether to update the Workshop item it was published as or to make a new one. A project that was not opened on this computer before the update, for example one on a drive that was not connected, leaves the theme built before in the library, beside the new one, the first time it is built.
+
+### Known issues
+
+- Windows may still show "Windows protected your PC" while few people have downloaded this release. Select **More info › Run anyway**.
+- HDR videos, and videos at 120 frames a second, have been tried only on an NVIDIA graphics card.
+- Importing a video that has to be converted can, on rare occasions, stop with an error; importing it again works.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.5.0
 
