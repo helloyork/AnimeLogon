@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "animelogon/alcrender.h"
+#include "animelogon/aperture.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
@@ -1644,4 +1645,15 @@ TEST(AFrameInPiecesIsBlurredAsItsPicture) {
             // The smallest blur leaves them small.
             if (screens.empty() && percent < 1) CHECK(some[0].area.left > 80 && some[0].area.right < 210);
         }
+}
+
+// The part of a decoded frame that is its picture stays inside the frame, whatever its media type says.
+TEST(ApertureStaysInTheFrame) {
+    const auto is = [](const Aperture &a, uint32_t left, uint32_t top, uint32_t width, uint32_t height) {
+        return a.left == left && a.top == top && a.width == width && a.height == height;
+    };
+    CHECK(is(ApertureIn(1920, 1088, 0, 0, 1920, 1080), 0, 0, 1920, 1080) && is(ApertureIn(1920, 1088, 8, 4, 100, 50), 8, 4, 100, 50));
+    CHECK(is(ApertureIn(1920, 1088, 0, 0, 0, 0), 0, 0, 1920, 1088) && is(ApertureIn(1920, 1088, 5, 5, -1, 1080), 0, 0, 1920, 1088));
+    CHECK(is(ApertureIn(1920, 1088, -32768, -1, 4000, 4000), 0, 0, 1920, 1088));
+    CHECK(is(ApertureIn(16, 16, 32767, 20, 100, 100), 15, 15, 1, 1) && is(ApertureIn(16, 16, 10, 0, LONG_MAX, LONG_MAX), 10, 0, 6, 16));
 }

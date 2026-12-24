@@ -17,6 +17,7 @@
 #include <set>
 #include <thread>
 
+#include "animelogon/aperture.h"
 #include "animelogon/blur.h"
 #include "animelogon/background.h"
 #include "animelogon/bitmap.h"
@@ -214,22 +215,25 @@ bool FirstFrame(const std::wstring &path, Picture *out) {
             return false;
         // The picture may be smaller than the decoded frame, which is padded to whole macroblocks.
         MFVideoArea area{};
-        UINT32 left = 0, top = 0, w = width, h = height;
-        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr))) {
-            left = (UINT32)std::max(0, (int)area.OffsetX.value);
-            top = (UINT32)std::max(0, (int)area.OffsetY.value);
-            w = std::min<UINT32>((UINT32)area.Area.cx, width - left);
-            h = std::min<UINT32>((UINT32)area.Area.cy, height - top);
-        }
+        if (FAILED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr))) area = {};
+        const auto [left, top, w, h] = ApertureIn(width, height, area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy);
         // The video processor's buffer may be a 2-D one, which knows its pitch, or a plain one,
         // whose rows are as the media type's stride says: negative when they run bottom up.
         ComPtr<IMFMediaBuffer> buffer;
-        ComPtr<IMF2DBuffer> twoD;
+        ComPtr<IMF2DBuffer2> twoD;
         BYTE *scan0 = nullptr;
         LONG pitch = 0;
         if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return false;
         if (SUCCEEDED(buffer.As(&twoD))) {
-            if (FAILED(twoD->Lock2D(&scan0, &pitch))) return false;
+            BYTE *start = nullptr;
+            DWORD length = 0;
+            if (FAILED(twoD->Lock2DSize(MF2DBuffer_LockFlags_Read, &scan0, &pitch, &start, &length))) return false;
+            // The first row and the last are in the buffer, and so is all between them.
+            const ptrdiff_t first = scan0 - start, last = first + (ptrdiff_t)pitch * ((ptrdiff_t)height - 1), row = (ptrdiff_t)width * 4;
+            if (std::abs((ptrdiff_t)pitch) < row || std::min(first, last) < 0 || std::max(first, last) + row > (ptrdiff_t)length) {
+                twoD->Unlock2D();
+                return false;
+            }
         } else {
             UINT32 stride = 0;
             pitch = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)(INT32)stride : (LONG)(width * 4);

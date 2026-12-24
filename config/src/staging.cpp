@@ -1,4 +1,5 @@
 #include "staging.h"
+#include "animelogon/aperture.h"
 #include "animelogon/i18n.h"
 
 #include <windows.h>
@@ -344,14 +345,8 @@ bool FrameAt(IMFSourceReader *reader, LONGLONG at, animelogon::Picture *out) {
             return false;
         // The picture may be smaller than the decoded frame, which is padded to whole macroblocks.
         MFVideoArea area{};
-        UINT32 left = 0, top = 0, w = width, h = height;
-        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr)) && area.Area.cx > 0 &&
-            area.Area.cy > 0) {
-            left = (UINT32)std::clamp((int)area.OffsetX.value, 0, (int)width - 1);
-            top = (UINT32)std::clamp((int)area.OffsetY.value, 0, (int)height - 1);
-            w = std::min<UINT32>((UINT32)area.Area.cx, width - left);
-            h = std::min<UINT32>((UINT32)area.Area.cy, height - top);
-        }
+        if (FAILED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr))) area = {};
+        const auto [left, top, w, h] = animelogon::ApertureIn(width, height, area.OffsetX.value, area.OffsetY.value, area.Area.cx, area.Area.cy);
         ComPtr<IMFMediaBuffer> buffer;
         BYTE *base = nullptr;
         DWORD length = 0;
