@@ -434,9 +434,9 @@ std::wstring TooLarge(const package::Reader::Oversized &what) {
 }
 
 Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
-                  const std::atomic<bool> &cancel, const Progress &progress, WallpaperInfo *info, bool hdr) {
-    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress, L"", hdr)
-                                : hdr          ? hdrimport::Import(source, dir, name, cancel, progress)
+                  const std::atomic<bool> &cancel, const Progress &progress, WallpaperInfo *info, bool hdr, bool forHere) {
+    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress, L"", hdr, forHere)
+                                : hdr          ? hdrimport::Import(source, dir, name, cancel, progress, transcode::Path::Auto, forHere)
                                                : transcode::Run(source, dir, name, cancel, progress);
     Result r;
     r.ok = t.ok;
@@ -894,7 +894,8 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             video.path = packed;
             video.name = theme::kHdrVideoWallpaper;
             WallpaperInfo info;
-            r = StageVideo(video, wallpaperDir, t.name, cancel, progress, &info, true);
+            // Neither is made of a package that is only tried.
+            r = StageVideo(video, wallpaperDir, t.name, cancel, progress, &info, true, spaces != Spaces::Any);
             DeleteFileW(packed.c_str());
             // Named an HDR video, it must be one: anything else is turned away rather than kept as SDR.
             if (r.ok && HdrVideoOf(info) == HdrTransfer::None) {

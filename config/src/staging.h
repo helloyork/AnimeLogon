@@ -133,7 +133,8 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"", const format2::Limits &limits = {});
 // The same for a package made here, to see that it reads as one wherever it is brought in: what this computer has installed
-// is not asked, and what is staged is not to be committed.
+// is not asked, what an import makes for this computer alone (an HDR video's still.bmp and fallback.mp4) is not made,
+// and what is staged is not to be committed.
 Result Readable(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel);
 
 // The theme a plugin comes with (plugin.h, theme/), staged as Package stages a theme package's --

@@ -106,7 +106,7 @@ Result Failed(const std::wstring &why) {
 // was not cancelled: it crashed, or something other than this process ended it.
 Result Attempt(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-               const std::wstring &exe, Path path, bool hdr, bool *ended) {
+               const std::wstring &exe, Path path, bool hdr, bool forHere, bool *ended) {
     *ended = false;
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     HANDLE readEnd = nullptr, writeEnd = nullptr;
@@ -144,7 +144,8 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
           !source.name.empty() ? source.name : source.path.substr(source.path.find_last_of(L"\\/") + 1), source.path,
           file.h ? HandleText(file.h) : std::wstring(L"0"), std::to_wstring(inPlace ? source.offset : 0),
           std::to_wstring(inPlace ? source.size : 0), HandleText(stop.h),
-          std::wstring(hdr ? (path == Path::Cpu ? L"hdr-cpu" : L"hdr-auto") : (path == Path::Cpu ? L"cpu" : L"auto"))})
+          std::wstring(hdr && !forHere ? (path == Path::Cpu ? L"hdr-try-cpu" : L"hdr-try-auto")
+                       : hdr ? (path == Path::Cpu ? L"hdr-cpu" : L"hdr-auto") : (path == Path::Cpu ? L"cpu" : L"auto"))})
         command += L" " + Quote(a.empty() ? L"-" : a);
 
     STARTUPINFOEXW si{};
@@ -259,10 +260,10 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
 
 Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                 const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-                const std::wstring &program, bool hdr) {
+                const std::wstring &program, bool hdr, bool forHere) {
     const std::wstring exe = program.empty() ? ThisProgram() : program;
     bool ended = false;
-    Result r = Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Auto, hdr, &ended);
+    Result r = Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Auto, hdr, forHere, &ended);
     if (!ended) return r;
     // Whatever the first child left half written goes; outputDir holds only what Run writes, or what an HDR
     // video's staging writes (hdrimport.h) and works with.
@@ -271,12 +272,12 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
         DeleteFileW((outputDir + L"\\" + name).c_str());
     ALOG(L"transcode: converting again on the processor, in a new child");
     if (progress) progress(0.0);
-    return Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Cpu, hdr, &ended);
+    return Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Cpu, hdr, forHere, &ended);
 }
 
 int RunChild(const std::vector<std::wstring> &args) {
     const std::wstring &mode = args.size() == 11 ? args[10] : std::wstring();
-    if (mode != L"auto" && mode != L"cpu" && mode != L"hdr-auto" && mode != L"hdr-cpu") return 2;
+    if (mode != L"auto" && mode != L"cpu" && mode != L"hdr-auto" && mode != L"hdr-cpu" && mode != L"hdr-try-auto" && mode != L"hdr-try-cpu") return 2;
     // A crash in a codec or driver ends this child quietly, without Windows' "stopped working"
     // window; the settings app converts again or tells the person itself.
     SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -309,14 +310,14 @@ int RunChild(const std::vector<std::wstring> &args) {
     });
     int last = -1;
     Options options;
-    if (mode == L"cpu" || mode == L"hdr-cpu") options.path = Path::Cpu;
+    if (mode == L"cpu" || mode == L"hdr-cpu" || mode == L"hdr-try-cpu") options.path = Path::Cpu;
     const auto progress = [&](double f) {
         const int permille = (int)(std::clamp(f, 0.0, 1.0) * 1000);
         if (permille == last) return;
         last = permille;
         Say(out, "p " + std::to_string(permille));
     };
-    const Result r = mode.rfind(L"hdr-", 0) == 0 ? hdrimport::Import(source, value(2), value(3), cancel, progress, options.path)
+    const Result r = mode.rfind(L"hdr-", 0) == 0 ? hdrimport::Import(source, value(2), value(3), cancel, progress, options.path, mode.rfind(L"hdr-try-", 0) != 0)
                                                  : Run(source, value(2), value(3), cancel, progress, options);
     done = true;
     watcher.join();

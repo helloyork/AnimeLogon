@@ -913,7 +913,7 @@ std::wstring RefusedError(const hdrstage::Result &hdr, const std::wstring &why) 
 
 // The HDR video `source` (as Probe found it) staged in `outputDir`.
 transcode::Result Stage(const transcode::Source &source, const Probed &probed, const std::wstring &outputDir, const std::wstring &displayName,
-                        const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path) {
+                        const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path, bool forHere) {
     const auto at = [&](double from, double to) {
         return [&progress, from, to](double f) {
             if (progress) progress(from + (to - from) * std::clamp(f, 0.0, 1.0));
@@ -978,10 +978,12 @@ transcode::Result Stage(const transcode::Source &source, const Probed &probed, c
     const SdrPicture picture(HdrVideoOf(hdr.info), colour.fullRange, SourcePeak(colour));
     std::vector<uint8_t> still;
     std::wstring cardWhy;
-    const Card card = FirstFrameOnCard(hdrMp4, picture, hdr.facts.width, hdr.facts.height, &still, &cardWhy);
+    const Card card = forHere ? FirstFrameOnCard(hdrMp4, picture, hdr.facts.width, hdr.facts.height, &still, &cardWhy) : Card{};
     if (progress) progress(done + 0.02);
     transcode::Result r;
-    if (card == Card::Decodes) {
+    if (!forHere) {
+        ALOG(L"import: only tried, so nothing is made for this machine");
+    } else if (card == Card::Decodes) {
         ALOG(L"import: this machine's graphics card decodes it, so no SDR copy is made");
         if (still.empty() && !FirstFrameByMf(hdrMp4, picture, hdr.facts.width, hdr.facts.height, &still, &why))
             ALOG(L"import: no still.bmp: %s", why.c_str());
@@ -1026,7 +1028,7 @@ bool HasAv1Encoder() {
 void TakeTheCardForUnableToDecode(bool unable) { g_cardUnable = unable; }
 
 transcode::Result Import(const transcode::Source &source, const std::wstring &outputDir, const std::wstring &displayName,
-                         const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path) {
+                         const std::atomic<bool> &cancel, const std::function<void(double)> &progress, transcode::Path path, bool forHere) {
     // Without Media Foundation no video comes in, HDR or not: Run says so, and nothing here calls into it first.
     if (!transcode::MediaFoundationPresent()) {
         transcode::Options o;
@@ -1041,7 +1043,7 @@ transcode::Result Import(const transcode::Source &source, const std::wstring &ou
         o.path = path;
         return transcode::Run(source, outputDir, displayName, cancel, progress, o);
     }
-    return Stage(source, p, outputDir, displayName, cancel, progress, path);
+    return Stage(source, p, outputDir, displayName, cancel, progress, path, forHere);
 }
 
 }  // namespace hdrimport
