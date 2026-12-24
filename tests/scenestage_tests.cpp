@@ -654,7 +654,6 @@ TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     CHECK(!paint({0, 0, 8, 8}, 1, 8, L"image-1") && !paint({0, 0, 8, 8}, 1, 8, L"layer-9") && !why.empty() && page.Now() == start);
 }
 
-// The stage itself, in the sandbox: an edit, a stroke, undo; another size; a renderer that ends.
 // A project whose files say that its pictures take more than they may opens and can be made smaller, and is not drawn:
 // none of them is read, whatever they say.
 TEST(LiveStageLeavesASceneThatIsTooMuch) {
@@ -724,6 +723,7 @@ TEST(LiveStageTriesNoSceneAgainThatDoesNotFit) {
     CHECK(read == 1 && !stage.Running());
 }
 
+// The stage itself, in the sandbox: an edit, a stroke, undo; another size; a renderer that ends.
 TEST(LiveStageShowsWhatIsEdited) {
     ComPtr<ID3D11Device> device;
     ComPtr<IDXGIDevice> dxgi;
