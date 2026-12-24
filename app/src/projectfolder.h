@@ -218,7 +218,7 @@ bool Parse(std::string_view text, Moment *out);
 // What project.ini says.
 struct Info {
     // 16 lowercase hex digits. While the project is open it is also the id its theme has in the window,
-    // where no installed theme has it.
+    // where no installed theme has it: Projects::Open gives a folder that has one's another.
     std::wstring id;
     std::wstring name;              // and the name of the theme built from it
     // The theme it was last built as, in this computer's library, or empty; and earlier ones that could not be removed

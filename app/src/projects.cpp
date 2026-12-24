@@ -408,6 +408,19 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
         info.old.clear();
         if (!f->Change(info)) return Refuse("project.refused.disk", why);
     }
+    // Ids are made at random, so only a folder somebody prepared has an installed theme's. In the window it would pass
+    // for that theme, whose adjustments and Workshop item would be taken for the project's: it becomes one of its own,
+    // and names no item either, as the one it names may be that theme's.
+    if (ThemeExists(f->info().id)) {
+        project::Info info = f->info();
+        ALOG(L"project: %s has the id of theme %s in the library -- it gets another", dir.c_str(), info.id.c_str());
+        info.id = RandomHex(8);
+        info.built.clear();
+        info.old.clear();
+        info.item.clear();
+        info.itemOf.clear();
+        if (!f->Change(info)) return Refuse("project.refused.disk", why);
+    }
     Close();
     open_ = std::make_unique<Opened>();
     open_->now = f->state();

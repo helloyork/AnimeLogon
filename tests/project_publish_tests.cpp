@@ -93,6 +93,65 @@ TEST(ProjectCopiedIsAnotherProject) {
     CHECK(page.Open(box.dir + L"\\elsewhere") && page.projects.folder()->info() == info && page.projects.folder()->info().OwnItem());
 }
 
+// A folder prepared with the id of a theme in the library is a project of its own: nothing kept for the theme by its id
+// is taken for the project's, whatever is done with it.
+TEST(ProjectWithAnInstalledThemesIdIsAnother) {
+    const Box box;
+    Page page;
+    // The theme is on the logon screen, a favourite and in the rotation, adjusted, and published.
+    CHECK(page.library.Open(kTheme) && page.library.SetBrightness(0.5f, 0) && page.library.Save());
+    page.library.Close();
+    Settings set = LoadSettings(false);
+    set.favorites = {kTheme};
+    set.rotationThemes = {kTheme};
+    const std::string text = ToUtf8(SerializeSettings(set));
+    CHECK(scratch::WriteFileBytes(paths::SettingsPath(), text.data(), text.size()));
+    page.library.Reload();
+    steam_workshop::Records records;
+    records.published[L"700"] = {kTheme, 1, steam_workshop::Kind::Theme};
+    CHECK(paths::CreateDirectories(paths::UserDataDir()) && steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records));
+
+    const auto bytes = [](const std::wstring &path) {
+        std::vector<uint8_t> b;
+        CHECK(secure::ReadFileBytes(path, &b, 1 << 20) && !b.empty());
+        return b;
+    };
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir();
+    page.Close();
+    const std::vector<uint8_t> settings = bytes(paths::SettingsPath()), theme = bytes(ThemeFilePath(kTheme));
+    // `readable`: whether the theme's file reads; the id is taken all the same.
+    for (const bool readable : {true, false}) {
+        if (!readable) CHECK(scratch::WriteFileBytes(ThemeFilePath(kTheme), "?", 1));
+        project::Info info;
+        CHECK(project::ReadInfo(dir, &info));
+        info.id = info.itemOf = info.built = kTheme;
+        info.old = {kTheme};
+        info.item = L"700";
+        const std::string prepared = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(dir + L"\\project.ini", prepared.data(), prepared.size()));
+
+        CHECK(page.Open(dir));
+        info = page.projects.folder()->info();
+        CHECK(info.id != kTheme && page.projects.id() == info.id && info.built.empty() && info.old.empty() && info.item.empty() && info.itemOf.empty());
+        CHECK(records.ItemOf(steam_workshop::Kind::Theme, info.id).empty());
+        CHECK(page.Clock(readable ? L"4" : L"5") && bytes(paths::SettingsPath()) == settings);
+        if (readable) {
+            std::wstring made;
+            CHECK(page.Build(&made) == app::projectbuild::Outcome::Done && made != kTheme);
+            // What the window does with the records once a project is built.
+            CHECK(!records.Move(steam_workshop::Kind::Theme, info.id, made) && records.ItemOf(steam_workshop::Kind::Theme, kTheme) == L"700");
+            theme::Theme t;
+            CHECK(LoadTheme(kTheme, &t, nullptr) && bytes(ThemeFilePath(kTheme)) == theme);
+        }
+        page.Close();
+        CHECK(bytes(paths::SettingsPath()) == settings);
+        // It keeps the id it was given.
+        CHECK(page.Open(dir) && page.projects.id() == info.id);
+        page.Close();
+    }
+}
+
 // Any number of projects opened since, the first one is still known.
 TEST(ProjectCopiedLongAfterItWasOpened) {
     const Box box;
