@@ -575,8 +575,9 @@ std::wstring PluginComponentArgs(const std::wstring &pluginDir, const staging::R
     dirs->push_back(stage);
     bool has = false;
     std::vector<std::wstring> names;
-    const staging::Result s = staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has);
-    if (!has) return L"";
+    const staging::Result s =
+        staging::Guarded([&] { return staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has); });
+    if (!has && s.error.empty()) return L"";
     auto none = [&](const std::wstring &why) {
         ALOG(L"import: plugin %s: the components it brings are not installed (%s)", r.plugin.c_str(), why.c_str());
         ids->clear();
@@ -615,8 +616,8 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
     if (stage.empty()) return L"";
     dirs->push_back(stage);
     bool has = false;
-    const staging::Result s = staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has);
-    if (!has) return L"";
+    const staging::Result s = staging::Guarded([&] { return staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has); });
+    if (!has && s.error.empty()) return L"";
     auto none = [&](const std::wstring &why) {
         ALOG(L"import: plugin %s: the theme it comes with is not used (%s) -- it gets the clock", r.plugin.c_str(), why.c_str());
         return std::wstring();
