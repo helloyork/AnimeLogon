@@ -548,6 +548,8 @@ void Host::OnMessage(const json::Value &m) {
         SendEnvironment();
         SendState();
         ready_ = true;
+        // What the page before it was asked and did not answer, or never got: until it is answered nothing else comes in.
+        if (!asking_.text().empty()) Send(asking_);
         if (!editor_ && !updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();

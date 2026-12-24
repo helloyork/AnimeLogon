@@ -325,7 +325,8 @@ private:
     // keeps its data.
     void InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
     // Sends the page the confirmation of what the components staged can do (`list`, StagedCapabilities);
-    // false when none can do anything listed, and nothing is sent.
+    // false when none can do anything listed, and nothing is sent. Whether it reaches the page or not, it
+    // waits for the answer: a page loaded later is asked again (asking_).
     bool AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count);
     // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
     // of it is installed.
@@ -1060,6 +1061,9 @@ private:
     bool pendingThemes_ = false;
     // A project staged to be built waits likewise (ProjectDone), still an import under way; and what is asked about it.
     bool pendingBuild_ = false;
+    // What the page was asked about the one that waits, or about pendingPlugins_: sent again to a page that says it is
+    // ready, which has nothing open. Empty once it is answered.
+    json::Writer asking_;
     std::vector<ComponentCapabilities> buildAsks_;
     bool pendingAlone_ = false;  // brought in alone, as the one file of its import
     std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any

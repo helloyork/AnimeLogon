@@ -511,7 +511,7 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
     // update alike -- with what the plugin says of itself, and whether AnimeLogon's maintainer signed
     // it. Signed or not, it is the same confirmation, so that confirming one does not become a habit.
     // The administrator's prompt comes only once the person has confirmed it.
-    json::Writer w;
+    json::Writer &w = asking_ = {};
     w.BeginObject().Member(L"type", L"pluginWarning").Key(L"plugins").BeginArray();
     for (const PendingPlugin &p : pendingPlugins_) {
         w.BeginObject().Member(L"id", p.result.plugin).Member(L"name", p.result.name).Member(L"version", p.result.version);
@@ -668,6 +668,7 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
 }  // namespace
 
 void Host::ConfirmPlugins(bool accepted) {
+    asking_ = {};
     const std::vector<PendingPlugin> pending = std::move(pendingPlugins_);
     pendingPlugins_.clear();
     if (pending.empty()) return;

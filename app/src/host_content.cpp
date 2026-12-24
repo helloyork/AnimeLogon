@@ -118,13 +118,14 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
 
 bool Host::AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count) {
     if (list.empty()) return false;
-    json::Writer w;
-    WriteCapabilities(w, what, count, list);
-    Send(w);
+    asking_ = {};
+    WriteCapabilities(asking_, what, count, list);
+    Send(asking_);
     return true;
 }
 
 void Host::ConfirmCapabilities(bool accepted) {
+    asking_ = {};
     if (!pendingComponent_.dir.empty()) {
         const PendingComponent pending = std::move(pendingComponent_);
         pendingComponent_ = {};

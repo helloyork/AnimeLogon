@@ -193,6 +193,12 @@ type NewDialog = Dialog extends infer D ? (D extends Dialog ? Omit<D, 'id'> : ne
 export function openDialog(d: NewDialog) {
   setState({ dialogs: [...state.dialogs, { ...d, id: ++dialogSeq } as Dialog] });
 }
+// In place of one of its kind that is open: what is asked again, as a page loaded again asks for (host_page.cpp
+// `ready`), is one question with one answer, which must never be given to another.
+function openOnlyDialog(d: NewDialog) {
+  setState({ dialogs: state.dialogs.filter(x => x.kind !== d.kind) });
+  openDialog(d);
+}
 export function closeDialog(id: number) {
   setState({ dialogs: state.dialogs.filter(d => d.id !== id) });
 }
@@ -994,8 +1000,8 @@ function receive(m: FromNative) {
       else if (m.ok && m.op === 'projectExport') toast(t('project.written', { name: state.project?.name ?? '' }));
       break;
     }
-    case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
-    case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'pluginWarning': openOnlyDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
+    case 'capabilities': openOnlyDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
     case 'export': openDialog({ kind: 'export', theme: m.theme, pictures: m.pictures, fonts: m.fonts }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
