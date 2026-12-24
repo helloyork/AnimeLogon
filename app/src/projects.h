@@ -190,6 +190,9 @@ public:
     // The project for the page: an object, or null. During a drag what its theme would be is said as it was
     // before, since finding that out reads the whole scene again at every step.
     void Write(json::Writer &w, bool dragging = false) const;
+    // Whether components of `shown`, the project's theme as it is seen, are only in the project's folder, or show files that
+    // are: another theme that was given them would have nothing to draw. What is nowhere is not counted.
+    bool OnlyHere(const animelogon::theme::Theme &shown) const;
 
     // --- projects the person had open, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt, a folder a
     // line. It has more than are listed, those taken off the list after a `-`, and those that cannot be read for now, for

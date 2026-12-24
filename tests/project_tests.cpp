@@ -1519,6 +1519,34 @@ TEST(BuiltThemesAreBounded) {
     CHECK(ToUtf8(builtthemes::Format(f)).size() <= builtthemes::kMaxBytes && builtthemes::Parse(builtthemes::Format(f)).themes == f.themes);
 }
 
+// Other themes are given a project's components only when the library has them and what they show.
+TEST(ProjectsOwnComponentsAreToldFromTheLibrarys) {
+    const Box box;
+    const std::wstring id = L"00000000000000d1", folder = box.dir + L"\\counter", file(64, L'a');
+    const scratch::PlainTarget disk(paths::DataDir());
+    const std::string text = "<meta format=\"2\" name=\"Counter\"/>\n<div><p><span>1</span></p></div>";
+    CHECK(paths::CreateDirectories(folder) && scratch::WriteFileBytes(folder + L"\\component.alc", text.data(), text.size()));
+    const std::wstring dir = staging::NewImportDir();
+    CHECK(staging::Component(folder + L"\\component.alc", dir).ok && store::CommitComponent(disk, id, dir) == commit::kOk);
+    secure::RemoveTree(dir);
+    Page page;
+    page.library.Reload();
+    CHECK(page.library.Open(kTheme) && !page.library.AddInstance(id).empty() && page.library.Save());
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
+    theme::Theme shown = page.library.Edited(page.projects.id());
+    CHECK(shown.components.size() == 2 && !page.projects.OnlyHere(shown));
+    // A file one of them shows.
+    shown.components[0].sets[L"picture"] = file;
+    CHECK(!page.projects.OnlyHere(shown));
+    CHECK(paths::CreateDirectories(box.dir + L"\\p\\files") && scratch::WriteFileBytes(box.dir + L"\\p\\files\\" + file + L".ini", "x", 1) && page.projects.OnlyHere(shown));
+    CHECK(paths::CreateDirectories(paths::DataDir() + L"\\files") && scratch::WriteFileBytes(files::InfoPath(file), "x", 1) && !page.projects.OnlyHere(shown));
+    // The component itself.
+    secure::RemoveTree(ComponentDir(id));
+    CHECK(page.projects.OnlyHere(shown));
+    secure::RemoveTree(box.dir + L"\\p\\components");
+    CHECK(!page.projects.OnlyHere(shown));
+}
+
 // A component's namespace is its own, but the library's own copy of a component is no other: a package that brings the
 // same files is taken, and uses the one installed. One of other files is refused, as is one that would be installed.
 TEST(ComponentWithANamespaceIsUsedAgainByPackagesAndProjects) {

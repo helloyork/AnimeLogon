@@ -1625,6 +1625,7 @@
   "msg.component_no_room": "“{name}” already has as many components as a theme can hold.",
   "msg.components_copied": "Applied the components to {n} themes",
   "msg.components_copied_one": "Applied the components to “{name}”",
+  "msg.components_project": "This project contains components or files that aren't installed. Build the theme first, then apply the components from the built theme.",
   "msg.copied": "Copied to the clipboard",
   "msg.components_too_large": "Cannot apply: the settings file would exceed its 256 KB limit. Select fewer themes.",
   "msg.created": "Created “{name}”",

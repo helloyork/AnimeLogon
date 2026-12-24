@@ -1625,6 +1625,7 @@
   "msg.component_no_room": "「{name}」中的元件已達上限，無法再新增。",
   "msg.components_copied": "已將元件套用至 {n} 個主題",
   "msg.components_copied_one": "已將元件套用至「{name}」",
+  "msg.components_project": "此專案包含尚未安裝的元件或檔案。請先產生主題，再從產生的主題套用元件。",
   "msg.copied": "已複製到剪貼簿",
   "msg.components_too_large": "無法套用：設定檔將超過 256 KB 的上限。請減少選取的主題。",
   "msg.created": "已建立「{name}」",

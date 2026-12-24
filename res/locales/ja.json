@@ -1625,6 +1625,7 @@
   "msg.component_no_room": "「{name}」にはこれ以上コンポーネントを追加できません。",
   "msg.components_copied": "コンポーネントを {n} 個のテーマに適用しました",
   "msg.components_copied_one": "コンポーネントを「{name}」に適用しました",
+  "msg.components_project": "このプロジェクトには、インストールされていないコンポーネントまたはファイルが含まれています。先にテーマを生成し、生成したテーマからコンポーネントを適用してください。",
   "msg.copied": "クリップボードにコピーしました",
   "msg.components_too_large": "適用できません: 設定ファイルが上限の 256 KB を超えます。選択するテーマを減らしてください。",
   "msg.created": "「{name}」を作成しました",

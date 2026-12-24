@@ -22,6 +22,7 @@ Changes merged into the develop branch for the next release.
 - When the theme a project was last built as was built in another folder, for example before the project was moved, building it asks whether to replace that theme or keep both.
 - Publishing a project selects the Workshop item to update only when that item was published on this computer from that project, in the folder it is in now, or from a theme built from it there. Otherwise, for example the first time after a project is moved, you choose between that item and a new one.
 - A theme package or project with a component that declares a namespace can be imported or built when the library already has the same component, which is then used. Before, it was refused because the namespace was taken, so that such a project could be built only once.
+- Applying a project's components to other themes is refused, with a message, when the project contains components or files that are not installed. Before, those themes showed no components on the lock screen.
 
 ## 1.5.0
 

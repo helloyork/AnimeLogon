@@ -658,8 +658,11 @@ void Host::OnMessage(const json::Value &m) {
         // revisions in the state.
         std::vector<std::wstring> targets;
         for (const json::Value &t : m[L"themes"].Items()) targets.push_back(t.Str());
-        const int copied = library_.CopyComponents(targets);
-        if (copied < 0) Problem(i18n::Tr("msg.components_too_large"));
+        // All of them or none: the author would not see which are missing until the screen is locked.
+        const bool here = projects_.open() && library_.open() == projects_.id() && projects_.OnlyHere(library_.Edited(library_.open()));
+        const int copied = here ? 0 : library_.CopyComponents(targets);
+        if (here) Problem(i18n::Tr("msg.components_project"));
+        else if (copied < 0) Problem(i18n::Tr("msg.components_too_large"));
         else if (copied > 0 && Save()) {
             const ThemeEntry *one = nullptr;
             for (const std::wstring &t : targets)

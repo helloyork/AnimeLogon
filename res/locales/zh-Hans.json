@@ -1625,6 +1625,7 @@
   "msg.component_no_room": "「{name}」中的组件已达上限，无法再添加。",
   "msg.components_copied": "已将组件应用于 {n} 个主题",
   "msg.components_copied_one": "已将组件应用于「{name}」",
+  "msg.components_project": "此工程包含尚未安装的组件或文件。请先生成主题，再从生成的主题应用组件。",
   "msg.copied": "已复制到剪贴板",
   "msg.components_too_large": "无法应用：设置文件将超过 256 KB 的上限。请减少所选主题。",
   "msg.created": "已创建「{name}」",

@@ -1021,6 +1021,19 @@ void Projects::Write(json::Writer &w, bool dragging) const {
     w.EndObject();
 }
 
+bool Projects::OnlyHere(const theme::Theme &shown) const {
+    if (!open_) return false;
+    const std::wstring own = open_->folder->dir() + L"\\files\\";
+    const auto there = [](const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    return std::any_of(shown.components.begin(), shown.components.end(), [&](const theme::Instance &i) {
+        skin::Skin s;
+        if (!open_->store->LoadComponent(i.ref, &s, nullptr)) return false;
+        return !disk_.Store().LoadComponent(i.ref, &s, nullptr) || std::any_of(i.sets.begin(), i.sets.end(), [&](const auto &value) {
+            return files::IsFileId(value.second) && there(own + value.second + L".ini") && !there(files::InfoPath(value.second));
+        });
+    });
+}
+
 // --- where projects are ----------------------------------------------------------------------------
 
 static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.txt"; }
