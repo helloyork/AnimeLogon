@@ -9,6 +9,9 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+- The pictures on the cards in **Themes** and under **Recent** in the Editor show components behind the layers that cover them, as the lock screen does. Components were drawn in front of everything on the cards of animated pictures until their layers had been drawn, again and again in a library with more than six such themes, and on the cards of projects whenever a project was opened or the Editor was closed. A card now leaves such components out until its layers are there. The card of a project saved before is corrected the next time the project is opened and closed.
+- Pointing at a card in **Themes** whose wallpaper then plays no longer makes its components disappear.
+
 ## 1.5.0
 
 Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)

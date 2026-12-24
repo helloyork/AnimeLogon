@@ -580,7 +580,9 @@ private:
     // AnimeLogon, with a plugin or from someone's Workshop item.
     bool ForProject(const std::wstring &theme, const steam_workshop::Records &records) const;
     void SendRecentProjects();
-    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
+    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder. Its scene is
+    // as the stage showed it last: to be called before the stage is let go of. Without such a frame, or with one that
+    // is not divided where the components lie now, the picture kept before stays.
     void KeepProjectPicture();
 
     // --- its scene on the stage (host_stage.cpp)

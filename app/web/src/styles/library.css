@@ -60,6 +60,9 @@
 .tcard .thumb { position: relative; overflow: hidden; aspect-ratio: var(--arw) / var(--arh); border-radius: var(--r-md); background: #000; }
 .tcard .thumb > img,
 .tcard .thumb > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* The components over a card's wallpaper while it plays. */
+.tcard .thumb > .live-panels { position: absolute; inset: 0; pointer-events: none; }
+.tcard .thumb > .live-panels > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .tcard .thumb::after {
   content: "";
   position: absolute;

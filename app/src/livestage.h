@@ -49,6 +49,8 @@ public:
     void Hold(std::map<std::wstring, double> held);
     // The frame given last, if there has been one since Stop.
     std::shared_ptr<const animelogon::plugin::Layers> Last() const { return any_ ? last_ : nullptr; }
+    // The layers the pieces of that frame begin with (scene::Inputs::pieces), from the bottom.
+    const std::vector<std::wstring> &LastPieces() const { return lastInputs_.pieces; }
     // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
     // drawn with, which may be those of a call or two before.
     double DrawnAt() const { return lastInputs_.data.time; }

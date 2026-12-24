@@ -344,22 +344,31 @@ void Host::KeepProjectPicture() {
     const std::vector<Screen> wall = Wall(kWidth, height);
     Picture p;
     const theme::Theme t = library_.Edited(id);
-    // Its scene as the stage showed it last.
-    if (const std::shared_ptr<const plugin::Layers> f = ProjectAnimated(id) ? stage_.Last() : nullptr) {
-        auto parts = std::make_shared<Parts>(PartsOf(f->width, f->height, f->back, f->pieces));
-        if (parts->pieces.size() != DivisionOf(library_, id, t).cuts.size()) {
-            for (const Picture &piece : parts->pieces) layers::LayOver(parts->back.bgra.data(), piece.bgra.data(), piece.bgra.size() / 4);
-            parts->pieces.clear();
+    const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+    const std::wstring path = projects_.folder()->dir() + kProjectPicture;
+    if (ProjectAnimated(id)) {
+        const std::vector<std::wstring> between = draw == Draw::Everything ? DivisionOf(library_, id, t).Layers() : std::vector<std::wstring>();
+        const std::shared_ptr<const plugin::Layers> f = stage_.Last();
+        std::shared_ptr<Parts> parts;
+        // Not while the stage leaves out what lies over a layer that is worked on.
+        if (f && !alone_ && (between.empty() || (stage_.LastPieces() == between && f->pieces.size() == between.size())))
+            parts = std::make_shared<Parts>(PartsOf(f->width, f->height, f->back, f->pieces));
+        if (parts && parts->back.width) {
+            if (between.empty()) {
+                for (const Picture &piece : parts->pieces) layers::LayOver(parts->back.bgra.data(), piece.bgra.data(), piece.bgra.size() / 4);
+                parts->pieces.clear();
+            }
+            parts->placed = true;
+            pictures_.Show(id, std::move(parts));
+        } else if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return;
         }
-        parts->placed = true;
-        if (parts->back.width) pictures_.Show(id, std::move(parts));
     }
-    const bool drawn = pictures_.Theme(t, kWidth, height, Draw::Everything, &p, nullptr, &wall, L"", nullptr, id);
+    const bool drawn = pictures_.Theme(t, kWidth, height, draw, &p, nullptr, &wall, L"", nullptr, id);
     pictures_.Show(L"", nullptr);
     if (!drawn) return;
     const std::vector<uint8_t> png = Png(p);
     // Without one the list shows an empty frame: nothing to trouble the person with.
-    const std::wstring path = projects_.folder()->dir() + kProjectPicture;
     if (png.empty() || !scratch::WriteFileBytes(path, png.data(), png.size())) ALOG(L"project: %s could not be written", path.c_str());
 }
 

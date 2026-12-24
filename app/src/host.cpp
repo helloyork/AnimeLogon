@@ -803,6 +803,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         // So that the log tells a window that was closed from a program that ended.
         ALOG(L"app: the window is closed");
+        KeepProjectPicture();
         StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
