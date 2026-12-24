@@ -152,6 +152,57 @@ TEST(ProjectWithAnInstalledThemesIdIsAnother) {
     }
 }
 
+// Nor of a theme only settings.ini still knows, as while the library's drive is off; nor are the ids of what else is there.
+TEST(ProjectWithAnIdFromSettingsIsAnother) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir(), id = page.projects.id(), gone = L"00000000000000c5";
+    page.Close();
+    const auto text = [] {
+        std::vector<uint8_t> b;
+        CHECK(secure::ReadFileBytes(paths::SettingsPath(), &b, 1 << 20));
+        return std::string(b.begin(), b.end());
+    };
+    const auto write = [](const Settings &s) {
+        const std::string t = ToUtf8(SerializeSettings(s));
+        CHECK(scratch::WriteFileBytes(paths::SettingsPath(), t.data(), t.size()));
+    };
+    const Settings plain = LoadSettings(false);
+    for (int how = 0; how < 4; ++how) {
+        project::Info info;
+        CHECK(project::ReadInfo(dir, &info));
+        info.id = gone;
+        const std::string prepared = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(dir + L"\\project.ini", prepared.data(), prepared.size()));
+        Settings s = plain;
+        if (how == 0) s.themeOverrides[gone].brightness = 0.5f;
+        if (how == 1) s.favorites = {gone};
+        if (how == 2) s.rotationThemes = {kTheme, gone};
+        // The id within a longer one, and not a theme's.
+        if (how == 3) s.themeOverrides[kTheme].instances[L"clock"].values[L"p1.font"] = L"ab" + gone + std::wstring(46, L'c');
+        write(s);
+        const std::string before = text();
+        if (how == 3) CHECK(before.find(ToUtf8(gone)) != std::string::npos);
+        CHECK(page.Open(dir) && (page.projects.id() == gone) == (how == 3));
+        CHECK(!page.library.settings().OverridesFor(page.projects.id()).brightness);
+        // It is saved, and what else is changed too.
+        CHECK(page.Clock(std::to_wstring(how + 2).c_str()) && text() == before);
+        CHECK(page.library.SetGlobal(L"favorite." + kTheme, L"true") && page.library.Save() && text() != before);
+        page.Close();
+    }
+    // Adjustments that come to be there under its id are neither shown as its own nor taken away.
+    write(plain);
+    CHECK(page.Open(dir) && page.projects.id() == gone);
+    Settings s = plain;
+    s.themeOverrides[gone].brightness = 0.25f;
+    write(s);
+    page.library.Reload();
+    CHECK(!page.library.settings().OverridesFor(gone).brightness);
+    CHECK(page.Clock(L"7") && page.library.SetGlobal(L"favorite." + kTheme, L"true") && page.library.Save());
+    CHECK(LoadSettings(false).OverridesFor(gone).brightness == 0.25f && LoadSettings(false).OverridesFor(gone).instances.empty());
+}
+
 // Which item a project is published over is what this computer knows, not what its folder says.
 TEST(ProjectsItemIsTheOnePublishedFromItHere) {
     const std::wstring id = L"00000000000000c1", theme = L"00000000000000c2", other = L"00000000000000c3", here = L"D:\\here", away = L"E:\\away";
@@ -289,6 +340,21 @@ TEST(ProjectTakenOffTheList) {
     CHECK(Projects::Recent() == (List{b, box.dir + L"\\copy", a}));
 }
 
+// What a folder says of itself is held to what the program would have written.
+TEST(ProjectInfoIsCleaned) {
+    const auto read = [](const std::wstring &name, const std::string &more = "") {
+        project::Info info;
+        CHECK(project::ParseInfo("format = 1\r\nid = 00000000000000c1\r\nname = " + ToUtf8(name) + "\r\n" + more, &info));
+        return info;
+    };
+    CHECK(read(L"Harbour").name == L"Harbour" && read(L"\x202E" L"gnp.exe\x2066 a\x0007" L"b").name == L"gnp.exe a b");
+    CHECK(read(std::wstring(500, L'x')).name == std::wstring(theme::kMaxLabel, L'x'));
+    CHECK(read(std::wstring(theme::kMaxLabel - 1, L'x') + L"\xD83D\xDE00").name == std::wstring(theme::kMaxLabel - 1, L'x'));
+    const std::wstring unnamed = read(L"").name;
+    CHECK(!unnamed.empty() && read(L"\x200F\x202E  ").name == unnamed);
+    CHECK(read(L"a", "item = 700\r\n").item == L"700" && read(L"a", "item = " + std::string(300, '7') + "\r\n").item.empty() && read(L"a", "item = 0\r\n").item.empty());
+}
+
 // One of the recent ones is given another name without being opened here.
 TEST(ProjectRenamedFromTheList) {
     const Box box;
@@ -340,21 +406,6 @@ TEST(ProjectPublishedAsWhoeverGetsItHasIt) {
         return Everything(paths::DataDir()) == library && Everything(project) == folder && Everything(paths::UserDataDir()) == person && page.Now() == now;
     };
     CHECK(CreateDirectoryW(work.c_str(), nullptr));
-// What a folder says of itself is held to what the program would have written.
-TEST(ProjectInfoIsCleaned) {
-    const auto read = [](const std::wstring &name, const std::string &more = "") {
-        project::Info info;
-        CHECK(project::ParseInfo("format = 1\r\nid = 00000000000000c1\r\nname = " + ToUtf8(name) + "\r\n" + more, &info));
-        return info;
-    };
-    CHECK(read(L"Harbour").name == L"Harbour" && read(L"\x202E" L"gnp.exe\x2066 a\x0007" L"b").name == L"gnp.exe a b");
-    CHECK(read(std::wstring(500, L'x')).name == std::wstring(theme::kMaxLabel, L'x'));
-    CHECK(read(std::wstring(theme::kMaxLabel - 1, L'x') + L"\xD83D\xDE00").name == std::wstring(theme::kMaxLabel - 1, L'x'));
-    const std::wstring unnamed = read(L"").name;
-    CHECK(!unnamed.empty() && read(L"\x200F\x202E  ").name == unnamed);
-    CHECK(read(L"a", "item = 700\r\n").item == L"700" && read(L"a", "item = " + std::string(300, '7') + "\r\n").item.empty() && read(L"a", "item = 0\r\n").item.empty());
-}
-
 
     // Given up, it leaves nothing but what the caller removes.
     auto taken = Take(page);

@@ -343,12 +343,24 @@ Settings Projects::ReadSettings() const {
     return s;
 }
 
+// Whether settings.ini has the theme somewhere: on a display, in a list of themes, as the one used.
+static bool NamesTheme(const Settings &s, const std::wstring &id) {
+    const auto in = [&](const std::vector<std::wstring> &list) { return std::find(list.begin(), list.end(), id) != list.end(); };
+    return s.theme == id || in(s.recent) || in(s.favorites) || in(s.themeOrder) || in(s.rotationThemes) ||
+           std::any_of(s.screens.begin(), s.screens.end(), [&](const auto &screen) { return screen.second == id; }) ||
+           std::any_of(s.rotationPeriods.begin(), s.rotationPeriods.end(), [&](const RotationPeriod &p) { return in(p.themes); });
+}
+
 bool Projects::TryReadSettings(Settings *out, std::wstring *why) const {
     std::wstring reason;
     const bool read = disk_.TryReadSettings(out, why ? why : &reason);
     if (!open_) return read;
     written_ = SerializeSettings(*out);
-    if (!open_->now.edits->empty()) out->themeOverrides[id()] = OverridesOf(*open_->now.edits);
+    // What the file has under the project's id is not the project's (Open): it is not shown as if it were, and stays there.
+    const auto theirs = out->themeOverrides.find(id());
+    theirs_ = theirs == out->themeOverrides.end() ? std::nullopt : std::optional(theirs->second);
+    if (open_->now.edits->empty()) out->themeOverrides.erase(id());
+    else out->themeOverrides[id()] = OverridesOf(*open_->now.edits);
     return read;
 }
 
@@ -356,12 +368,13 @@ bool Projects::WriteSettings(const std::wstring &text) const {
     if (!open_) return disk_.WriteSettings(text);
     Settings s = ParseSettings(text);
     Take(EditsOf(s.OverridesFor(id())));
-    s.themeOverrides.erase(id());
+    if (theirs_) s.themeOverrides[id()] = *theirs_;
+    else s.themeOverrides.erase(id());
     bool ok = Save();
     const std::wstring rest = SerializeSettings(s);
     if (rest == written_) return ok;
     // A project is no theme to put on the logon screen, or anywhere else settings.ini names one.
-    if (rest.find(id()) != std::wstring::npos) {
+    if (NamesTheme(s, id())) {
         ALOG(L"project: settings.ini would name project %s -- not written", id().c_str());
         return false;
     }
@@ -413,10 +426,13 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     }
     // Ids are made at random, so only a folder somebody prepared has an installed theme's. In the window it would pass
     // for that theme, whose adjustments and Workshop item would be taken for the project's: it becomes one of its own,
-    // and names no item either, as the one it names may be that theme's.
-    if (ThemeExists(f->info().id)) {
+    // and names no item either, as the one it names may be that theme's. A theme settings.ini still knows is one too: its
+    // folder may be on a drive that is off.
+    Settings set;
+    disk_.TryReadSettings(&set, nullptr);
+    if (ThemeExists(f->info().id) || set.themeOverrides.count(f->info().id) || NamesTheme(set, f->info().id)) {
         project::Info info = f->info();
-        ALOG(L"project: %s has the id of theme %s in the library -- it gets another", dir.c_str(), info.id.c_str());
+        ALOG(L"project: %s has the id of theme %s of the library -- it gets another", dir.c_str(), info.id.c_str());
         info.id = RandomHex(8);
         info.built.clear();
         info.old.clear();
@@ -425,6 +441,7 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
         if (!f->Change(info)) return Refuse("project.refused.disk", why);
     }
     Close();
+    theirs_.reset();
     open_ = std::make_unique<Opened>();
     open_->now = f->state();
     if (open_->now.animation) TakeIn(&open_->now);

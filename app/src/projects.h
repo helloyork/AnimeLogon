@@ -266,6 +266,8 @@ private:
     std::unique_ptr<Opened> open_;
     mutable uint64_t stamp_ = 0;
     bool restacked_ = false;
+    // What settings.ini has under the project's id all the same: written back as it was.
+    mutable std::optional<animelogon::ThemeOverrides> theirs_;
     mutable std::wstring written_;  // settings.ini as it was last read or written, without the project
 };
 
