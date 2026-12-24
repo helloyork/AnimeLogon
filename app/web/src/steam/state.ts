@@ -127,7 +127,7 @@ export interface Publishing {
   name: string;
   pictures: number;   // how many pictures the person chose for its components
   item: string;       // the item it was published as, as this computer remembers, or empty; the item whose details they are
-  copied?: boolean;   // `item` is only what the project's folder says (publish.ts startForm)
+  copied?: boolean;   // `item` is not known to be from this folder (publish.ts startForm)
   // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
   covers: [Cover?, Cover?];
   picture: number;    // the author's own picture for it, a number that changes with it; 0 for none
