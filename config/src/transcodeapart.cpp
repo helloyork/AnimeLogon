@@ -198,6 +198,15 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
             Sleep(50);
         }
     });
+    // Waited for however this ends, a want of memory while the child is heard among them.
+    const struct Join {
+        std::atomic<bool> &finished;
+        std::thread &watcher;
+        ~Join() {
+            finished = true;
+            if (watcher.joinable()) watcher.join();
+        }
+    } join{finished, watcher};
 
     Result r;
     bool answered = false;

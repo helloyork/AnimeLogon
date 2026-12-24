@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -256,4 +257,21 @@ TEST(PackageComponentsAreHeldToATotal) {
     limits.package = all;
     store::PackageResult made;
     CHECK(store::CommitPackage(t, whole, &made, limits) == commit::kOk && made.components.size() == 3);
+}
+
+// Running out of memory is a failed import, with words for the person, and a failed helper; never the end of the program
+// that asked.
+TEST(ImportWithoutTheMemoryForItFails) {
+    const auto out = []() -> staging::Result { throw std::bad_alloc(); };
+    const staging::Result r = staging::Guarded(out);
+    CHECK(!r.ok && r.error == i18n::Tr("error.memory"));
+    const staging::Result fine = staging::Guarded([] {
+        staging::Result made;
+        made.ok = true;
+        made.name = L"Sky";
+        return made;
+    });
+    CHECK(fine.ok && fine.name == L"Sky" && fine.error.empty());
+    CHECK(commit::Contained([]() -> int { throw std::bad_alloc(); }) == commit::kFailed);
+    CHECK(commit::Contained([] { return (int)commit::kBadArgs; }) == commit::kBadArgs);
 }

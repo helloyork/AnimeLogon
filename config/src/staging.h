@@ -42,6 +42,11 @@ struct Result {
 
 using Progress = std::function<void(double)>;
 
+// What `work` gives, or, when there is not the memory to finish it, a result that says so: what a file decodes to is
+// its author's to choose, and an import that has no room for it is one that failed, not the end of the program. What
+// it staged until then is the caller's to remove with the import directory, as after any other failure.
+Result Guarded(const std::function<Result()> &work);
+
 // Who made what is brought in and where it comes from, when that is known: for a Wallpaper Engine
 // wallpaper from the Steam Workshop, its author's name there, its title and its item id. The theme
 // staged takes them as its `author` and <credit> (theme.h), made to fit: each on one line, cut to its

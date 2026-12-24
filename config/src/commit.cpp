@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <new>
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
@@ -257,7 +258,7 @@ static int Serve(const std::wstring &token, DWORD window) {
     return kOk;
 }
 
-int Run(const std::vector<std::wstring> &args) {
+static int RunHelper(const std::vector<std::wstring> &args) {
     // Whatever this runs as, it should not keep the folder it was started in from being removed or
     // ejected while it runs (the helper that stays lasts as long as its window), nor find anything
     // there: everything it opens is named by a full path.
@@ -292,6 +293,19 @@ int Run(const std::vector<std::wstring> &args) {
         return RunCommands(commands, store::Disk(), accounts, L"commit");
     }
     return Serve(args[1], parent);
+}
+
+int Contained(const std::function<int()> &helper) {
+    try {
+        return helper();
+    } catch (const std::bad_alloc &) {
+        ALOG(L"commit: there is not the memory to finish -- this helper leaves");
+        return kFailed;
+    }
+}
+
+int Run(const std::vector<std::wstring> &args) {
+    return Contained([&] { return RunHelper(args); });
 }
 
 int RunLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts) {

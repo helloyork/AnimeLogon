@@ -94,7 +94,7 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
         Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
         return;
     }
-    const staging::Result r = staging::Component(path, dir);
+    const staging::Result r = staging::Guarded([&] { return staging::Component(path, dir); });
     if (!r.ok) {
         secure::RemoveTree(dir);
         Problem(i18n::Tr("msg.component_invalid", {{L"why", r.error}}));

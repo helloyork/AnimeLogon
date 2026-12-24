@@ -204,50 +204,62 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     importPermille_ = 0;
     importIndex_ = 0;
     Busy(ImportLabel(), 0);
-    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper]() mutable {
+    // Made here, so that the thread has them whatever it runs out of: each says why it was not staged, or nothing.
+    std::vector<staging::Result> results(jobs.size());
+    worker_ = std::thread([this, jobs = std::move(jobs), results = std::move(results), wallpaper]() mutable {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        std::vector<staging::Result> results(jobs.size());
-        // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
-        // author, and goes in without the name when Steam does not say it in time.
-        std::vector<std::wstring> items;
-        for (const ImportJob &j : jobs)
-            if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
-        if (!items.empty() && !wallpaper && !cancel_) {
-            importAsking_ = true;
-            PostMessageW(hwnd_, kImportProgress, 0, 0);
-            const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
-            for (ImportJob &j : jobs) {
-                const auto name = names.find(j.origin.credit.workshop);
-                if (name != names.end()) j.origin.author = name->second;
-            }
-            importAsking_ = false;
-        }
-        for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
-            const ImportJob &j = jobs[i];
-            importIndex_ = (int)i;
-            // The bar goes once across for all of them.
-            auto progressed = [this, i, n = jobs.size()](double f) {
-                importPermille_ = (int)((i + std::clamp(f, 0.0, 1.0)) * 1000 / n);
+        // Nothing thrown leaves this thread, which would end the program and leave what was staged behind: each file's
+        // staging is a failed import when there is not the memory for it, and so is all that was not reached.
+        const staging::Result ran = staging::Guarded([&] {
+            // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
+            // author, and goes in without the name when Steam does not say it in time.
+            std::vector<std::wstring> items;
+            for (const ImportJob &j : jobs)
+                if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
+            if (!items.empty() && !wallpaper && !cancel_) {
+                importAsking_ = true;
                 PostMessageW(hwnd_, kImportProgress, 0, 0);
-            };
-            progressed(0);
-            if (FAILED(co)) {
-                results[i].error = i18n::Tr("msg.com");
-                continue;
+                const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
+                for (ImportJob &j : jobs) {
+                    const auto name = names.find(j.origin.credit.workshop);
+                    if (name != names.end()) j.origin.author = name->second;
+                }
+                importAsking_ = false;
             }
-            const bool scene = EndsWith(j.source, L".alscene");
-            const bool package = !wallpaper && EndsWith(j.source, L".altheme");
-            results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
-                         : j.component ? staging::Component(j.source, j.dir, j.replaces)
-                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
-                         : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
-                         : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
-                         : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
-                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
-            // The page shows the message; the log keeps it, with the transcoder's lines before it.
-            if (!results[i].ok && !cancel_)
-                ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
-        }
+            for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
+                const ImportJob &j = jobs[i];
+                importIndex_ = (int)i;
+                // The bar goes once across for all of them.
+                auto progressed = [this, i, n = jobs.size()](double f) {
+                    importPermille_ = (int)((i + std::clamp(f, 0.0, 1.0)) * 1000 / n);
+                    PostMessageW(hwnd_, kImportProgress, 0, 0);
+                };
+                progressed(0);
+                if (FAILED(co)) {
+                    results[i].error = i18n::Tr("msg.com");
+                    continue;
+                }
+                const bool scene = EndsWith(j.source, L".alscene");
+                const bool package = !wallpaper && EndsWith(j.source, L".altheme");
+                results[i] = staging::Guarded([&] {
+                    return j.plugin      ? staging::Plugin(j.source, j.dir)
+                           : j.component ? staging::Component(j.source, j.dir, j.replaces)
+                           : j.web       ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
+                           : scene       ? staging::Scene(j.source, j.dir, cancel_, progressed)
+                           : package     ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
+                           : wallpaper   ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
+                                         : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
+                });
+                // The page shows the message; the log keeps it, with the transcoder's lines before it.
+                if (!results[i].ok && !cancel_)
+                    ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
+            }
+            return staging::Result{};
+        });
+        importAsking_ = false;
+        if (!ran.error.empty())
+            for (staging::Result &r : results)
+                if (!r.ok && r.error.empty()) r.error = ran.error;
         if (SUCCEEDED(co)) CoUninitialize();
         importResults_ = std::move(results);
         PostMessageW(hwnd_, kImportDone, 0, 0);

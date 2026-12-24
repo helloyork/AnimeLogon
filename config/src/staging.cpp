@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cwchar>
 #include <map>
+#include <new>
 #include <set>
 #include <vector>
 
@@ -66,6 +67,15 @@ Result Error(const std::wstring &message) {
 }
 
 }  // namespace
+
+Result Guarded(const std::function<Result()> &work) {
+    try {
+        return work();
+    } catch (const std::bad_alloc &) {
+        ALOG(L"import: there is not the memory to finish");
+        return Error(animelogon::i18n::Tr("error.memory"));
+    }
+}
 
 std::wstring WithDetail(const std::wstring &message, const std::wstring &detail) {
     return detail.empty() ? message : message + L"\n" + animelogon::i18n::Tr("import.error.detail", {{L"why", detail}});

@@ -1112,12 +1112,12 @@ bool Reader::Read(const Entry &entry, size_t limit, std::vector<uint8_t> *bytes,
 bool Reader::Extract(const Entry &entry, const std::wstring &file, std::wstring *why) const {
     std::wstring local;
     if (!why) why = &local;
+    std::vector<uint8_t> buffer(std::min<size_t>(entry.size, kChunk));  // before the file is open, which nothing would close
     HANDLE out = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (out == INVALID_HANDLE_VALUE) {
         *why = Format(L"%s cannot be created (%lu)", file.c_str(), GetLastError());
         return false;
     }
-    std::vector<uint8_t> buffer(std::min<size_t>(entry.size, kChunk));
     uint32_t crc = 0;
     bool ok = true;
     for (uint64_t done = 0; ok && done < entry.size;) {
