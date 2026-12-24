@@ -86,6 +86,9 @@ public:
     // false refuses negative values; `unitless` takes a plain number as user units (SVG) when the
     // context is an SVG element, else only 0.
     bool LengthValue(Length *out, bool percent = true, bool negative = true);
+    // Whether `l` may be kept as a value: false, with the reason, for one that takes more than kMaxCalcSteps to
+    // work out. LengthValue asks this of what it reads; whoever adds a font size to a length afterwards asks again.
+    bool Kept(const Length &l);
     bool Angle(float *degrees, bool zero = true);  // deg, grad, rad, turn; a bare 0 when `zero`
     bool Time(float *seconds);
     bool ColorValue(Color *out, bool *current);
@@ -110,7 +113,9 @@ public:
     }
 
 private:
-    bool Calc(std::shared_ptr<const css::Calc> *out, bool *isNumber, size_t end);
+    // The calc(), min(), max() or clamp() that is next, whole. What one may hold is bounded (kMaxCalcDepth,
+    // kMaxCalcValues): reading it, working it out, comparing two and letting one go all go as deep as its tree does.
+    bool Calc(std::shared_ptr<const css::Calc> *out, bool *isNumber);
     bool CalcSum(size_t end, std::shared_ptr<const css::Calc> *out, bool *isNumber);
     bool CalcProduct(size_t end, std::shared_ptr<const css::Calc> *out, bool *isNumber);
     bool CalcValue(size_t end, std::shared_ptr<const css::Calc> *out, bool *isNumber);
@@ -125,6 +130,9 @@ private:
     size_t pos_, end_;
     const Context &c_;
     std::wstring why_;
+    // In the calc() being read: how many parentheses and functions the cursor is inside, and the values met so far.
+    int calcDepth_ = 0, calcValues_ = 0;
+    int mixDepth_ = 0;  // how many color-mix() this cursor's value is inside (kMaxMixDepth)
 };
 
 // A position, as background-position, object-position, transform-origin and gradients' `at` take

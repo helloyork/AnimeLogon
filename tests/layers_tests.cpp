@@ -23,6 +23,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/layers.h"
 #include "animelogon/package.h"
@@ -36,6 +37,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 #include "commit.h"
+#include "displaylight.h"
 #include "exporter.h"
 #include "library.h"
 #include "offscreen.h"
@@ -309,7 +311,7 @@ TEST(LayersStandAmongTheComponentsOfAThemeXml) {
     // A theme of a later format is for a newer AnimeLogon.
     theme::Theme later;
     bool newer = false;
-    CHECK(!theme::Parse(Xml(Clock("a"), "5"), theme::Form::Installed, &later, nullptr, &newer) && newer);
+    CHECK(!theme::Parse(Xml(Clock("a"), "6"), theme::Form::Installed, &later, nullptr, &newer) && newer);
 }
 
 TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {
@@ -719,7 +721,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     const std::vector<uint8_t> now = p.Pack(xml, {hills, girl});
     const size_t at = xml.find("format=\"3\"");
     CHECK(at != std::string::npos);
-    xml.replace(at, 10, "format=\"5\" depth=\"new\"");
+    xml.replace(at, 10, "format=\"6\" depth=\"new\"");
     const std::vector<uint8_t> next = p.Pack(xml, {hills, girl});
     CHECK(p.Stage(now, &dir).ok && p.Stage(next, &dir).error == newer);
     for (const char *name : {"depths/girl.png", "layers/girl.exr", "layers/GIRL.png", "theme.xmlx/l.png"}) {
@@ -737,7 +739,7 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     CHECK(p.Stage(packed(now), &dir).error == compressed && p.Stage(packed(next), &dir).error == newer);
     // Cut short, or its theme.xml damaged: no package at all.
     std::vector<uint8_t> broken = changed(next, "layers/girl.png", "depths/girl.png");
-    const std::string format = "format=\"5\"";
+    const std::string format = "format=\"6\"";
     *std::search(broken.begin(), broken.end(), format.begin(), format.end()) = 'F';
     CHECK(p.Stage(broken, &dir).error == invalid);
     broken = next;
@@ -1109,6 +1111,150 @@ TEST(AStackIsDrawnAlikeEverywhere) {
         CHECK(app::themepreview::Cover(s, with, DiskStore(), box.box + L"\\with.jpg").ok && LoadPicture(box.box + L"\\with.jpg", 0, &a));
         CHECK(app::themepreview::Cover(s, bare, DiskStore(), box.box + L"\\bare.jpg").ok && LoadPicture(box.box + L"\\bare.jpg", 0, &b));
         CHECK(Apart(a, b) > 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The displays as an HDR display shows them (Presenter::DrawLit), scRGB at an SDR white of `white` nits brought
+// back into eight bits at the same white; and the brightest value read, in scRGB.
+static Picture LockedLit(const Settings &s, const std::vector<MonitorInfo> &monitors, float white, float *brightest) {
+    const plan::Plan plan = plan::Build(s, monitors, DiskStore());
+    offscreen::Screen screen;
+    std::wstring why;
+    Picture wall;
+    const RECT bounds = VirtualBounds(monitors);
+    wall.width = (UINT)(bounds.right - bounds.left);
+    wall.height = (UINT)(bounds.bottom - bounds.top);
+    wall.bgra.assign((size_t)wall.width * wall.height * 4, 0);
+    *brightest = 0.0f;
+    if (!screen.Open(plan, s, app::UserFormat(), &why)) {
+        std::printf("  %s\n", ToUtf8(why).c_str());
+        CHECK(false);
+        return wall;
+    }
+    for (size_t i = 0; i < plan.displays.size(); ++i) {
+        const RECT &r = plan.displays[i].rect;
+        const UINT w = (UINT)(r.right - r.left), h = (UINT)(r.bottom - r.top);
+        std::vector<float> lit;
+        CHECK(screen.DrawLit(i, w, h, white, &lit));
+        if (lit.size() != (size_t)w * h * 4) continue;
+        for (UINT y = 0; y < h; ++y)
+            for (UINT x = 0; x < w; ++x) {
+                const float *rgba = &lit[((size_t)y * w + x) * 4];
+                uint8_t *bgra = &wall.bgra[(((size_t)r.top - bounds.top + y) * wall.width + r.left - bounds.left + x) * 4];
+                for (int c = 0; c < 3; ++c) {
+                    *brightest = std::max(*brightest, rgba[c]);
+                    const float v = displaylight::FromScRgb(rgba[c], white);
+                    bgra[2 - c] = (uint8_t)std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f);
+                }
+                bgra[3] = 255;
+            }
+    }
+    return wall;
+}
+
+TEST(AThemeLooksTheSameThroughTheHdrComposition) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        // Layers, coloured areas, glass, words: what the logon screen draws, through the composition of half floats.
+        theme::Theme t = Parsed(Xml(Layer("hills", box.Shape(Disc(192, 108, 0.35, 0.5, 0.15, 0.04))) +
+                                        Layer("girl", box.Shape(Disc(256, 144, 0.6, 0.45, 0.12, 0.08))),
+                                    "3", box.Wallpaper(Smooth(960, 540)).c_str()));
+        t.components = {Ring(L"low", L"center"),
+                        {L"middle", L"volume", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
+                        {L"time", L"clock", true, {{L"p1.anchor", L"left"}}}};
+        t.layers[0].over = 1;
+        t.layers[1].over = 2;
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
+        for (const float blur : {0.0f, 1.5f}) {
+            t.blur = blur;
+            Settings s;
+            s.theme = box.Theme(t);
+            // In the same minute, for the clock.
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            if (now.wSecond >= 50) Sleep((61 - now.wSecond) * 1000);
+            const Picture sdr = Locked(s, one, 2);
+            for (const float white : {80.0f, 200.0f, 480.0f}) {
+                float brightest = 0.0f;
+                const Picture back = LockedLit(s, one, white, &brightest);
+                // The eight-bit picture, but for rounding: the composition keeps more than eight bits between the steps
+                // it is drawn in, where each of the eight-bit picture's rounds. Almost all of it is within a level; where
+                // a few steps lie over each other (glass over layers over a component) up to three apart.
+                size_t over = 0, values = 0;
+                for (size_t k = 0; k < sdr.bgra.size() && k < back.bgra.size(); ++k)
+                    if (k % 4 != 3) ++values, over += std::abs((int)sdr.bgra[k] - (int)back.bgra[k]) > 1;
+                const int apart = Apart(sdr, back);
+                if (apart > 1) std::printf("  blur %g, white %g: %d levels apart at most, %zu of %zu values more than one\n", blur, white, apart, over, values);
+                CHECK(apart <= 3);
+                CHECK(over * 1000 <= values);
+                // SDR content reaches SDR white and no further: scRGB's white / 80.
+                CHECK(brightest <= white / 80.0f * 1.001f);
+            }
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// An HDR still keeps its light on a display in HDR: the scRGB of its nits, past SDR white, whatever the display's SDR
+// white; an SDR display shows its SDR picture.
+TEST(AnHdrStillKeepsItsLightOnADisplayInHdr) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const int w = 64, h = 32;
+        // 40 nits on the left, 320 on the right.
+        std::vector<float> rgba((size_t)w * h * 4);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                for (int c = 0; c < 4; ++c) rgba[((size_t)y * w + x) * 4 + c] = c == 3 ? 1.0f : x < w / 2 ? 0.5f : 4.0f;
+        const std::vector<uint8_t> dds = hdrstill::Build(w, h, rgba.data(), rgba.size());
+        WallpaperInfo info;
+        info.id = NewWallpaperId();
+        info.kind = WallpaperKind::Image;
+        info.name = info.sourceName = L"night.jxr";
+        info.importedAt = L"2026-12-21T12:00:00";
+        info.width = w;
+        info.height = h;
+        info.hdr = L"pq";
+        info.hdrPeak = hdrstill::Peak(dds.data(), dds.size());
+        info.sha256 = Sha256Of(dds.data(), dds.size());
+        const std::vector<uint8_t> sdr = hdrstill::ToSdr(dds.data(), dds.size(), info.hdrPeak);
+        paths::CreateDirectories(WallpaperDir(info.id));
+        Write(WallpaperHdrImagePath(info.id), dds);
+        Write(WallpaperStillPath(info.id), bitmap::Build(w, h, sdr.data(), sdr.size()));
+        Write(WallpaperInfoPath(info.id), ToUtf8(SerializeWallpaperInfo(info)));
+        Settings s;
+        s.theme = box.Theme(Parsed(Xml("", "3", ToUtf8(info.id).c_str())));
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, w, h})};
+        // On an SDR display, its SDR picture.
+        Picture expected;
+        expected.width = w;
+        expected.height = h;
+        expected.bgra = sdr;
+        CHECK(Apart(Locked(s, one, 0), expected) <= 1);
+
+        const plan::Plan plan = plan::Build(s, one, DiskStore());
+        CHECK(plan.displays.size() == 1 && plan.displays[0].wallpaper.hdrPath == WallpaperHdrImagePath(info.id) &&
+              plan.displays[0].wallpaper.path == WallpaperStillPath(info.id));
+        offscreen::Screen screen;
+        std::wstring why;
+        CHECK(screen.Open(plan, s, app::UserFormat(), &why));
+        for (const float white : {80.0f, 200.0f, 480.0f}) {
+            std::vector<float> lit;
+            // The first asks for the still, which is read aside; until then its SDR picture shows.
+            CHECK(screen.DrawLit(0, w, h, white, &lit));
+            for (int i = 0; i < 5000 && screen.presenter().ImageStatus(WallpaperHdrImagePath(info.id)) == Presenter::ImageState::Reading; ++i) Sleep(1);
+            CHECK(screen.DrawLit(0, w, h, white, &lit) && lit.size() == (size_t)w * h * 4);
+            if (lit.size() != (size_t)w * h * 4) continue;
+            for (const auto &[x, nits] : {std::pair<int, float>{8, 40.0f}, std::pair<int, float>{56, 320.0f}})
+                for (int c = 0; c < 3; ++c) {
+                    const float got = lit[((size_t)(h / 2) * w + x) * 4 + c];
+                    if (std::fabs(got - nits / 80.0f) > nits / 80.0f * 0.02f) std::printf("  white %g: %g nits came out as %g nits\n", white, nits, got * 80.0f);
+                    CHECK(std::fabs(got - nits / 80.0f) <= nits / 80.0f * 0.02f);
+                }
+        }
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }
@@ -1672,6 +1818,54 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
         bare.components = {low, high};
         CHECK(app::themepreview::Cover({}, box.Theme(bare), DiskStore(), box.box + L"\\cover.jpg").ok && LoadPicture(box.box + L"\\cover.jpg", 0, &b));
         CHECK(Apart(a, b) > 40 && Apart(a, plain) > 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The library's cards of themes whose components lie between a scene's layers. Until its scene has been drawn in its
+// parts, a card shows no component where a layer may have to cover it; from then on it stays as it is, however many
+// others are drawn, as every card is drawn again at each minute.
+TEST(LibraryCardsNeverShowAComponentOverTheLayerThatCoversIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const std::string nodes = "<fill id=\"sky\" color=\"#204060\"/><fill id=\"her\" color=\"#C04040\" width=\"160\"/>";
+        const theme::Instance low = Ring(L"low", L"center"), high = Ring(L"high", L"center-right");
+        struct Card {
+            std::wstring theme, bare, top;
+        };
+        std::vector<Card> cards;
+        for (int n = 0; n < 7; ++n) {
+            theme::Theme t = Parsed(Xml("", "3", Scene(box, Smooth(320, 180), nodes).c_str()));
+            Card c;
+            c.bare = box.Theme(t);
+            t.components = {high};
+            c.top = box.Theme(t);
+            t.components = {low, high};
+            t.layers = {{L"her", L"her", L"", 1}};
+            c.theme = box.Theme(t);
+            cards.push_back(c);
+        }
+        app::Library library(app::DiskStores());
+        app::Pictures pictures(library);
+        const auto card = [&](const std::wstring &id, UINT width = 480) { return DrawnAside(pictures, library.Edited(id), width, width * 9 / 16, app::Draw::Everything, {}, id); };
+        bool drawn = true;
+        std::vector<Picture> first;
+        for (const Card &c : cards) {
+            // The one over every layer is there from the start, the other is not.
+            const Picture waiting = card(c.theme);
+            CHECK(Same(waiting, card(c.top)) && !Same(waiting, card(c.bare)));
+            pictures.Wait();
+            drawn = drawn && pictures.Drawn() == std::vector<std::wstring>{c.theme};
+            first.push_back(card(c.theme));
+            CHECK(!drawn || Apart(first.back(), waiting) > 40);
+        }
+        // Where no renderer runs, nothing more is to be seen.
+        if (drawn)
+            for (size_t n = 0; n < cards.size(); ++n) CHECK(Same(card(cards[n].theme), first[n]));
+        else std::printf("  no scene was drawn here\n");
+        pictures.Wait();
+        CHECK(pictures.Drawn().empty());
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }

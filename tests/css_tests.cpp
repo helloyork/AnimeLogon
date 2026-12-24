@@ -101,6 +101,100 @@ TEST(css_reads_values_as_css_does) {
     CHECK(!IsValue(L"width", L"calc(1em+2px)", &why));
 }
 
+// A calc() is kept as a tree that reading it, working it out and letting it go all follow to the bottom, and a
+// color-mix() inside another is read from inside its reading: each stops at a depth, whatever the sheet writes,
+// instead of using up the stack.
+TEST(css_bounds_how_deep_a_value_goes) {
+    std::wstring why;
+    CHECK(IsValue(L"width", Repeat(L"calc(", 20) + L"1em" + Repeat(L")", 20)));
+    CHECK(!IsValue(L"width", Repeat(L"calc(", 40) + L"1em" + Repeat(L")", 40), &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"calc(" + Repeat(L"(", 200000) + L"1em" + Repeat(L")", 200000) + L")", &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"width", Repeat(L"min(", 200000) + L"1em" + Repeat(L")", 200000), &why) && why.find(L"deeply") != std::wstring::npos);
+    // A sum or a product is as deep a tree as it is long.
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 200) + L")"));
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 300) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", 200000) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"opacity", L"calc(1" + Repeat(L" * 1", 200000) + L")", &why) && why.find(L"too many") != std::wstring::npos);
+    CHECK(!IsValue(L"width", L"min(" + Repeat(L"1em, ", 200000) + L"1em)", &why) && why.find(L"too many") != std::wstring::npos);
+    // As far as each may go, and one further.
+    CHECK(IsValue(L"width", Repeat(L"calc(", kMaxCalcDepth) + L"1em" + Repeat(L")", kMaxCalcDepth)));
+    CHECK(!IsValue(L"width", Repeat(L"calc(", kMaxCalcDepth + 1) + L"1em" + Repeat(L")", kMaxCalcDepth + 1)));
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", kMaxCalcValues - 1) + L")"));
+    CHECK(!IsValue(L"width", L"calc(1em" + Repeat(L" + 1px", kMaxCalcValues) + L")"));
+    CHECK(IsValue(L"color", Repeat(L"color-mix(in srgb, ", kMaxMixDepth) + L"red" + Repeat(L", blue)", kMaxMixDepth)));
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", kMaxMixDepth + 1) + L"red" + Repeat(L", blue)", kMaxMixDepth + 1)));
+    // Each calc() of a value is counted for itself.
+    const std::wstring sum = L"calc(1em" + Repeat(L" + 1px", 200) + L")";
+    CHECK(IsValue(L"margin", sum + L" " + sum + L" " + sum + L" " + sum));
+    CHECK(IsValue(L"color", Repeat(L"color-mix(in srgb, ", 6) + L"red" + Repeat(L", blue)", 6)));
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", 12) + L"red" + Repeat(L", blue)", 12), &why) && why.find(L"deeply") != std::wstring::npos);
+    CHECK(!IsValue(L"color", Repeat(L"color-mix(in srgb, ", 100000) + L"red" + Repeat(L", blue)", 100000), &why) &&
+          why.find(L"deeply") != std::wstring::npos);
+    // The same in a sheet, which is where a component writes them.
+    CHECK(Refusal(L".a { width: calc(" + Repeat(L"(", 200000) + L"1em" + Repeat(L")", 200000) + L") }").find(L"deeply") != std::wstring::npos);
+    CHECK(Refusal(L".a { color: " + Repeat(L"color-mix(in srgb, ", 100000) + L"red" + Repeat(L", blue)", 100000) + L" }").find(L"deeply") !=
+          std::wstring::npos);
+}
+
+// An em of a font size that is kept as a tree holds that tree. Font sizes each written from the one above take the
+// trees along level upon level, and one written as two em of it is twice the work of the one above: a length that
+// would take too many steps is refused, and the element keeps the font size it inherits. (Without the limit, styling
+// the elements below took 0.2 s for twenty of them and twice as long for each one more.)
+TEST(css_bounds_how_many_steps_a_length_takes) {
+    const Sheet none = Read(L"");
+    const Element e = Make(L"div");
+    const Style top = Styled(none, e, L"font-size: max(1rem, 1vw)");
+    CHECK(Near(top.fontSize.Px(16, 0, 100, 100), 16));
+    // Two em of the font size above: 13 steps, then 33, 73, 153, 313 and 633, and the seventh level would be 1273.
+    const auto start = std::chrono::steady_clock::now();
+    Style s = top, sixth = top;
+    float px[32] = {};
+    for (int i = 0; i < 32; ++i) {
+        s = Styled(none, e, L"font-size: calc(1em + 1em)", &s);
+        px[i] = s.fontSize.Px(16, 0, 100, 100);
+        if (i == 5) sixth = s;
+    }
+    CHECK(Near(px[4], 16 * 32) && Near(px[5], 16 * 64));
+    CHECK(Near(px[6], 16 * 64) && Near(px[31], 16 * 64));
+    CHECK(SecondsSince(start) < 1.0);
+    Declaration twice;
+    twice.property = L"font-size";
+    twice.value = L"calc(1em + 1em)";
+    Style seventh = sixth;
+    std::wstring why;
+    CHECK(!Apply(&seventh, twice, sixth, &why) && why.find(L"steps") != std::wstring::npos);
+    // The same of any other length that is read against such a font size, and of what a share of it adds.
+    CHECK(Near(Styled(none, e, L"width: calc(1em + 1em + 1em)", &top).width.Px(16, 0, 100, 100), 16 * 3));
+    Style wide = Styled(none, e, L"width: 7px", &sixth);
+    Declaration sum;
+    sum.property = L"width";
+    sum.value = L"calc(1em + 1em)";
+    CHECK(!Apply(&wide, sum, sixth, &why) && why.find(L"steps") != std::wstring::npos);
+    CHECK(Near(wide.width.Px(16, 0, 100, 100), 7));
+    CHECK(Near(Styled(none, e, L"line-height: 150%", &sixth).lineHeight.Px(16, 0, 100, 100), 16 * 64 * 1.5f));
+    // One em of the font size above is two steps more a level: markup never nests far enough for that to count,
+    // and the tallest tree there can be is worked out, compared and let go without trouble.
+    s = top;
+    for (int i = 0; i < 32; ++i) s = Styled(none, e, i % 2 ? L"font-size: larger" : L"font-size: 1.01em", &s);
+    CHECK(std::fabs(s.fontSize.Px(16, 0, 100, 100) - 16 * std::pow(1.01f * 1.2f, 16.0f)) < 0.5f);
+    s = top;
+    Style before = top;
+    int levels = 0;
+    for (int i = 0; i < 600; ++i) {
+        before = s;
+        s = Styled(none, e, L"font-size: calc(1em + 0px)", &s);
+        if (!(s.fontSize == before.fontSize)) levels = i + 1;
+    }
+    CHECK(levels > 100 && levels < 600);
+    CHECK(Near(s.fontSize.Px(16, 0, 100, 100), 16));
+    const Style again = s;
+    CHECK(again.fontSize == s.fontSize);
+    // With a font size that is a plain length nothing is kept as a tree, and one calc() goes as far as it may.
+    CHECK(IsValue(L"width", L"calc(1em" + Repeat(L" + 1em", kMaxCalcValues - 1) + L")"));
+    const Style plain = Styled(none, e, L"font-size: 20px");
+    CHECK(Near(Styled(none, e, L"font-size: calc(1em + 1em)", &plain).fontSize.Px(16, 0, 100, 100), 40));
+}
+
 TEST(css_refuses_what_it_does_not_support_where_it_is_written) {
     int line = 0;
     CHECK(Refusal(L".a { color: red }\n.b { float: left }", &line).find(L"float") != std::wstring::npos && line == 2);

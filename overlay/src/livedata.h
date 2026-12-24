@@ -6,7 +6,8 @@
 // It also takes what the lock screen's components ask of what plays (alc::MediaAction) from the
 // overlay and passes it down to that agent, only while the console session is locked. The pictures
 // the agent sends -- the cover of what plays, the person's account picture -- are checked and kept
-// beside live.ini under the same rules (animelogon/livepicture.h).
+// beside live.ini under the same rules (animelogon/livepicture.h), as is the person's default output
+// (animelogon/liveoutput.h), which the lock screen's sound plays on.
 #pragma once
 
 #include <windows.h>
@@ -49,6 +50,8 @@ private:
     void WritePicture(const std::string &message, DWORD session);
     // The notifications, calendar and focus (animelogon/sessiondata.h): kept for the lock screen.
     void WriteSession(const std::string &message, DWORD session);
+    // The person's default output (animelogon/liveoutput.h): kept for the lock screen's sound.
+    void WriteOutput(const std::string &message, DWORD session);
     void Forget(const wchar_t *why);
     void EndAgent();
 

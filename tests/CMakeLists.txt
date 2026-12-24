@@ -3,6 +3,10 @@ add_executable(animelogon_tests runner.cpp common_tests.cpp clock_tests.cpp skin
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
 target_sources(animelogon_tests PRIVATE sandbox_tests.cpp)
+# What a program takes from its own folder (beside.h), and the digests the build wrote for it.
+target_sources(animelogon_tests PRIVATE beside_tests.cpp)
+animelogon_digest(animelogon_tests overlay kOverlayDigest)
+animelogon_digest(animelogon_tests webview2_loader kWebView2LoaderDigest)
 # The graphics device the settings app's previews share, on the card chosen.
 target_sources(animelogon_tests PRIVATE previewdevice_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
@@ -59,6 +63,11 @@ target_sources(animelogon_tests PRIVATE webwalls_tests.cpp ${PROJECT_SOURCE_DIR}
                                         ${PROJECT_SOURCE_DIR}/overlay/src/wallhealth.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_web_host)
 add_dependencies(animelogon_tests web)
+# HDR video wallpapers: video.exe in its sandbox and the parent's side.
+target_sources(animelogon_tests PRIVATE video_tests.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_HDR_CLIPS_DIR=L\"${PROJECT_SOURCE_DIR}/tests/media\"")
+target_link_libraries(animelogon_tests PRIVATE animelogon_video_host)
+add_dependencies(animelogon_tests video)
 # Scene textures: the file format, and the encoder the sandboxed renderer runs at import, on WARP.
 target_sources(animelogon_tests PRIVATE texture_tests.cpp ${PROJECT_SOURCE_DIR}/scene/src/texencode.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/scene/src)
@@ -190,11 +199,15 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/hdrimport.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
+# What the elevated helper refuses to be used for: entries that only say they are plugins, staged files
+# reached through links, removals while the data directory is not trusted, another account's imports.
+target_sources(animelogon_tests PRIVATE elevated_store_tests.cpp)
 # A plugin's engine as a child process, against a stand-in that speaks the same wire.
 add_executable(animelogon_fake_engine fake_engine.cpp)
 target_include_directories(animelogon_fake_engine PRIVATE ${PROJECT_SOURCE_DIR}/common/include)
@@ -227,7 +240,7 @@ target_sources(animelogon_tests PRIVATE export_sound_tests.cpp ${PROJECT_SOURCE_
 
 # The overlay's video player decoding clips made by the test, in software on a WARP device and,
 # where there is one, on a hardware device with video support.
-target_sources(animelogon_tests PRIVATE player_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp)
+target_sources(animelogon_tests PRIVATE player_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp ${PROJECT_SOURCE_DIR}/overlay/src/hdrvideo.cpp)
 target_link_libraries(animelogon_tests PRIVATE d3d11)
 
 # The new settings app's library and its messages, and what the icon in the notification area
@@ -363,7 +376,8 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_checker alc_project)
 # What the installer registers so that .altheme files open in AnimeLogon, against a registry in
 # memory, and the settings app's reading of its command line.
 target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/assoc.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/unelevated.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
 # The stills of scenes that follow the time of day, drawn over as the scenes come to look otherwise.
@@ -379,6 +393,8 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overla
 target_sources(animelogon_tests PRIVATE autocolor_tests.cpp)
 # The signed-in person's notifications, calendar and focus on their way to the lock screen.
 target_sources(animelogon_tests PRIVATE sessiondata_tests.cpp)
+# The signed-in person's default output on its way to the lock screen's sound.
+target_sources(animelogon_tests PRIVATE liveoutput_tests.cpp)
 # Push channels: the declarations, the JSON pushed and printed, the pipe's messages, the limits, the
 # events waiting for listeners, and animelogon.exe push and listen against the service over a pipe.
 target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/callcli.cpp
@@ -405,6 +421,20 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
 # library and in packages, and a stack of layers and components drawn by the logon screen's presenter, the
 # settings app's pictures and a theme's cover alike.
 target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp)
+# An HDR display's composition: its values in scRGB at the display's SDR white and back, and HDR sources brought
+# within what either kind of display shows (overlay/src/displaylight.h).
+target_sources(animelogon_tests PRIVATE displaylight_tests.cpp)
+# HDR video wallpapers end to end short of a display: their formats, a clip laid out as hdr.mp4, the elevated
+# helper taking one, and their frames drawn by the presenter for either kind of display.
+target_sources(animelogon_tests PRIVATE hdr_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp)
+# HDR videos brought in by the settings app: their frames seen on an SDR display, staging one, the elevated helper
+# adding what this machine made to an entry installed without it, and the theme package round trip.
+target_sources(animelogon_tests PRIVATE hdrimport_tests.cpp)
+# Highlights in scenes: the `hdr` attribute and format 4, a scene with them drawn in half floats while every other stays
+# in eight bits, and their light brought within an SDR output, onto each display and into a still.
+target_sources(animelogon_tests PRIVATE scenelight_tests.cpp)
+# HDR stills: image.dds, telling HDR pictures from SDR ones, the package form, and the elevated side's checks.
+target_sources(animelogon_tests PRIVATE hdrstill_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 # A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
 # removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).

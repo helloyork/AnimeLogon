@@ -1,6 +1,7 @@
 #include "animelogon/scenehost.h"
 #include "protocol.h"
 #include "liveupdates.h"
+#include "sdrlight.h"
 #include <aclapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -86,6 +87,16 @@ struct Host::State {
     ipc::UpdateSection *updates = nullptr;
     size_t capacity = 0;
     int width = 0, height = 0;
+    // Options::light: the frames are half floats, and how far their light goes; brought within SDR white for a still
+    // of one, by `sdr`, made the first time.
+    double light = 0;
+    std::unique_ptr<SdrLight> sdr;
+    // A row of pixels of a frame or a piece, as the shared texture has them, as B G R A bytes.
+    void Take(const uint8_t *from, uint8_t *to, size_t pixels) {
+        if (!(light > 0)) { memcpy(to, from, pixels * 4); return; }
+        if (!sdr) sdr = std::make_unique<SdrLight>(light);
+        sdr->Row(reinterpret_cast<const uint16_t *>(from), to, pixels);
+    }
     bool importing = false, received = false;
     bool measures = false;  // scene.exe times a trial of its own before it draws (Tier::calibrated false)
     LONG frame = 0, shown = 0;
@@ -169,7 +180,7 @@ struct Host::State {
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
     bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0, bool aside = false) {
-        memoryLimit = updates ? ipc::kLiveMemory : RendererMemoryLimit(width, height, room, measures, importing);
+        memoryLimit = updates ? ipc::kLiveMemory : RendererMemoryLimit(width, height, room, measures, importing, light > 0);
         sandbox::Options o;
         o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
@@ -187,7 +198,7 @@ struct Host::State {
         return true;
     }
 };
-uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing) {
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing, bool halfFloats) {
     // The allowance for the scene: its pictures, effects and particles, which whoever made the scene chooses, and up to a
     // 4K display the frames it is asked for. Importing holds the package's pictures, their decoded pixels and the
     // textures at once.
@@ -195,12 +206,13 @@ uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, 
     const uint64_t scene = (importing ? 2048 : 1024) * kMiB;
     // On a larger canvas, room besides for the frames, whose size the displays choose: the shared texture of the frame and
     // its pieces, the video input, the canvas drawn on with a piece and what is under it, a group's or an effect's
-    // picture, and while it times a trial a frame of that as well -- each four bytes a pixel beyond a 4K display's.
-    // The allowance for what the scene itself chooses stays as it is.
+    // picture, and while it times a trial a frame of that as well -- each four bytes a pixel beyond a 4K display's, or
+    // eight for a scene with highlights drawn in half floats. The allowance for what the scene itself chooses stays
+    // as it is.
     const uint64_t pixels = (uint64_t)std::max(0, width) * (uint64_t)std::max(0, height), k4K = 3840ull * 2160;
     if (pixels <= k4K) return scene;
     const uint64_t surfaces = (1 + room) + 1 + 4 + (measures ? 1 + room : 0);
-    return scene + (pixels - k4K) * 4 * surfaces;
+    return scene + (pixels - k4K) * (halfFloats ? 8 : 4) * surfaces;
 }
 Host::Host() = default;
 Host::~Host() { Stop(); }
@@ -236,6 +248,7 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     const size_t inputBytes = options.live ? sizeof(ipc::UpdateSection) : input.size();
     auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
     s->width = width; s->height = height; s->importing = importing; s->room = room; s->measures = !tier.calibrated;
+    s->light = !options.live && std::isfinite(options.light) && options.light > 0 ? std::max(1.0, options.light) : 0;
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC ad{};
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad))) return Fail(why, L"cannot identify the scene adapter");
     PSECURITY_DESCRIPTOR sd = nullptr;
@@ -266,16 +279,20 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
         WriteInputs(*s->command, options.initial);
     }
     const PieceLayout layout(width, height, room);
-    auto texture = [&](ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *h, DWORD access, int64_t w, int64_t high) {
+    // The frame's is half floats for a scene whose highlights are shown (Options::light), which scene.exe draws into
+    // as it finds it; the video's is always eight bits.
+    auto texture = [&](ComPtr<ID3D11Texture2D> &t, ComPtr<IDXGIKeyedMutex> &mutex, HANDLE *h, DWORD access, int64_t w, int64_t high,
+                       DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM) {
         D3D11_TEXTURE2D_DESC d{}; d.Width = (UINT)w; d.Height = (UINT)high; d.MipLevels = d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        d.Format = format; d.SampleDesc.Count = 1;
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
         ComPtr<IDXGIResource1> resource;
         return SUCCEEDED(device->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(t.As(&resource)) &&
             SUCCEEDED(resource->CreateSharedHandle(&sa, access, nullptr, h)) && SUCCEEDED(t.As(&mutex));
     };
-    ok = ok && texture(s->shared, s->mutex, &s->outputHandle, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, layout.TextureWidth(), layout.TextureHeight()) &&
+    ok = ok && texture(s->shared, s->mutex, &s->outputHandle, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, layout.TextureWidth(), layout.TextureHeight(),
+                       s->light > 0 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM) &&
                (options.live || texture(s->video, s->videoMutex, &s->videoHandle, DXGI_SHARED_RESOURCE_READ, width, height));
     if (ok) {
         D3D11_TEXTURE2D_DESC d{}; s->shared->GetDesc(&d); d.MiscFlags = 0; d.Width = (UINT)width; d.Height = (UINT)height;
@@ -330,9 +347,12 @@ Host::Sketched Host::TakeSketch(std::vector<std::vector<uint8_t>> *parts) {
         if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return Sketched::Waiting;
         if (FAILED(hr)) { DropSketch(); return Sketched::None; }
         const size_t line = (size_t)(r.right - r.left) * 4;
-        // 8 MB are copied in two or three milliseconds.
-        for (size_t taken = 0; s.row < r.bottom - r.top && taken < (8u << 20); ++s.row, taken += line)
-            memcpy(s.sketched.back().data() + ((size_t)(r.top + s.row) * s.width + r.left) * 4, (const uint8_t *)m.pData + (size_t)s.row * m.RowPitch, line);
+        // 8 MB are copied in two or three milliseconds; a frame of half floats, brought within SDR white, a quarter of
+        // that in as long.
+        const size_t most = s.light > 0 ? (2u << 20) : (8u << 20);
+        for (size_t taken = 0; s.row < r.bottom - r.top && taken < most; ++s.row, taken += line)
+            s.Take((const uint8_t *)m.pData + (size_t)s.row * m.RowPitch, s.sketched.back().data() + ((size_t)(r.top + s.row) * s.width + r.left) * 4,
+                   (size_t)(r.right - r.left));
         s.context->Unmap(side.texture.Get(), 0);
         if (s.row < r.bottom - r.top) return Sketched::Waiting;
         side.texture.Reset();
@@ -407,9 +427,7 @@ bool Host::Failed(std::wstring *why) const {
     // The text is written before the state (main.cpp fail), and copied before it is used.
     std::wstring said;
     if (s_->status->state < 0) {
-        wchar_t error[std::size(ipc::Status{}.error)];
-        memcpy(error, s_->status->error, sizeof(error));
-        said.assign(error, wcsnlen_s(error, std::size(error)));
+        said = ChildText(s_->status->error, std::size(s_->status->error));
         if (said.empty()) said = L"renderer rejected the scene";
     } else if (gone) {
         // Gone without a word: ended from outside, crashed, or out of memory before it could say.
@@ -451,7 +469,7 @@ std::vector<uint8_t> Host::Bitmap(std::wstring *why, size_t part) const {
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(s_->context->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
     std::vector<uint8_t> pixels((size_t)s_->width * s_->height * 4);
-    for (int y = 0; y < s_->height; ++y) memcpy(pixels.data() + (size_t)y * s_->width * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)s_->width * 4);
+    for (int y = 0; y < s_->height; ++y) s_->Take((uint8_t *)m.pData + (size_t)y * m.RowPitch, pixels.data() + (size_t)y * s_->width * 4, (size_t)s_->width);
     s_->context->Unmap(t.Get(), 0);
     return part ? bitmap::BuildPiece(s_->width, s_->height, pixels.data(), pixels.size()) : bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
 }
@@ -555,7 +573,7 @@ bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, s
         if (GetTickCount64() > deadline) return Fail(why, L"the renderer took too long drawing the Lottie animation");
     }
     if (s.status->state < 0) {
-        const std::wstring error(s.status->error, wcsnlen_s(s.status->error, std::size(s.status->error)));
+        const std::wstring error = ChildText(s.status->error, std::size(s.status->error));
         return Fail(why, error.empty() ? L"the renderer could not draw the Lottie animation" : error);
     }
     const size_t n = s.status->normalizedBytes;

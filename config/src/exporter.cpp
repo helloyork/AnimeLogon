@@ -12,6 +12,7 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
@@ -51,13 +52,15 @@ bool PngOf(const WallpaperInfo &w, std::vector<uint8_t> *png, std::wstring *why)
     return image::EncodePng(width, height, bmp.data() + bitmap::kHeaderBytes, bmp.size() - bitmap::kHeaderBytes, png, why);
 }
 
-// A video wallpaper's MP4: video.mp4 as it is when it has no sound, else a new one in `workDir`
-// that carries the sound too.
+// A video wallpaper's MP4: video.mp4 -- or an HDR video's hdr.mp4 -- as it is when it has no sound, else a new
+// one in `workDir` that carries the sound too.
 bool VideoOf(const WallpaperInfo &w, const std::wstring &workDir, std::wstring *file, std::wstring *error) {
-    if (!w.hasAudio || w.audioPath.empty()) return *file = w.videoPath, true;
-    const std::wstring mp4 = workDir + L"\\wallpaper.mp4";
+    const bool hdr = HdrVideoOf(w) != HdrTransfer::None;
+    const std::wstring &video = hdr ? w.hdrVideoPath : w.videoPath;
+    if (!w.hasAudio || w.audioPath.empty()) return *file = video, true;
+    const std::wstring mp4 = workDir + (hdr ? L"\\wallpaper.hdr.mp4" : L"\\wallpaper.mp4");
     std::wstring why;
-    switch (remux::WithSound(w.videoPath, w.audioPath, mp4, &why)) {
+    switch (remux::WithSound(video, w.audioPath, mp4, &why)) {
     case remux::Status::Ok: return *file = mp4, true;
     case remux::Status::NoMediaFoundation:
         return Fail(error, animelogon::i18n::Tr("export.error.aac"),
@@ -202,8 +205,17 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
             wallpaper.file = workDir+L"\\wallpaper.alscene";
             if (!package::Write(sceneItems,wallpaper.file,&why)) return Fail(error,animelogon::i18n::Tr("export.error.scene_pack"),why);
         } else if (w.kind == WallpaperKind::Video) {
-            wallpaperFile = L"wallpaper.mp4";
+            // An HDR video goes as its hdr.mp4 (with its sound), the package then of format 5; never what this machine
+            // made beside it (still.bmp, fallback.mp4), which the importing machine makes for itself.
+            wallpaperFile = HdrVideoOf(w) != HdrTransfer::None ? theme::kHdrVideoWallpaper : L"wallpaper.mp4";
             if (!VideoOf(w, workDir, &wallpaper.file, error)) return false;
+        } else if (!w.hdr.empty()) {
+            // An HDR still goes as its light, which the importer keeps as it came: the package says format 5.
+            wallpaperFile = theme::kHdrStillWallpaper;
+            std::vector<uint8_t> dds;
+            if (!secure::ReadFileBytes(w.hdrPath, &dds, hdrstill::kHeaderBytes + (size_t)bitmap::kMaxLongSide * bitmap::kMaxShortSide * 4) ||
+                !image::EncodeHdrJxr(dds.data(), dds.size(), &wallpaper.bytes, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.picture"), L"wallpaper " + t.wallpaper + L": " + (why.empty() ? L"image.dds cannot be read" : why));
         } else {
             wallpaperFile = L"wallpaper.png";
             if (!PngOf(w, &wallpaper.bytes, &why))

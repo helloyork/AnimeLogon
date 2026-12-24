@@ -171,6 +171,7 @@ constexpr size_t kMaxString = 4096;
 constexpr size_t kMaxSource = 4096;  // characters
 constexpr size_t kMaxNodes = 1024;
 constexpr int kMaxDepth = 64;        // nesting
+constexpr int kMaxHeight = 256;      // operations one under another, however written: a + b + c ... is one for each +
 
 // The functions an expression may call by name (math.floor, round, t, Time.at ...), each with the
 // fewest and most arguments it takes (most -1: any number). For an editor: the parser's language

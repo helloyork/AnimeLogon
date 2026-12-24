@@ -6,6 +6,8 @@
 
 锁定电脑（<kbd>Win</kbd>+<kbd>L</kbd>）或开机后，锁屏显示当前主题。按任意键或单击鼠标，进入 Windows 登录界面。
 
+AnimeLogon 不记录键盘输入。密码框由 Windows 提供，显示密码框期间，所有按键都交给 Windows。组件可以声明自己使用的按键，例如空格键；每次显示锁屏时，最多有一次这样的按键交给组件。壁纸不接收按键。插件是独立的程序，不在本节说明范围内。
+
 ## 主题
 
 | 操作 | 步骤 |
@@ -38,7 +40,12 @@
 
 | 时机 | 连接目标 | 用途 |
 |---|---|---|
-| 打开 AnimeLogon 窗口 | GitHub 和 GitCode 镜像 | 检查新版本。可在「设置 › 关于 › 检查更新」中关闭。 |
+| 打开 AnimeLogon 窗口 | GitHub 和 GitCode 镜像 | 检查新版本，并读取标题栏中显示的通知。可在「设置 › 关于 › 检查更新」中关闭。 |
 | 打开「发现」页 | GitHub 和 GitCode 镜像 | 读取该页显示的消息。 |
+| 从 Wallpaper Engine 导入壁纸 | Steam（`api.steampowered.com`、`steamcommunity.com`） | 读取创意工坊条目的作者名称，用于主题的署名。发送条目 ID 和作者的 Steam ID。 |
+| 锁屏上有可联网的组件 | 安装该组件时列出的地址 | 获取组件显示的数据。发送的内容由组件决定。 |
+| 安装 AnimeLogon 且缺少 Microsoft Edge WebView2 | `go.microsoft.com` | 下载 Microsoft 的安装程序。详见[对系统的更改](system-changes.zh-CN.md#随-animelogon-安装的内容)。 |
 
-以上请求仅发送程序名称和版本号。有新版本时，窗口提供两个站点中可访问的一个的安装程序下载链接。
+向 GitHub 和 GitCode 发送的请求仅包含程序名称和版本号。AnimeLogon 不收集使用数据。有新版本时，窗口提供两个站点中可访问的一个的安装程序下载链接。
+
+标题栏可以显示项目发布的通知，例如 Steam 版上架后的链接。单击后在浏览器中打开网页，关闭后在一段时间内不再显示。

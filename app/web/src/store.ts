@@ -78,7 +78,7 @@ export interface State {
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number; cancellable: boolean } | null;
   diagnosing: boolean;              // the diagnostics are being written (settings page)
-  noVideo: boolean;                 // a video would not play here: stills from now on
+  unplayable: string[];             // the video wallpapers that would not play here: each is its still from then on
   tick: number;                     // the minute, so pictures with a clock are fetched again
   dialogs: Dialog[];
   lock: { theme: string; ratio?: number } | null;
@@ -129,7 +129,7 @@ let state: State = {
   hover: null,
   busy: null,
   diagnosing: false,
-  noVideo: false,
+  unplayable: [],
   tick: 0,
   dialogs: [],
   lock: null,
@@ -552,8 +552,8 @@ export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
 export function setTab(tab: Tab) {
   // The Editor has none of the other pages: they come up in the first window.
   if (EDITOR && tab !== 'mine') return send('showMain', { what: tab });
-  // The Feed page, locked by an administrator, opens only in a window with an administrator's
-  // rights: this one asks to open itself again with them, and stays where it is if that is refused.
+  // The Feed page, locked by an administrator, opens only once an administrator approves: the
+  // native side asks, and this window stays where it is if that is declined (feedGate).
   if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
@@ -875,10 +875,13 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
 // `updatePage` are the newer version's setup program and release page, where the check found them;
-// `store` is AnimeLogon's page in Steam's store, as discover.json names it (the Discover page without Steam).
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'discover' | 'tutorials') => send('link', { to });
+// `discover` is the page the Discover page's button opens without Steam, and `notice` the title bar's notice's,
+// both as discover.json names them.
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'discover' | 'notice' | 'tutorials') => send('link', { to });
 // The check for a newer version, on or off; turned on, it asks now.
 export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
+// Closes the title bar's notice, for as many days as it says.
+export const closeNotice = () => send('closeNotice');
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,
 // or with `wallpaper` one as the open theme's wallpaper.
 export function workshopFlow(wallpaper: boolean) {

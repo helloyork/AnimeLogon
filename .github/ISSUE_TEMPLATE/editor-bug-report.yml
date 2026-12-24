@@ -26,7 +26,7 @@ body:
     id: version
     attributes:
       label: AnimeLogon version
-      placeholder: 1.4.0, for example; see Settings › About in AnimeLogon
+      placeholder: 1.5.0, for example; see Settings › About in AnimeLogon
     validations:
       required: true
   - type: dropdown

@@ -63,6 +63,8 @@ const Prop kCommon[] = {
     {L"scale-y", Type::Number, 0, 100, nullptr, true, L"1"},
     {L"opacity", Type::Number, 0, 1, nullptr, true, L"1"},
     {L"blend", Type::Enum, 0, 0, kBlends, false, L"normal"},
+    // How bright the node's light is on an HDR display, as a multiple of SDR white (Brightest).
+    {L"hdr", Type::Number, 1, kMaxHdr, nullptr, true, L"1"},
     {L"depth", Type::Number, 0, 1, nullptr, false, L"1"},
     {L"mask", Type::Asset, 0, 0, nullptr, false, L""},
     {L"attach", Type::Attach, 0, 0, nullptr, false, L""},
@@ -1400,10 +1402,11 @@ public:
         const auto &root = d.xml;
         const auto *format = root.Find(L"format");
         if (root.name != L"scene" || !format) return Fail(root, L"expected a scene");
-        // Format 2 is read as 3: nothing it can say means anything else there.
-        if (*format != L"3" && *format != L"2") {
+        // Format 2 is read as 3: nothing it can say means anything else there. Format 4 is 3 with `hdr`, which this
+        // reads in a scene that says 3 as well.
+        if (*format != L"3" && *format != L"2" && *format != L"4") {
             double v = 0;
-            newer = Number(*format, &v) && v > kFormat;
+            newer = Number(*format, &v) && v > kHighlightFormat;
             if (newer) return Fail(root, L"this scene needs a newer AnimeLogon");
             return Fail(root, L"expected scene format 3");
         }
@@ -1846,6 +1849,7 @@ struct Evaluator {
                 auto v = Vec(text);
                 if (prop.animated) Move(n.motions, salt, prop.name, &v, prop.type == Type::Color ? 4 : 1);
                 if (prop.name == std::wstring(L"opacity")) v[0] = std::clamp(v[0], 0.f, 1.f);
+                if (prop.name == std::wstring(L"hdr")) v[0] = std::clamp(v[0], 1.f, (float)kMaxHdr);
                 p.values[prop.name] = v;
             }
         };
@@ -1997,13 +2001,31 @@ bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why, b
     const bool read = xml::Parse(utf8, &c.d.xml, &c.error, TextLimits()) && c.Run();
     if (newer) *newer = c.newer;
     if (!read) { if (why) *why = c.error; return false; }
-    // Whatever format it was read as, it is written as this one.
+    // Whatever format it was read as, it is written as the one it needs.
+    const std::wstring format = std::to_wstring(SaysHdr(c.d.xml) ? kHighlightFormat : kFormat);
     for (auto &[k, v] : c.d.xml.attributes)
-        if (k == L"format") v = std::to_wstring(kFormat);
+        if (k == L"format") v = format;
     *out = std::move(c.d);
     return true;
 }
-std::string Write(const Document &d) { return xml::Write(d.xml); }
+std::string Write(const Document &d) {
+    // The document's text may have been changed since it was read (the Editor's), and come to say `hdr` or no longer.
+    const std::wstring format = std::to_wstring(SaysHdr(d.xml) ? kHighlightFormat : kFormat);
+    const auto *written = d.xml.Find(L"format");
+    if (!written || *written == format) return xml::Write(d.xml);
+    xml::Element root = d.xml;
+    for (auto &[k, v] : root.attributes)
+        if (k == L"format") v = format;
+    return xml::Write(root);
+}
+bool SaysHdr(const xml::Element &e) {
+    static constexpr const wchar_t *kNodes[]{L"layer", L"fill", L"particles", L"group"};
+    static constexpr const wchar_t *kMotions[]{L"keys", L"wave", L"wander", L"drive"};
+    const auto is = [&](const auto &names) { return std::any_of(std::begin(names), std::end(names), [&](const wchar_t *n) { return e.name == n; }); };
+    if (is(kNodes) && e.Find(L"hdr")) return true;
+    if (const auto *property = is(kMotions) ? e.Find(L"property") : nullptr; property && *property == L"hdr") return true;
+    return std::any_of(e.children.begin(), e.children.end(), [](const xml::Element &c) { return SaysHdr(c); });
+}
 
 std::vector<std::pair<std::wstring, std::wstring>> StoredNames(const Document &d) {
     std::vector<std::pair<std::wstring, std::wstring>> out;
@@ -2784,6 +2806,41 @@ bool Moves(const Document &d) {
     return false;
 }
 
+double Brightest(const Document &d, const Values &values) {
+    // A number as written or as a setting has it; one that is none can only be bounded by the most there is.
+    const auto number = [&](const std::wstring &text) {
+        double n = 0;
+        return Number(Resolve(d, values, text), &n) ? n : kMaxHdr;
+    };
+    const std::function<double(const Node &)> brightest = [&](const Node &n) {
+        const auto *written = n.Find(L"hdr");
+        double set = written ? number(*written) : 1, added = 0;
+        for (const Motion &m : n.motions) {
+            if (m.property != L"hdr") continue;
+            double most = 0;
+            switch (m.kind) {
+            case MotionKind::Keys:
+                for (const Key &k : m.keys) most = std::max(most, number(k.value));
+                // Additive keys add at most their largest value, their weight being 1 at most.
+                if (m.add) added += most;
+                else set = std::max(set, most);
+                break;
+            case MotionKind::Drive: set = std::max({set, number(m.from), number(m.to)}); break;
+            // A wander drifts about as far as its amplitude: half as far again is left for it.
+            case MotionKind::Wave: added += std::abs(number(m.amplitude)); break;
+            case MotionKind::Wander: added += 1.5 * std::abs(number(m.amplitude)); break;
+            }
+        }
+        double inside = 1;
+        for (const Node &c : n.children) inside = std::max(inside, brightest(c));
+        // A group's picture is made brighter as a whole, what is in it as well.
+        return std::clamp(set + added, 1.0, kMaxHdr) * inside;
+    };
+    double most = 1;
+    for (const Node &n : d.nodes) most = std::max(most, brightest(n));
+    return std::min(most, kMaxHdr);
+}
+
 bool PlacesByScreen(const Document &d) {
     std::function<bool(const Node &)> places = [&](const Node &n) {
         const auto *space = n.Find(L"space");
@@ -2997,6 +3054,7 @@ int FormatOf(std::string_view utf8) {
     if (*format == L"1") return 1;
     if (*format == L"2") return 2;
     if (*format == L"3") return 3;
+    if (*format == L"4") return 4;
     return 0;
 }
 

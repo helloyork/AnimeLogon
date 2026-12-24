@@ -1,6 +1,7 @@
 // CSS tokens and values for the style module (css.h): the tokenizer, and reading lengths, colours,
 // angles, times, gradients, shadows and timing functions from a value's tokens.
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cwctype>
 
@@ -77,7 +78,9 @@ float Length::Px(float em, float basis, float width, float height) const {
         bool number = false;
         v += Resolve(*calc, em, basis, width, height, &number);
     }
-    return v;
+    // Always a number: a length worked out past what a float holds comes to nothing, rather than to an
+    // infinity that whoever lays out or draws with it would have to expect.
+    return std::isfinite(v) ? v : 0.0f;
 }
 
 namespace {
@@ -283,7 +286,9 @@ std::vector<Token> Tokenize(std::wstring_view s, int line) {
                 if (at(0) == L'+' || at(0) == L'-') digits += s[i++];
                 while (IsDigit(at(0))) digits += s[i++];
             }
-            t.number = std::wcstod(digits.c_str(), nullptr);
+            // As large as a float holds and no larger: a numeral past that would read as infinity, and what is
+            // worked out from infinity is soon no number at all.
+            t.number = std::clamp(std::wcstod(digits.c_str(), nullptr), -(double)FLT_MAX, (double)FLT_MAX);
             t.integer = integer;
             if (startsName(0)) {
                 t.type = Token::Type::Dimension;
@@ -448,7 +453,28 @@ Length Sum(const Length &a, const Length &b) {
     return out;
 }
 
+namespace {
+
+// Takes the steps of working `n` out from `*left`, those of the trees its lengths hold included, and says whether
+// there were enough. It goes no deeper than the steps it is given, whatever the tree.
+bool Spend(const Calc &n, int *left) {
+    if (--*left < 0) return false;
+    if (n.op == Calc::Op::Value) return n.isNumber || !n.value.calc || Spend(*n.value.calc, left);
+    for (const auto &a : n.args)
+        if (!Spend(*a, left)) return false;
+    return true;
+}
+
+}  // namespace
+
 // --- the cursor -----------------------------------------------------------------------------------
+
+bool Values::Kept(const Length &l) {
+    if (!l.calc) return true;
+    int left = kMaxCalcSteps;
+    return Spend(*l.calc, &left) ||
+           Fail(L"the length takes too many steps to work out: each em of a font size written as min(), max() or clamp() holds all of it");
+}
 
 void Values::SkipSpace() {
     while (pos_ < end_ && t_[pos_].type == Token::Type::Whitespace) ++pos_;
@@ -519,9 +545,21 @@ bool Values::String(std::wstring *out) {
 
 // calc(), min(), max() and clamp(): + and - between products, * and / between values.
 bool Values::CalcValue(size_t end, std::shared_ptr<const css::Calc> *out, bool *isNumber) {
+    // One level deeper for as long as this value is being read, whichever way it is left.
+    struct Level {
+        int &depth;
+        explicit Level(int &d) : depth(d) { ++depth; }
+        ~Level() { --depth; }
+    } level(calcDepth_);
     SkipSpace();
     if (pos_ >= end) return Fail(L"calc() is missing a value");
     const Token &t = t_[pos_];
+    // Parentheses and functions count toward how deep it goes, everything else toward how many values it holds.
+    if (t.type == Token::Type::OpenParen || t.type == Token::Type::Function) {
+        if (calcDepth_ > kMaxCalcDepth) return Fail(L"calc() nests too deeply");
+    } else if (++calcValues_ > kMaxCalcValues) {
+        return Fail(L"calc() holds too many values");
+    }
     auto node = std::make_shared<css::Calc>();
     if (t.type == Token::Type::OpenParen) {
         const size_t close = Closing(pos_);
@@ -697,7 +735,10 @@ bool FoldTyped(const Calc &n, bool isNumber, Length *length, float *number) {
 
 }  // namespace
 
-bool Values::Calc(std::shared_ptr<const css::Calc> *out, bool *isNumber, size_t end) { return CalcSum(end, out, isNumber); }
+bool Values::Calc(std::shared_ptr<const css::Calc> *out, bool *isNumber) {
+    calcDepth_ = 0, calcValues_ = 0;
+    return CalcValue(end_, out, isNumber);
+}
 
 bool Values::Number(float *out) {
     const Token *t = Peek();
@@ -711,13 +752,17 @@ bool Values::Number(float *out) {
         const size_t start = pos_;
         std::shared_ptr<const css::Calc> tree;
         bool number = false;
-        if (!CalcValue(end_, &tree, &number)) return false;
+        if (!Calc(&tree, &number)) return false;
         if (!number) {
             pos_ = start;
             return Fail(L"a number is expected");
         }
         bool k = false;
         *out = Resolve(*tree, 0, 0, 0, 0, &k);
+        if (!std::isfinite(*out)) {
+            pos_ = start;
+            return Fail(L"calc() here comes to no number");
+        }
         return true;
     }
     return false;
@@ -781,6 +826,7 @@ bool Values::LengthValue(Length *out, bool percent, bool negative) {
         else if (Same(u, L"vmin")) l.vmin = n;
         else if (Same(u, L"vmax")) l.vmax = n;
         else return Fail(L"the unit " + u + L" is not supported: use em, rem, px, % or vw/vh");
+        if (!Kept(l)) return false;
         ++pos_;
         *out = l;
         return true;
@@ -788,7 +834,7 @@ bool Values::LengthValue(Length *out, bool percent, bool negative) {
     if (t->type == Token::Type::Function && (Same(t->text, L"calc") || Same(t->text, L"min") || Same(t->text, L"max") || Same(t->text, L"clamp"))) {
         std::shared_ptr<const css::Calc> tree;
         bool number = false;
-        if (!CalcValue(end_, &tree, &number)) return false;
+        if (!Calc(&tree, &number)) return false;
         Length folded;
         float k = 0;
         if (number) {
@@ -803,6 +849,7 @@ bool Values::LengthValue(Length *out, bool percent, bool negative) {
             return true;
         }
         l.calc = tree;
+        if (!Kept(l)) return false;
         if (!percent && l.HasPercent()) return Fail(L"this takes a length, not a percentage");
         *out = l;
         return true;
@@ -967,6 +1014,9 @@ bool Values::Hsl(size_t end, Color *out) {
 // color-mix(in srgb, a [p], b [q]): the two mixed in sRGB with their alpha premultiplied.
 bool Values::Mix(size_t end, Color *out) {
     Values in(t_, pos_, end, c_);
+    // A colour mixed from mixed colours is read one inside the other, so how many may be is bounded.
+    in.mixDepth_ = mixDepth_ + 1;
+    if (in.mixDepth_ > kMaxMixDepth) return Fail(L"color-mix() nests too deeply");
     if (!in.Keyword(L"in")) return Fail(L"color-mix() starts with in srgb");
     if (!in.Keyword(L"srgb")) return Fail(L"color-mix() mixes in srgb only");
     if (!in.Comma()) return Fail(L"color-mix(in srgb, ...): ',' is expected");

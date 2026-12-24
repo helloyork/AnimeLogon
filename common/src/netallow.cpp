@@ -362,6 +362,8 @@ bool IsLocalAddress(const std::wstring &address) {
     return false;
 }
 
+bool LeadsIntoLocalNetwork(const std::wstring &address, int reached, int port) { return reached == port && IsLocalAddress(address); }
+
 bool IsLoopbackAddress(const std::wstring &address) {
     IN_ADDR v4{};
     if (InetPtonW(AF_INET, address.c_str(), &v4) == 1) return reinterpret_cast<const uint8_t *>(&v4)[0] == 127;

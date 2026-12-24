@@ -2,6 +2,8 @@
 
 #include <cwchar>
 
+#include "commit.h"
+
 namespace app {
 
 namespace {
@@ -67,6 +69,12 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
     if (!out->open.empty() && (out->tray || out->editor || !out->show.empty())) return Role::Unrecognized;
     if (out->editor ? out->tray || !out->show.empty() : !out->theme.empty()) return Role::Unrecognized;
     return Role::App;
+}
+
+std::wstring StartAgainLine(const std::vector<std::wstring> &args, unsigned long process) {
+    std::wstring line;
+    for (const std::wstring &a : args) line += commit::Quote(a) + L" ";
+    return line + L"--after " + std::to_wstring(process);
 }
 
 bool IsShowTarget(std::wstring_view what) {

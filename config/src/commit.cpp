@@ -1,10 +1,12 @@
 #include "commit.h"
 
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -102,9 +104,35 @@ std::vector<std::wstring> ArgsOf(const std::wstring &line) {
     return list;
 }
 
+// The import directories a parsed command names.
+std::vector<std::wstring> DirsOf(const Command &c) {
+    std::vector<std::wstring> dirs;
+    for (const Spec &s : kSpecs)
+        if (c.name == s.name)
+            for (size_t i = 0; i < s.args.size() && i < c.args.size(); ++i)
+                if (s.args[i] == Arg::Dir) dirs.push_back(c.args[i]);
+    return dirs;
+}
+
 // Runs parsed commands in order against `target`, each logged after `label`; the first failure
-// stops the rest.
-int RunCommands(const std::vector<Command> &commands, const store::Target &target, const wchar_t *label) {
+// stops the rest. Before any runs, every import directory they name must be one the account that
+// asked made (`accounts`, StagedBy): what it holds is read here with rights that account may not
+// have, such as to another account's profile. Empty `accounts`: who asked could not be read (a
+// standard user's window, whose helper runs as the administrator who typed a password, may not be
+// opened by it), and that is said in the log instead.
+int RunCommands(const std::vector<Command> &commands, const store::Target &target, const std::vector<std::wstring> &accounts,
+                const wchar_t *label) {
+    for (const Command &c : commands)
+        for (const std::wstring &dir : DirsOf(c)) {
+            std::wstring why;
+            if (accounts.empty()) {
+                ALOG(L"%s: %s %s -- the account that asked cannot be read, so whose directory it is is not checked", label,
+                     c.name.c_str(), dir.c_str());
+            } else if (!StagedBy(dir, accounts, &why)) {
+                ALOG(L"%s: %s %s -- refused: %s", label, c.name.c_str(), dir.c_str(), why.c_str());
+                return kBadArgs;
+            }
+        }
     for (const Command &c : commands) {
         const int code = Execute(c, target);
         ALOG(L"%s: %s -> %d", label, c.name.c_str(), code);
@@ -184,7 +212,8 @@ static bool StartedBeforeThis(HANDLE process) {
 }
 
 // The helper that stays for its window (--serve): runs what the window that started it sends, until
-// the window closes the pipe. For a window of another account it runs one command line and leaves.
+// the window closes the pipe or its process ends, whichever comes first. For a window of another
+// account it runs one command line and leaves.
 static int Serve(const std::wstring &token, DWORD window) {
     HANDLE pipe = wire::Dial(token);
     if (pipe == INVALID_HANDLE_VALUE) {
@@ -192,8 +221,10 @@ static int Serve(const std::wstring &token, DWORD window) {
         return kFailed;
     }
     // Opened before the pipe's other end is checked and held while this helper serves, so that the
-    // id the pipe gives stays the window's. A window of another account may not be opened at all.
-    HANDLE process = window ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, window) : nullptr;
+    // id the pipe gives stays the window's, and waited on with the pipe: another program of the
+    // window's account that took a copy of the window's end of the pipe has no helper once the window
+    // has ended. A window of another account may not be opened at all.
+    HANDLE process = window ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, window) : nullptr;
     // The pipe is taken from no one else: the process at its other end must be the window that
     // asked for this helper.
     ULONG server = 0;
@@ -213,15 +244,25 @@ static int Serve(const std::wstring &token, DWORD window) {
     else
         ALOG(L"commit: window %lu runs as %s, this helper as %s -- one command line, then this helper leaves", window,
              theirs.empty() ? L"an account this helper cannot read" : theirs.c_str(), mine.c_str());
+    // Whose the import directories it names must be: the window's.
+    const std::vector<std::wstring> accounts = process && StartedBeforeThis(process) ? AccountsOf(process) : std::vector<std::wstring>();
     if (wire::Greet(pipe, stays))
-        wire::Answer(pipe, [](const std::wstring &line) { return ServeLine(line, store::Disk()); }, stays ? 0 : 1);
+        wire::Answer(pipe, [&accounts](const std::wstring &line) { return ServeLine(line, store::Disk(), accounts); }, stays ? 0 : 1,
+                     process);
+    const bool ended = process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
     if (process) CloseHandle(process);
     CloseHandle(pipe);
-    ALOG(stays ? L"commit: window %lu has closed" : L"commit: answered window %lu, and leaves", window);
+    if (!stays) ALOG(L"commit: answered window %lu, and leaves", window);
+    else ALOG(ended ? L"commit: window %lu has ended" : L"commit: window %lu has closed", window);
     return kOk;
 }
 
 int Run(const std::vector<std::wstring> &args) {
+    // Whatever this runs as, it should not keep the folder it was started in from being removed or
+    // ejected while it runs (the helper that stays lasts as long as its window), nor find anything
+    // there: everything it opens is named by a full path.
+    wchar_t system[MAX_PATH];
+    if (GetSystemDirectoryW(system, ARRAYSIZE(system))) SetCurrentDirectoryW(system);
     // The elevated helper has no window; what goes wrong is in config.log.
     log::Open(paths::LogPath(L"config.log"));
     // Once the prompt is answered, Windows hands the foreground to this process, which has no
@@ -239,21 +280,27 @@ int Run(const std::vector<std::wstring> &args) {
         ALOG(L"commit: not running with administrator rights");
         return kNotElevated;
     }
-    if (!serve) return RunCommands(commands, store::Disk(), L"commit");
-    // It stays as long as the window does, and should not keep the folder the window was started
-    // in from being removed or ejected meanwhile.
-    wchar_t system[MAX_PATH];
-    if (GetSystemDirectoryW(system, ARRAYSIZE(system))) SetCurrentDirectoryW(system);
+    if (!serve) {
+        // The import directories named must be the account's that asked: the program that started
+        // this one, while it runs. One that has ended, or whose id another process has since, cannot
+        // be read (RunCommands).
+        std::vector<std::wstring> accounts;
+        if (HANDLE asker = parent ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent) : nullptr) {
+            if (StartedBeforeThis(asker)) accounts = AccountsOf(asker);
+            CloseHandle(asker);
+        }
+        return RunCommands(commands, store::Disk(), accounts, L"commit");
+    }
     return Serve(args[1], parent);
 }
 
-int RunLine(const std::wstring &line, const store::Target &target) {
+int RunLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts) {
     std::vector<Command> commands;
     if (Parse(ArgsOf(line), &commands) != kOk) {
         ALOG(L"commit: bad arguments");
         return kBadArgs;
     }
-    return RunCommands(commands, target, L"commit");
+    return RunCommands(commands, target, accounts, L"commit");
 }
 
 bool InstallsPlugin(const std::wstring &line) {
@@ -263,16 +310,69 @@ bool InstallsPlugin(const std::wstring &line) {
     return false;
 }
 
-int ServeLine(const std::wstring &line, const store::Target &target) {
+int ServeLine(const std::wstring &line, const store::Target &target, const std::vector<std::wstring> &accounts) {
     if (InstallsPlugin(line)) {
         ALOG(L"commit: %s came down the window's pipe -- refused, a plugin is installed only on a prompt of its own", kCommitPlugin);
         return kBadArgs;
     }
-    return RunLine(line, target);
+    return RunLine(line, target, accounts);
 }
 
 bool StaysFor(const std::wstring &helperAccount, const std::wstring &windowAccount) {
     return !helperAccount.empty() && helperAccount == windowAccount;
+}
+
+std::vector<std::wstring> AccountsOf(HANDLE process) {
+    std::vector<std::wstring> accounts;
+    HANDLE token = nullptr;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return accounts;
+    // Its user first, then the owner it gives what it makes, when that is another.
+    for (const TOKEN_INFORMATION_CLASS which : {TokenUser, TokenOwner}) {
+        DWORD size = 0;
+        GetTokenInformation(token, which, nullptr, 0, &size);
+        std::vector<uint8_t> info(size);
+        PSID sid = nullptr;
+        if (size && GetTokenInformation(token, which, info.data(), size, &size))
+            sid = which == TokenUser ? reinterpret_cast<TOKEN_USER *>(info.data())->User.Sid : reinterpret_cast<TOKEN_OWNER *>(info.data())->Owner;
+        wchar_t *text = nullptr;
+        if (!sid || !ConvertSidToStringSidW(sid, &text)) break;
+        if (std::find(accounts.begin(), accounts.end(), text) == accounts.end()) accounts.push_back(text);
+        LocalFree(text);
+    }
+    CloseHandle(token);
+    return accounts;
+}
+
+bool StagedBy(const std::wstring &dir, const std::vector<std::wstring> &accounts, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    // The directory itself: a link in its place is not followed, and is refused below.
+    const HANDLE h = CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        *why = Format(L"it cannot be opened (%lu)", GetLastError());
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION fi{};
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    wchar_t *text = nullptr;
+    bool ok = false;
+    if (!GetFileInformationByHandle(h, &fi))
+        *why = Format(L"its attributes cannot be read (%lu)", GetLastError());
+    else if (!(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        *why = L"it is not a directory";
+    else if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS ||
+             !owner || !ConvertSidToStringSidW(owner, &text))
+        *why = L"its owner cannot be read";
+    else if (std::find(accounts.begin(), accounts.end(), text) == accounts.end())
+        *why = std::wstring(L"it is owned by ") + text + L", not by the account that asked";
+    else
+        ok = true;
+    if (text) LocalFree(text);
+    if (sd) LocalFree(sd);
+    CloseHandle(h);
+    return ok;
 }
 
 Route RouteFor(const std::wstring &args, bool helperRefused) {
@@ -305,7 +405,7 @@ static int RunInSandbox(const std::wstring &args) {
     if (Parse(ArgsOf(args), &commands) != kOk) return kBadArgs;
     for (const Command &c : commands)
         if (c.name == L"--switch-on" || c.name == L"--switch-off") return kFailed;
-    return RunCommands(commands, scratch::PlainTarget(paths::DataDir()), L"commit (sandbox)");
+    return RunCommands(commands, scratch::PlainTarget(paths::DataDir()), AccountsOf(GetCurrentProcess()), L"commit (sandbox)");
 }
 
 namespace {
@@ -526,9 +626,12 @@ std::wstring PipeName(const std::wstring &token) { return L"\\\\.\\pipe\\AnimeLo
 HANDLE Listen(const std::wstring &token) {
     if (!IsToken(token)) return INVALID_HANDLE_VALUE;
     // SYSTEM and administrators, and only where the token has them enabled: an elevated process.
-    // The window gets its own end as it makes the pipe, whatever this says.
+    // The window gets its own end as it makes the pipe, whatever this says. The pipe's owner is the
+    // window's account, which Windows would otherwise let read and change this list whatever it says:
+    // an entry for OWNER RIGHTS that grants nothing takes that away, so that no other program of the
+    // account can open the pipe to rewrite it.
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &sd, nullptr))
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1, &sd, nullptr))
         return INVALID_HANDLE_VALUE;
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
     // One instance, and only if no other process has the name: nobody can be listening in its place.
@@ -544,8 +647,9 @@ HANDLE Listen(const std::wstring &token) {
 HANDLE Dial(const std::wstring &token) {
     if (!IsToken(token)) return INVALID_HANDLE_VALUE;
     // Identification only: the window may learn who is at this end, but can never act as it.
+    // Overlapped, so that the helper can wait for a command line and for its window's end at once.
     HANDLE pipe = CreateFileW(PipeName(token).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                              SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+                              FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     if (pipe == INVALID_HANDLE_VALUE) return pipe;
     DWORD mode = PIPE_READMODE_MESSAGE;
     if (!SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr)) {
@@ -564,14 +668,15 @@ namespace {
 constexpr int32_t kStays = 0x59415453;
 constexpr int32_t kOnce = 0x45434E4F;
 
-// Waits for what was just started on the window's end of `pipe` with `ov` (`started`: what the call
-// returned) to finish, for at most `ms`, unless `helper` is signalled first: then it is cancelled.
-// True when it finished, with the bytes it moved in `n`; finished after all, though the helper went,
-// it counts.
-bool Finish(HANDLE pipe, OVERLAPPED *ov, HANDLE helper, DWORD ms, BOOL started, DWORD *n) {
+// Waits for what was just started on `pipe` with `ov` (`started`: what the call returned) to finish,
+// for at most `ms`, unless `other` is signalled first: then it is cancelled. `other` is the process
+// at the far end, the helper for the window and the window for the helper, or none. True when it
+// finished, with the bytes it moved in `n`; finished after all, though the other process went, it
+// counts.
+bool Finish(HANDLE pipe, OVERLAPPED *ov, HANDLE other, DWORD ms, BOOL started, DWORD *n) {
     if (!started && GetLastError() != ERROR_IO_PENDING) return false;
-    HANDLE both[] = {ov->hEvent, helper};
-    if (WaitForMultipleObjects(helper ? 2 : 1, both, FALSE, ms) != WAIT_OBJECT_0) CancelIoEx(pipe, ov);
+    HANDLE both[] = {ov->hEvent, other};
+    if (WaitForMultipleObjects(other ? 2 : 1, both, FALSE, ms) != WAIT_OBJECT_0) CancelIoEx(pipe, ov);
     return GetOverlappedResult(pipe, ov, n, TRUE) != FALSE;
 }
 
@@ -579,8 +684,13 @@ bool Finish(HANDLE pipe, OVERLAPPED *ov, HANDLE helper, DWORD ms, BOOL started, 
 
 bool Greet(HANDLE pipe, bool stays) {
     const int32_t words = stays ? kStays : kOnce;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return false;
     DWORD wrote = 0;
-    return WriteFile(pipe, &words, sizeof(words), &wrote, nullptr) && wrote == sizeof(words);
+    const bool said = Finish(pipe, &ov, nullptr, INFINITE, WriteFile(pipe, &words, sizeof(words), nullptr, &ov), &wrote) && wrote == sizeof(words);
+    CloseHandle(ov.hEvent);
+    return said;
 }
 
 bool AwaitGreeting(HANDLE pipe, HANDLE helper, unsigned long ms, bool *stays) {
@@ -618,24 +728,38 @@ bool Ask(HANDLE pipe, HANDLE helper, const std::wstring &line, int *code) {
     return ok;
 }
 
-void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run, unsigned most) {
+void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run, unsigned most, HANDLE window) {
     std::vector<wchar_t> text(kMaxLineBytes / sizeof(wchar_t));
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return;
+    // Each transfer waits for the window too: once it has ended, one still under way is cancelled
+    // and nothing more is read, whoever else holds the window's end of the pipe.
+    const auto read = [&](void *into, DWORD size, DWORD *got) {
+        ResetEvent(ov.hEvent);
+        return Finish(pipe, &ov, window, INFINITE, ReadFile(pipe, into, size, nullptr, &ov), got);
+    };
+    const auto ended = [window] { return window && WaitForSingleObject(window, 0) != WAIT_TIMEOUT; };
     for (unsigned answered = 0; most == 0 || answered < most; ++answered) {
         DWORD got = 0;
         int32_t code = kBadArgs;
-        if (ReadFile(pipe, text.data(), kMaxLineBytes, &got, nullptr)) {
+        if (read(text.data(), kMaxLineBytes, &got)) {
+            // A line that came as the window ended, or after, is not the window's to have run.
+            if (ended()) break;
             if (got % sizeof(wchar_t) == 0) code = run(std::wstring(text.data(), got / sizeof(wchar_t)));
         } else if (GetLastError() == ERROR_MORE_DATA) {
             // Longer than a command line may be: the rest of it is read and passed over.
             char rest[4096];
-            while (!ReadFile(pipe, rest, sizeof(rest), &got, nullptr) && GetLastError() == ERROR_MORE_DATA) {
+            while (!read(rest, sizeof(rest), &got) && GetLastError() == ERROR_MORE_DATA) {
             }
         } else {
-            return;  // the window has closed its end
+            break;  // the window has closed its end, or has ended
         }
         DWORD wrote = 0;
-        if (!WriteFile(pipe, &code, sizeof(code), &wrote, nullptr) || wrote != sizeof(code)) return;
+        ResetEvent(ov.hEvent);
+        if (!Finish(pipe, &ov, window, INFINITE, WriteFile(pipe, &code, sizeof(code), nullptr, &ov), &wrote) || wrote != sizeof(code)) break;
     }
+    CloseHandle(ov.hEvent);
 }
 
 }  // namespace wire

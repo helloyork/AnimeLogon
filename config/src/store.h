@@ -15,7 +15,9 @@
 //
 // What a staged directory holds, and nothing else (no links, no other names):
 //   --commit-wallpaper  wallpaper.ini, then video.mp4 and, when wallpaper.ini says it has
-//                       sound, audio.wav; or image.bmp. A web wallpaper: web.pak, whose index is
+//                       sound, audio.wav; or image.bmp; or, with `hdr = pq`, image.dds exactly as
+//                       hdrstill.h lays it out and still.bmp, both of the size wallpaper.ini declares
+//                       (in a package, theme.xml names it wallpaper.jxr, and only it so). A web wallpaper: web.pak, whose index is
 //                       checked (webpak::ReadIndex) and must hold the page wallpaper.ini names,
 //                       settings.xml, read (websettings::Parse) and written afresh, and still.bmp of
 //                       the size wallpaper.ini declares; its file count and length are the index's.
@@ -122,6 +124,9 @@ bool IsImportDir(const std::wstring &dir);
 // shape. Imported ids are 16 lowercase hex digits; built-ins ("default", "none", "clock")
 // cannot be written or removed. Neither can the bundled wallpaper (kBundledWallpaper), which
 // install.exe writes: committing under its id is kBadArgs, and removing it is kOk and does nothing.
+// An HDR video (wallpaper.h) is staged as wallpaper.ini, hdr.mp4 and audio.wav when it has sound, with
+// fallback.mp4 and still.bmp when this machine made them; hdr.mp4 is checked as mp4copy::CheckHdr checks it,
+// never decoded here. In a package, theme.xml names it wallpaper.hdr.mp4, and only it so.
 int CommitWallpaper(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also ends a plugin's program still running from the wallpaper's directory.
 int RemoveWallpaper(const Target &t, const std::wstring &id);

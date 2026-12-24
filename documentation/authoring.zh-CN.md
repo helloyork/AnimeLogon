@@ -1,4 +1,4 @@
-# 组件、主题与插件开发
+# 组件与主题开发
 
 [English](authoring.md) · [文档](README.zh-CN.md)
 
@@ -11,7 +11,6 @@
 | 主题：`theme.xml`，打包为 `.altheme` | 包含一个壁纸和最多 64 个组件。主题包为不压缩的 zip 文件，包含主题的壁纸、组件、音乐和字体文件。 | [主题与主题包](../skills/animelogon-components/reference/theme-package.md) |
 | 网页壁纸：包含网页的文件夹，在主题包中为 `wallpaper.alweb` | 作为壁纸显示的网页。接收设置的方式与 Wallpaper Engine 相同（`settings.xml`，由 `project.json` 生成）。在无网络访问的沙盒中运行。 | [网页壁纸](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |
 | 场景壁纸：`.alscene`，在主题包中为 `wallpaper.alscene` | 使用 XML 描述的动态壁纸，包含图片、效果、粒子、骨骼和关键帧。工程包含效果、动画或粒子时，从 Editor 导出的主题包中包含此文件。在沙盒中运行。需要 AnimeLogon 1.3。 | [场景格式](../skills/animelogon-scenes/reference/scene-format.md) |
-| 插件：`.alplugin` | 由插件自身的程序绘制的锁屏画面。契约版本为 `1`。 | [插件格式](../skills/animelogon-plugins/reference/plugin-format.md)、[引擎](../skills/animelogon-plugins/reference/engine.md) |
 
 ### 主题的格式版本
 
@@ -28,7 +27,7 @@ AnimeLogon 拒绝无法识别的元素和属性。使用了较新版本功能的
 
 ## alc
 
-[`alc`](../alc) 是用于开发组件、主题包和插件的命令行工具。需要 AnimeLogon 1.1 或更高版本（插件需要 1.2 或更高版本），并使用已安装版本的解析器（`parser.exe`），因此检查结果与导入时一致。
+[`alc`](../alc) 是用于开发组件和主题包的命令行工具。需要 AnimeLogon 1.1 或更高版本，并使用已安装版本的解析器（`parser.exe`），因此检查结果与导入时一致。
 
 ```powershell
 irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex
@@ -45,7 +44,6 @@ alc dev
 | `alc shot` | 不打开窗口，保存组件的图像。 |
 | `alc app` | 在 AnimeLogon 的沙盒窗口中打开打包结果。 |
 | `alc pack` | 在 `.alc\build\` 中生成包。 |
-| `alc files` | 生成 `plugin.xml` 的 `<files>` 元素。 |
 | `alc update` | 更新 alc。 |
 
 `alc dev` 所在的终端接受会话命令（`feed`、`secret`、`call`、`listen`、`reload`、`shot`、`quit`，使用 `help` 列出），也可以在其他终端中以 `alc dev <命令>` 的形式执行。
@@ -65,13 +63,12 @@ alc dev
 | Skill | 内容 |
 |---|---|
 | [`animelogon-components`](../skills/animelogon-components) | 组件、主题和网页壁纸 |
-| [`animelogon-plugins`](../skills/animelogon-plugins) | 插件契约：`.alplugin`、`plugin.xml`，以及引擎的命令行、共享内存、帧传递和各阶段 |
 | [`animelogon-scenes`](../skills/animelogon-scenes) | 场景壁纸 |
 
 ## 沙盒测试
 
 `animelogon.exe --sandbox <文件夹>` 打开使用独立主题、组件和设置的窗口。在沙盒中导入无需管理员批准，且不影响锁屏。
 
-## 插件安全
+## 插件
 
-插件程序在登录界面上以 SYSTEM 身份运行，可完全控制电脑。插件在「设置 › 插件」中安装，安装前显示警告并需要管理员批准。AnimeLogon 不验证插件的作者。
+插件用自带的程序绘制整个锁屏画面，该程序在登录界面上以 SYSTEM 身份运行，可完全控制电脑。插件在「设置 › 插件」中安装，安装前显示警告并需要管理员批准。AnimeLogon 的正式版只安装和启动由其维护者签名的插件；从源码构建的版本接受任何插件。插件的开发不提供文档。

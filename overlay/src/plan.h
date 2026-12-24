@@ -32,7 +32,7 @@ namespace plan {
 // What fills a display.
 enum class Source {
     None,      // nothing: the display is black
-    Video,     // video.mp4, decoded as it plays
+    Video,     // video.mp4, decoded as it plays; or an HDR video's hdr.mp4, decoded by video.exe (Wallpaper::hdr)
     Image,     // image.bmp, read once
     Scene,     // its still (still.bmp, or the theme's own), then isolated scene frames
     Gradient,  // the built-in wallpaper, drawn by AnimeLogon itself
@@ -63,6 +63,10 @@ struct Wallpaper {
     // video.mp4 or image.bmp, found administrators-only by LoadWallpaper; a scene's still: still.bmp,
     // or `ownStill` once the overlay has drawn it. Images are held on the device by it.
     std::wstring path;
+    // An HDR still's image.dds (hdrstill.h), which a display in HDR draws in the place of `path`, its SDR picture;
+    // and the brightest it holds, nits. Empty and 0 for any other wallpaper.
+    std::wstring hdrPath;
+    int hdrPeak = 0;
     int width = 0, height = 0;  // the picture's own size, as wallpaper.ini has it
     std::wstring audioPath;  // a video's audio.wav, when it has sound
     std::wstring sceneDir, videoPath;
@@ -115,6 +119,11 @@ struct Wallpaper {
     // A video's crossfade back to its start, in seconds (looping.h); 0 for a cut. Scenes loop their
     // video as they say.
     float crossfade = 0.0f;
+    // An HDR video (wallpaper.h WallpaperInfo::hdr): how its light is encoded (VideoPlayer::Frame::hdr; 0 for
+    // any other wallpaper), and the files of this machine it gives way to where video.exe cannot play `path`:
+    // fallback.mp4, played as any video is, then still.bmp, shown as an image is. Either may be empty.
+    int hdr = 0;
+    std::wstring fallbackVideo, hdrStill;
     std::vector<Layer> layers;  // cut out of it, those that cover any component, from the bottom up
     // A scene divided at its own layers: its still divided so (wallpaper.h SceneStillParts), which scenestills.h
     // draws, and whether it is there.
@@ -217,8 +226,15 @@ std::wstring Describe(const Display &display);
 
 // What the overlay does when wallpaper `id` -- a video or an image -- turns out not to be
 // showable after all: every one of `shown` that is that wallpaper becomes the built-in one,
-// keeping its fit, so the displays stay covered. Returns the indices it changed.
+// keeping its fit, so the displays stay covered. An HDR video with a still (Wallpaper::hdrStill) becomes
+// that still first, as an image, which gives way to the built-in one in turn. Returns the indices it changed.
 std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std::wstring &id);
+
+// What a picture of wallpaper `w` that does not move -- the sign-in background, another display's still -- is
+// made from. An HDR video's is its still.bmp, as an image wallpaper's image is; without one, this machine's SDR
+// copy's first frame; without either, the built-in wallpaper. Media Foundation cannot read hdr.mp4. Any other
+// wallpaper is its own.
+Wallpaper StillOf(const Wallpaper &w);
 
 // The instances (Component::key) that go as `next` takes the place of `now`: those on a display that shows
 // another theme in `next`, and on none of its displays. A display that is only not there in `next` gives up

@@ -1,5 +1,6 @@
 // The wallpaper, with the window's placement on it: a video frame, NV12 (BT.709, limited or full
-// range) converted to RGB, or a picture -- an image wallpaper, the built-in gradient, or before
+// range) converted to RGB -- or P010, an HDR video's (BT.2020, PQ or HLG), tone mapped for the display it is
+// drawn on (hdr.hlsli) -- or a picture -- an image wallpaper, the built-in gradient, or before
 // the wallpaper is ready the baked still, the picture Windows already shows.
 
 cbuffer Params : register(b0) {
@@ -17,7 +18,20 @@ cbuffer Params : register(b0) {
     float fullRange;   // 1 when the video's samples span 0-255 rather than 16-235
     float2 liveScale;
     float2 liveOffset;
+    // An HDR video's frame (VideoPlayer::Frame::hdr): 0 for NV12 of SDR, 1 PQ, 2 HLG; its brightest, nits; and
+    // the display's Target (displaylight.h): the nits of the composition's 1.0 and the brightest it shows. For a
+    // picture or a piece, 1 when the live scene has highlights (SceneLight), its brightest being sourcePeak.
+    float hdr;
+    float sourcePeak;
+    float white;
+    float peak;
+    // The video: how much of its still (plan::Wallpaper::hdrStill, in `picture`) lies over the frame -- all of it
+    // while the display shows the still in the video's place, less and less as it fades out over the video's
+    // first frames, 0 from then on.
+    float stillMix;
 };
+
+#include "hdr.hlsli"
 
 Texture2D<float> luma : register(t0);
 Texture2D<float2> chroma : register(t1);
@@ -42,6 +56,48 @@ float3 Rgb(float y, float2 c) {
     return saturate(float3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x));
 }
 
+// A P010 sample: 10-bit code values in the top of 16-bit ones, BT.2020 non-constant luminance, its light PQ or
+// HLG; into the composition for the display (white, peak). Past 1 only where the display is HDR. On an SDR
+// display (its peak no more than its white) a colour BT.709 cannot show is desaturated rather than clipped;
+// an HDR display's scRGB carries it as it is.
+float3 HdrRgb(float y, float2 c) {
+    const float code = 65535.0 / 64.0;
+    y *= code;
+    c *= code;
+    if (fullRange > 0.5) {
+        y = y / 1023.0;
+        c = (c - 512.0) / 1023.0;
+    } else {
+        y = (y - 64.0) / 876.0;
+        c = (c - 512.0) / 896.0;
+    }
+    float3 e = saturate(float3(y + 1.4746 * c.y, y - 0.16455 * c.x - 0.57135 * c.y, y + 1.8814 * c.x));
+    float3 nits = mul(kBt2020To709, hdr < 1.5 ? PqToNits(e) : HlgToNits(e));
+    if (peak > 0.0 && !(peak > white)) nits = IntoBt709(nits);
+    return FromNitsTo(nits, sourcePeak, white, peak);
+}
+
+// A frame or a piece of a scene with highlights (Presenter::Picture::sceneLight): half floats, gamma-encoded with 1 at SDR
+// white, its light going past that as far as sourcePeak is past `white`; brought onto the display as an HDR source is.
+// Premultiplied: its own colour is what is bright. Light added where nothing covers is taken as it is.
+float4 SceneLight(float4 c) {
+    [branch] if (hdr < 0.5) return c;
+    // The frame is drawn by the sandboxed renderer, a scene's own shaders among what draws it, and half floats can
+    // hold what is no number and what is without end: either would stay in an HDR display's picture and spread
+    // through whatever is blended or blurred over it. Held to what a frame holds: light from nothing to far more
+    // than any scene says, cover from none to all (max and saturate make nothing of what is no number).
+    c = float4(min(max(c.rgb, 0), 64), saturate(c.a));
+    bool covers = c.a > 1.0 / 512;
+    float3 own = covers ? c.rgb / c.a : c.rgb;
+    own = FromNitsTo(SrgbToLinear(max(own, 0)) * white, sourcePeak, white, peak);
+    return float4(covers ? own * c.a : own, c.a);
+}
+
+float3 Frame(Texture2D<float> l, Texture2D<float2> c, float2 at) {
+    [branch] if (hdr > 0.5) return HdrRgb(l.Sample(linearClamp, at), c.Sample(linearClamp, at));
+    return Rgb(l.Sample(linearClamp, at), c.Sample(linearClamp, at));
+}
+
 float4 PS(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy * scale + offset;
     if (source < 0.5) return float4(0, 0, 0, 1);
@@ -57,7 +113,7 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
         float4 c = any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 0) : picture.Sample(linearClamp, uv);
         if (liveMix > 0) {
             float2 at = pos.xy * liveScale + liveOffset;
-            c = lerp(c, any(at < 0) || any(at > 1) ? float4(0, 0, 0, 0) : scene.Sample(linearClamp, at), liveMix);
+            c = lerp(c, any(at < 0) || any(at > 1) ? float4(0, 0, 0, 0) : SceneLight(scene.Sample(linearClamp, at)), liveMix);
         }
         return float4(c.rgb * (1.0 - dim), c.a);
     }
@@ -71,18 +127,20 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
         float3 rgb = any(uv < 0) || any(uv > 1) ? float3(0,0,0) : picture.Sample(linearClamp, uv).rgb;
         if (liveMix > 0) {
             float2 liveUV = pos.xy * liveScale + liveOffset;
-            float3 liveRGB = any(liveUV < 0) || any(liveUV > 1) ? float3(0,0,0) : scene.Sample(linearClamp, liveUV).rgb;
+            float3 liveRGB = any(liveUV < 0) || any(liveUV > 1) ? float3(0,0,0) : SceneLight(scene.Sample(linearClamp, liveUV)).rgb;
             rgb = lerp(rgb, liveRGB, liveMix);
         }
         return float4(rgb * (1.0 - dim), 1.0);
     }
     if (any(uv < 0) || any(uv > 1)) return float4(0,0,0,1);
     float2 at = uv * uvMax;
-    float3 rgb = Rgb(luma.Sample(linearClamp, at), chroma.Sample(linearClamp, at));
+    float3 rgb = Frame(luma, chroma, at);
     if (liveMix > 0) {
         float2 fromAt = uv * fromUvMax;
-        rgb = lerp(rgb, Rgb(fromLuma.Sample(linearClamp, fromAt), fromChroma.Sample(linearClamp, fromAt)), liveMix);
+        rgb = lerp(rgb, Frame(fromLuma, fromChroma, fromAt), liveMix);
     }
+    // Its still is a picture of the video, as large as its frames: it lies where the frame does.
+    if (stillMix > 0) rgb = lerp(rgb, picture.Sample(linearClamp, uv).rgb, stillMix);
     return float4(rgb * (1.0 - dim), 1.0);
 }
 

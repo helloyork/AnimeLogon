@@ -138,6 +138,9 @@ public:
     void Frame();
     // Lets go of the pictures that are not kept, as when the canvas changes size.
     void Trim();
+    // Whether the colour pictures from now on are half floats, for a scene with highlights (scenegraph.h Brightest),
+    // or eight bits, as for every other.
+    void SetFine(bool fine);
 private:
     friend class KeptSurface;
     struct State;

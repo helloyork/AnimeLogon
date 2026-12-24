@@ -1,7 +1,12 @@
 // The settings app's importer, run as the signed-in user: turns what the person brings in into
 // what the elevated helper installs, staged in an import directory in the layouts store.h lists.
-// Every decoder of outside bytes (Media Foundation for videos, WIC for pictures, the zip and XML
-// readers) runs here, never in the elevated helper or the logon screen.
+// What the person picked is decoded here: videos with Media Foundation, pictures with WIC, theme
+// packages and other archives. The elevated helper still reads what is staged, as if it were hostile
+// (store.h): it parses the text it keeps (XML, ini, a component's alc) and checks the structure of
+// the other files it keeps itself (MP4, WAV, bitmaps, scene textures, web.pak, plugin archives); and
+// it hands two kinds of outside bytes to Windows: a font file to DirectWrite, for its family
+// (fonts.h), as the logon screen hands the same file to it as SYSTEM, and a plugin's still picture to
+// WIC (store.h --commit-plugin).
 #pragma once
 
 #include <atomic>
@@ -24,8 +29,10 @@ struct Result {
     std::wstring error;  // one sentence for the person
     std::wstring name;   // the theme's or component's name, for the message after the import
     // A plugin's (Plugin): its id, which is its wallpaper's, its version, and who it says made it
-    // (empty when it does not say).
+    // (empty when it does not say); and whether AnimeLogon's maintainer vouches for it (plugin.h
+    // Vouched). A program that carries a signature stages no other.
     std::wstring plugin, version, author;
+    bool vouched = false;
     // Something the person should know about what was staged, which did not stop it: one sentence,
     // or empty.
     std::wstring warning;
@@ -80,7 +87,9 @@ bool LooksLikePicture(const std::wstring &path);
 std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVideo, bool video);
 
 // A video or a picture as a new theme, staged for --commit-package: the wallpaper normalised
-// into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp), and a theme.xml
+// into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp, or one brighter than SDR
+// white to image.dds and still.bmp, hdrstill.h; a HEIF or AVIF picture that says it is HDR but that
+// Windows decodes only as SDR comes in as SDR with a warning), and a theme.xml
 // that places it and the clock, named `name` (cut to a theme name's length) or, without one,
 // after the file. The clock starts with colours, a shadow and a shade chosen for what of the
 // wallpaper lies under it on the primary display (autocolor.h). `origin` gives the theme its author

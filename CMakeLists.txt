@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(AnimeLogon VERSION 1.4.0 LANGUAGES CXX RC)
+project(AnimeLogon VERSION 1.5.0 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "AnimeLogon builds with MSVC.")
@@ -33,6 +33,9 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cpl
 # a large target (the CEF wrapper, the tests) would hold the build to a single core. /MP has the
 # compiler take a target's files in parallel; it also serializes the shared PDB writes (/FS).
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP>")
+# Control Flow Guard: Windows ends a program whose call through a pointer would go where no function starts.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/guard:cf>")
+add_link_options(/guard:cf)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
                         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # Execution levels come from res/*.manifest, so the linker must not add its own.
@@ -46,6 +49,7 @@ add_subdirectory(vendor/directxtex)
 add_subdirectory(vendor/lua)
 add_subdirectory(vendor/yoga)
 add_subdirectory(vendor/cef)
+add_subdirectory(vendor/ffmpeg)
 
 include(cmake/AnimeLogon.cmake)
 include(cmake/CefRuntime.cmake)
@@ -55,6 +59,7 @@ add_subdirectory(backend)
 add_subdirectory(frontend)
 add_subdirectory(scene)
 add_subdirectory(web)
+add_subdirectory(video)
 add_subdirectory(render)
 add_subdirectory(overlay)
 add_subdirectory(app)

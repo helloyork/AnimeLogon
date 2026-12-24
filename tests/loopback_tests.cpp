@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
+#include <winhttp.h>
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,7 @@
 #include "animelogon/capabilities.h"
 #include "animelogon/netallow.h"
 #include "animelogon/netclient.h"
+#include "animelogon/netreached.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
 #include "animelogon/text.h"
@@ -87,6 +89,7 @@ public:
     }
     int port() const { return port_; }
     int served() const { return served_; }
+    int asked() const { return asked_; }  // requests read whole: a connection nothing was said over is not one
 
 private:
     void Serve() {
@@ -102,6 +105,7 @@ private:
             }
             const size_t from = request.find(' ') + 1, to = request.find(' ', from);
             const std::string path = from && to != std::string::npos ? request.substr(from, to - from) : std::string();
+            if (request.find("\r\n\r\n") != std::string::npos) ++asked_;
             std::string answer;
             if (path == "/ws") {
                 std::lock_guard<std::mutex> hold(lock_);
@@ -195,7 +199,7 @@ private:
     std::vector<std::thread> sockets_;   // one a WebSocket
     int port_ = 0;
     std::atomic<bool> stop_{false};
-    std::atomic<int> served_{0};
+    std::atomic<int> served_{0}, asked_{0};
     std::thread thread_;
 };
 
@@ -298,6 +302,83 @@ TEST(NetworkThisComputersAddressesAreTheirOwn) {
     CHECK(na::ParsePattern(L"https://api.example.com/*", &p) && !p.loopback && !p.lan);
     // An address the person fills in on the Feed page may be one too.
     CHECK(na::ParseOrigin(L"http://127.0.0.1:8123", &web, &socket) && web.loopback && socket.loopback);
+}
+
+// A name of the internet may lead into the local network by the time a connection is made, whatever it led
+// to when it was looked up: WinHTTP says where a request's connection goes, and one to a local address at the
+// port the request is for is not sent. One to another port is the person's proxy.
+TEST(NetworkARequestIsNotSentIntoTheLocalNetwork) {
+    CHECK(na::LeadsIntoLocalNetwork(L"192.168.1.1", 80, 80) && na::LeadsIntoLocalNetwork(L"127.0.0.1", 8080, 8080) &&
+          na::LeadsIntoLocalNetwork(L"::ffff:10.0.0.7", 443, 443) && na::LeadsIntoLocalNetwork(L"fe80::1", 80, 80) &&
+          na::LeadsIntoLocalNetwork(L"::1", 80, 80));
+    CHECK(!na::LeadsIntoLocalNetwork(L"93.184.216.34", 80, 80) && !na::LeadsIntoLocalNetwork(L"2606:2800:220:1::1", 443, 443));
+    CHECK(!na::LeadsIntoLocalNetwork(L"127.0.0.1", 7890, 443) && !na::LeadsIntoLocalNetwork(L"10.0.0.1", 8080, 80));
+    CHECK(!na::LeadsIntoLocalNetwork(L"", 80, 80) && !na::LeadsIntoLocalNetwork(L"not an address", 80, 80));
+
+    // A name that leads to this computer, asked the way the network process asks: nothing is known of the
+    // request until it is answered, and then the address and the port it reached are.
+    LocalServer server;
+    HINTERNET session = WinHttpOpen(L"AnimeLogon tests", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET connect = session ? WinHttpConnect(session, L"localhost", (INTERNET_PORT)server.port(), 0) : nullptr;
+    HINTERNET request = connect ? WinHttpOpenRequest(connect, L"GET", L"/hello", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
+    CHECK(request != nullptr);
+    std::wstring address;
+    int port = 0;
+    if (request) {
+        CHECK(!backend::net::Reached(request, &address, &port));
+        CHECK(WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+              WinHttpReceiveResponse(request, nullptr));
+        CHECK(backend::net::Reached(request, &address, &port));
+        std::printf("  answered from %ls at port %d\n", address.c_str(), port);
+        CHECK(port == server.port() && na::IsLoopbackAddress(address));
+        CHECK(na::LeadsIntoLocalNetwork(address, port, server.port()) && !na::LeadsIntoLocalNetwork(address, port, 80));
+    }
+    if (request) WinHttpCloseHandle(request);
+    if (connect) WinHttpCloseHandle(connect);
+
+    // The watch the network process keeps on such a request: `watched` is for the port the server listens at,
+    // so its connection is found to lead into the local network, and it is let go of with nothing sent, a
+    // body included. The same request for another port goes on, as one through a proxy does.
+    struct Held {
+        HINTERNET request = nullptr;
+        static void Let(void *whose, HINTERNET request) {
+            Held *h = static_cast<Held *>(whose);
+            if (h->request != request) return;
+            WinHttpCloseHandle(request);
+            h->request = nullptr;
+        }
+    };
+    const std::string body = "name=value";
+    for (const bool watched : {true, false})
+        for (const wchar_t *method : {L"GET", L"POST"}) {
+            const int before = server.asked();
+            Held held;
+            connect = session ? WinHttpConnect(session, L"localhost", (INTERNET_PORT)server.port(), 0) : nullptr;
+            held.request = connect ? WinHttpOpenRequest(connect, method, L"/hello", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
+            CHECK(held.request != nullptr);
+            if (!held.request) continue;
+            backend::net::Sending sending;
+            sending.port = watched ? server.port() : 80;
+            sending.let = &Held::Let;
+            sending.whose = &held;
+            WinHttpSetStatusCallback(held.request, &backend::net::BeforeSending, WINHTTP_CALLBACK_STATUS_SENDING_REQUEST, 0);
+            const bool post = method[0] == L'P';
+            const bool sent = WinHttpSendRequest(held.request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, post ? (LPVOID)body.data() : WINHTTP_NO_REQUEST_DATA,
+                                                 post ? (DWORD)body.size() : 0, post ? (DWORD)body.size() : 0, (DWORD_PTR)&sending) &&
+                              WinHttpReceiveResponse(held.request, nullptr);
+            const DWORD error = sent ? 0 : GetLastError();
+            if (watched) {
+                CHECK(!sent && error == ERROR_WINHTTP_OPERATION_CANCELLED && sending.inside && !held.request);
+                Sleep(200);  // what was written would have been read by now
+                CHECK(server.asked() == before);
+            } else {
+                CHECK(sent && !sending.inside && held.request);
+                CHECK(server.asked() == before + 1);
+            }
+            if (held.request) WinHttpCloseHandle(held.request);
+            WinHttpCloseHandle(connect);
+        }
+    if (session) WinHttpCloseHandle(session);
 }
 
 // The install confirmation lists programs on this computer on a row of their own, apart from the

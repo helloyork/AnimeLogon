@@ -715,19 +715,20 @@ TEST(ProjectBuiltWithItsScenesLayers) {
     std::vector<std::wstring> problems;
     const ResolvedTheme r = ResolveTheme(s, L"", &problems);
     CHECK(problems.empty() && r.layers.size() == 2 && r.layers[0].id == L"fill-1" && r.layers[1].id == L"particles-1");
-    // Its picture has the battery in front of everything until the scene has been drawn in parts, and then, with the
-    // second layer all over it, not at all.
+    // Its picture has neither the battery nor the clock, which layers lie over, until the scene has been drawn in parts:
+    // then the clock, and the battery, with the second layer all over it, not at all.
     page.library.Reload();
     Pictures pictures(page.library);
-    theme::Theme without = t;
+    theme::Theme without = t, bare = t;
     for (theme::Instance &i : without.components) i.visible = i.id != L"battery";
+    for (theme::Instance &i : bare.components) i.visible = false;
     const auto drawn = [&](const theme::Theme &of) {
         Picture p;
         CHECK(pictures.Theme(of, 960, 540, Draw::Everything, &p, nullptr, nullptr, L"", nullptr, built));
         return p.bgra;
     };
     const std::vector<uint8_t> before = drawn(t);
-    CHECK(Off(before, drawn(without)) > 40 && pictures.Drawn().empty());
+    CHECK(Off(before, drawn(bare)) == 0 && pictures.Drawn().empty());
     pictures.Wait();
     CHECK(pictures.Drawn() == Ids{built} && pictures.Drawn().empty());
     for (const theme::Theme *of : {&t, &without}) {

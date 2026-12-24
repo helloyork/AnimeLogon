@@ -1696,6 +1696,50 @@ TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
     CHECK(components == std::vector<std::wstring>{kBattery});
 }
 
+// The page plays a video wallpaper itself, from the file it is told: a video's own, an HDR video's SDR copy where
+// this machine made one, and none for what it can only show as a picture. A page that is told of a file that is
+// not there finds that its video does not play.
+TEST(AppLibraryNamesTheFileThePagePlaysOfAVideo) {
+    FakeStores s = Stores();
+    // What the library's list and the open theme say of theme T's wallpaper.
+    const auto said = [&](std::wstring *listed, std::wstring *opened) {
+        app::Library l(s);
+        if (!l.Open(kThemeT)) return false;
+        json::Writer library, open;
+        library.BeginObject();
+        l.WriteLibrary(library);
+        library.EndObject();
+        l.WriteOpen(open);
+        json::Value lib, o;
+        if (!json::Parse(library.text(), &lib) || !json::Parse(open.text(), &o)) return false;
+        *opened = o[L"wallpaper"][L"video"].Str();
+        *listed = L"not listed";
+        for (size_t i = 0; i < lib[L"themes"].size(); ++i)
+            if (lib[L"themes"][i][L"id"].Str() == kThemeT) *listed = lib[L"themes"][i][L"wallpaperVideo"].Str();
+        return true;
+    };
+    std::wstring listed, opened;
+    // A picture.
+    CHECK(said(&listed, &opened) && listed.empty() && opened.empty());
+    // A video: its video.mp4.
+    WallpaperInfo &w = s.store.wallpapers[kWallpaperX];
+    w.kind = WallpaperKind::Video;
+    w.videoPath = L"C:\\library\\wallpapers\\1111111111111111\\video.mp4";
+    CHECK(said(&listed, &opened) && listed == L"video.mp4" && opened == L"video.mp4");
+    // An HDR video is kept as hdr.mp4, which no browser is given: the SDR copy this machine made of it.
+    w.hdr = L"pq";
+    w.videoPath.clear();
+    w.hdrVideoPath = L"C:\\library\\wallpapers\\1111111111111111\\hdr.mp4";
+    w.fallbackPath = L"C:\\library\\wallpapers\\1111111111111111\\fallback.mp4";
+    w.stillPath = w.imagePath = L"C:\\library\\wallpapers\\1111111111111111\\still.bmp";
+    CHECK(said(&listed, &opened) && listed == L"fallback.mp4" && opened == L"fallback.mp4");
+    // Without that copy the page has its still alone.
+    w.fallbackPath.clear();
+    CHECK(said(&listed, &opened) && listed.empty() && opened.empty());
+    app::Library l(s);
+    CHECK(l.PageVideo(kDefaultWallpaper).empty() && l.PageVideo(kNoWallpaper).empty() && l.PageVideo(L"9999999999999999").empty());
+}
+
 TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
     // Theme V's theme.xml names the battery: it came with V, and goes with V.
     FakeStores s = Stores();

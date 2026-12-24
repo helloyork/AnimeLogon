@@ -4,3 +4,6 @@
 *.ico binary
 *.png binary
 *.mp4 binary
+*.webm binary
+*.dll binary
+*.lib binary

@@ -77,8 +77,14 @@ export function sceneBounds(frames: Bound[], width: number) {
   notify();
 }
 
-// Not when the person asked for less motion, nor once a video would not play here.
-export const motion = () => !getState().noVideo && !calm();
+// Not when the person asked for less motion.
+export const motion = () => !calm();
+// Whether the page plays the video of wallpaper `ref`: where things may move, and not once that video failed to play
+// here (media.tsx WallpaperVideo). It is shown as its still from then on, while every other wallpaper goes on moving.
+export const plays = (ref: string) => motion() && !getState().unplayable.includes(ref);
+// Whether the stage's picture is asked for as one whose parts move. Not where the open theme's video would not play:
+// its picture then has the wallpaper in it.
+const stageMoves = () => plays(getState().open?.wallpaper.ref ?? '');
 
 let fitTimer = 0;
 export function askPreview(width: number, height: number) {
@@ -87,13 +93,13 @@ export function askPreview(width: number, height: number) {
   clearTimeout(fitTimer);
   fitTimer = window.setTimeout(() => {
     pv.asked = key;
-    send('preview', { width, height, motion: motion(), seq: ++pv.seq });
+    send('preview', { width, height, motion: stageMoves(), seq: ++pv.seq });
   }, pv.asked ? 120 : 0);
 }
 export function requestPreviewAgain() {
   if (!pv.asked) return;
   const [width, height] = pv.asked.split('x').map(Number);
-  send('preview', { width, height, motion: motion(), seq: ++pv.seq });
+  send('preview', { width, height, motion: stageMoves(), seq: ++pv.seq });
 }
 export function resetPreview() {
   clearTimeout(fitTimer);

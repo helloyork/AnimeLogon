@@ -2,7 +2,9 @@
 
 #include <windows.h>
 #include <knownfolders.h>
+#include <mmdeviceapi.h>
 #include <shlobj.h>
+#include <wrl/client.h>
 
 #include <cmath>
 #include <string>
@@ -26,6 +28,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/instance.h"
 #include "animelogon/live.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/log.h"
 #include "animelogon/mediasessions.h"
@@ -45,6 +48,7 @@ using namespace animelogon;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
+using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackInfo;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 constexpr DWORD kTickMs = 1000;
@@ -152,6 +156,12 @@ uint64_t FileTimeOf(const winrt::Windows::Foundation::DateTime &t) {
     return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
 }
 
+// While an app closes, its session is still listed and Windows may give nothing for its playback or its timeline:
+// calling either then would end the program, so each is looked at first.
+GlobalSystemMediaTransportControlsSessionPlaybackStatus StatusOf(const GlobalSystemMediaTransportControlsSessionPlaybackInfo &playback) {
+    return playback ? playback.PlaybackStatus() : GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed;
+}
+
 // The session what plays is read from and the lock screen's presses go to (mediasessions.h Choose):
 // the one playing, not merely the one Windows calls current, kept while another plays as well.
 class Picker {
@@ -164,7 +174,7 @@ public:
         for (const GlobalSystemMediaTransportControlsSession &session : manager.GetSessions()) {
             mediasessions::Seen s;
             s.app = std::wstring(session.SourceAppUserModelId());
-            switch (session.GetPlaybackInfo().PlaybackStatus()) {
+            switch (StatusOf(session.GetPlaybackInfo())) {
             case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing: s.state = data::MediaState::Playing; break;
             case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused: s.state = data::MediaState::Paused; break;
             default: break;
@@ -190,7 +200,7 @@ data::Media Read(const GlobalSystemMediaTransportControlsSession &session, bool 
     data::Media m;
     if (!session) return m;
     const auto playback = session.GetPlaybackInfo();
-    switch (playback.PlaybackStatus()) {
+    switch (StatusOf(playback)) {
     case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing: m.state = data::MediaState::Playing; break;
     case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused: m.state = data::MediaState::Paused; break;
     default: return m;  // stopped, closed, changing: nothing to show
@@ -208,6 +218,7 @@ data::Media Read(const GlobalSystemMediaTransportControlsSession &session, bool 
     }
     if (const auto rate = playback.PlaybackRate()) m.rate = std::max(0.0, rate.Value());
     const auto timeline = session.GetTimelineProperties();
+    if (!timeline) return data::Media{};
     const double start = std::chrono::duration<double>(timeline.StartTime()).count();
     const double end = std::chrono::duration<double>(timeline.EndTime()).count();
     m.duration = end > start ? end - start : 0.0;
@@ -287,6 +298,31 @@ private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
 };
 
+// This person's default output (animelogon/liveoutput.h): the endpoint id Windows gives them for
+// eRender and eConsole, empty when they have none. Asked here, in their own process and as them, so
+// that the lock screen, which runs as SYSTEM, never has to take on their identity to ask. One
+// enumerator is kept, and made again when asking it fails (the audio service restarted).
+class DefaultOutput {
+public:
+    std::wstring Now() {
+        if (!en_ && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&en_))))
+            return {};
+        Microsoft::WRL::ComPtr<IMMDevice> device;
+        const HRESULT hr = en_->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+        LPWSTR id = nullptr;
+        if (FAILED(hr) || FAILED(device->GetId(&id)) || !id) {
+            if (hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) en_.Reset();  // not merely no output at all
+            return {};
+        }
+        std::wstring out = id;
+        CoTaskMemFree(id);
+        return out;
+    }
+
+private:
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en_;
+};
+
 // Carries out what the lock screen asked of what plays, with Windows' media controls, on the session
 // it shows (Picker): true when the app took it.
 bool Carry(const GlobalSystemMediaTransportControlsSession &session, const alc::MediaAction &a) {
@@ -304,8 +340,9 @@ bool Carry(const GlobalSystemMediaTransportControlsSession &session, const alc::
     const data::Media now = Read(session, false);
     const double to = alc::SeekTo(a, PositionAt(now, NowTicks()), now.duration);
     if (now.state == data::MediaState::None || to < 0.0) return false;
-    const int64_t start = session.GetTimelineProperties().StartTime().count();
-    return session.TryChangePlaybackPositionAsync(start + (int64_t)std::llround(to * 1e7)).get();
+    const auto timeline = session.GetTimelineProperties();
+    if (!timeline) return false;
+    return session.TryChangePlaybackPositionAsync(timeline.StartTime().count() + (int64_t)std::llround(to * 1e7)).get();
 }
 
 }  // namespace
@@ -438,6 +475,11 @@ int RunAgent() {
     SessionReader sessionReader;
     sessiondata::SessionData sessionNow;
     bool sessionSent = false;
+    // This person's default output, looked at each tick and sent as it changes and again after the
+    // link broke, so that it is current when the screen is locked (liveoutput.h).
+    DefaultOutput defaultOutput;
+    std::wstring outputNow;
+    bool outputSent = false;
     ALOG(L"agent: started");
     for (;;) {
         // The sign-in background: the person's lock screen picture follows the theme shown.
@@ -561,6 +603,22 @@ int RunAgent() {
                 ALOG(L"agent: cannot reach the service");
                 connected = false;
                 sessionSent = false;
+            }
+        }
+        live::Output output;
+        output.device = defaultOutput.Now();
+        if (!live::IsEndpointId(output.device)) output.device.clear();
+        if (!connected) {
+            outputSent = false;
+        } else if (!outputSent || output.device != outputNow) {
+            if (pipe.Send(live::SerializeOutput(output, false))) {
+                ALOG(L"agent: sent the default output: %s", output.device.empty() ? L"none" : output.device.c_str());
+                outputSent = true;
+                outputNow = output.device;
+            } else {
+                ALOG(L"agent: cannot reach the service");
+                connected = false;
+                outputSent = false;
             }
         }
         // Until the next tick, what the lock screen asks: everything it has asked by now, carried out in

@@ -7,6 +7,7 @@
 //   p <0..1000>   how far it has come
 //   hw            the picture was encoded on the graphics card
 //   copied        the picture was copied as it is
+//   w <message>   something the person should know about what was made (Result::warning)
 //   ok            done; outputDir holds what Run writes
 //   e <message>   failed, with what the person is to read
 // A child that ends without "ok" or "e" has crashed, or was ended. A graphics card's driver can take
@@ -31,6 +32,7 @@
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "hdrimport.h"
 
 using namespace animelogon;
 
@@ -104,7 +106,7 @@ Result Failed(const std::wstring &why) {
 // was not cancelled: it crashed, or something other than this process ended it.
 Result Attempt(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-               const std::wstring &exe, Path path, bool *ended) {
+               const std::wstring &exe, Path path, bool hdr, bool *ended) {
     *ended = false;
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     HANDLE readEnd = nullptr, writeEnd = nullptr;
@@ -142,7 +144,7 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
           !source.name.empty() ? source.name : source.path.substr(source.path.find_last_of(L"\\/") + 1), source.path,
           file.h ? HandleText(file.h) : std::wstring(L"0"), std::to_wstring(inPlace ? source.offset : 0),
           std::to_wstring(inPlace ? source.size : 0), HandleText(stop.h),
-          std::wstring(path == Path::Cpu ? L"cpu" : L"auto")})
+          std::wstring(hdr ? (path == Path::Cpu ? L"hdr-cpu" : L"hdr-auto") : (path == Path::Cpu ? L"cpu" : L"auto"))})
         command += L" " + Quote(a.empty() ? L"-" : a);
 
     STARTUPINFOEXW si{};
@@ -212,6 +214,8 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
                 r.copied = true;
             } else if (line == "hw") {
                 r.hardware = true;
+            } else if (line.rfind("w ", 0) == 0) {
+                r.warning = FromUtf8(line.substr(2));
             } else if (line == "ok") {
                 r.ok = answered = true;
             } else if (line.rfind("e ", 0) == 0) {
@@ -246,21 +250,24 @@ Result Attempt(const Source &source, const std::wstring &outputDir, const std::w
 
 Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                 const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-                const std::wstring &program) {
+                const std::wstring &program, bool hdr) {
     const std::wstring exe = program.empty() ? ThisProgram() : program;
     bool ended = false;
-    Result r = Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Auto, &ended);
+    Result r = Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Auto, hdr, &ended);
     if (!ended) return r;
-    // Whatever the first child left half written goes; outputDir holds only what Run writes.
-    for (const wchar_t *name : {L"video.mp4", L"video.mp4.encoded.mp4", L"audio.wav", L"wallpaper.ini"})
+    // Whatever the first child left half written goes; outputDir holds only what Run writes, or what an HDR
+    // video's staging writes (hdrimport.h) and works with.
+    for (const wchar_t *name : {L"video.mp4", L"video.mp4.encoded.mp4", L"audio.wav", L"wallpaper.ini", L"hdr.mp4", L"still.bmp",
+                                L"fallback.mp4", L"fallback.mp4.encoded.mp4", L"hevc.av1.mp4"})
         DeleteFileW((outputDir + L"\\" + name).c_str());
     ALOG(L"transcode: converting again on the processor, in a new child");
     if (progress) progress(0.0);
-    return Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Cpu, &ended);
+    return Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Cpu, hdr, &ended);
 }
 
 int RunChild(const std::vector<std::wstring> &args) {
-    if (args.size() != 11 || (args[10] != L"auto" && args[10] != L"cpu")) return 2;
+    const std::wstring &mode = args.size() == 11 ? args[10] : std::wstring();
+    if (mode != L"auto" && mode != L"cpu" && mode != L"hdr-auto" && mode != L"hdr-cpu") return 2;
     // A crash in a codec or driver ends this child quietly, without Windows' "stopped working"
     // window; the settings app converts again or tells the person itself.
     SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -293,17 +300,25 @@ int RunChild(const std::vector<std::wstring> &args) {
     });
     int last = -1;
     Options options;
-    if (args[10] == L"cpu") options.path = Path::Cpu;
-    const Result r = Run(source, value(2), value(3), cancel, [&](double f) {
+    if (mode == L"cpu" || mode == L"hdr-cpu") options.path = Path::Cpu;
+    const auto progress = [&](double f) {
         const int permille = (int)(std::clamp(f, 0.0, 1.0) * 1000);
         if (permille == last) return;
         last = permille;
         Say(out, "p " + std::to_string(permille));
-    }, options);
+    };
+    const Result r = mode.rfind(L"hdr-", 0) == 0 ? hdrimport::Import(source, value(2), value(3), cancel, progress, options.path)
+                                                 : Run(source, value(2), value(3), cancel, progress, options);
     done = true;
     watcher.join();
     if (r.hardware) Say(out, "hw");
     if (r.copied) Say(out, "copied");
+    if (!r.warning.empty()) {
+        std::string warning = ToUtf8(r.warning);
+        for (char &c : warning)
+            if (c == 10 || c == 13) c = 32;
+        Say(out, "w " + warning);
+    }
     std::string why = ToUtf8(r.error);
     for (char &c : why)
         if (c == 10 || c == 13) c = 32;  // one line per message

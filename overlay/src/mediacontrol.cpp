@@ -76,7 +76,9 @@ void MediaControl::Run() {
 
 DWORD MediaControl::Send(const std::string &action) {
     for (int attempt = 0; attempt < 5; ++attempt) {
-        HANDLE pipe = CreateFileW(al::live::kControlPipeName, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        // Whoever serves the pipe may learn who this is, not act as it: this runs as the system account.
+        HANDLE pipe = CreateFileW(al::live::kControlPipeName, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                  SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) {
             // Busy with another action, or another overlay's: in a moment.
             const DWORD error = GetLastError();

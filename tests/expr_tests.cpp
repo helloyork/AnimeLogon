@@ -251,13 +251,34 @@ TEST(expr_rejects_what_lua_expressions_cannot_be) {
     CHECK(error.find(L"at character") == 0);
 }
 
+// A run of operators or of .name is read in a loop but makes a tree as deep as it is long, and an expression is
+// worked out as deep as its tree: the run stops at kMaxHeight, and writing it as shorter runs, each in parentheses,
+// lets it go on. Parentheses around its beginning alone do not: the rest still stands on top of them.
+TEST(expr_bounds_how_deep_a_tree_goes) {
+    const auto run = [](const std::wstring &first, const std::wstring &more, int times) {
+        std::wstring source = first;
+        for (int i = 0; i < times; ++i) source += more;
+        return source;
+    };
+    MapScope scope;
+    scope.names[L"x"] = Value::Number(1);
+    CHECK(Run(run(L"x", L" + 1", kMaxHeight - 1), scope).number() == kMaxHeight);
+    Expression e;
+    std::wstring error;
+    CHECK(!Compile(run(L"x", L" + 1", kMaxHeight), Mode::Value, &e, &error) && error.find(L"chain") != std::wstring::npos);
+    CHECK(Fails(run(L"x", L"+1", 500)) && Fails(run(L"x", L" and x", 400)) && Fails(run(L"x", L".y", 400)) && Fails(run(L"x", L"[1]", 400)));
+    const std::wstring half = L"(" + run(L"x", L" + 1", kMaxHeight - 2) + L")";
+    CHECK(Run(half + L" + " + half, scope).number() == 2 * (kMaxHeight - 1));
+    CHECK(!Compile(L"(" + run(L"x", L" + 1", 200) + L")" + run(L"", L" + 1", 100), Mode::Value, &e, &error) && error.find(L"parentheses") != std::wstring::npos);
+}
+
 TEST(expr_budget_bounds_an_evaluation) {
     std::wstring source = L"1";
-    for (int i = 0; i < 300; ++i) source += L" + 1";
+    for (int i = 0; i < 200; ++i) source += L" + 1";
     Expression e;
     std::wstring error;
     CHECK(Compile(source, Mode::Value, &e, &error));
-    CHECK(Evaluate(e, MapScope()).number() == 301);
+    CHECK(Evaluate(e, MapScope()).number() == 201);
     Budget small;
     small.steps = 50;
     CHECK(Evaluate(e, MapScope(), &small).nil());

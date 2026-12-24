@@ -108,6 +108,8 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
     } else if (info.kind == animelogon::WallpaperKind::Image) {
         w.source = Source::Image;
         w.path = info.imagePath;
+        w.hdrPath = info.hdrPath;
+        w.hdrPeak = info.hdrPeak;
     } else if (info.kind == animelogon::WallpaperKind::Web) {
         w.source = Source::Web;
         w.path = info.imagePath;
@@ -145,6 +147,10 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.pluginLayers = (int)info.pluginLayers.size();
         for (Layer &l : w.layers)
             l.channel = (int)(std::find(info.pluginLayers.begin(), info.pluginLayers.end(), l.node) - info.pluginLayers.begin());
+        // A layer of a node the plug-in has not is none of this wallpaper's. Whoever draws takes a channel as
+        // an index among the plug-in's layers, so one past them does not leave here, whatever let it in.
+        w.layers.erase(std::remove_if(w.layers.begin(), w.layers.end(), [&](const Layer &l) { return l.channel < 0 || l.channel >= w.pluginLayers; }),
+                       w.layers.end());
         // The still the plugin came with has none: the components wait for the engine's frames then.
         if (w.path == w.ownStill) w.stillCovers = animelogon::PluginStillCovers(w.path, info.pluginLayers.size());
         w.hasStillCover = !w.stillCovers.empty() && std::all_of(w.stillCovers.begin(), w.stillCovers.end(), [&](const std::wstring &c) { return store.HasPicture(c); });
@@ -153,6 +159,12 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.path = info.videoPath;
         if (info.hasAudio) w.audioPath = info.audioPath;
         w.crossfade = theme.crossfade;
+        if (HdrVideoOf(info) != animelogon::HdrTransfer::None) {
+            w.path = info.hdrVideoPath;
+            w.hdr = HdrVideoOf(info) == animelogon::HdrTransfer::Hlg ? 2 : 1;
+            w.fallbackVideo = info.fallbackPath;
+            w.hdrStill = info.stillPath;
+        }
     }
     return w;
 }
@@ -258,8 +270,11 @@ std::wstring Describe(const Display &d) {
     std::wstring wallpaper;
     switch (d.wallpaper.source) {
     case Source::None: wallpaper = L"no wallpaper (black)"; break;
-    case Source::Video: wallpaper = L"video " + d.wallpaper.id; break;
-    case Source::Image: wallpaper = L"image " + d.wallpaper.id; break;
+    case Source::Video: wallpaper = (d.wallpaper.hdr ? d.wallpaper.hdr == 2 ? L"HDR video (HLG) " : L"HDR video (PQ) " : L"video ") + d.wallpaper.id; break;
+    case Source::Image:
+        wallpaper = (d.wallpaper.hdrPath.empty() ? L"image " : L"HDR image ") + d.wallpaper.id +
+                    (d.wallpaper.hdrPath.empty() ? std::wstring() : animelogon::Format(L" (peak %d nits)", d.wallpaper.hdrPeak));
+        break;
     case Source::Scene: wallpaper = L"scene " + d.wallpaper.id; break;
     case Source::Plugin: wallpaper = L"plugin " + d.wallpaper.id; break;
     case Source::Web:
@@ -296,11 +311,43 @@ std::set<std::wstring> Replaced(const Plan &now, const Plan &next) {
     return gone;
 }
 
+Wallpaper StillOf(const Wallpaper &w) {
+    if (w.source != Source::Video || !w.hdr) return w;
+    Wallpaper still = w;
+    if (!w.hdrStill.empty()) {
+        still.source = Source::Image;
+        still.path = w.hdrStill;
+    } else if (!w.fallbackVideo.empty()) {
+        still.path = w.fallbackVideo;
+    } else {
+        // Nothing this machine can read: the built-in wallpaper, as the screen gives way to.
+        still.source = Source::Gradient;
+        still.id = animelogon::kDefaultWallpaper;
+        still.path.clear();
+    }
+    still.hdr = 0;
+    still.hdrStill.clear();
+    still.fallbackVideo.clear();
+    return still;
+}
+
 std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std::wstring &id) {
     std::vector<size_t> changed;
     for (size_t i = 0; i < shown->size(); ++i) {
         Wallpaper &w = (*shown)[i];
         if ((w.source != Source::Video && w.source != Source::Image) || w.id != id) continue;
+        if (w.source == Source::Video && w.hdr && !w.hdrStill.empty()) {
+            // Its still, as an image of the same id: should that not show either, the built-in one follows.
+            w.source = Source::Image;
+            w.path = w.hdrStill;
+            w.hdr = 0;
+            w.hdrStill.clear();
+            w.fallbackVideo.clear();
+            w.audioPath.clear();
+            w.crossfade = 0.0f;
+            changed.push_back(i);
+            continue;
+        }
         Wallpaper builtIn;
         builtIn.source = Source::Gradient;
         builtIn.id = animelogon::kDefaultWallpaper;

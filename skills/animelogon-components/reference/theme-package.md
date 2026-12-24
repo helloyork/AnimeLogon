@@ -39,7 +39,8 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   any of these they call damaged. A theme with a `<layer>`, or with a component whose panel is tilted, fitted
   by its corners or delayed (`p1.rotate-x`, `p1.rotate-y`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`,
   `p1.delay`), says `3`: AnimeLogon 1.2 and earlier do not read it, and say that it needs a newer AnimeLogon. A
-  theme with `<material>` says `4`, which AnimeLogon 1.3 and earlier do not read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  theme with `<material>` says `4`, which AnimeLogon 1.3 and earlier do not read. A theme whose wallpaper is an HDR
+  picture (`wallpaper.jxr`) or an HDR video (`wallpaper.hdr.mp4`) says `5`, which AnimeLogon 1.4 and earlier do not read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
   wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its
@@ -52,7 +53,14 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `wallpaper.alweb` for a web wallpaper in the package (AnimeLogon 1.1 and later,
     [below](#web-wallpapers-wallpaperalweb)); `wallpaper.alscene` for a scene in the package
-    (AnimeLogon 1.3 and later, [below](#scene-wallpapers-wallpaperalscene)); `default` for AnimeLogon's
+    (AnimeLogon 1.3 and later, [below](#scene-wallpapers-wallpaperalscene)); `wallpaper.jxr` for an HDR picture in the
+    package, format 5 only: a JPEG XR picture of linear scRGB light, which AnimeLogon shows in HDR on displays in HDR
+    and brings within SDR on the others (a JPEG XR picture no brighter than SDR white goes as `wallpaper.png` and the
+    like instead); `wallpaper.hdr.mp4` for an HDR video in the package, format 5 only: an MP4 whose video is AV1 or VP9
+    of 10 bits, 4:2:0, in BT.2020 colours with PQ or HLG (with AAC sound or none), which AnimeLogon plays in HDR on
+    displays in HDR and brings within SDR on the others. The package holds the video only: the picture shown where it
+    cannot be played, and the SDR copy a graphics card that cannot decode it needs, are made by the importing machine.
+    An SDR video goes as `wallpaper.mp4`, and one that is not HDR is refused under this name; `default` for AnimeLogon's
     built-in wallpaper; `none` for black.
   - `fit`: `fill` (cover the display, cropping), `fit` (whole wallpaper, with bars) or `stretch`.
   - `focus`, format 2 only: the focal point, `x,y`, each from 0 to 1 measured from the wallpaper's
@@ -198,7 +206,7 @@ these entries, with these lowercase names, and nothing else:
 | Entry | |
 |---|---|
 | `theme.xml` | required, at most 64 KB |
-| `wallpaper.mp4`, `.png`, `.jpg`, `.webp`, `.alweb` or `.alscene` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)), `wallpaper.alscene` a scene's ([below](#scene-wallpapers-wallpaperalscene)). |
+| `wallpaper.mp4`, `.hdr.mp4`, `.png`, `.jpg`, `.webp`, `.jxr`, `.alweb` or `.alscene` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)), `wallpaper.alscene` a scene's ([below](#scene-wallpapers-wallpaperalscene)). |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music ref>` names, at most 256 MB; none otherwise |

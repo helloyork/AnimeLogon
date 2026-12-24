@@ -42,8 +42,10 @@ public:
     explicit Namespaces(CallFn call, bool systemOnly = true) : call_(std::move(call)), systemOnly_(systemOnly) {}
     ~Namespaces() { Stop(); }
 
-    // Reads the waiting events and starts serving `pipe`. False if the pipe could not be made.
-    bool Start(const wchar_t *pipe = animelogon::channels::kPipeName);
+    // Reads the waiting events and starts serving `pipe`, with the security `sddl` on every instance it
+    // makes. False if the pipe could not be made. Tests, which do not run as SYSTEM, add themselves to
+    // `sddl` so that they may make the further instances the service makes as programs connect.
+    bool Start(const wchar_t *pipe = animelogon::channels::kPipeName, const wchar_t *sddl = animelogon::channels::kPipeSddl);
     void Stop();
 
     // A call from the person `user` (a SID), as the pipe takes it.
@@ -71,7 +73,7 @@ private:
 
     CallFn call_;
     bool systemOnly_ = true;
-    std::wstring pipeName_;
+    std::wstring pipeName_, sddl_;
     HANDLE stop_ = nullptr;  // manual reset: every thread leaves
     std::thread accept_;
     struct Worker {

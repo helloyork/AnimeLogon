@@ -2833,9 +2833,22 @@ void SkinView::Backdrop(Built &built, const skin::Panel &panel, float left, floa
         built.backdrop = glow;
 }
 
+// Whether `words` holds what building the panel reads: a list for each of its lines, a word for each text of a
+// line. It does whenever the words were worked out after the panels last changed, which every way here sees to;
+// building reads them by index all the same, and so does not take it on trust.
+static bool WordsFit(const std::vector<std::vector<std::vector<std::wstring>>> &words, const skin::Resolved &drawn, size_t index) {
+    if (index >= drawn.panels.size() || index >= words.size()) return false;
+    const skin::Panel &panel = drawn.panels[index];
+    if (words[index].size() != panel.lines.size()) return false;
+    for (size_t i = 0; i < panel.lines.size(); ++i)
+        if (words[index][i].size() != panel.lines[i].texts.size()) return false;
+    return true;
+}
+
 bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     ++builds_;
     built = Built{};
+    if (!WordsFit(words_, drawn_, index)) return false;
     const skin::Panel &panel = drawn_.panels[index];
     built.source = panel;
     built.words = words_[index];

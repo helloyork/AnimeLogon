@@ -1,6 +1,8 @@
 // The windows the wallpaper is drawn in: one per display, composed with DirectComposition
 // above everything else on the Winlogon desktop. A swap chain per window; when one picture spans
-// the displays, one swap chain for them all, so that every display shows the same frame.
+// the displays, one swap chain for them all, so that every display shows the same frame -- if they are
+// all SDR or all HDR. On a display Windows shows in HDR the chain is of half floats in scRGB, and what
+// is drawn goes through the composition displaylight.h describes (DrawLit).
 #pragma once
 
 #include <windows.h>
@@ -15,9 +17,11 @@
 #include <set>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "animelogon/settings.h"
+#include "displaylight.h"
 #include "gpublur.h"
 #include "plan.h"
 #include "player.h"
@@ -143,6 +147,16 @@ public:
     void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     bool LoadImageNow(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
+    // An HDR still's image.dds (plan::Wallpaper::hdrPath), kept as an image is by its file: what a display in HDR
+    // draws of the wallpaper, brought onto it by its light (displaylight.h). Asked for only while a display may be in
+    // HDR (MayShowHdr); a display found in HDR asks for it itself and shows the SDR picture until it is there.
+    void RequestHdr(const std::wstring &path);
+    // Whether a display has been in HDR: as the swap chains were made, or before there are any, as the displays of
+    // `of` are now.
+    bool MayShowHdr(const std::vector<Target> &of);
+    // How an image wallpaper stands: its SDR picture's state, but Reading while an HDR still asked for is read. An
+    // HDR still that cannot be read is logged, and its SDR picture drawn in its place.
+    ImageState WallpaperStatus(const plan::Wallpaper &wallpaper, std::wstring *why = nullptr);
     // Another picture, B G R A, in the place of an image the device holds, until its file changes: one newer than the
     // file (momentstills.h). False when it holds none, or cannot take this one; Given: whether it has one.
     bool GiveImage(const std::wstring &id, const uint8_t *bgra, int width, int height);
@@ -167,11 +181,19 @@ public:
         Kind kind = Kind::Black;
         const VideoPlayer::Frame *frame = nullptr;
         int videoW = 0, videoH = 0;
+        // A video whose still (plan::Wallpaper::hdrStill) the display showed while the video was being opened: how
+        // much of the still lies over `frame`, where the frame lies -- 1 hides the frame, and it fades out to 0, the
+        // frame alone (stillfade.h). Under the components, and blurred as the frame is.
+        float stillOver = 0.0f;
         ID3D11ShaderResourceView *scene = nullptr;
         int sceneW = 0, sceneH = 0;
         // The frame is the whole canvas's picture already, drawn as the theme's fit and focal point say.
         bool sceneFramed = false;
         float sceneMix = 0;
+        // A scene with highlights (scenegraph.h Brightest): `scene` and its pieces are half floats, gamma-encoded with
+        // 1 at SDR white, whose light goes this many times as far, brought onto each display as an HDR source is
+        // (displaylight.h). 0 for frames of eight bits.
+        float sceneLight = 0;
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.
         ID3D11ShaderResourceView *front = nullptr;
@@ -208,6 +230,14 @@ public:
     bool UseDevice(ID3D11Device *device);
     void SetTargets(const std::vector<Target> &targets);
     bool Draw(size_t target, const Picture &picture, float dim, ID3D11Texture2D *to);
+    // What an HDR display's window shows: the picture Draw draws, drawn into a composition of half floats as
+    // large as `width` x `height` (`to`'s size when 0), then turned into scRGB at an SDR white of `sdrWhite`
+    // nits (displaylight.h ToScRgb) into `to`, an R16G16B16A16_FLOAT render target, with its first pixel at `at`.
+    bool DrawLit(size_t target, const Picture &picture, float dim, float sdrWhite, ID3D11Texture2D *to, POINT at = {},
+                 UINT width = 0, UINT height = 0);
+    // How target `i`'s display shows light, as the windows were last made for it: SDR for a target without a
+    // window. For what draws brighter sources onto it (displaylight.h TargetOf).
+    displaylight::Light LightOf(size_t target) const;
     void DrawVideo(const VideoPlayer::Frame &frame, int width, int height, animelogon::Scaling fit, ID3D11Texture2D *output);
 
 private:
@@ -225,6 +255,9 @@ private:
         Microsoft::WRL::ComPtr<IDCompositionTarget> target;
         Microsoft::WRL::ComPtr<IDCompositionVisual> visual;
         Microsoft::WRL::ComPtr<IDCompositionEffectGroup> effect;
+        // Its display is in HDR: its chain is of half floats in scRGB, drawn into through DrawLit at `sdrWhite`.
+        bool hdr = false;
+        float sdrWhite = displaylight::kScRgbNits;
     };
     // A picture on the device, ready to sample.
     struct Texture {
@@ -258,10 +291,23 @@ private:
     };
 
     bool CreateShaders();
+    // The swap chains of the windows there are, for their displays' light (lights_): one for them all when they span
+    // and are of one kind, else one each; set in the windows' visuals. False when one cannot be made.
+    bool MakeChains(bool again);
+    // Asks Windows again, at most once a second, how the displays show light: a display switched into or out of HDR
+    // has its chain made again, a new SDR white is taken by the next frame.
+    void Relight();
+    // The last pass of an HDR display, made the first time one is drawn for.
+    bool TakesLight();
     // The device is lost: `what` (null when only the device itself says so) failed with `hr`. Logged
     // once, with the removed reason.
     void Lose(const wchar_t *what, HRESULT hr);
-    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer);
+    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer, bool hdr = false);
+    // Target `i`'s HDR still as its display's composition holds it, when the display is drawn in HDR (or DrawLit is
+    // drawing it) and the still is there; made once for each light it is shown in. Null otherwise.
+    const Texture *LitStill(size_t i);
+    // The pass that makes it, made the first time an HDR still is drawn.
+    bool TakesPqStill();
     bool DrawPicture(size_t i, const Picture &pic, float dim, ID3D11Texture2D *back);
     // The picture Hold kept of target `i`, over the one just drawn into `back`, as far as Cover says.
     bool LayBefore(size_t i, ID3D11Texture2D *back);
@@ -301,6 +347,34 @@ private:
     std::map<int, Texture> gradients_;           // by rows
 
     std::vector<Target> targets_;
+    std::vector<displaylight::Light> lights_;  // by target, as the windows' chains were made for them
+    displaylight::Survey survey_;              // what lights_ was read with
+    ULONGLONG lightsSeen_ = 0;                 // when Relight last looked
+    bool wall_ = false;                        // the windows share one swap chain
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> light_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> lightConstants_;
+    bool lightFailed_ = false;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> pqStill_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> pqConstants_;
+    bool pqFailed_ = false;
+    // HDR stills as compositions hold them, by the still's file, the SDR white and the peak they were made for, with
+    // the texture of codes they were made from.
+    struct Lit {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> from;
+        Texture texture;
+    };
+    std::map<std::tuple<std::wstring, float, float>, Lit> lit_;
+    std::set<std::wstring> hdrFailed_;  // the HDR stills that could not be read, logged once
+    float litWhite_ = 0.0f;             // while DrawLit draws: the SDR white it draws at (HDR stills and videos)
+    // How a scene with highlights was last brought onto each display, by target: said in the log when it changes.
+    std::map<size_t, std::wstring> sceneLit_;
+    bool hdrSeen_ = false;              // a display was in HDR when the displays were last looked at
+    // The compositions HDR displays are drawn into before their last pass, by size.
+    struct Composition {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+    };
+    std::map<std::pair<UINT, UINT>, Composition> compositions_;
     std::vector<Window> windows_;
     std::vector<Window> retired_;  // the windows of the layout before, until RetireOld
     bool visible_ = false;

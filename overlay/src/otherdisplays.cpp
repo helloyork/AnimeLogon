@@ -129,6 +129,8 @@ std::vector<uint8_t> Picture(stills::Still still, animelogon::OtherDisplays mode
          (int)(still.canvas.bottom - still.rect.top)},
         {0, 0, w, h}, sigma);
     stills::Still wide = still;
+    // An HDR video's is made from its still (plan::StillOf).
+    wide.wallpaper = plan::StillOf(still.wallpaper);
     wide.rect = {still.rect.left - m.left, still.rect.top - m.top, still.rect.right + m.right, still.rect.bottom + m.bottom};
     const int wideW = Width(wide.rect), wideH = Height(wide.rect);
 

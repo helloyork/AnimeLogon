@@ -3,6 +3,7 @@
 // from animelogon.exe call and listen to the service and back over a real pipe (here on a sandbox's
 // components), and the backend's side: a call's text in, its answer out, and Events.<name>(text).
 #include <windows.h>
+#include <sddl.h>
 
 #include <atomic>
 #include <functional>
@@ -380,13 +381,17 @@ struct Captured {
 
 std::wstring TestPipe(const wchar_t *what) { return Format(L"\\\\.\\pipe\\AnimeLogon.Test.%s.%lu", what, GetCurrentProcessId()); }
 
+// The pipe's security as the service gives it, and this process, which is not SYSTEM, allowed as well
+// to make the further instances the service makes as programs connect.
+std::wstring TestSddl() { return std::wstring(ch::kPipeSddl) + L"(A;;GA;;;" + secure::ProcessUser(GetCurrentProcess()) + L")"; }
+
 }  // namespace
 
 TEST(AProgramCallsTheServiceAndListensToItOverThePipe) {
     Sandbox box(L"call-pipe");
     box.Install(kTasksId, kTasks);
     box.Install(kPlainId, kPlain);
-    const std::wstring name = TestPipe(L"call");
+    const std::wstring name = TestPipe(L"call"), sddl = TestSddl();
     app::callcli::Link link;
     link.pipe = name.c_str();
     link.serviceOnly = false;
@@ -410,11 +415,11 @@ TEST(AProgramCallsTheServiceAndListensToItOverThePipe) {
             return ch::CallAnswer{ch::CallStatus::Answered, L"answer to " + text};
         },
         false);
-    CHECK(service.Start(name.c_str()));
+    CHECK(service.Start(name.c_str(), sddl.c_str()));
     // A second service on the same name is refused: nobody else answers in its place.
     {
         Namespaces other(nullptr, false);
-        CHECK(!other.Start(name.c_str()));
+        CHECK(!other.Start(name.c_str(), sddl.c_str()));
     }
     {
         Captured c;
@@ -477,7 +482,7 @@ TEST(AProgramCallsTheServiceAndListensToItOverThePipe) {
     // lock screen is not this one's.
     {
         Namespaces again(nullptr, false);
-        CHECK(again.Start(name.c_str()));
+        CHECK(again.Start(name.c_str(), sddl.c_str()));
         CHECK(again.Emit(kTasksId, L"ticked", L"3", L"S-1-5-21-0-0-0-1", &why));
         CHECK(again.Emit(kTasksId, L"ticked", L"4", L"", &why));
         // With no backend to reach, a call says it is not running.
@@ -487,7 +492,7 @@ TEST(AProgramCallsTheServiceAndListensToItOverThePipe) {
     }
     {
         Namespaces third(nullptr, false);
-        CHECK(third.Start(name.c_str()));
+        CHECK(third.Start(name.c_str(), sddl.c_str()));
         CHECK(third.Waiting() == 2);
         Captured c;
         CHECK(app::callcli::Listen(L"you.today", L"ticked", true, c.Io(), link) == 0);
@@ -496,6 +501,41 @@ TEST(AProgramCallsTheServiceAndListensToItOverThePipe) {
         CHECK(third.Waiting() == 1);
         third.Stop();
     }
+}
+
+// Under the pipe's own security, somebody signed in connects as animelogon.exe call does, reads and
+// writes, but cannot make an instance of the pipe beside the service's, which another person's call
+// could reach in its place.
+TEST(OnlyTheServiceMakesInstancesOfTheCallsPipe) {
+    const std::wstring name = TestPipe(L"instances");
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(ch::kPipeSddl, SDDL_REVISION_1, &sd, nullptr));
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    const DWORD type = PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+    // The first instance is this process's, as on a running machine the service's is the service's.
+    HANDLE first = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, type, ch::kMaxConnections, 4096, 4096, 0, &sa);
+    CHECK(first != INVALID_HANDLE_VALUE);
+    HANDLE second = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, type, ch::kMaxConnections, 4096, 4096, 0, &sa);
+    const DWORD refused = GetLastError();
+    CHECK(second == INVALID_HANDLE_VALUE && refused == ERROR_ACCESS_DENIED);
+    if (second != INVALID_HANDLE_VALUE) CloseHandle(second);
+    // A program connects asking for GENERIC_WRITE, which includes that right, as animelogon.exe call does.
+    HANDLE client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    CHECK(client != INVALID_HANDLE_VALUE);
+    if (client != INVALID_HANDLE_VALUE) {
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        CHECK(SetNamedPipeHandleState(client, &mode, nullptr, nullptr));
+        DWORD n = 0;
+        CHECK(WriteFile(client, "ask", 3, &n, nullptr) && n == 3);
+        char got[8] = {};
+        CHECK(ReadFile(first, got, sizeof(got), &n, nullptr) && n == 3 && std::string(got, n) == "ask");
+        CHECK(WriteFile(first, "answer", 6, &n, nullptr) && n == 6);
+        CHECK(ReadFile(client, got, sizeof(got), &n, nullptr) && n == 6 && std::string(got, n) == "answer");
+        CloseHandle(client);
+    }
+    if (first != INVALID_HANDLE_VALUE) CloseHandle(first);
+    LocalFree(sd);
 }
 
 // --- the backend's side ----------------------------------------------------------------------

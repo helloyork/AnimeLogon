@@ -9,6 +9,7 @@
 #include "animelogon/componentdata.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/image.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
@@ -42,7 +43,11 @@ constexpr size_t kMaxXmlBytes = 64 * 1024;
 constexpr const wchar_t *kInfoName = L"wallpaper.ini";
 constexpr const wchar_t *kVideoName = L"video.mp4";
 constexpr const wchar_t *kAudioName = L"audio.wav";
+// An HDR video's (wallpaper.h): the video, and what this machine shows where video.exe cannot play it.
+constexpr const wchar_t *kHdrName = L"hdr.mp4";
+constexpr const wchar_t *kFallbackName = L"fallback.mp4";
 constexpr const wchar_t *kImageName = L"image.bmp";
+constexpr const wchar_t *kHdrImageName = L"image.dds";
 constexpr const wchar_t *kWebPakName = L"web.pak";
 constexpr const wchar_t *kWebSettingsName = L"settings.xml";
 constexpr const wchar_t *kStillName = L"still.bmp";
@@ -200,8 +205,10 @@ struct StagedWallpaper {
     Handle video, audio, image;
     std::string sceneXml;
     std::vector<std::pair<std::wstring, Handle>> sceneFiles;
-    Handle pak, still;        // a web wallpaper's web.pak and still.bmp
+    Handle pak, still;        // a web wallpaper's web.pak and still.bmp; an HDR still's or HDR video's still.bmp
+    Handle hdrImage;          // an HDR still's image.dds
     std::string settingsXml;  // and its settings.xml, written afresh
+    Handle hdr, fallback;     // an HDR video's hdr.mp4, and this machine's SDR copy of it
 };
 
 // A web wallpaper: wallpaper.ini, web.pak, settings.xml and still.bmp, and nothing else. The pack's
@@ -255,6 +262,68 @@ bool CheckVideo(HANDLE video, int *width, int *height, std::wstring *why) {
     std::wstring problem;
     if (mp4copy::Check(video, width, height, &problem) && Rewind(video)) return true;
     return Fail(why, problem.empty() ? L"video.mp4 cannot be read" : problem);
+}
+
+// Whether anything named `file` is in `dir`: what to expect there. HoldsExactly then refuses it if it is a link
+// or a directory.
+bool HasStaged(const std::wstring &dir, const wchar_t *file) {
+    const DWORD a = GetFileAttributesW((dir + L"\\" + file).c_str());
+    return a != INVALID_FILE_ATTRIBUTES;
+}
+
+// An HDR video (wallpaper.h): wallpaper.ini, hdr.mp4 and audio.wav when it has sound; and, made on this machine
+// and not part of what the wallpaper is, fallback.mp4 and still.bmp when there are. hdr.mp4 is checked box by box
+// and frame by frame as Writer lays one out (mp4copy.h CheckHdr), its light as wallpaper.ini says; fallback.mp4 is
+// checked as any video.mp4 is, for Media Foundation decodes it as SYSTEM; still.bmp must be a canonical bitmap of
+// the video's size. Only video.exe, in its sandbox, ever decodes hdr.mp4.
+bool ReadStagedHdr(const std::wstring &dir, const WallpaperInfo &info, StagedWallpaper *w, Sha256 *hash, std::wstring *why) {
+    std::vector<std::wstring> files = {kInfoName, kHdrName};
+    if (info.hasAudio) files.push_back(kAudioName);
+    const bool fallback = HasStaged(dir, kFallbackName), still = HasStaged(dir, kStillName);
+    if (fallback) files.push_back(kFallbackName);
+    if (still) files.push_back(kStillName);
+    if (!HoldsExactly(dir, files, {}, why)) return false;
+    w->hdr = OpenSource(dir + L"\\" + kHdrName, why);
+    if (!w->hdr) return false;
+    mp4copy::Facts facts;
+    std::wstring problem;
+    if (!mp4copy::CheckHdr(w->hdr.get(), &facts, &problem) || !Rewind(w->hdr.get()))
+        return Fail(why, problem.empty() ? L"hdr.mp4 cannot be read" : problem);
+    if (facts.width != info.width || facts.height != info.height)
+        return Fail(why, Format(L"hdr.mp4 is %dx%d but wallpaper.ini says %dx%d", facts.width, facts.height, info.width, info.height));
+    const HdrCodec codec = facts.codec == mp4copy::Codec::Av1 ? HdrCodec::Av1 : HdrCodec::Vp9;
+    const HdrTransfer transfer = facts.colour.transfer == 18 ? HdrTransfer::Hlg : HdrTransfer::Pq;
+    if (codec != info.codec) return Fail(why, L"hdr.mp4 is not of the codec wallpaper.ini says");
+    if (transfer != HdrVideoOf(info)) return Fail(why, L"hdr.mp4's light is not encoded as wallpaper.ini says");
+    if (info.hasAudio) {
+        w->audio = OpenSource(dir + L"\\" + kAudioName, why);
+        uint8_t head[kWavHeaderBytes];
+        if (!w->audio) return false;
+        if (!ReadHead(w->audio.get(), head, sizeof(head)) || !IsCanonicalWav(head, sizeof(head), SizeOf(w->audio.get())))
+            return Fail(why, L"audio.wav is not 48 kHz 16-bit stereo PCM");
+    }
+    if (fallback) {
+        w->fallback = OpenSource(dir + L"\\" + kFallbackName, why);
+        if (!w->fallback) return false;
+        int fallbackW = 0, fallbackH = 0;
+        std::wstring said;
+        if (!mp4copy::Check(w->fallback.get(), &fallbackW, &fallbackH, &said) || !Rewind(w->fallback.get()))
+            return Fail(why, L"fallback.mp4: " + (said.empty() ? std::wstring(L"cannot be read") : said));
+    }
+    if (still) {
+        w->still = OpenSource(dir + L"\\" + kStillName, why);
+        if (!w->still) return false;
+        uint8_t head[bitmap::kHeaderBytes];
+        int width = 0, height = 0;
+        if (!ReadHead(w->still.get(), head, sizeof(head)) || !bitmap::ReadSize(head, sizeof(head), SizeOf(w->still.get()), &width, &height))
+            return Fail(why, L"still.bmp is not a canonical bitmap");
+        if (width != info.width || height != info.height)
+            return Fail(why, Format(L"still.bmp is %dx%d but wallpaper.ini says %dx%d", width, height, info.width, info.height));
+    }
+    // The video's bytes, then the sound's (wallpaper.h); never what this machine made of them.
+    if (!hash->UpdateFromHandle(w->hdr.get()) || !Rewind(w->hdr.get())) return Fail(why, L"hdr.mp4 cannot be read");
+    if (w->audio && (!hash->UpdateFromHandle(w->audio.get()) || !Rewind(w->audio.get()))) return Fail(why, L"audio.wav cannot be read");
+    return true;
 }
 
 bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedWallpaper *w, Sha256 *hash, std::wstring *why) {
@@ -351,12 +420,40 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
     WallpaperInfo info;
     if (!ParseWallpaperInfo(FromUtf8(WithoutBom(bytes)), &info, &reason)) return Fail(why, L"wallpaper.ini " + reason);
     info.sha256.clear();  // never the staging's word for it
+    // Only the kinds checked below. A plugin comes in through --commit-plugin alone, which checks all
+    // of it: written from here, an entry that only said it was one could take a plugin's id.
+    if (info.kind != WallpaperKind::Video && info.kind != WallpaperKind::Image && info.kind != WallpaperKind::Scene &&
+        info.kind != WallpaperKind::Web)
+        return Fail(why, L"wallpaper.ini is of a kind that is not staged as a wallpaper");
 
     Sha256 hash;
     if (info.kind == WallpaperKind::Scene) {
         if (!ReadStagedScene(dir, info, w, &hash, why)) return false;
     } else if (info.kind == WallpaperKind::Web) {
         if (!ReadStagedWeb(dir, &info, w, &hash, why)) return false;
+    } else if (info.kind == WallpaperKind::Image && !info.hdr.empty()) {
+        // An HDR still: image.dds exactly as hdrstill.h lays it out, which the logon screen hands to the graphics
+        // card as it is, and still.bmp, its SDR picture, a canonical bitmap of the same size. The payload is image.dds.
+        if (!HoldsExactly(dir, {kInfoName, kHdrImageName, kStillName}, {}, why)) return false;
+        w->hdrImage = OpenSource(dir + L"\\" + kHdrImageName, why);
+        if (!w->hdrImage) return false;
+        uint8_t head[hdrstill::kHeaderBytes];
+        int width = 0, height = 0;
+        if (!ReadHead(w->hdrImage.get(), head, sizeof(head)) ||
+            !hdrstill::ReadSize(head, sizeof(head), SizeOf(w->hdrImage.get()), &width, &height))
+            return Fail(why, L"image.dds is not an HDR still");
+        if (width != info.width || height != info.height)
+            return Fail(why, Format(L"image.dds is %dx%d but wallpaper.ini says %dx%d", width, height, info.width, info.height));
+        w->still = OpenSource(dir + L"\\" + kStillName, why);
+        if (!w->still) return false;
+        uint8_t bmp[bitmap::kHeaderBytes];
+        if (!ReadHead(w->still.get(), bmp, sizeof(bmp)) || !bitmap::ReadSize(bmp, sizeof(bmp), SizeOf(w->still.get()), &width, &height))
+            return Fail(why, L"still.bmp is not a canonical bitmap");
+        if (width != info.width || height != info.height)
+            return Fail(why, Format(L"still.bmp is %dx%d but wallpaper.ini says %dx%d", width, height, info.width, info.height));
+        if (!hash.UpdateFromHandle(w->hdrImage.get()) || !Rewind(w->hdrImage.get())) return Fail(why, L"image.dds cannot be read");
+    } else if (HdrVideoOf(info) != HdrTransfer::None) {
+        if (!ReadStagedHdr(dir, info, w, &hash, why)) return false;
     } else if (info.kind == WallpaperKind::Image) {
         if (!HoldsExactly(dir, {kInfoName, kImageName}, {}, why)) return false;
         w->image = OpenSource(dir + L"\\" + kImageName, why);
@@ -998,7 +1095,10 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
         payload.push_back(WallpaperDir(id) + L"\\" + plugin::kManifestName);
     } else if (w.kind == WallpaperKind::Web) {
         payload = {WallpaperWebPakPath(id), WallpaperWebSettingsPath(id), WallpaperStillPath(id)};
+    } else if (w.kind == WallpaperKind::Image && !w.hdr.empty()) {
+        payload = {WallpaperHdrImagePath(id), WallpaperStillPath(id)};
     } else if (w.kind == WallpaperKind::Image) payload.push_back(WallpaperImagePath(id));
+    else if (HdrVideoOf(w) != HdrTransfer::None) payload.push_back(WallpaperHdrVideoPath(id));
     else payload.push_back(WallpaperVideoPath(id));
     if (w.hasAudio) payload.push_back(WallpaperAudioPath(id));
     for (const std::wstring &p : payload) {
@@ -1097,8 +1197,17 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
         if (e == ERROR_SUCCESS) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
     }
     if (w.image) e = t.CopyInto(w.image.get(), In(t, WallpaperImagePath(id)));
+    if (w.hdrImage) {
+        e = t.CopyInto(w.hdrImage.get(), In(t, WallpaperHdrImagePath(id)));
+        if (e == ERROR_SUCCESS) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
+    }
     if (e == ERROR_SUCCESS && w.video) e = t.CopyInto(w.video.get(), In(t, WallpaperVideoPath(id)));
     if (e == ERROR_SUCCESS && w.audio) e = t.CopyInto(w.audio.get(), In(t, WallpaperAudioPath(id)));
+    if (HdrVideoOf(w.info) != HdrTransfer::None) {
+        if (e == ERROR_SUCCESS) e = t.CopyInto(w.hdr.get(), In(t, WallpaperHdrVideoPath(id)));
+        if (e == ERROR_SUCCESS && w.fallback) e = t.CopyInto(w.fallback.get(), In(t, WallpaperFallbackPath(id)));
+        if (e == ERROR_SUCCESS && w.still) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
+    }
     // wallpaper.ini last: until it is there, nothing reads the entry.
     if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, WallpaperInfoPath(id)), ini.data(), ini.size());
     if (e != ERROR_SUCCESS) {
@@ -1106,6 +1215,29 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
         return Fail(why, Format(L"writing wallpaper %s failed (%lu)", id.c_str(), e));
     }
     return true;
+}
+
+// An HDR video installed already, which a theme package names again, takes what this machine has made of it now
+// and the entry lacks. still.bmp and fallback.mp4 are not part of what the wallpaper is (they are not hashed, and a
+// package never carries them), so an entry installed where they could not be made would otherwise never get them.
+// Each is added only where the entry has none -- what is there is never replaced -- once it has passed the checks a
+// new entry's pass (ReadStagedHdr: a canonical bitmap of the video's size; an SDR video laid out as video.mp4 is),
+// and only to an entry whose wallpaper.ini says it is this very video (its hash, light, codec and size). Written
+// administrators-only, as every file of an entry is. Best effort, after the theme is in: the entry is whole without
+// them, so failing to add one is only logged.
+void AddWhatThisMachineMade(const Target &t, const std::wstring &id, const WallpaperInfo &installed, StagedWallpaper &w) {
+    const HdrTransfer light = HdrVideoOf(w.info);
+    if (light == HdrTransfer::None || HdrVideoOf(installed) != light || installed.codec != w.info.codec || installed.sha256 != w.info.sha256 ||
+        installed.width != w.info.width || installed.height != w.info.height)
+        return;
+    const std::pair<Handle *, std::wstring> made[] = {{&w.still, In(t, WallpaperStillPath(id))}, {&w.fallback, In(t, WallpaperFallbackPath(id))}};
+    for (const auto &[file, path] : made) {
+        if (!*file || Exists(path)) continue;
+        if (!Rewind(file->get())) continue;
+        const DWORD e = t.CopyInto(file->get(), path);
+        if (e == ERROR_SUCCESS) ALOG(L"package: wallpaper %s had no %s; this machine's is added", id.c_str(), Leaf(path).c_str());
+        else ALOG(L"package: wallpaper %s: %s cannot be added (%lu)", id.c_str(), Leaf(path).c_str(), e);
+    }
 }
 
 // An installed format 2 component's key, its files read as installed ones are (trusted); empty
@@ -1426,6 +1558,8 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     // that happened to share its payload (a theme package or Workshop item made from the default
     // theme), and the rest of the same command line still goes ahead.
     if (id == kBundledWallpaper) return commit::kOk;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"wallpaper: data directory", why);
     // A plugin's program holds its files open while it runs; nothing else ever runs from here.
     plugin::EndProcessesIn(In(t, WallpaperDir(id)));
     // What a web wallpaper's page stored on the lock screen goes with it (wallpaper.h PageStoragePath).
@@ -1436,6 +1570,8 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
 }
 
 int SetFeedLock(const Target &t, bool locked) {
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"feed: data directory", why);
     const std::wstring file = In(t, paths::FeedLockPath());
     if (locked) {
         static const char kText[] = "locked\n";
@@ -1518,17 +1654,41 @@ int RetryWallpaper(const Target &t, const std::wstring &id) {
     return commit::kOk;
 }
 
+// Whether the wallpaper directory `dir`, whose wallpaper.ini (`ini`) says it holds plugin `id`, holds
+// that plugin as --commit-plugin installed it: its plugin.xml is there, trusted, the one whose SHA-256
+// wallpaper.ini recorded, and names that id at the version recorded. What plugin::CheckInstalled asks
+// of it before each start, but through `t`, and without the questions of whether this build would
+// start it. An entry that only says it is a plugin is none.
+static bool InstalledPlugin(const Target &t, const std::wstring &dir, const WallpaperInfo &ini, const std::wstring &id,
+                            std::wstring *why) {
+    if (ini.sha256.empty()) return Fail(why, L"wallpaper.ini records no plugin.xml");
+    std::vector<uint8_t> xml;
+    if (!ReadInstalled(t, dir + L"\\" + plugin::kManifestName, package::kMaxPluginManifestBytes, &xml, why)) return false;
+    if (Sha256Of(xml.data(), xml.size()) != ini.sha256) return Fail(why, L"plugin.xml is not the one wallpaper.ini records");
+    plugin::Manifest m;
+    std::wstring reason;
+    if (!plugin::ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &reason))
+        return Fail(why, L"plugin.xml " + reason);
+    if (m.id != id || m.version != ini.pluginVersion) return Fail(why, L"plugin.xml and wallpaper.ini disagree");
+    return true;
+}
+
 int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     constexpr const wchar_t *kArchiveName = L"plugin.alplugin";
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"plugin: data directory", why);
     if (!HoldsExactly(dir, {kArchiveName}, {}, &why)) return Refused(L"plugin: refused", why);
-    // The archive is opened once, and no one can write it while it stays open; everything below
-    // reads it through that one handle. Whatever the staged name led to, nothing is written unless
-    // all of it verifies.
+    // The archive is opened once, refusing a link or a file with another name as every staged file
+    // is, and no one can write it while it stays open; everything below reads it through that one
+    // handle, which the reader takes. Nothing is written unless all of it verifies.
     plugin::Checked c;
-    if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why)) return Refused(L"plugin: refused", why);
+    const HANDLE archive = secure::OpenPlainFile(dir + L"\\" + kArchiveName, &why);
+    if (archive == INVALID_HANDLE_VALUE) return Refused(L"plugin: refused", std::wstring(kArchiveName) + L" " + why);
+    if (!plugin::CheckArchiveHandle(archive, &c, &why)) return Refused(L"plugin: refused", why);
+    // A program that carries a signature writes no plugin its maintainer does not vouch for, however
+    // it is asked to (plugin.h OnlyVouched). Nothing of the plugin is read past here before this.
+    if (plugin::OnlyVouched() && !c.vouched) return Refused(L"plugin: refused", plugin::kNotVouched);
     const plugin::Manifest &m = c.manifest;
     if (!IsWallpaperId(m.id) || m.id == kBundledWallpaper) return Refused(L"plugin: refused", L"its id is not one a wallpaper may have");
     for (const wchar_t *kept : {kInfoName, plugin::kStillName})
@@ -1540,21 +1700,26 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
     if (Exists(target)) {
         // Only an earlier version of this plugin is replaced; the same version is left as it is,
         // each plugin being installed once. A directory without a wallpaper.ini that reads is no
-        // wallpaper at all, and is replaced too.
+        // wallpaper at all, and is replaced too; so is an entry that says it is a plugin without
+        // being the one installed under this id (InstalledPlugin), whatever version it claims.
         std::vector<uint8_t> bytes;
         WallpaperInfo old;
         std::wstring reason;
         if (ReadInstalled(t, In(t, WallpaperInfoPath(m.id)), kMaxIniBytes, &bytes, nullptr) &&
             ParseWallpaperInfo(FromUtf8(WithoutBom(bytes)), &old, &reason)) {
             if (old.kind != WallpaperKind::Plugin) return Refused(L"plugin: refused", L"its id belongs to another wallpaper");
-            if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
-                return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
-            if (plugin::CompareVersions(m.version, old.pluginVersion) == 0) {
-                ALOG(L"plugin: %s %s is installed already; nothing written", m.id.c_str(), m.version.c_str());
-                if (result) *result = {m.id, m.version, old.pluginVersion, true};
-                return commit::kOk;
+            if (!InstalledPlugin(t, target, old, m.id, &reason)) {
+                ALOG(L"plugin: %s holds no installed plugin (%s); it is replaced", m.id.c_str(), reason.c_str());
+            } else {
+                if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
+                    return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
+                if (plugin::CompareVersions(m.version, old.pluginVersion) == 0) {
+                    ALOG(L"plugin: %s %s is installed already; nothing written", m.id.c_str(), m.version.c_str());
+                    if (result) *result = {m.id, m.version, old.pluginVersion, true};
+                    return commit::kOk;
+                }
+                previous = old.pluginVersion;
             }
-            previous = old.pluginVersion;
         }
     }
 
@@ -1585,6 +1750,9 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
         if (e != ERROR_SUCCESS) break;
         if (entry.name == m.still) still = bytes;
     }
+    // Its signature, kept to be checked again each time it starts (plugin.h CheckInstalled).
+    if (e == ERROR_SUCCESS && !c.signature.empty())
+        e = t.WriteBytes(incoming + L"\\" + plugin::kSignatureName, c.signature.data(), c.signature.size());
     // The still as the logon screen reads pictures. Its bytes come from the plugin, whose program
     // is about to run as SYSTEM anyway, so this one picture is decoded here rather than as the
     // signed-in user, as every picture from anywhere else is (image.h).
@@ -1745,6 +1913,8 @@ int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring 
 
 int RemoveComponent(const Target &t, const std::wstring &id) {
     if (!IsHex16(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"component: data directory", why);
     return t.RemoveTree(In(t, ComponentDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
 }
 
@@ -1762,6 +1932,8 @@ int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir
 
 int RemoveTheme(const Target &t, const std::wstring &id) {
     if (!IsHex16(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"theme: data directory", why);
     if (t.RemoveTree(In(t, ThemeDir(id))) != ERROR_SUCCESS) return commit::kFailed;
     RemoveUnnamedFiles(t);
     return commit::kOk;
@@ -1878,9 +2050,11 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     StagedWallpaper w;
     if (hasWallpaper) {
         if (!ReadStagedWallpaper(dir + L"\\" + kWallpaperDirName, &w, &why)) return Refused(L"package: refused", why);
-        const bool video = th.wallpaper == L"wallpaper.mp4";
+        const bool video = th.wallpaper == L"wallpaper.mp4" || th.wallpaper == theme::kHdrVideoWallpaper;
         if (video != (w.info.kind == WallpaperKind::Video) || (th.wallpaper == L"wallpaper.alscene") != (w.info.kind == WallpaperKind::Scene) ||
-            (th.wallpaper == L"wallpaper.alweb") != (w.info.kind == WallpaperKind::Web))
+            (th.wallpaper == L"wallpaper.alweb") != (w.info.kind == WallpaperKind::Web) ||
+            (th.wallpaper == theme::kHdrStillWallpaper) != (w.info.kind == WallpaperKind::Image && !w.info.hdr.empty()) ||
+            (th.wallpaper == theme::kHdrVideoWallpaper) != (HdrVideoOf(w.info) != HdrTransfer::None))
             return Refused(L"package: refused", L"theme.xml names " + th.wallpaper + L" but a different kind is staged");
     }
     // Each component with what the installed ones are compared by: format 1's normalised text, which
@@ -1905,6 +2079,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     // Ids: what is installed already is used again, everything else is new.
     PackageResult r;
     std::set<std::wstring> taken;
+    WallpaperInfo reused;
     if (hasWallpaper) {
         for (const std::wstring &id : Entries(In(t, WallpapersDir()))) {
             WallpaperInfo installed;
@@ -1913,6 +2088,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
                 installed.sha256 == w.info.sha256 && (installed.kind != WallpaperKind::Web || SameWebSettings(t, id, w.settingsXml))) {
                 r.wallpaperId = id;
                 r.wallpaperReused = true;
+                reused = installed;
                 break;
             }
         }
@@ -1996,6 +2172,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         written.push_back(In(t, WallpaperDir(r.wallpaperId)));
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
+    if (hasWallpaper && r.wallpaperReused) AddWhatThisMachineMade(t, r.wallpaperId, reused, w);
     ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s), %zu picture(s), "
          L"%zu greeting sound(s), %zu layer(s)",
          r.themeId.c_str(), r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",

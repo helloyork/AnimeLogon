@@ -1,4 +1,4 @@
-// Plugins (skills/animelogon-plugins) as the parser checks and packs them: the manifest read by the
+// Plugins as the parser checks and packs them: the manifest read by the
 // reader AnimeLogon itself uses, a folder's files held to the sizes and SHA-256 values plugin.xml
 // lists, an .alplugin checked as the settings app and its elevated helper check one before installing
 // it, and the theme a plugin comes with (theme/) staged as installing the plugin stages it.

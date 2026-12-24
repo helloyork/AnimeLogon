@@ -26,4 +26,8 @@ std::wstring HashKey(std::wstring_view text);
 // Random lowercase hex string of `bytes` * 2 digits.
 std::wstring RandomHex(size_t bytes);
 
+// What a sandboxed child wrote into `size` characters of shared memory for a log or a message, up to
+// its first null: line breaks and other control characters become spaces, so that it stays one line.
+std::wstring ChildText(const wchar_t *text, size_t size);
+
 }  // namespace animelogon

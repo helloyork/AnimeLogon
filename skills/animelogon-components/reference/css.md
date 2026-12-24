@@ -23,6 +23,8 @@ What a format 2 component's markup may be styled with: in an element's `style` a
 ## Limits
 
 - A value with its `var()` filled in holds at most 16384 characters, and filling one value in replaces at most 1024 `var()`, those in the custom properties it reads included. Past either, the value is invalid when computed, as one whose `var()` names no property: a property takes its inherited or initial value, a custom property has none.
+- One `calc()`, `min()`, `max()` or `clamp()` nests at most 32 deep, parentheses included, and holds at most 256 values; `color-mix()` nests at most 8 deep. A value past these is refused, as one that does not read.
+- Working one length out takes at most 1024 steps, a step being a value or an operation in it. Only `em` gets a length there: where the font size is itself a `min()`, `max()` or `clamp()` of what is known once laid out, each `em` holds all of it, so font sizes written as several `em` of the one above (`font-size: calc(1em + 1em)`) double at every level. A value past it is invalid when computed, and the property takes its inherited or initial value.
 - Styling all the elements of one evaluation has a bound on its work (each selector tried at each element, each element a combinator looks at, each declaration applied, custom properties and filled-in values all count). Once it is reached, the sheet and the elements' own styles no longer apply, and the elements left have only what they inherit and the default styles.
 
 ## Boxes

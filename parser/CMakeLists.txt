@@ -75,8 +75,9 @@ set(parser_staging_sources
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/hdrimport.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstage.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp ${PROJECT_SOURCE_DIR}/config/src/hdrstream.cpp)
 
 # A console program, which alc reads and a person at a terminal too, with the windows of a windowed
 # one (per-monitor DPI, common controls 6) for the session's.
@@ -87,12 +88,13 @@ animelogon_add_executable(parser WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp ${parser_staging_sources}
     DESCRIPTION "AnimeLogon Parser"
     LIBS animelogon_checker animelogon_render animelogon_lottie animelogon_frontend_link animelogon_scene_host animelogon_lua
-         animelogon_web_host webview2::loader d3d11 dxgi d2d1 crypt32 ole32 shell32 mfplat mfreadwrite mfuuid delayimp)
+         animelogon_web_host animelogon_video_host webview2::loader d3d11 dxgi d2d1 crypt32 ole32 shell32 mfplat mfreadwrite mfuuid delayimp)
 set_target_properties(parser PROPERTIES WIN32_EXECUTABLE OFF)
 target_include_directories(parser PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
 # WebView2 only for the session's panel: check, pack and shot start without it. Media Foundation only
 # when a plugin's theme is staged, so the parser still starts where it is missing (Windows N).
 target_link_options(parser PRIVATE /DELAYLOAD:WebView2Loader.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+animelogon_digest(parser webview2_loader kWebView2LoaderDigest)
 add_dependencies(parser backend frontend fetcher)
 add_custom_command(TARGET parser POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:parser>)

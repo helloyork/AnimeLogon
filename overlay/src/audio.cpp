@@ -11,9 +11,11 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #include "animelogon/alc.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -41,6 +43,7 @@ constexpr int kStreamBuffers = 16;
 constexpr size_t kStreamCushion = kRate / 10;
 // The most of it queued and waiting at once: how far its sound may fall behind the page.
 constexpr size_t kStreamLatency = kRate * 3 / 10;
+constexpr size_t kStreamMost = kRate * 2;        // taken from the stream in one turn, in frames
 constexpr size_t kStreamHistory = 16384;  // what Recent can look back on, in frames
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
@@ -77,30 +80,70 @@ bool DeviceActive(IMMDeviceEnumerator *en, const std::wstring &id) {
            state == DEVICE_STATE_ACTIVE;
 }
 
-std::wstring DefaultId(IMMDeviceEnumerator *en) {
-    ComPtr<IMMDevice> dev;
-    LPWSTR id = nullptr;
-    if (FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) || FAILED(dev->GetId(&id)) || !id) return {};
-    std::wstring out = id;
-    CoTaskMemFree(id);
-    return out;
+// Logs `what` when it differs from what was logged last, so that a lasting state is logged once: the
+// signed-in user's default is looked up by the music's thread as it opens, by the volume's every few
+// seconds and by the spectrum's.
+void SayOnce(const std::wstring &what) {
+    static std::mutex lock;
+    static std::wstring said;
+    std::lock_guard<std::mutex> hold(lock);
+    if (what == said) return;
+    said = what;
+    ALOG(L"audio: %s", what.c_str());
 }
 
-// SYSTEM has no default device of its own that means anything, so the signed-in user's is
-// asked for by impersonating them.
-std::wstring ConsoleUserDefault() {
+// Where the signed-in user's sound goes: the endpoint id of their default output as their own session
+// reported it (animelogon/liveoutput.h), once this process's own enumerator finds an active output by
+// that id. Empty when nobody is signed in, their session has not reported one, or it names nothing here:
+// then the caller goes on as with nobody signed in.
+//
+// SYSTEM has no default output of its own that means anything, and this does not take on the person's
+// identity to ask for theirs. A privileged thread never activates COM, loads a library or opens a path
+// while impersonating a less-privileged user: under their identity COM looks a class up in their own
+// registrations (HKCU\Software\Classes) and a path resolves through their own drive letters, so what
+// is activated, loaded or opened could be theirs, running as SYSTEM. Their agent asks as them instead,
+// in their own process; what comes from it is only an id, read here as data and looked up as SYSTEM.
+std::wstring SignedInUserDefault() {
+    using namespace animelogon;
     const DWORD session = WTSGetActiveConsoleSessionId();
-    HANDLE token = nullptr;
-    if (session == 0xFFFFFFFF || !WTSQueryUserToken(session, &token)) return {};
-    std::wstring id;
-    if (ImpersonateLoggedOnUser(token)) {
-        ComPtr<IMMDeviceEnumerator> mine;
-        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&mine))))
-            id = DefaultId(mine.Get());
-        RevertToSelf();
+    const std::wstring path = live::OutputPath(session);
+    if (session == 0xFFFFFFFF || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        SayOnce(L"no signed-in user's session has reported its default output");
+        return {};
     }
-    CloseHandle(token);
-    return id;
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    live::Output reported;
+    if (!secure::IsTrusted(path, &why)) why = L"its file " + why;
+    else if (!secure::ReadFileBytes(path, &bytes, live::kMaxOutputBytes)) why = L"its file could not be read";
+    else if (!live::ParseOutput(std::string_view((const char *)bytes.data(), bytes.size()), &reported, &why)) why = L"its file " + why;
+    else if (reported.session != session) why = L"its file is another session's";
+    if (!why.empty()) {
+        SayOnce(L"the signed-in user's default output is not taken -- " + why);
+        return {};
+    }
+    if (reported.device.empty()) {
+        SayOnce(L"the signed-in user's session reports no default output");
+        return {};
+    }
+    // Looked up as SYSTEM: an active output by that id, or nothing.
+    ComPtr<IMMDeviceEnumerator> en;
+    ComPtr<IMMDevice> device;
+    ComPtr<IMMEndpoint> endpoint;
+    DWORD state = 0;
+    EDataFlow flow = eCapture;
+    const HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en));
+    if (FAILED(hr)) {
+        SayOnce(Format(L"the outputs cannot be looked at (0x%08X)", (unsigned)hr));
+        return {};
+    }
+    if (FAILED(en->GetDevice(reported.device.c_str(), &device)) || FAILED(device->GetState(&state)) ||
+        state != DEVICE_STATE_ACTIVE || FAILED(device.As(&endpoint)) || FAILED(endpoint->GetDataFlow(&flow)) || flow != eRender) {
+        SayOnce(L"the signed-in user's session reports " + reported.device + L" as their default output, which is no active output here");
+        return {};
+    }
+    SayOnce(L"the signed-in user's session reports their default output: " + reported.device);
+    return reported.device;
 }
 
 bool NobodySignedIn() {
@@ -115,12 +158,12 @@ bool NobodySignedIn() {
 }
 
 // The output the settings and the signed-in user ask for: the one chosen in the settings, else the
-// signed-in user's default, else the one remembered from the last sign-in; empty for the system's
-// default. `how` says which. Needs COM.
+// signed-in user's default (as their session reports it), else the one remembered from the last
+// sign-in; empty for the system's default. `how` says which. Needs COM.
 std::wstring WantedOutput(const std::wstring &configured, const wchar_t **how) {
     *how = L"chosen in the settings";
     if (!configured.empty()) return configured;
-    std::wstring id = ConsoleUserDefault();
+    std::wstring id = SignedInUserDefault();
     *how = L"the signed-in user's default";
     if (id.empty()) {
         id = ReadRemembered();
@@ -419,8 +462,11 @@ struct AudioSystem::Track {
     }
 
     bool FeedStream() {
+        // What has come since the last turn, but no more than two seconds of it at once: how much there is
+        // is the word of the process that plays, and one that always has more would hold this thread.
         float in[2048 * 2];
-        for (size_t n; (n = stream(in, 2048)) > 0;) waiting.insert(waiting.end(), in, in + n * 2);
+        for (size_t n, left = kStreamMost; left && (n = stream(in, std::min<size_t>(left, 2048))) > 0; left -= std::min(left, n))
+            waiting.insert(waiting.end(), in, in + n * 2);
         // Paused -- the display dark, the frame rate's still picture -- what comes is let go: played
         // once it goes on, it would keep the sound behind the page from then on.
         if (paused) {
@@ -549,7 +595,7 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings, bool engineSou
                 master = nullptr;
             } else {
                 engine->RegisterForCallbacks(lost.get());
-                ALOG(L"audio: output opened (%s)", how);
+                ALOG(L"audio: output opened (%s)%s%s", how, id.empty() ? L"" : L" -- ", id.c_str());
             }
         }
         // The device the sound goes to, watched for other programs' sound. Looked at once before
@@ -1144,7 +1190,7 @@ void AudioSystem::Tick(double pictureClock) {
 }
 
 std::wstring AudioSystem::ListeningDevice() {
-    const std::wstring id = ConsoleUserDefault();
+    const std::wstring id = SignedInUserDefault();
     return id.empty() ? ReadRemembered() : id;
 }
 
@@ -1157,9 +1203,7 @@ std::wstring AudioSystem::ListeningDevice(const std::wstring &chosen) {
 }
 
 void AudioSystem::RememberConsoleDefault() {
-    ComPtr<IMMDeviceEnumerator> en;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return;
-    const std::wstring id = ConsoleUserDefault();
+    const std::wstring id = SignedInUserDefault();
     if (id.empty() || id == ReadRemembered()) return;
     const std::string bytes = animelogon::ToUtf8(id);
     animelogon::secure::WriteBytes(RememberedPath(), bytes.data(), bytes.size());

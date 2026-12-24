@@ -57,8 +57,12 @@ std::string EncodeJson(const expr::Value &value);
 // --- the pipe --------------------------------------------------------------------------------
 
 constexpr const wchar_t *kPipeName = L"\\\\.\\pipe\\AnimeLogon.Calls";
-// Signed-in people may connect, read and write; nobody else.
-constexpr const wchar_t *kPipeSddl = L"D:P(A;;GA;;;SY)(A;;0x12019f;;;IU)";
+// Signed-in people may connect, read and write; nobody else. They may not make an instance of the
+// pipe of their own, which a program of somebody else's could connect to in the service's place:
+// that right, FILE_CREATE_PIPE_INSTANCE (the bit FILE_APPEND_DATA is on a file), is left out of
+// what they are given. A program connecting may still ask for GENERIC_WRITE, which includes the
+// bit: Windows does not count it when a program connects to a pipe.
+constexpr const wchar_t *kPipeSddl = L"D:P(A;;GA;;;SY)(A;;0x12019b;;;IU)";
 // The longest message either way: a value and what goes around it.
 constexpr size_t kMaxMessage = componentdata::kMaxBlockBytes + 4096;
 // The most connections the service serves at once, listeners included.

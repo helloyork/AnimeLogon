@@ -4,13 +4,32 @@
 
 #include <algorithm>
 #include <cmath>
+#include <new>
 
 #include "animelogon/background.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/hdrstill.h"
 #include "animelogon/secure.h"
 
 namespace picture {
 namespace {
+
+// The file a picture is read from, closed however the reading ends: nobody can write or remove it while it is open.
+struct Opened {
+    HANDLE h;
+    ~Opened() { CloseHandle(h); }
+};
+
+// Room for the `bytes` of a picture: false where there is not the memory. One of the largest size is over a hundred
+// megabytes, and whoever reads it shows something else in its place rather than ending.
+bool Room(std::vector<uint8_t> *pixels, size_t bytes) {
+    try {
+        pixels->resize(bytes);
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
 
 bool ReadExactly(HANDLE h, uint8_t *to, size_t size) {
     size_t done = 0;
@@ -58,6 +77,7 @@ bool ReadImage(const std::wstring &path, Image *out, std::wstring *why) {
         *why = L"image.bmp " + reason;
         return false;
     }
+    const Opened closing{h};
     LARGE_INTEGER size{};
     uint8_t header[animelogon::bitmap::kHeaderBytes];
     Image image;
@@ -66,12 +86,40 @@ bool ReadImage(const std::wstring &path, Image *out, std::wstring *why) {
                                            &image.height);
     if (!ok) {
         *why = L"image.bmp is not a canonical bitmap";
+    } else if (!Room(&image.bgra, (size_t)image.width * image.height * 4)) {
+        ok = false;
+        *why = L"there is not the memory to read image.bmp";
     } else {
-        image.bgra.resize((size_t)image.width * image.height * 4);
         ok = ReadExactly(h, image.bgra.data(), image.bgra.size());
         if (!ok) *why = L"image.bmp could not be read";
     }
-    CloseHandle(h);
+    if (ok) *out = std::move(image);
+    return ok;
+}
+
+bool ReadHdr(const std::wstring &path, Image *out, std::wstring *why) {
+    std::wstring reason;
+    // As ReadImage opens image.bmp.
+    const HANDLE h = animelogon::secure::OpenPlainFile(path, &reason);
+    if (h == INVALID_HANDLE_VALUE) {
+        *why = L"image.dds " + reason;
+        return false;
+    }
+    const Opened closing{h};
+    LARGE_INTEGER size{};
+    uint8_t header[animelogon::hdrstill::kHeaderBytes];
+    Image image;
+    bool ok = GetFileSizeEx(h, &size) && ReadExactly(h, header, sizeof(header)) &&
+              animelogon::hdrstill::ReadSize(header, sizeof(header), (uint64_t)size.QuadPart, &image.width, &image.height);
+    if (!ok) {
+        *why = L"image.dds is not an HDR still";
+    } else if (!Room(&image.bgra, (size_t)image.width * image.height * 4)) {
+        ok = false;
+        *why = L"there is not the memory to read image.dds";
+    } else {
+        ok = ReadExactly(h, image.bgra.data(), image.bgra.size());
+        if (!ok) *why = L"image.dds could not be read";
+    }
     if (ok) *out = std::move(image);
     return ok;
 }

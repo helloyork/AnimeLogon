@@ -831,7 +831,7 @@ TEST(ImportPackageChecksAndStages) {
                .empty());
     CHECK(!error(Package(PackageTheme(L"default", {}), {{"wallpaper.png", L"", png}})).empty());
     // A newer format asks for a newer AnimeLogon.
-    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"5\" name=\"Later\"/>")}};
+    std::vector<package::Item> newer = {{"theme.xml", L"", Bytes("<theme format=\"6\" name=\"Later\"/>")}};
     std::vector<uint8_t> newerZip;
     package::WriteToMemory(newer, &newerZip, nullptr);
     CHECK(error(newerZip).find(L"新版") != std::wstring::npos);
@@ -1350,7 +1350,9 @@ long Finish(HANDLE pipe, OVERLAPPED *ov) {
 
 // The pipe a window makes for its helper has a name nobody else can take while it lasts, and only
 // SYSTEM or an elevated administrator may open its other end: the person's other programs, running
-// as the window does, cannot pose as the helper.
+// as the window does, cannot pose as the helper. Nor, though the window's account owns the pipe, may
+// they rewrite who can: an entry for OWNER RIGHTS that grants nothing takes the owner's implied
+// rights to read and change the list away.
 TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
     using namespace commit::wire;
     const std::wstring token = RandomHex(16);
@@ -1368,7 +1370,7 @@ TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
     BOOL present = FALSE, defaulted = FALSE;
     CHECK(GetKernelObjectSecurity(pipe, DACL_SECURITY_INFORMATION, sd.data(), (DWORD)sd.size(), &needed) &&
           GetSecurityDescriptorDacl(sd.data(), &present, &dacl, &defaulted) && present);
-    bool system = false, admins = false, other = false;
+    bool system = false, admins = false, owner = false, other = false;
     for (DWORD i = 0; dacl && i < dacl->AceCount; ++i) {
         ACE_HEADER *ace = nullptr;
         if (!GetAce(dacl, i, (void **)&ace)) continue;
@@ -1376,12 +1378,14 @@ TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
             other = true;
             continue;
         }
+        const ACCESS_MASK mask = ((ACCESS_ALLOWED_ACE *)ace)->Mask;
         PSID sid = &((ACCESS_ALLOWED_ACE *)ace)->SidStart;
         if (IsWellKnownSid(sid, WinLocalSystemSid)) system = true;
         else if (IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) admins = true;
+        else if (IsWellKnownSid(sid, WinCreatorOwnerRightsSid) && mask == 0) owner = true;
         else other = true;
     }
-    CHECK(dacl && system && admins && !other);
+    CHECK(dacl && system && admins && owner && !other);
     if (!machine::IsElevated()) {
         CHECK(Dial(token) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
     } else {
@@ -1428,7 +1432,7 @@ TEST(TheHelperRunsEachCommandLineItsWindowSends) {
     std::vector<std::wstring> lines;
     Answering a{helperEnd, [&](const std::wstring &line) {
                     lines.push_back(line);
-                    return commit::RunLine(line, t);
+                    return commit::RunLine(line, t, commit::AccountsOf(GetCurrentProcess()));
                 }};
     HANDLE helper = CreateThread(nullptr, 0, AnswerUntilClosed, &a, 0, nullptr);
     int code = -1;
@@ -1474,6 +1478,55 @@ TEST(TheWindowNoticesItsHelperHasGone) {
     CloseHandle(window);
 }
 
+// The helper lasts as long as its window's process, not as long as the window's end of the pipe:
+// another program of the window's account that took a copy of that end, and keeps it open after the
+// window has ended, finds the helper gone, and nothing it writes is run.
+TEST(TheHelperLeavesWhenItsWindowEnds) {
+    using namespace commit::wire;
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring first = store::In(t, ThemeDir(L"0123456789abcdef")), second = store::In(t, ThemeDir(L"fedcba9876543210"));
+    for (const std::wstring &dir : {first, second}) CHECK(paths::CreateDirectories(dir) && WriteAll(dir + L"\\theme.xml", "<theme/>", 8));
+    // A process stands for the window: one of the system's own, held suspended until it is ended here.
+    wchar_t system[MAX_PATH];
+    CHECK(GetSystemDirectoryW(system, ARRAYSIZE(system)));
+    std::wstring line = L"\"" + std::wstring(system) + L"\\cmd.exe\" /c exit";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION standIn{};
+    CHECK(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, system, &si, &standIn));
+    const std::wstring token = RandomHex(16);
+    HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+    CHECK(window != INVALID_HANDLE_VALUE && helperEnd != INVALID_HANDLE_VALUE);
+    struct Serving {
+        HANDLE pipe, window;
+        PlainTarget *t;
+    } serving{helperEnd, standIn.hProcess, &t};
+    HANDLE helper = CreateThread(
+        nullptr, 0,
+        [](void *p) -> DWORD {
+            auto *s = static_cast<Serving *>(p);
+            commit::wire::Answer(
+                s->pipe, [s](const std::wstring &line) { return commit::ServeLine(line, *s->t, commit::AccountsOf(GetCurrentProcess())); }, 0,
+                s->window);
+            return 0;
+        },
+        &serving, 0, nullptr);
+    int code = -1;
+    CHECK(Ask(window, helper, L"--remove-theme 0123456789abcdef", &code) && code == commit::kOk && !Exists(first));
+    // Still waiting for the next line, with the pipe open at both ends: the window's process ends.
+    CHECK(WaitForSingleObject(helper, 200) == WAIT_TIMEOUT);
+    CHECK(TerminateProcess(standIn.hProcess, 0) && WaitForSingleObject(standIn.hProcess, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0);
+    code = -1;
+    CHECK(!Ask(window, helper, L"--remove-theme fedcba9876543210", &code) && code == -1 && Exists(second));
+    CloseHandle(helper);
+    CloseHandle(helperEnd);
+    CloseHandle(window);
+    CloseHandle(standIn.hThread);
+    CloseHandle(standIn.hProcess);
+    secure::RemoveTree(scratch);
+}
+
 // The helper stays only for a window of its own account. A standard user's window whose helper runs
 // as the administrator who typed a password gets one command line out of it, as the one-time child
 // would have run; an account that cannot be read is nobody's.
@@ -1517,10 +1570,11 @@ TEST(APluginIsNeverInstalledThroughTheHelperThatStays) {
     const std::wstring theme = store::In(t, ThemeDir(L"0123456789abcdef"));
     CHECK(paths::CreateDirectories(theme) && WriteAll(theme + L"\\theme.xml", "<theme/>", 8));
     // Every command is checked first: refused, the theme before it is not removed either.
-    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef " + plugin, t) == commit::kBadArgs && Exists(theme));
-    CHECK(commit::ServeLine(plugin, t) == commit::kBadArgs);
-    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef", t) == commit::kOk && !Exists(theme));
-    CHECK(commit::ServeLine(L"--remove-theme", t) == commit::kBadArgs);
+    const std::vector<std::wstring> me = commit::AccountsOf(GetCurrentProcess());
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef " + plugin, t, me) == commit::kBadArgs && Exists(theme));
+    CHECK(commit::ServeLine(plugin, t, me) == commit::kBadArgs);
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef", t, me) == commit::kOk && !Exists(theme));
+    CHECK(commit::ServeLine(L"--remove-theme", t, me) == commit::kBadArgs);
     secure::RemoveTree(scratch);
 }
 
@@ -1548,7 +1602,9 @@ TEST(TheHelperSaysWhetherItStays) {
             nullptr, 0,
             [](void *p) -> DWORD {
                 auto *o = static_cast<Once *>(p);
-                commit::wire::Answer(o->pipe, [o](const std::wstring &line) { return commit::ServeLine(line, *o->t); }, 1);
+                commit::wire::Answer(o->pipe, [o](const std::wstring &line) {
+                    return commit::ServeLine(line, *o->t, commit::AccountsOf(GetCurrentProcess()));
+                }, 1);
                 CloseHandle(o->pipe);  // the helper leaves
                 return 0;
             },

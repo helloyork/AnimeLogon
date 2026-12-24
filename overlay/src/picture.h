@@ -22,6 +22,10 @@ struct Image {
 // real size. False, with `why` for the log, otherwise.
 bool ReadImage(const std::wstring &path, Image *out, std::wstring *why);
 
+// Reads an HDR still's image.dds as ReadImage reads image.bmp: exactly the layout of hdrstill.h, its pixels
+// taken as they are -- 32-bit words of PQ code values, not B G R A -- for a texture of R10G10B10A2_UNORM.
+bool ReadHdr(const std::wstring &path, Image *out, std::wstring *why);
+
 // Puts `image` in another light: each colour channel times `gain` plus `offset` (0-255), rounded and
 // held to 0-255, as a shader that darkens by gain and bias writes it. Alpha is left as it is.
 void Light(Image *image, float gain, float offset);

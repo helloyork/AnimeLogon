@@ -18,7 +18,11 @@
 //   WsOpen    a WebSocket; answered with Fetched {true} or nil, why, detail; then WsMessage, WsClosed
 //   WsSend, WsClose, StopAll (a component's backend ended: its sockets close)
 // Before anything is sent, and again at every redirect: the address is one the component declares,
-// and it does not lead from an internet entry into the local network.
+// and it does not lead from an internet entry into the local network. A name of the internet may lead
+// elsewhere by the time WinHTTP connects than it did when it was looked up. Over https and wss the
+// certificate settles who answers. Over http and ws, where the connection itself goes is asked just
+// before the request is written to it, and once more when it has answered (netreached.h): a request
+// is not sent into the local network, and nothing from there is read.
 //
 // Why: offline (no list for the component), invalid (the address or options), blocked (not on the
 // list, or into the local network), busy (too many at once or in a minute), timeout, too large,
@@ -48,6 +52,7 @@
 #include "animelogon/backendwire.h"
 #include "animelogon/netallow.h"
 #include "animelogon/netpolicy.h"
+#include "animelogon/netreached.h"
 #include "animelogon/text.h"
 
 using namespace animelogon;
@@ -290,8 +295,13 @@ private:
     }
 
     // The checks every address goes through, the first and each redirect: on the list, and not from
-    // an internet entry into the local network. `why` and `detail` when it may not.
-    bool Check(const net::Policy &policy, const na::Url &url, std::wstring *why, std::wstring *detail) {
+    // an internet entry into the local network. `why` and `detail` when it may not. Where a name of the
+    // internet leads is looked up here, and it may lead elsewhere by the time the connection is made.
+    // Over https and wss the certificate says who answered, and nothing in the local network has the
+    // name's. Over http and ws nothing does: `watched` says the address is such a one, and where its
+    // connection goes is watched from then on (Send, FromInside).
+    bool Check(const net::Policy &policy, const na::Url &url, std::wstring *why, std::wstring *detail, bool *watched) {
+        *watched = false;
         const na::Pattern *entry = net::Allowed(policy, url);
         if (!entry) {
             *why = L"blocked";
@@ -335,6 +345,7 @@ private:
         }
         if (!entry->lan && !url.ip) {
             // A name of the internet that leads into the local network is refused.
+            *watched = url.scheme == na::Scheme::Http || url.scheme == na::Scheme::Ws;
             ADDRINFOW hints{}, *found = nullptr;
             hints.ai_family = AF_UNSPEC;
             hints.ai_socktype = SOCK_STREAM;
@@ -398,6 +409,46 @@ private:
         p->request = r;
         return r;
     }
+
+    // Sends the request and waits for its response's headers. One for a name of the internet over http or ws
+    // (`watched`) is watched as it goes: the name led nowhere local when Check looked it up, but whoever owns
+    // a name says what it leads to, and may say one thing to that lookup and another a moment later to
+    // WinHTTP's own. So just before the request is written to a connection, where that connection goes is
+    // asked, and one into the local network is let go of unsent (`sending->inside`; net::BeforeSending). A
+    // connection to another port than the address's is the person's proxy, wherever that stands.
+    static bool Send(const std::shared_ptr<Pending> &p, HINTERNET r, bool watched, const na::Url &url, const std::wstring &headers,
+                     const std::string *body, net::Sending *sending) {
+        sending->port = url.port;
+        sending->let = &LetFor;
+        sending->whose = p.get();
+        if (watched) WinHttpSetStatusCallback(r, &net::BeforeSending, WINHTTP_CALLBACK_STATUS_SENDING_REQUEST, 0);
+        const DWORD size = body ? (DWORD)body->size() : 0;
+        return WinHttpSendRequest(r, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), (DWORD)-1L,
+                                  body ? (LPVOID)body->data() : WINHTTP_NO_REQUEST_DATA, size, size, watched ? (DWORD_PTR)sending : 0) &&
+               WinHttpReceiveResponse(r, nullptr);
+    }
+
+    // Lets go of `request` for the watch on it, if it is still the pending request's (the watchdog may have
+    // let go of it already). Called inside WinHTTP's call that sends, on the thread that sends.
+    static void LetFor(void *whose, HINTERNET request) {
+        Pending *p = static_cast<Pending *>(whose);
+        std::lock_guard<std::mutex> hold(p->lock);
+        if (p->request != request) return;
+        WinHttpCloseHandle(request);
+        p->request = nullptr;
+    }
+
+    // The same asked once more when the response has come, before any of it is read: whether it came from
+    // inside the local network. It is what stands where the far end of a connection is not known before the
+    // request is sent. It is asked of watched requests alone, where no certificate says who answered, so not
+    // knowing where the answer came from counts as from inside.
+    static bool FromInside(HINTERNET r, const na::Url &url) {
+        std::wstring address;
+        int port = 0;
+        return !net::Reached(r, &address, &port) || na::LeadsIntoLocalNetwork(address, port, url.port);
+    }
+
+    static std::wstring Inside(const na::Url &url) { return url.host + L" leads into the local network, and the entry it matches is not a local one"; }
 
     // Lets go of the request handle unless the watchdog did.
     static void Let(const std::shared_ptr<Pending> &p) {
@@ -469,22 +520,26 @@ private:
         std::wstring method = o.method;
         bool hasBody = o.hasBody;
         for (int hop = 0;; ++hop) {
-            if (!Check(policy, url, &why, &detail)) return fail(why.c_str(), detail);
+            bool watched = false;
+            if (!Check(policy, url, &why, &detail, &watched)) return fail(why.c_str(), detail);
             HINTERNET connect = nullptr;
             HINTERNET r = Open(p, url, method, false, &connect, &detail);
             if (!r) {
                 if (connect) WinHttpCloseHandle(connect);
                 return fail(L"failed", detail);
             }
-            const bool sent = WinHttpSendRequest(r, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), (DWORD)-1L,
-                                                 hasBody ? (LPVOID)bodyBytes.data() : WINHTTP_NO_REQUEST_DATA, hasBody ? (DWORD)bodyBytes.size() : 0,
-                                                 hasBody ? (DWORD)bodyBytes.size() : 0, 0) &&
-                              WinHttpReceiveResponse(r, nullptr);
-            if (!sent) {
+            net::Sending sending;
+            if (!Send(p, r, watched, url, headers, hasBody ? &bodyBytes : nullptr, &sending)) {
                 const DWORD e = GetLastError();
                 Let(p);
                 WinHttpCloseHandle(connect);
+                if (sending.inside) return fail(L"blocked", Inside(url));
                 return fail(Reason(e), ErrorText(e));
+            }
+            if (watched && FromInside(r, url)) {
+                Let(p);
+                WinHttpCloseHandle(connect);
+                return fail(L"blocked", Inside(url));
             }
             DWORD status = 0, size = sizeof(status);
             WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
@@ -570,19 +625,26 @@ private:
         if (na::IsWeb(url.scheme)) return fail(L"invalid", L"ws.connect goes to ws:// and wss:// addresses; fetch to http:// and https://");
         std::wstring headers;
         for (const auto &[name, value] : o.headers) headers += name + L": " + value + L"\r\n";
-        if (!Check(policy, url, &why, &detail)) return fail(why.c_str(), detail);
+        bool watched = false;
+        if (!Check(policy, url, &why, &detail, &watched)) return fail(why.c_str(), detail);
         HINTERNET connect = nullptr;
         HINTERNET r = Open(p, url, L"GET", true, &connect, &detail);
         if (!r) {
             if (connect) WinHttpCloseHandle(connect);
             return fail(L"failed", detail);
         }
-        if (!WinHttpSendRequest(r, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-            !WinHttpReceiveResponse(r, nullptr)) {
+        net::Sending sending;
+        if (!Send(p, r, watched, url, headers, nullptr, &sending)) {
             const DWORD e = GetLastError();
             Let(p);
             WinHttpCloseHandle(connect);
+            if (sending.inside) return fail(L"blocked", Inside(url));
             return fail(Reason(e), ErrorText(e));
+        }
+        if (watched && FromInside(r, url)) {
+            Let(p);
+            WinHttpCloseHandle(connect);
+            return fail(L"blocked", Inside(url));
         }
         DWORD status = 0, size = sizeof(status);
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);

@@ -1,4 +1,4 @@
-# Development of components, themes and plug-ins
+# Development of components and themes
 
 [中文](authoring.zh-CN.md) · [Documentation](README.md)
 
@@ -11,7 +11,6 @@
 | Theme: `theme.xml`, packed as `.altheme` | A wallpaper and up to 64 components. The package is an uncompressed zip file with the wallpaper, component, music and font files of the theme. | [Themes and theme packages](../skills/animelogon-components/reference/theme-package.md) |
 | Web wallpaper: folder with a web page, `wallpaper.alweb` in a theme package | A web page displayed as the wallpaper. Receives its settings as in Wallpaper Engine (`settings.xml`, generated from `project.json`). Runs in a sandbox without network access. | [Web wallpapers](../skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb) |
 | Scene wallpaper: `.alscene`, `wallpaper.alscene` in a theme package | An animated wallpaper described in XML: pictures, effects, particles, bones and keyframes. A theme package exported from the Editor contains one when the project has effects, animation or particles. Runs in a sandbox. Requires AnimeLogon 1.3. | [Scene format](../skills/animelogon-scenes/reference/scene-format.md) |
-| Plug-in: `.alplugin` | A lock screen drawn by a program of its own. Contract version `1`. | [Plug-in format](../skills/animelogon-plugins/reference/plugin-format.md), [engine](../skills/animelogon-plugins/reference/engine.md) |
 
 ### Format version of a theme
 
@@ -29,8 +28,8 @@ cannot be imported in an earlier version.
 
 ## alc
 
-[`alc`](../alc) is the command-line tool for developing components, theme packages and plug-ins. It
-requires AnimeLogon 1.1 or later (1.2 or later for plug-ins) and uses the parser of the installed version
+[`alc`](../alc) is the command-line tool for developing components and theme packages. It
+requires AnimeLogon 1.1 or later and uses the parser of the installed version
 (`parser.exe`), so its results match those of the import.
 
 ```powershell
@@ -48,7 +47,6 @@ alc dev
 | `alc shot` | Saves an image of the component without opening a window. |
 | `alc app` | Opens the package in a sandbox of the AnimeLogon app. |
 | `alc pack` | Creates the package in `.alc\build\`. |
-| `alc files` | Generates the `<files>` element of `plugin.xml`. |
 | `alc update` | Updates alc. |
 
 `alc dev` accepts session commands in its terminal (`feed`, `secret`, `call`, `listen`, `reload`, `shot`,
@@ -75,7 +73,6 @@ the assistant (`%USERPROFILE%\.claude\skills\` for Claude Code).
 | Skill | Contents |
 |---|---|
 | [`animelogon-components`](../skills/animelogon-components) | Components, themes and web wallpapers |
-| [`animelogon-plugins`](../skills/animelogon-plugins) | The plug-in contract: `.alplugin`, `plugin.xml`, and the command line, shared memory, frames and phases of the engine |
 | [`animelogon-scenes`](../skills/animelogon-scenes) | Scene wallpapers |
 
 ## Testing in a sandbox
@@ -83,8 +80,10 @@ the assistant (`%USERPROFILE%\.claude\skills\` for Claude Code).
 `animelogon.exe --sandbox <folder>` opens a window with separate themes, components and settings. Imports
 in a sandbox do not require administrator approval and do not affect the lock screen.
 
-## Plug-in security
+## Plug-ins
 
-The program of a plug-in runs as SYSTEM on the sign-in screen and has full control of the computer.
-Plug-ins are installed under **Settings > Plug-ins** after a warning and administrator approval.
-AnimeLogon does not verify the author of a plug-in.
+A plug-in draws the whole lock screen with a program of its own, which runs as SYSTEM on the
+sign-in screen and has full control of the computer. Plug-ins are installed under
+**Settings > Plug-ins** after a warning and administrator approval. Released versions of AnimeLogon
+install and start only plug-ins signed by its maintainer; a build made from the source accepts any
+plug-in. Making plug-ins is not documented.

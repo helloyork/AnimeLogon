@@ -23,6 +23,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/live.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/lockrestore.h"
 #include "animelogon/log.h"
@@ -548,8 +549,8 @@ DWORD RemovePrograms(const std::wstring &dir, bool *queued) {
         // Still there after a successful delete: queued for the next restart.
         if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) *queued = true;
     }
-    // Whatever version put what in it.
-    for (const wchar_t *folder : {L"\\licenses", L"\\examples"}) {
+    // Whatever version put what in it; and video.exe's folder, emptied above.
+    for (const wchar_t *folder : {L"\\licenses", L"\\examples", L"\\video"}) {
         const DWORD e = RemoveInstalled(dir + folder, {}, queued);
         if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
     }
@@ -721,6 +722,24 @@ std::wstring TargetRefusal(const Target &target) {
     if (!paths::IsPlainAbsolute(target.programs) || !paths::IsWithin(target.programs, root) || target.programs.size() <= root.size() ||
         (!target.folder.empty() && (!library::IsDriveFolder(target.folder) || target.folder[0] == drives::SystemLetter())))
         return Tr("check.folder.detail", {{L"root", root}});
+    // Being inside Program Files is not enough when a directory between it and the install directory
+    // was made by somebody else (--dir names any folder in it): each one already there, the install
+    // directory included, must be administrators' alone and not a link, as a fresh AnimeLogon folder
+    // in Program Files is. One not there yet is made by the installer inside the last one that is.
+    for (std::wstring at = target.programs; at.size() > root.size(); at.erase(at.find_last_of(L'\\'))) {
+        const DWORD attributes = GetFileAttributesW(at.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
+            continue;
+        std::wstring why;
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            ALOG(L"install: %s is a link", at.c_str());
+            return Tr("check.folder.link", {{L"dir", at}});
+        }
+        if (!secure::IsTrustedDirectory(at, &why)) {
+            ALOG(L"install: %s %s", at.c_str(), why.c_str());
+            return Tr("check.folder.open", {{L"dir", at}});
+        }
+    }
     return target.folder.empty() ? L"" : RefusalText(library::Judge(drives::Probe(target.folder[0])));
 }
 
@@ -955,6 +974,9 @@ Report Install(const Target &target, const InstallOptions &options) {
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\frontend.exe",false);
     // And web.exe, from the library's drive's folder when there is one.
     if (e == ERROR_SUCCESS && !target.folder.empty()) e = SceneReadAccess(target.folder,true);
+    // video.exe, which decodes HDR video wallpapers in a zero-capability sandbox and loads FFmpeg's
+    // libraries from beside itself.
+    if (e == ERROR_SUCCESS) e = ContainersReadTree(targetDir + L"\\video");
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
 
     // The runtime's libraries mapped once now, the slow first time, rather than on the logon screen.
@@ -1212,8 +1234,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (signIn != ERROR_SUCCESS) problem("uninstall.problem.sign_in", signIn);
     // The service put back the lock screen picture of everyone signed in; every other account that
     // still has one of AnimeLogon's gets its own back at its next sign-in (lockrestore.h). With the
-    // data going too, so does what AnimeLogon left in each account: at once where it can, and the
-    // rest at that account's next sign-in.
+    // data going too, so does what AnimeLogon left in each account: its settings at once, its folder
+    // at that account's next sign-in, deleted by the account itself.
     int unreachable = 0;
     const int scheduled = lockrestore::ScheduleForAccounts(&unreachable, !keepData);
     if (scheduled || unreachable)
@@ -1242,6 +1264,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     const DWORD restart = machine::ApplyRestartSignIn(false);
     if (restart != ERROR_SUCCESS) problem("uninstall.problem.lock_screen", restart);
 
+    // A data folder set aside in place of this one and not deleted then (secure::SecureDirectory).
+    secure::RemoveSetAside(paths::DataDir());
     if (!keepData) {
         at(0.70, "uninstall.step.data");
         e = secure::RemoveTree(paths::DataDir());
@@ -1251,14 +1275,15 @@ Report Uninstall(bool keepData, const Progress &progress) {
         r.keptAt = libraryDir;
         // The themes, their wallpapers and components, and settings.ini stay for a later install.
         // What somebody's session last reported is not kept -- what plays, its cover and the
-        // person's picture, their notifications, calendar and focus; the service deletes it when it
-        // stops, and this covers a service that could not.
+        // person's picture, their notifications, calendar and focus, their default output; the
+        // service deletes it when it stops, and this covers a service that could not.
         secure::RemoveTree(paths::LogDir());
         RemoveOldStores();
         machine::ClearPausedMarker();
         DeleteFileW(live::Path().c_str());
         for (const std::wstring &file : live::PictureFiles()) DeleteFileW(file.c_str());
         for (const std::wstring &file : sessiondata::Files()) DeleteFileW(file.c_str());
+        for (const std::wstring &file : live::OutputFiles()) DeleteFileW(file.c_str());
         // What web wallpapers wrote while they ran, which their runs remove themselves; this
         // covers a lock screen that ended without.
         e = folder.empty() || folderHeld ? secure::RemoveTree(libraryDir + L"\\web-runs") : ERROR_SUCCESS;
@@ -1295,6 +1320,9 @@ Report Uninstall(bool keepData, const Progress &progress) {
             removed(RemoveInstalled(folder + L"\\" + payload::kRuntimeDir, {}, &r.restartPending));
             // Where each account prepared a web wallpaper's import: nothing in it outlives an import.
             removed(secure::RemoveTree(library::ImportIn(folder)));
+            // What was set aside in place of the folders made in it, and of the folder itself, and could
+            // not be deleted then (secure::SecureDirectory): it would keep the folder from going.
+            for (const std::wstring &made : {library::ImportIn(folder), libraryDir, folder}) secure::RemoveSetAside(made);
             // A library that is kept keeps its folder.
             if (!keepData) removed(RemoveEmptied(folder, &r.restartPending));
         }

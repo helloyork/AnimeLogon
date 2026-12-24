@@ -615,6 +615,18 @@ bool ParseRotationPeriodKey(std::wstring_view rest, std::wstring_view value, Per
     return false;
 }
 
+// A key as a problem line shows it. settings.ini is written by any account of the machine and the line goes into
+// the machine's log, so a key is cut to the length a value may have and what is not printable in it becomes '?':
+// it can neither fill the log nor end its line and start one that reads as another program's.
+std::wstring Shown(std::wstring_view key) {
+    constexpr size_t kMost = 128;
+    std::wstring out(key.substr(0, kMost));
+    for (wchar_t &c : out)
+        if (c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0) || c == 0x2028 || c == 0x2029) c = L'?';
+    if (key.size() > kMost) out += L"...";
+    return out;
+}
+
 // Reads the text into `out`, reporting malformed lines; a key missing or malformed keeps its
 // default. `namesTheme` is set when a well-formed `theme` line was read.
 void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector<std::wstring> *problems) {
@@ -771,11 +783,11 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = value.empty() || IsClockLanguage(std::wstring(value));
             if (ok) s.clock.locale = value;
         } else {
-            if (problems) problems->push_back(Format(L"line %zu: unknown key '%.*s'", lineNo, (int)key.size(), key.data()));
+            if (problems) problems->push_back(Format(L"line %zu: unknown key '%s'", lineNo, Shown(key).c_str()));
             continue;
         }
         if (!ok && problems)
-            problems->push_back(Format(L"line %zu: bad value for '%.*s'", lineNo, (int)key.size(), key.data()));
+            problems->push_back(Format(L"line %zu: bad value for '%s'", lineNo, Shown(key).c_str()));
     }
     // The periods in their numbers' order; one without a time is left out.
     for (const auto &[n, p] : periods.periods) {
@@ -977,8 +989,13 @@ SettingsFile TryLoadSettings(bool requireTrusted, Settings *out, std::wstring *w
         fresh = all != last;
         last = all;
     }
-    if (fresh)
-        for (const std::wstring &p : problems) ALOG(L"settings.ini %s", p.c_str());
+    // The first of them only: the file is anybody's to write, and one with a broken line on each of its lines,
+    // changed every few seconds, would otherwise turn the log over in minutes.
+    constexpr size_t kMostSaid = 16;
+    if (fresh) {
+        for (size_t i = 0; i < problems.size() && i < kMostSaid; ++i) ALOG(L"settings.ini %s", problems[i].c_str());
+        if (problems.size() > kMostSaid) ALOG(L"settings.ini has %zu more lines that cannot be read", problems.size() - kMostSaid);
+    }
     *out = std::move(s);
     return SettingsFile::Read;
 }

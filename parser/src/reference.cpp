@@ -362,6 +362,15 @@ bool MakeCssReference(std::wstring *out, std::vector<std::wstring> *missing) {
          L" characters, and filling one value in replaces at most " + std::to_wstring(css::kMaxFills) +
          L" `var()`, those in the custom properties it reads included. Past either, the value is invalid when computed, as one "
          L"whose `var()` names no property: a property takes its inherited or initial value, a custom property has none.\n";
+    s += L"- One `calc()`, `min()`, `max()` or `clamp()` nests at most " + std::to_wstring(css::kMaxCalcDepth) +
+         L" deep, parentheses included, and holds at most " + std::to_wstring(css::kMaxCalcValues) +
+         L" values; `color-mix()` nests at most " + std::to_wstring(css::kMaxMixDepth) +
+         L" deep. A value past these is refused, as one that does not read.\n";
+    s += L"- Working one length out takes at most " + std::to_wstring(css::kMaxCalcSteps) +
+         L" steps, a step being a value or an operation in it. Only `em` gets a length there: where the font size is itself a "
+         L"`min()`, `max()` or `clamp()` of what is known once laid out, each `em` holds all of it, so font sizes written as "
+         L"several `em` of the one above (`font-size: calc(1em + 1em)`) double at every level. A value past it is invalid when "
+         L"computed, and the property takes its inherited or initial value.\n";
     s += L"- Styling all the elements of one evaluation has a bound on its work (each selector tried at each element, each "
          L"element a combinator looks at, each declaration applied, custom properties and filled-in values all count). Once "
          L"it is reached, the sheet and the elements' own styles no longer apply, and the elements left have only what they "

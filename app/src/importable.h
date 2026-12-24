@@ -21,7 +21,7 @@ enum class Kind {
 // turns scenes away (staging::kTakesScenes), the page does not offer their kind.
 inline constexpr const wchar_t *kVideos[] = {L"mp4", L"mkv", L"mov", L"webm", L"avi", L"m4v", L"wmv"};
 inline constexpr const wchar_t *kPictures[] = {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif",
-                                               L"tif", L"tiff", L"heic", L"heif", L"avif"};
+                                               L"tif", L"tiff", L"heic", L"heif", L"avif", L"jxr"};
 inline constexpr const wchar_t *kScenes[] = {L"alscene"};
 inline constexpr const wchar_t *kPackages[] = {L"altheme"};
 // Pictures with layers, which only a new project in the Editor takes (psdproject.h).

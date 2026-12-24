@@ -21,6 +21,8 @@ namespace {
 
 constexpr size_t kMaxInfoBytes = 64 * 1024;
 constexpr long long kMaxVideoSide = 16384;
+// What video.exe decodes at most, each way (video/include/animelogon/videoprotocol.h kMaxSide).
+constexpr int kMaxHdrSide = 8192;
 
 // Keeps a name to one line, without control characters.
 std::wstring OneLine(const std::wstring &text) {
@@ -56,6 +58,15 @@ bool TrustedPayload(const std::wstring &path, uint64_t *bytes, std::wstring *why
     }
     *bytes += ((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow;
     return true;
+}
+
+// A file of this machine's own beside an HDR video (wallpaper.h): its path when it is there, not empty and
+// administrators-only, otherwise empty. One that is there but cannot be trusted is passed over, as if it were
+// not: the video does without it, as on a machine that never made it.
+std::wstring OptionalPayload(const std::wstring &path, uint64_t *bytes) {
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return {};
+    std::wstring why;
+    return TrustedPayload(path, bytes, &why) ? path : std::wstring();
 }
 
 bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) {
@@ -128,9 +139,24 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
         if (!websettings::Parse(std::string_view((const char *)raw.data(), raw.size()), &d, &reason))
             return *why = L"settings.xml " + reason, false;
     }
-    if (w.kind == WallpaperKind::Image) {
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty()) {
+        // An HDR still: what an SDR picture of it is drawn from is its still.bmp.
+        w.hdrPath = WallpaperHdrImagePath(id);
+        w.imagePath = WallpaperStillPath(id);
+        if (!TrustedPayload(w.hdrPath, &w.bytes, why) || !TrustedPayload(w.imagePath, &w.bytes, why)) return false;
+    } else if (w.kind == WallpaperKind::Image) {
         w.imagePath = WallpaperImagePath(id);
         if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
+    } else if (HdrVideoOf(w) != HdrTransfer::None) {
+        w.hdrVideoPath = WallpaperHdrVideoPath(id);
+        if (!TrustedPayload(w.hdrVideoPath, &w.bytes, why)) return false;
+        if (w.hasAudio) {
+            w.audioPath = WallpaperAudioPath(id);
+            if (!TrustedPayload(w.audioPath, &w.bytes, why)) return false;
+        }
+        w.fallbackPath = OptionalPayload(WallpaperFallbackPath(id), &w.bytes);
+        w.stillPath = OptionalPayload(WallpaperStillPath(id), &w.bytes);
+        w.imagePath = w.stillPath;
     } else if (w.kind == WallpaperKind::Video || w.sceneVideo) {
         w.videoPath = WallpaperVideoPath(id);
         if (!TrustedPayload(w.videoPath, &w.bytes, why)) return false;
@@ -175,6 +201,9 @@ std::wstring WallpaperVideoPath(const std::wstring &id) { return WallpaperDir(id
 std::wstring WallpaperAudioPath(const std::wstring &id) { return WallpaperDir(id) + L"\\audio.wav"; }
 std::wstring WallpaperImagePath(const std::wstring &id) { return WallpaperDir(id) + L"\\image.bmp"; }
 std::wstring WallpaperStillPath(const std::wstring &id) { return WallpaperDir(id) + L"\\still.bmp"; }
+std::wstring WallpaperHdrImagePath(const std::wstring &id) { return WallpaperDir(id) + L"\\image.dds"; }
+std::wstring WallpaperHdrVideoPath(const std::wstring &id) { return WallpaperDir(id) + L"\\hdr.mp4"; }
+std::wstring WallpaperFallbackPath(const std::wstring &id) { return WallpaperDir(id) + L"\\fallback.mp4"; }
 std::wstring WallpaperWebPakPath(const std::wstring &id) { return WallpaperDir(id) + L"\\web.pak"; }
 std::wstring WallpaperWebSettingsPath(const std::wstring &id) { return WallpaperDir(id) + L"\\settings.xml"; }
 
@@ -266,6 +295,9 @@ std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     if (video)
         out += Format(L"frame_rate = %u/%u\r\nduration_ms = %lld\r\naudio = %s\r\n", w.frameRateNum, w.frameRateDen,
                       w.durationMs, w.hasAudio ? L"true" : L"false");
+    if (HdrVideoOf(w) != HdrTransfer::None && w.codec != HdrCodec::None)
+        out += Format(L"hdr = %s\r\ncodec = %s\r\n", w.hdr.c_str(), w.codec == HdrCodec::Av1 ? L"av1" : L"vp9");
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty()) out += Format(L"hdr = %s\r\nhdr_peak = %d\r\n", w.hdr.c_str(), w.hdrPeak);
     if (w.kind == WallpaperKind::Scene) out += std::wstring(L"video = ") + (w.sceneVideo ? L"true\r\n" : L"false\r\n");
     if (w.kind == WallpaperKind::Scene && w.sceneTrialWidth > 0)
         out += Format(L"scene_trial_width = %d\r\nscene_trial_height = %d\r\nscene_fps = %d\r\nscene_scale = %d\r\nscene_p95_us = %d\r\n",
@@ -286,6 +318,7 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     bool haveType = false, haveWidth = false, haveHeight = false, haveRate = false, haveDuration = false;
     bool badHash = false;
     bool badTier = false;
+    bool haveHdr = false, haveCodec = false, badCodec = false, badPeak = false;
     std::wstring type;
     size_t start = 0;
     while (start <= text.size()) {
@@ -306,6 +339,12 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
         else if (key == L"height" && ParseInt(value, &n) && n > 0 && n <= kMaxVideoSide) w.height = (int)n, haveHeight = true;
         else if (key == L"duration_ms" && ParseInt(value, &n) && n > 0) w.durationMs = n, haveDuration = true;
         else if (key == L"audio") w.hasAudio = value == L"true";
+        else if (key == L"codec") {
+            haveCodec = true;
+            if (value == L"av1") w.codec = HdrCodec::Av1;
+            else if (value == L"vp9") w.codec = HdrCodec::Vp9;
+            else badCodec = true;
+        }
         else if (key == L"video") w.sceneVideo = value == L"true";
         else if (key == L"scene_trial_width" || key == L"scene_trial_height" || key == L"scene_fps" || key == L"scene_scale" || key == L"scene_p95_us") {
             if (!ParseInt(value,&n)) badTier = true;
@@ -332,6 +371,8 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
         else if (key == L"web_bytes" && ParseInt(value, &n) && n > webpak::kHeaderBytes && (uint64_t)n <= webpak::kMaxBytes)
             w.webBytes = (uint64_t)n;
         else if (key == L"web_origin") w.webOrigin = value;
+        else if (key == L"hdr") w.hdr = value, haveHdr = true;
+        else if (key == L"hdr_peak") badPeak = !ParseInt(value, &n) || n < 1 || n > 10000, w.hdrPeak = badPeak ? 0 : (int)n;
         else if (key == L"sha256") {
             badHash = !IsLowerHex(value, 64);
             if (!badHash) w.sha256 = value;
@@ -355,6 +396,17 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     else return fail(L"has an unknown type");
     if (!haveWidth || !haveHeight) return fail(L"has no valid width and height");
     if (badHash) return fail(L"has a bad sha256");
+    // An HDR video says both how its light is encoded and what codes it; nothing else says what codes it, and only an
+    // image (an HDR still, below) reads `hdr` as well.
+    if (badCodec || (haveCodec && w.kind != WallpaperKind::Video)) return fail(L"has a bad HDR description");
+    if (w.kind == WallpaperKind::Video) {
+        if (haveHdr != haveCodec || (haveHdr && w.hdr != L"pq" && w.hdr != L"hlg")) return fail(L"has a bad HDR description");
+        if (haveHdr && (w.width > kMaxHdrSide || w.height > kMaxHdrSide)) return fail(L"describes an HDR video that is too large");
+        w.hdrPeak = 0;
+    } else if (w.kind != WallpaperKind::Image) {
+        w.hdr.clear(), w.hdrPeak = 0;
+    }
+    if (!haveCodec) w.codec = HdrCodec::None;
     if (w.kind == WallpaperKind::Plugin) {
         // A plugin draws itself: none of the video's or scene's fields apply.
         if (!plugin::IsVersion(w.pluginVersion) || !w.pluginContract) return fail(L"has no valid plugin version and contract");
@@ -385,6 +437,8 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     w.webFiles = 0, w.webBytes = 0;
     if (w.kind == WallpaperKind::Scene && (badTier || (w.sceneTrialWidth == 0) != (w.sceneTrialHeight == 0) ||
         (uint64_t)w.sceneTrialWidth*w.sceneTrialHeight > 64*1024*1024)) return fail(L"has an invalid scene trial profile");
+    // An HDR still says how bright it is; nothing else is one.
+    if (w.kind == WallpaperKind::Image && !w.hdr.empty() && (w.hdr != L"pq" || badPeak || !w.hdrPeak)) return fail(L"has no valid hdr and hdr_peak");
     if (w.kind == WallpaperKind::Image || (w.kind == WallpaperKind::Scene && !w.sceneVideo)) {
         if (w.width > kMaxImageSide || w.height > kMaxImageSide) return fail(L"describes an image that is too large");
         w.frameRateNum = 0;

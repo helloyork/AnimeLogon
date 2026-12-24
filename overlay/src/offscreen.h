@@ -2,12 +2,13 @@
 // component layer it draws with, each display read back as a picture. What plays and the other data are the
 // samples previews show, spectra have settled at the sample sound's levels, and every component is in
 // place. A video is at its first frame, a scene and a web wallpaper are their stills, unless Show gives a
-// display another picture.
+// display another picture. A display can also be drawn as an HDR display shows it (DrawLit).
 #pragma once
 
 #include <windows.h>
 #include <d3d10.h>
 #include <d3d11.h>
+#include <DirectXPackedVector.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -94,7 +95,10 @@ public:
                 auto &player = players_[w.id];
                 if (!player) {
                     player = std::make_unique<VideoPlayer>();
-                    if (!player->Open(w.path, device_.Get(), nullptr)) return *why = L"the video cannot be opened", false;
+                    std::wstring said;
+                    const bool opened = w.hdr ? player->OpenHdr(w.path, device_.Get(), 0.0, {w.hdr, w.width, w.height}, 5000, &said)
+                                              : player->Open(w.path, device_.Get(), nullptr);
+                    if (!opened) return *why = L"the video cannot be opened" + (said.empty() ? std::wstring() : L" (" + said + L")"), false;
                 }
                 frames_.push_back(std::make_unique<VideoPlayer::Frame>());
                 bool changed = false;
@@ -116,6 +120,8 @@ public:
 
     Presenter &presenter() { return presenter_; }
     void Show(size_t i, const Presenter::Picture &picture) { pictures_[i] = picture; }
+    // The picture display `i` is drawn from: to give it back changed (Show).
+    const Presenter::Picture &Shown(size_t i) const { return pictures_[i]; }
 
     bool Draw(size_t i, UINT width, UINT height, animelogon::Picture *out) {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> target = Target(width, height), staging;
@@ -134,6 +140,29 @@ public:
         out->bgra.resize((size_t)width * height * 4);
         for (UINT y = 0; y < height; ++y) memcpy(&out->bgra[(size_t)y * width * 4], (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)width * 4);
         for (size_t k = 3; k < out->bgra.size(); k += 4) out->bgra[k] = 255;
+        context_->Unmap(staging.Get(), 0);
+        return true;
+    }
+
+    // Display `i` as a window on an HDR display shows it (Presenter::DrawLit): its swap chain's scRGB at an SDR
+    // white of `sdrWhite` nits, read back as floats, R G B A for each pixel.
+    bool DrawLit(size_t i, UINT width, UINT height, float sdrWhite, std::vector<float> *rgba) {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> target = Target(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT), staging;
+        if (!target || !presenter_.DrawLit(i, pictures_[i], 0.0f, sdrWhite, target.Get())) return false;
+        D3D11_TEXTURE2D_DESC d{};
+        target->GetDesc(&d);
+        d.BindFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(device_->CreateTexture2D(&d, nullptr, &staging))) return false;
+        context_->CopyResource(staging.Get(), target.Get());
+        if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+        rgba->resize((size_t)width * height * 4);
+        for (UINT y = 0; y < height; ++y) {
+            const auto *row = reinterpret_cast<const DirectX::PackedVector::HALF *>((const uint8_t *)map.pData + (size_t)y * map.RowPitch);
+            for (size_t k = 0; k < (size_t)width * 4; ++k) (*rgba)[(size_t)y * width * 4 + k] = DirectX::PackedVector::XMConvertHalfToFloat(row[k]);
+        }
         context_->Unmap(staging.Get(), 0);
         return true;
     }
@@ -183,12 +212,12 @@ public:
     }
 
 private:
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> Target(UINT width, UINT height) {
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> Target(UINT width, UINT height, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM) {
         D3D11_TEXTURE2D_DESC d{};
         d.Width = width;
         d.Height = height;
         d.MipLevels = d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.Format = format;
         d.SampleDesc.Count = 1;
         d.BindFlags = D3D11_BIND_RENDER_TARGET;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> t;

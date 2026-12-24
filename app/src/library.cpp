@@ -2024,6 +2024,13 @@ std::wstring Library::WallpaperName(const std::wstring &ref) const {
     return !w->name.empty() ? w->name : !w->sourceName.empty() ? w->sourceName : ref;
 }
 
+std::wstring Library::PageVideo(const std::wstring &ref) const {
+    const WallpaperInfo *w = Wallpaper(ref);
+    if (!w || w->builtIn || w->kind != WallpaperKind::Video) return L"";
+    const std::wstring path = SdrVideoPath(*w);
+    return path.substr(path.find_last_of(L"\\/") + 1);
+}
+
 std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     using i18n::Tr;
     if (ref == kDefaultWallpaper) return Tr("wallpaper.meta.default");
@@ -2031,7 +2038,8 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     const WallpaperInfo *w = Wallpaper(ref);
     if (!w) return Tr("wallpaper.meta.missing");
     const std::wstring size = Format(L"%d×%d", w->width, w->height);
-    if (w->kind == WallpaperKind::Image) return Tr("wallpaper.meta.image", {{L"size", size}});
+    if (w->kind == WallpaperKind::Image)
+        return Tr("wallpaper.meta.image", {{L"size", size}}) + (w->hdr.empty() ? L"" : Tr("wallpaper.meta.hdr"));
     if (w->kind == WallpaperKind::Plugin) return Tr("wallpaper.meta.plugin", {{L"version", w->pluginVersion}});
     if (w->kind == WallpaperKind::Web) return Tr("wallpaper.meta.web", {{L"size", size}});
     if (w->kind == WallpaperKind::Scene)
@@ -2042,6 +2050,7 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     const long long seconds = (w->durationMs + 500) / 1000;
     std::wstring text = Tr("wallpaper.meta.video", {{L"size", size}, {L"fps", Format(L"%.0f", fps)},
                                                     {L"length", Format(L"%lld:%02lld", seconds / 60, seconds % 60)}});
+    if (HdrVideoOf(*w) != HdrTransfer::None) text += Tr("wallpaper.meta.hdr");
     if (w->hasAudio) text += Tr("wallpaper.meta.audio");
     return text;
 }
@@ -2219,6 +2228,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Key(L"credit").BeginObject().Member(L"name", edited.credit.name).Member(L"workshop", edited.credit.workshop).EndObject();
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
+        // The file the page plays of a video wallpaper; empty where it shows the wallpaper as a picture.
+        w.Member(L"wallpaperVideo", PageVideo(edited.wallpaper));
         w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
         w.Member(L"plugin", !PluginOf(e.id).empty());
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
@@ -2392,6 +2403,8 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Key(L"wallpaper").BeginObject();
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
+    // The file the page plays of a video wallpaper; empty where it shows the wallpaper as a picture.
+    w.Member(L"video", PageVideo(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
     // A wallpaper the logon screen stopped after it failed there: how many locks in a row, the last
     // one's time and reason. A scene's or web wallpaper's; at wallhealth::kMaxFailures it shows only its

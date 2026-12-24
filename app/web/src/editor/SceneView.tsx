@@ -301,7 +301,7 @@ function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; 
 /* --- a layer --- */
 // Its transform first: where it is, how large and turned, how opaque, how it is blended. Then what it shows, then its
 // effects, its own mask, and what is seldom changed.
-const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth'];
+const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth', 'hdr'];
 const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', 'colors', 'gradient'], particles: [], group: [] };
 
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {

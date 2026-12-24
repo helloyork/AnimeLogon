@@ -8,7 +8,7 @@ import { inputSaid } from './editor/heldinput';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
 import { discard, fetchBody, listen, ORIGIN, send, videoUrl } from './native';
-import { setState, type Slice } from './store';
+import { getState, setState, type Slice } from './store';
 import type { Bound, Fit, Focus, LayerPlaces } from './types';
 
 const OBJECT_FIT: Record<Fit, CSSProperties['objectFit']> = { fill: 'cover', fit: 'contain', stretch: 'fill' };  // as the logon screen fits a wallpaper
@@ -60,8 +60,10 @@ export function useFetched(url: string): string {
 }
 
 // A video wallpaper, muted and looping, at the theme's `brightness` and `blur` as the logon screen
-// draws it (the pictures around it, drawn natively, already are). Its first frame comes in softly over the still under it;
-// once a video fails to play, the page shows stills from then on. `playing` fires again each time
+// draws it (the pictures around it, drawn natively, already are). `file` is the one of its files the page plays
+// (types.ts wallpaperVideo). Its first frame comes in softly over the still under it;
+// once it fails to play, the page shows this wallpaper as its still from then on (preview.ts plays), and goes on
+// playing the others: one video that cannot be read says nothing of the rest. `playing` fires again each time
 // the loop jumps back to the start (and after any stall), so the fade belongs to the first start
 // of each video only: replayed at the seam, it showed the still through for a moment.
 // `slices`, when spanning: the displays of the wall the element stands for (store.ts wallSlices).
@@ -71,7 +73,7 @@ export function useFetched(url: string): string {
 // same video, waiting at its start, begins that long before the end and fades in over the first,
 // which then waits at the start in its turn. At most a third of the video crossfades.
 // `focus`, the theme's focal point, which a fill crops around as the logon screen does (focus.ts).
-export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; focus?: Focus; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
+export function WallpaperVideo({ wallpaper, file, fit, focus = CENTRE, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; file: string; fit: Fit; focus?: Focus; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
   const ref = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
   const faded = useRef('');
@@ -189,7 +191,7 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
       const video = (
         <video
           ref={ref}
-          src={videoUrl(wallpaper)}
+          src={videoUrl(wallpaper, file)}
           muted
           loop={!looping}
           playsInline
@@ -204,7 +206,10 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
             }
             onPlaying?.();
           }}
-          onError={() => setState({ noVideo: true })}
+          onError={() => {
+            const { unplayable } = getState();
+            if (!unplayable.includes(wallpaper)) setState({ unplayable: [...unplayable, wallpaper] });
+          }}
         />
       );
       if (!looping) return video;
@@ -214,7 +219,7 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
       return (
         <div style={{ ...fill, isolation: 'isolate', ...style }}>
           {video}
-          <video ref={second} src={videoUrl(wallpaper)} muted playsInline preload="auto" aria-hidden="true" style={{ ...look, opacity: 0 }} />
+          <video ref={second} src={videoUrl(wallpaper, file)} muted playsInline preload="auto" aria-hidden="true" style={{ ...look, opacity: 0 }} />
         </div>
       );
     })()}

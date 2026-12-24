@@ -68,12 +68,16 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
         options.initial.framing = e.framing;
         options.initial.pieces = e.pieces; options.room = e.pieces.size();
         options.aside = true;
-        // The user's values become the scene's defaults, so the renderer needs nothing else.
-        if (scene::LoadWithValues(wallpapers[id]->sceneDir,e.values,&files,&document,&why) &&
-            host->Start(presenter.device(),files,e.width,e.height,options,&why)) {
+        // The user's values become the scene's defaults, so the renderer needs nothing else. A scene with highlights
+        // hands its light over whole, for each display to show as far as it goes.
+        const bool loaded = scene::LoadWithValues(wallpapers[id]->sceneDir,e.values,&files,&document,&why);
+        e.light = loaded ? scenegraph::Brightest(document,e.values) : 1;
+        options.light = e.light > 1 ? e.light : 0;
+        if (loaded && host->Start(presenter.device(),files,e.width,e.height,options,&why)) {
             e.host = std::move(host); e.last = e.asked = GetTickCount64(); e.everReady = false; e.starting = true;
             e.hears = scenegraph::ReadsSound(document);
             e.failed = false;
+            if (e.light > 1) ALOG(L"scene: %s has highlights up to %.1f times SDR white; its frames come in half floats",e.id.c_str(),e.light);
         } else {
             ALOG(L"scene: %s could not be prepared (%s); its static image remains available",e.id.c_str(),why.c_str());
             e.failed = true;
@@ -224,6 +228,7 @@ Presenter::Picture Scenes::Picture(const plan::Wallpaper &w, const RECT &canvas)
     if (e.host->Ready() && e.fade && e.host->Pieces() == e.pieces.size()) {
         const float since = (GetTickCount64()-e.fade)/400.f;
         p.scene = e.host->View(); p.sceneW = e.width; p.sceneH = e.height; p.sceneFramed = true;
+        p.sceneLight = e.light > 1 ? (float)e.light : 0.f;
         p.sceneMix = std::min(1.f,since);
         p.covered = std::clamp(since-1.f,0.f,1.f);
         for (size_t i = 0; i < e.pieces.size(); ++i) {

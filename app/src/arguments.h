@@ -7,8 +7,9 @@
 //   --editor         the Editor instead: the app's second window, where an author works on projects (projects.h)
 //   --theme <id>     with --editor, has it make a new project of that theme
 //   --tray           the icon instead of the window, in the sandbox if one is given (tray.h)
-//   --after <pid>    waits for that process to end before it starts: the window opening itself
-//                    again with an administrator's rights, at a page only such a window opens
+//   --after <pid>    waits for that process to end before it starts: a window started with an
+//                    administrator's rights starting itself again without them (main.cpp,
+//                    StartAgainLine), which a process given it does not do a second time
 //   call, listen     a namespace's command line instead of the window (callcli.h); only
 //                    --sandbox <dir> may come before it
 //   <file>           a theme package or a component package to import, or a plugin to install, as
@@ -45,6 +46,11 @@ struct Arguments {
 
 // The arguments after the program's own name. `out` is filled for Role::App.
 Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out);
+
+// The command line, after the program's name, that starts the settings app again with the same
+// arguments `args` (Role::App, without --after), and --after `process`: each argument as
+// CommandLineToArgvW reads it back.
+std::wstring StartAgainLine(const std::vector<std::wstring> &args, unsigned long process);
 
 // What the settings app can be asked to show: itself as it is (empty), the switch that turns
 // AnimeLogon on and off ("switch"), the lock-screen preview of the theme in use ("lock"), the Feed

@@ -1,6 +1,6 @@
 # alc
 
-The command line for developing AnimeLogon components, theme packages and plugins. It has no knowledge of
+The command line for developing AnimeLogon components and theme packages. It has no knowledge of
 the formats: every check, package, picture and preview is the work of the parser of the AnimeLogon
 installed on the computer (`parser.exe`, from [`parser/`](../parser)), so what alc accepts is what
 that AnimeLogon accepts. alc finds the parser, agrees on a protocol version with it

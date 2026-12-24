@@ -30,6 +30,9 @@ struct Result {
     animelogon::WallpaperInfo info;  // kind video; no id and no sha256, which the elevated side fills in
     bool hardware = false;  // the video was encoded by the graphics card's encoder
     bool copied = false;    // the picture was copied as it is, not encoded again
+    // Something the person should know about what was made, which did not stop it (an HDR video staged
+    // without the SDR copy this machine would need, hdrimport.h): one sentence, or empty.
+    std::wstring warning;
 };
 
 // Where the video's bytes are: a file of its own (`path`), or a stretch of a file that is already
@@ -73,19 +76,33 @@ Result Run(const Source &source, const std::wstring &outputDir, const std::wstri
 // child is `program` started with kChildSwitch (this program when `program` is empty), shares this
 // process's log and language, and ends with it. Its result is Run's, read back from what it wrote.
 // A child that crashes -- a graphics card's driver can, inside its encoder -- is followed by a second
-// child that converts on the processor only, with `progress` starting again from 0.
+// child that converts on the processor only, with `progress` starting again from 0. With `hdr`, the child
+// runs hdrimport::Import instead of Run: an HDR video is staged as one, any other converted as Run does.
 constexpr const wchar_t *kChildSwitch = L"--transcode";
 Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                 const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-                const std::wstring &program = L"");
+                const std::wstring &program = L"", bool hdr = false);
 // The child's side, given the arguments after kChildSwitch; returns its exit code.
 int RunChild(const std::vector<std::wstring> &args);
+
+// Whether Media Foundation is on this machine. Windows N without the Media Feature Pack has neither of its
+// libraries; both are loaded only when first called, and a call into either then ends the process. So whatever is
+// about to call Media Foundation asks this first, and says what Run says where it is missing.
+bool MediaFoundationPresent();
+// For the tests: from now on take it to be missing, as on such a machine, or no longer.
+void TakeMediaFoundationForAbsent(bool absent);
 
 // A short sound -- a scene's <sound> -- decoded whole to 48 kHz 16-bit stereo samples in memory, as
 // the library keeps it (animelogon/wallpaper.h CanonicalWav). Unreadable: the file holds no sound that
 // decodes. TooLong: it lasts longer than `maxSeconds`. Call with COM initialised.
 enum class SoundResult { Ok, Unreadable, TooLong };
 SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector<uint8_t> *pcm);
+
+// The sound of a video, as Run writes it beside the picture: `wavPath`, 48 kHz 16-bit stereo PCM, the
+// gaps in it filled with silence. False with an empty `error` when the video has no sound that decodes,
+// or on cancel; with `error` (for the person) when the sound could not be written whole. Call with COM
+// initialised and Media Foundation started.
+bool WriteSound(const Source &source, const std::wstring &wavPath, const std::atomic<bool> &cancel, std::wstring *error);
 
 // The graphics cards' H.264 encoders Media Foundation offers on this machine, by name, the one
 // Run uses first. Call with COM initialised and Media Foundation started.

@@ -9,6 +9,73 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.5.0
+
+Released 2026-12-24 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.0)
+
+### Installation
+
+- The setup program and AnimeLogon's programs are code-signed: when setup asks for administrator rights, Windows shows a verified publisher instead of an unknown one. Windows may still show "Windows protected your PC" for a new release that few people have downloaded yet.
+- AnimeLogon's programs no longer load other programs' files that were placed in their folder. If the program that draws the lock screen has been replaced or altered, it is not started, and Windows' own lock screen is shown. Installing AnimeLogon again repairs it.
+- Released versions install and start only plug-ins signed by AnimeLogon's maintainer. Plug-ins released before this version keep working, and can still be installed. Any other plug-in is refused when it is installed; one already installed shows only its still picture. Before installing a signed plug-in, the confirmation shows a verified publisher, and still asks you to confirm what the plug-in can do. Builds made from the source accept any plug-in, as before.
+- Setup no longer installs into a folder inside Program Files that accounts other than administrators can change, or that is a link to another location.
+- Uninstalling no longer writes through a link in another account's folders: the file that restores an account's lock screen picture at its next sign-in is written into its `%LOCALAPPDATA%\AnimeLogon` only when neither that folder nor `AppData` or `AppData\Local` is a link, and otherwise not at all. With **Also delete my themes, wallpapers and settings**, each account now removes its own AnimeLogon folder when it next signs in, rather than the uninstall emptying it; its settings are still removed at once.
+
+### Wallpapers
+
+- HDR pictures can be imported as wallpapers: a JPEG XR (`.jxr`) picture brighter than SDR white, such as an HDR screenshot from the Xbox Game Bar, keeps its highlights and is shown in HDR on displays in HDR, and brought within SDR on the others and in the settings app. A theme whose wallpaper is an HDR picture needs this version of AnimeLogon or later to be imported. HDR AVIF and HEIF pictures are imported in HDR too when the AV1 Video Extension and HEIF Image Extensions from the Microsoft Store decode them in HDR; a picture they decode only in SDR is imported in SDR, with a notice that says so.
+- HDR videos can be imported as wallpapers, by choosing or dropping one wherever a video is imported, and play in HDR on displays in HDR. AV1 and VP9 videos in HDR (PQ or HLG) are kept as they are; HEVC videos in HDR are converted to AV1 where the graphics card has an AV1 encoder, and refused with a message that says so where it does not. An HDR video must be 10-bit 4:2:0 with BT.2020 colors, have an even width and height, and have at most 120 frames a second; one that is not is refused with a message that says what to change, where earlier versions converted it to SDR. On displays in SDR, in the settings app, and on a PC whose graphics card cannot play the video, it is shown brought within SDR; on such a PC the import makes an SDR copy, which needs the AV1 Video Extension or VP9 Video Extensions from the Microsoft Store. A theme whose wallpaper is an HDR video can be exported, and needs this version of AnimeLogon or later to be imported.
+- Video wallpapers keep up to 120 frames a second, in sizes up to about 2560 × 1440; an H.264 video at 120 is now copied rather than converted. Larger SDR videos, such as 4K, are still converted to 60, as H.264 cannot carry more at that size; HDR videos can have 120 at 4K. How many frames are shown still follows **Settings > Performance > Frame rate**: with the default of 60, choose 120 or the display's refresh rate to see them all. A video imported before stays at 60 until it is imported again. An earlier version of AnimeLogon that imports a theme with such a video converts it to 60.
+- Importing an SDR video at 48 frames a second, or another uncommon rate, no longer fails.
+- The Chromium that web wallpapers run on is updated to 150.0.7871.323, with its security fixes.
+
+### Settings app
+
+- When the settings app or the Editor is started with **Run as administrator**, it starts again without administrator rights.
+- The new version button in the title bar downloads the setup program directly, from GitHub or the GitCode mirror, whichever this PC can reach. It used to open the release page, which is still under **Settings > About**.
+- The title bar can show a notice from the project, such as a link to the Steam edition once it is on sale. Closing it hides it for a time. It is not shown with **Check for updates** off.
+
+### Component data
+
+- When the page is locked, opening it in a window without administrator rights asks for an administrator's approval and then opens the page in the same window. The settings app no longer closes and opens again with administrator rights.
+
+### For creators
+
+- Scenes can have HDR highlights. `hdr` on a layer, fill, emitter or group, from 1 to 20, makes its light that many times as bright as SDR white on a display in HDR, and can move and be a setting; displays in SDR, the settings app and the still picture bring the scene's brightest to white. In the Editor it is HDR brightness, under a layer's Advanced properties. A scene that uses it is format 4, which needs this version of AnimeLogon or later to be imported; a scene without it is drawn exactly as before.
+- The documentation for making plug-ins (the `animelogon-plugins` skill and the plug-in references) has been removed. Installing and using plug-ins does not change.
+- Components have four more limits, which a normal component comes nowhere near. One `calc()`, `min()`, `max()` or `clamp()` nests at most 32 deep and holds at most 256 values; `color-mix()` nests at most 8 deep; one expression chains at most 256 operations one after another (`a + b + c + …`), and a longer one is written as shorter runs, each in parentheses: `(a + b + …) + (c + d + …)`. A component past these is refused with the line that goes past them. And working one length out takes at most 1024 steps, which only font sizes written as several `em` of the one above, level after level under a font size that is a `min()`, `max()` or `clamp()`, add up to: such a value is left out, and the property keeps what it inherits.
+
+### Fixed
+
+- A web wallpaper that kept sending sound without a pause could stop the lock screen's sound from responding.
+- The log no longer names the function of a component that a key press led to.
+- Closing a media player while AnimeLogon was reading what it played could, on rare occasions, close the settings app, or leave the lock screen without media information for a moment.
+- A component could end AnimeLogon's lock screen, leaving Windows' own: with a value nested extremely deep, with font sizes each written as several `em` of the one above, with a backdrop whose shape follows its plate's fill under a theme that has a material, or with sizes that add up to no number. The first is now refused, in the second the font size stops growing, the third is drawn, and in the fourth only that panel is not drawn.
+- A component's request for an address on the internet over `http` or `ws` is not sent when its connection turns out to lead into the local network. (Over `https` and `wss` the certificate already rules that out.)
+- In the settings app, a video wallpaper that cannot be played is shown as its still picture, and the previews of the other themes keep moving. One such video used to leave every preview in the window still until the window was opened again.
+- The pictures on the cards in **Themes** and under **Recent** in the Editor show components behind the layers that cover them, as the lock screen does. Components were drawn in front of everything on the cards of animated pictures until their layers had been drawn, again and again in a library with more than six such themes, and on the cards of projects whenever a project was opened or the Editor was closed. A card now leaves such components out until its layers are there. The card of a project saved before is corrected the next time the project is opened and closed.
+- Pointing at a card in **Themes** whose wallpaper then plays no longer makes its components disappear.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.3 or earlier, also read the upgrade notes of the versions below.
+2. **Plug-ins from anyone but AnimeLogon's maintainer stop running**: One that is already installed shows only its still picture, and it cannot be installed again. The plug-ins AnimeLogon's maintainer has released keep working without an update.
+3. **Some HDR videos are now refused**: Earlier versions converted any HDR video to SDR. One that cannot be kept in HDR is now refused, with a message that says what to change; so is one in HEVC on a PC whose graphics card has no AV1 encoder. To use such a video as before, convert it to SDR first.
+4. **Wallpapers imported before stay as they are**: Import an HDR video or picture again to have it in HDR, and a video of more than 60 frames a second to have all its frames.
+5. **Themes made in 1.5 may not import in 1.4**: Themes whose wallpaper is an HDR picture, an HDR video or a scene with HDR highlights need 1.5. When you share one, ask the other person to upgrade.
+
+### Known issues
+
+- Windows may still show "Windows protected your PC" while few people have downloaded this release. Select **More info › Run anyway**.
+- HDR videos, and videos at 120 frames a second, have been tried only on an NVIDIA graphics card.
+- Importing a video that has to be converted can, on rare occasions, stop with an error; importing it again works.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
+
 ## 1.4.0
 
 Released 2026-12-20 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.4.0)

@@ -56,7 +56,7 @@
 | `<file>.alcomp` | Imports a component package into the component library. |
 | `<file>.alplugin` | Installs a plug-in after displaying a warning. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off. Requires administrator rights. |
-| `--lock-feed`, `--unlock-feed` | Restricts the **Component data** page to administrators, or removes the restriction. Requires administrator rights. |
+| `--lock-feed`, `--unlock-feed` | Locks the **Component data** page, or removes the lock. While the page is locked, the settings app opens it only after an administrator approves. The lock applies to the page only: programs run by a signed-in user can still read and change component data through the AnimeLogon service. Requires administrator rights. |
 | `call <namespace> <action> <text>` | Calls an action of a component. See [call](#call). |
 | `listen <namespace> <event> [--once]` | Prints the events of a component. See [listen](#listen). |
 
@@ -129,7 +129,6 @@ All commands accept `--json` and `--protocol <n>`, the protocol version negotiat
 | `hello` | Prints the supported protocol versions, the AnimeLogon version and the supported formats. `formats.plugin` is present if plug-ins are supported (AnimeLogon 1.2 and later), `"lsp": true` if a language server is included. |
 | `check <path>...` | Validates components (`.xml`, folder, `component.alc` or `.alcomp`), theme packages (folder, `theme.xml` or `.altheme`) and plug-ins (folder, `plugin.xml` or `.alplugin`) by the rules of the import. Names in a folder that begin with a dot are ignored. Each diagnostic has a severity, a file and a line, and a column for syntax errors in `component.alc`. |
 | `pack <folder> <out>` | Validates a folder and packs it into an `.alcomp`, `.altheme` or `.alplugin` file. Output is reproducible: the same folder always gives the same bytes. |
-| `files <folder>` | Prints the `<files>` element of `plugin.xml`: every file in the folder except `plugin.xml`, with its size and SHA-256. |
 | `dev <folder> [--scratch <dir>] ...` | Starts a development session with a component window and a panel. See [Development sessions](#development-sessions). |
 | `shot <folder> <out.png> [--seconds <n>] [--wait <n>] ...` | Runs a session without a window for a few seconds and saves an image. If the component has `<fetch>` elements, waits up to `--wait` seconds (default 15) longer for the first request of each to finish. |
 | `lsp` | Runs a language server (Language Server Protocol) on standard input and output: diagnostics, quick fixes, completion, hover, signature help, definitions, references, renaming, formatting and document symbols. |

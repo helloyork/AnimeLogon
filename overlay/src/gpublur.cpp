@@ -76,12 +76,13 @@ bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
            SUCCEEDED(device_->CreateShaderResourceView(s->texture.Get(), nullptr, &s->srv));
 }
 
-ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins) {
+ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins,
+                                       DXGI_FORMAT format) {
     now_ = last_ = shaped_ = nullptr;
     if (!device_ || !width || !height || !(sigma > 0.0f)) return nullptr;
     const int factor = animelogon::blur::Factor(sigma);
     const UINT pictureW = width + (UINT)(margins.left + margins.right), pictureH = height + (UINT)(margins.top + margins.bottom);
-    const auto key = std::make_tuple(pictureW, pictureH, factor);
+    const auto key = std::make_tuple(pictureW, pictureH, factor, format);
     auto it = surfaces_.find(key);
     if (it == surfaces_.end()) {
         Surfaces s;
@@ -89,7 +90,7 @@ ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, con
         s.cellsH = (pictureH + factor - 1) / factor;
         // The picture as the window would show it, with what lies past it; the cells in half floats,
         // so that a smooth dark gradient spread over few cells does not come back up in bands.
-        if (!Make(&s.picture, pictureW, pictureH, DXGI_FORMAT_B8G8R8A8_UNORM) ||
+        if (!Make(&s.picture, pictureW, pictureH, format) ||
             !Make(&s.cells, s.cellsW, s.cellsH, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
             !Make(&s.across, s.cellsW, s.cellsH, DXGI_FORMAT_R16G16B16A16_FLOAT))
             return nullptr;

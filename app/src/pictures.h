@@ -137,7 +137,8 @@ public:
     // of the components alone, what they cover is cut out. But not with `only`, whose one panel is whole.
     // A wallpaper divided at its layers (parts.h) is drawn in its parts with the components between them: a scene's
     // only with `themeId`, from what the lock screen drew for the theme or else what is drawn on a thread here, and
-    // until that has come with all the components over it (Drawn). In a picture of the components alone nothing is cut
+    // until that has come whole, without the components that a layer may have to cover (Drawn); a plugin's, until the
+    // lock screen has drawn how far its layers cover it, with all of them over it. In a picture of the components alone nothing is cut
     // out for it: with `level`, only those with so many pieces under them are drawn, counted in `levels`, where the
     // caller divides the wallpaper otherwise than the theme alone does (the stage while components to add under every
     // layer are listed), else in the theme's own division.
@@ -162,7 +163,10 @@ public:
                                                           const std::vector<std::wstring> &unseen);
     // While there are any, `parts` are what Theme draws `themeId`'s wallpaper from: a project's scene, which is drawn
     // elsewhere, divided as DivisionOf says. Without pieces it is the whole of it, for the components to lie on.
-    void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) { given_ = {themeId, std::move(parts)}; }
+    void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) {
+        if (given_.second && placedParts_.from == given_.second) placedParts_ = {};
+        given_ = {themeId, std::move(parts)};
+    }
     // The wallpaper of `themeId` in the parts Theme draws it from, divided as `division` says, at the theme's
     // brightness and blur on a display of that size; null when it is not there, or not yet. With `unplaced`, those not
     // placed already are not placed here: null, and `unplaced` is what they are placed from.
@@ -261,7 +265,8 @@ private:
 
     // The wallpaper of `theme` divided as `division` says, no more than 1920 pixels wide, or no larger than it was
     // given (Show); null when it is not there, or not yet. A scene that places something by the display is drawn for
-    // a picture `shownWidth` x `shownHeight`, fitted as the theme says, as on a display of that shape.
+    // a picture `shownWidth` x `shownHeight`, fitted as the theme says, as on a display of that shape; and for one no
+    // larger than the library's cards, a scene's or a plugin's parts are about as small.
     std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
                                           UINT shownWidth = 0, UINT shownHeight = 0, const std::vector<Screen> &screens = {});
     // Whether scene `ref` places something by the display (scenegraph::PlacesByScreen), found once.
@@ -305,9 +310,14 @@ private:
     const Library &library_;
     std::unique_ptr<Drawer> drawer_;  // once a scene is to be drawn
     std::pair<std::wstring, std::shared_ptr<const Parts>> given_;
-    // The wallpapers in parts used last, and the one placed last, by everything they come from.
-    std::vector<std::pair<std::wstring, std::shared_ptr<const Parts>>> parts_;
-    std::pair<std::wstring, std::shared_ptr<const Parts>> placedParts_;
+    // The wallpapers in parts used last, by everything they come from; those of the library's cards, small; and the one
+    // placed last, with what it was placed from, which is held so that nothing else can be taken for it.
+    std::vector<std::pair<std::wstring, std::shared_ptr<const Parts>>> parts_, cards_;
+    struct {
+        std::shared_ptr<const Parts> from;
+        std::wstring key;
+        std::shared_ptr<const Parts> placed;
+    } placedParts_;
     std::map<std::wstring, std::shared_ptr<const animelogon::files::Shape>> shapes_;  // by library id; no pixels for one unreadable
     // The shapes placed last, by everything they were placed by, so that dragging a component on the theme
     // page does not have them placed and blurred again at each step.

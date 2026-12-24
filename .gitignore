@@ -6,7 +6,7 @@ CMakeUserPresets.json
 # The settings page's npm packages, which the build installs.
 /app/web/node_modules/
 
-# Media never enters this repository, except the three kinds listed at the end of this block.
+# Media never enters this repository, except the kinds listed at the end of this block.
 *.mp4
 *.mkv
 *.mov
@@ -27,6 +27,9 @@ CMakeUserPresets.json
 !/res/readme/*.png
 !/res/examples/**/*.jpg
 !/res/examples/**/*.png
+# Two six-frame HDR clips (about 17 KB together) the video decoder's test plays on the graphics card.
+!/tests/media/av1-10bit.mp4
+!/tests/media/vp9-10bit.webm
 
 # Editors and OS
 .vscode/

@@ -86,29 +86,45 @@ std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
     return field;
 }
 
+namespace {
+
+// EffectiveText; with `themed` false, without what the theme's material gives a plate that keeps no fill.
+std::wstring TextOf(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting, bool themed);
+
+}  // namespace
+
 bool FollowsTheme(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting) {
     const auto material = values.find(skin::kThemeMaterial);
     if (material == values.end() || !setting.readyMade || setting.name != L"fill" || !material::ForThemes(material->second)) return false;
     if (const auto kept = values.find(setting.id); kept != values.end() && IsValue(setting, kept->second)) return false;
     const Group *g = component.FindGroup(setting.group);
     if (!g || g->preset != Preset::Backdrop) return false;
-    if (const Setting *shape = component.FindSetting(g->id + L".shape")) return EffectiveText(component, values, *shape) == L"plate";
+    // The shape is read without the theme's material. A file may have a shape follow a plate's fill, its own or
+    // another plate's: what the shape is would then ask whether that fill follows the theme, which asks for a
+    // shape again, and so on without end. No shape is the name of a material, so nothing is lost.
+    if (const Setting *shape = component.FindSetting(g->id + L".shape")) return TextOf(component, values, *shape, false) == L"plate";
     for (const Group::Fixed &f : g->fixed) {
         if (f.field != L"shape") continue;
         const Setting *follows = f.follows.empty() ? nullptr : component.FindSetting(f.follows);
-        return (follows ? EffectiveText(component, values, *follows) : f.value) == L"plate";
+        return (follows ? TextOf(component, values, *follows, false) : f.value) == L"plate";
     }
     return false;
 }
 
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting) {
+    return TextOf(component, values, setting, true);
+}
+
+namespace {
+
+std::wstring TextOf(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting, bool themed) {
     // A chain of settings that follow one another is checked for loops when the file is read, and
     // is at most as long as there are settings.
     const Setting *at = &setting;
     for (size_t hops = 0; at && hops <= component.settings.size(); ++hops) {
         if (const auto kept = values.find(at->id); kept != values.end() && IsValue(*at, kept->second))
             return IsValue(setting, kept->second) ? kept->second : setting.fallback;
-        if (FollowsTheme(component, values, *at)) {
+        if (themed && FollowsTheme(component, values, *at)) {
             // A choice of the component's own that follows the plate's material may not have this one.
             const std::wstring &theme = values.find(skin::kThemeMaterial)->second;
             return IsValue(setting, theme) ? theme : setting.fallback;
@@ -118,6 +134,8 @@ std::wstring EffectiveText(const Component &component, const std::map<std::wstri
     }
     return setting.fallback;
 }
+
+}  // namespace
 
 bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::wstring> &values, const Group &group) {
     const Setting *s = group.toggle.empty() ? nullptr : component.FindSetting(group.toggle);

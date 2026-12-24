@@ -49,6 +49,7 @@
 
 #include "WebView2.h"
 #include "animelogon/alcprotocol.h"
+#include "animelogon/beside.h"
 #include "animelogon/clock.h"
 #include "animelogon/componentdata.h"
 #include "animelogon/lottiebake.h"
@@ -64,6 +65,7 @@
 #include "devhost.h"
 #include "devpipe.h"
 #include "json.h"
+#include "kWebView2LoaderDigest.h"
 #include "output.h"
 #include "storejson.h"
 
@@ -776,8 +778,8 @@ void App::Layout() {
 }
 
 void App::StartPanel() {
-    if (!LoadLibraryExW(L"WebView2Loader.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)) {
-        Say(L"dev: WebView2Loader.dll is not beside the program -- no panel");
+    if (std::wstring why; !beside::Load(L"WebView2Loader.dll", kWebView2LoaderDigest, &why)) {
+        Say(L"dev: no panel -- " + why);
         return;
     }
     // The panel's browser profile: large and the same for every project, so kept once for the person

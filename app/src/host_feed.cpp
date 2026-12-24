@@ -6,8 +6,10 @@
 // keeps it (feeddata.h).
 //
 // An administrator may lock the page (paths::FeedLockPath): a window without an administrator's
-// rights then opens itself again with them, at the page, through the UAC prompt. That is all the
-// lock does; nothing else in AnimeLogon looks at it.
+// rights then opens it only once an administrator approves, through the same elevated helper as
+// the window's other changes (FeedApprove). That is all the lock does: nothing else in AnimeLogon
+// looks at it, and the service's pipe, which the page writes through, takes the same writes from
+// any program of a signed-in person (componentdata.h).
 #include "host.h"
 
 #include <shellapi.h>
@@ -96,8 +98,9 @@ bool IsWebAddress(const std::wstring &url) {
 bool Host::FeedLocked() const { return GetFileAttributesW(paths::FeedLockPath().c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 // A sandbox stands for an installed AnimeLogon run by an administrator: its window opens the Feed
-// page whether or not it is locked, as its imports need nobody's approval.
-bool Host::FeedElevated() const { return !paths::Sandbox().empty() || machine::IsElevated(); }
+// page whether or not it is locked, as its imports need nobody's approval. So does a window that runs
+// elevated after all (main.cpp), and one an administrator has approved it in.
+bool Host::FeedElevated() const { return !paths::Sandbox().empty() || machine::IsElevated() || feedApproved_; }
 
 void Host::SendFeed() {
     json::Writer w;
@@ -225,29 +228,22 @@ void Host::FeedLock(bool locked) {
     SendFeed();
 }
 
-void Host::FeedOpenElevated() {
-    // An import or an export under way would be lost with this window.
+void Host::FeedApprove() {
+    // An import or an export under way holds the elevated helper, as locking the page would.
     if (RefuseWhileBusy()) return SendFeedGate(false);
-    wchar_t self[MAX_PATH * 2];
-    GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
-    const std::wstring args = L"--show feed --after " + std::to_wstring(GetCurrentProcessId());
-    SHELLEXECUTEINFOW ei{};
-    ei.cbSize = sizeof(ei);
-    ei.fMask = SEE_MASK_NOASYNC;
-    ei.hwnd = hwnd_;
-    ei.lpVerb = L"runas";
-    ei.lpFile = self;
-    ei.lpParameters = args.c_str();
-    ei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&ei)) {
-        const DWORD e = GetLastError();
-        ALOG(L"feed: the window was not opened again with an administrator's rights (%lu)", e);
-        // Cancelled at the prompt: the page stays where it was.
-        return SendFeedGate(false);
-    }
-    ALOG(L"feed: the window opens again with an administrator's rights, at the Feed page");
-    // This window goes; the new one waits for it to be gone before it comes up.
-    PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    // What an administrator approves is a command that changes nothing while the page is locked; what
+    // counts is that it ran, which only an administrator's approval lets it. With the helper already
+    // running for this window, an administrator has approved this window's changes, and may unlock
+    // the page with no prompt anyway: it asks nothing again. A helper that does not stay (a standard
+    // user typed an administrator's password) asks each time.
+    const int code = commit::RunElevated(hwnd_, L"--lock-feed");
+    ALOG(L"feed: approval to open the locked page -> %d", code);
+    // Declined, or not approved: the page stays where it was.
+    if (code != commit::kOk) return SendFeedGate(false);
+    // Approved for as long as this window is open, as a window run as an administrator was.
+    feedApproved_ = true;
+    SendEnvironment();
+    SendFeedGate(true);
 }
 
 void Host::SendFeedGate(bool opened) {
@@ -262,8 +258,8 @@ bool Host::OnFeedMessage(const std::wstring &op, const json::Value &m) {
     else if (op == L"feedSecret") FeedSecret(m);
     else if (op == L"feedLock") FeedLock(m[L"on"].Bool());
     else if (op == L"feedOpen") {
-        // Locked, and this window has not an administrator's rights: it opens itself again with them.
-        if (FeedLocked() && !FeedElevated()) FeedOpenElevated();
+        // Locked, and nobody has approved its opening in this window: an administrator is asked.
+        if (FeedLocked() && !FeedElevated()) FeedApprove();
         else SendFeedGate(true);
     } else if (op == L"feedLink") {
         // A note's link, in the person's browser. The page offers only the addresses a note holds.

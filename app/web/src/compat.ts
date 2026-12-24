@@ -32,7 +32,7 @@ export function exposeForTests() {
     L: () => getState().lib,
     T: () => getState().open,
     ENV: () => getState().env,
-    UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().noVideo }),
+    UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().unplayable.length > 0 }),
     PV: () => pv,
     FEED: () => getState().feed,
     PROJECT: () => getState().project,
@@ -63,7 +63,7 @@ export function exposeForTests() {
     // The Feed page at a component's card, as a theme's page opens it.
     openFeed: (component: string) => openFeed(component),
     // The Feed page as a window sees it with the page locked, with or without an administrator's
-    // rights: for looking at it in a sandbox, which always has them. The next environment message
+    // approval: for looking at it in a sandbox, which never needs one. The next environment message
     // from the native side puts them back.
     feedLockView: (locked: boolean, elevated: boolean) => setState({ env: { ...getState().env, feedLocked: locked, elevated } }),
     // Whether a drag of this component would move its own pixels (preview.ts).

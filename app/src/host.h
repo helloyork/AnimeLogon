@@ -441,11 +441,13 @@ private:
     // One of a component's secrets, written or emptied; the page never gets a value back.
     void FeedSecret(const json::Value &m);
     void FeedLock(bool locked);
-    // Opens this window again with an administrator's rights, at the Feed page, and closes this one;
-    // tells the page when it does not (cancelled at the prompt, or busy).
-    void FeedOpenElevated();
+    // Asks an administrator to approve opening the locked Feed page in this window, on the elevated
+    // helper's prompt; tells the page whether it may (declined, not approved, or busy: it may not).
+    void FeedApprove();
     void SendFeedGate(bool opened);
     bool FeedLocked() const;
+    // Whether this window opens the Feed page though it is locked: a sandbox's, one run elevated, or
+    // one an administrator approved it in (feedApproved_).
     bool FeedElevated() const;
     // Gives the previews (skin::UsePreviewStores) the stores in feedCache_.
     void UseFeedStores();
@@ -578,7 +580,9 @@ private:
     // AnimeLogon, with a plugin or from someone's Workshop item.
     bool ForProject(const std::wstring &theme, const steam_workshop::Records &records) const;
     void SendRecentProjects();
-    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
+    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder. Its scene is
+    // as the stage showed it last: to be called before the stage is let go of. Without such a frame, or with one that
+    // is not divided where the components lie now, the picture kept before stays.
     void KeepProjectPicture();
 
     // --- its scene on the stage (host_stage.cpp)
@@ -827,10 +831,11 @@ private:
     std::unique_ptr<updates::Check> updateCheck_;
     updates::Answer update_;
     void CheckForUpdate();
-    // What the Discover page shows without Steam (updates.h DiscoverCheck): read the first time the
-    // page asks, once a run; the store page it names is kept for "link".
+    // What discover.json says, in a version without Steam (updates.h DiscoverCheck): read with the check
+    // for a newer version, for the title bar's notice, or the first time the Discover page asks; once a run. The pages it names are kept for "link".
     std::unique_ptr<updates::DiscoverCheck> discoverCheck_;
     updates::DiscoverAnswer discover_;
+    void ReadDiscover();
     void SendDiscover();
     // What the page is to show once it can, when the icon or the other window asked: what IsShowTarget
     // takes, or in the Editor a theme's id; or nothing.
@@ -1098,6 +1103,8 @@ private:
     std::unique_ptr<steam::Client> steam_;
     // The components' stores the previews draw with (host_feed.cpp).
     feeddata::Cache feedCache_;
+    // An administrator has approved opening the locked Feed page in this window (FeedApprove).
+    bool feedApproved_ = false;
     std::map<long long, SteamRequest> steamWaiting_;
     std::wstring steamState_;                     // the last status: ok, not_running...
     bool steamItemsAsked_ = false, steamItemsAgain_ = false;

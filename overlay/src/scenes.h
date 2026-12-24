@@ -63,6 +63,9 @@ private:
         bool blocked = false;
         bool staticOnly = false;
         bool hears = false;  // the scene reads audio.* (scenegraph::ReadsSound)
+        // How far its light goes, times SDR white (scenegraph::Brightest): past 1, its frames come in half floats and
+        // are brought onto each display by the presenter.
+        double light = 1;
         unsigned frames = 0; // new frames this lock, for the log
         double from = 0.0;   // where its own time starts on the clock Tick gives: not 0 for one that came in a Turn
         // The quality, video memory and particle settings the renderer was started with.

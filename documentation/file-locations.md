@@ -16,6 +16,7 @@ and the system, except as noted.
 |---|---|
 | `C:\Program Files\AnimeLogon\` | Programs, `uninstall.exe`, third-party licenses (`licenses\`) and the examples of the Editor (`examples\`). Up to version 1.2.1, `<drive>:\AnimeLogon\` if another drive was selected; updates move the programs. |
 | `C:\Program Files\AnimeLogon\web\`, or `<drive>:\AnimeLogon\web\` | Web wallpaper runtime: `web.exe` and the Chromium Embedded Framework, about 355 MB. Readable by all app containers, as `web.exe` runs in one. |
+| `C:\Program Files\AnimeLogon\video\` | HDR video decoder: `video.exe` and the FFmpeg libraries it loads, about 3 MB. Readable by all app containers, as `video.exe` runs in one. |
 
 ## Settings
 
@@ -41,7 +42,7 @@ with AnimeLogon for built-in components.
 | File | Contents |
 |---|---|
 | `keep.data` | Data kept by the frontend script between lock screens (`keep`), separately for each placement. |
-| `secret.data` | Tokens entered on the **Component data** page, encrypted. |
+| `secret.data` | Tokens entered on the **Component data** page, encrypted. The component uses them on the lock screen of every account, so other people who use the computer can obtain them. |
 | `pictures\` | Pictures retrieved from the network, stored as `<16 hex digits>.bmp`. Deleted when no longer referenced. |
 | `store.data`, `private.data` | Data stored by the component. |
 
@@ -50,7 +51,7 @@ with AnimeLogon for built-in components.
 | Location | Contents |
 |---|---|
 | `Documents\AnimeLogon\Projects\` | Projects, one folder each, unless another location was selected. Kept when AnimeLogon is uninstalled. |
-| `%LOCALAPPDATA%\AnimeLogon\presets\` | Presets saved by the user. Deleted with the themes and settings if that is selected when uninstalling. |
+| `%LOCALAPPDATA%\AnimeLogon\presets\` | Presets saved by the user. Deleted with the themes and settings if that is selected when uninstalling, at the user's next sign-in. |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | Recently opened projects. |
 
 ## State
@@ -85,6 +86,7 @@ library shows these logs and the last crash under **Troubleshooting** in the det
 | Location | Contents |
 |---|---|
 | `%LOCALAPPDATA%\AnimeLogon\import\`, or `<drive>:\AnimeLogon\Import\` | Imports in preparation. On another drive, used for web wallpapers and theme packages, with a folder for each account that other accounts cannot open or list. Cleared by every installation. |
+| `%LOCALAPPDATA%\AnimeLogon\restore-lock-screen.ps1` | Written when AnimeLogon is uninstalled, for each account whose lock screen picture is still to be restored and, if the themes and settings are deleted, for each account that still has data of AnimeLogon. Runs once, as that account, at its next sign-in, and deletes itself first. Not written for an account whose `AppData`, `AppData\Local` or `AnimeLogon` folder is a link. |
 
 ## Development
 

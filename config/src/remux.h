@@ -2,6 +2,9 @@
 // wallpaper.mp4 of an .altheme). The transcoder keeps the two apart: video.mp4 carries only the
 // H.264 track, and audio.wav the sound as 48 kHz 16-bit stereo PCM.
 //
+// An HDR video wallpaper (wallpaper.h) goes the same way: its hdr.mp4, whose AV1 or VP9 track takes the place of
+// the H.264 one, and its audio.wav; the importer takes the sound back out and lays the picture out again.
+//
 // The MP4 written here holds that H.264 track exactly as video.mp4 has it (the same sample
 // table, and the same sample bytes in the same chunks; only where the chunks sit in the file
 // changes) and an AAC-LC track encoded from audio.wav by Media Foundation's AAC encoder. Its

@@ -9,6 +9,7 @@
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
+#include "hdrvideo.h"
 #include "looping.h"
 #include "nv12.h"
 
@@ -56,7 +57,42 @@ Shape ShapeOf(IMFMediaType *type) {
 
 }  // namespace
 
+VideoPlayer::VideoPlayer() = default;
 VideoPlayer::~VideoPlayer() { Close(); }
+
+bool VideoPlayer::OpenHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD waitMs,
+                          std::wstring *why) {
+    Close();
+    auto hdr = std::make_unique<HdrVideo>();
+    if (!hdr->Open(path, device, crossfadeSeconds, said, waitMs, why)) return false;
+    hdr_ = std::move(hdr);
+    return true;
+}
+
+bool VideoPlayer::BeginHdr(const std::wstring &path, ID3D11Device *device, double crossfadeSeconds, const Said &said, DWORD withinMs,
+                           std::wstring *why) {
+    Close();
+    auto hdr = std::make_unique<HdrVideo>();
+    if (!hdr->Begin(path, device, crossfadeSeconds, said, withinMs, why)) return false;
+    hdr_ = std::move(hdr);
+    return true;
+}
+
+VideoPlayer::Arrival VideoPlayer::Arrive() {
+    if (!hdr_) return failed() ? Arrival::Failed : Arrival::Open;
+    return hdr_->Arrive() ? Arrival::Opening : hdr_->opened() ? Arrival::Open : Arrival::Failed;
+}
+
+int VideoPlayer::width() const { return hdr_ ? hdr_->width() : displayW_; }
+int VideoPlayer::height() const { return hdr_ ? hdr_->height() : displayH_; }
+double VideoPlayer::frameSeconds() const { return hdr_ ? hdr_->frameSeconds() : frameSeconds_; }
+double VideoPlayer::durationSeconds() const { return hdr_ ? hdr_->durationSeconds() : duration_; }
+double VideoPlayer::crossfadeSeconds() const { return hdr_ ? hdr_->crossfadeSeconds() : crossfade_; }
+bool VideoPlayer::failed() const { return hdr_ ? hdr_->failed() : failed_.load(); }
+std::wstring VideoPlayer::failure() const {
+    if (hdr_) return hdr_->failure();
+    return failed() ? failure_ : std::wstring();
+}
 
 bool VideoPlayer::CreateReader(bool hardware) {
     reader_.Reset();
@@ -282,6 +318,7 @@ void VideoPlayer::SeekTo(double from) {
 }
 
 void VideoPlayer::Close() {
+    hdr_.reset();
     // The end of the loop first: its opener may still be reading its first frame.
     if (opener_.joinable()) opener_.join();
     tailReady_ = false;
@@ -433,6 +470,7 @@ void VideoPlayer::Decode() {
 }
 
 bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed, bool hold) {
+    if (hdr_) return hdr_->FrameAt(t, frame, changed, hold);
     if (!Latest(t, frame, changed, hold)) return false;
     // In an overlap, the end of the time round before shows under this one, fading out.
     frame->from = 0.0f;
@@ -464,6 +502,10 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed, bool hold) {
     if (frame->from != lastFrom_) *changed = true;
     lastFrom_ = frame->from;
     return true;
+}
+
+void VideoPlayer::SetTurns(double aSecond) {
+    if (hdr_) hdr_->SetTurns(aSecond);
 }
 
 bool VideoPlayer::Latest(double t, Frame *frame, bool *changed, bool hold) {
@@ -500,6 +542,8 @@ bool VideoPlayer::Latest(double t, Frame *frame, bool *changed, bool hold) {
     if (shown_ < 0) return false;
     const Slot &s = slots_[(size_t)shown_];
     frame->fullRange = fullRange_;
+    frame->hdr = kSdr;
+    frame->sourcePeak = 0.0f;
     frame->luma = s.lumaView.Get();
     frame->chroma = s.chromaView.Get();
     frame->uMax = (float)displayW_ / (float)allocW_;

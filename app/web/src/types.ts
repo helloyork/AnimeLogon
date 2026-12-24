@@ -23,6 +23,9 @@ export interface Environment {
   // Whether a newer version is out (app/src/updates.h): `off` when the person turned the check off;
   // with `newer`, `link` says a place sent its setup program just now, `host` which one.
   update: { state: 'off' | 'checking' | 'current' | 'newer' | 'failed'; version: string; host: string; link: boolean };
+  // The title bar's notice, while it is to show (updates.h ShowsNotice): its label by language, and how many
+  // days closing it keeps it away (0: it cannot be closed).
+  notice?: { text: Record<string, string>; closeDays: number; primary: boolean };
   scenes: boolean;     // this build takes scene wallpapers, so their import and the settings only they use are shown
   web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
   battery: boolean;    // the machine has a battery
@@ -52,7 +55,7 @@ export interface Environment {
   gpuAuto: string;
   gpuWindows: 'none' | 'power_saving' | 'high_performance';
   // The Feed page: locked by an administrator (feed/FeedPage.tsx), and whether this window may open
-  // it anyway (it has an administrator's rights, or is a sandbox's).
+  // it without asking (an administrator approved it here, it runs elevated, or it is a sandbox's).
   feedLocked: boolean;
   elevated: boolean;
 }
@@ -140,6 +143,10 @@ export interface ThemeEntry {
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
   wallpaperRef: string;
+  // The file of a video wallpaper that the page plays, in the wallpaper's folder (app/src/library.h PageVideo): an
+  // HDR video's is the SDR copy this machine made. Empty where the page shows the wallpaper as a picture: one that
+  // is no video, and an HDR video without that copy.
+  wallpaperVideo: string;
   // Bound to the plugin it was made for (app/src/library.h PluginOf): not copied or exported, its
   // wallpaper not changed, and deleting it uninstalls the plugin.
   plugin: boolean;
@@ -224,6 +231,7 @@ export interface PluginArriving {
   version: string;
   author: string;
   previous: string;
+  verified: boolean;  // signed by AnimeLogon's maintainer (common/include/animelogon/plugin.h Vouched)
 }
 
 export interface Library {
@@ -693,7 +701,8 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
+  // `video`: the file of it the page plays, as a theme's wallpaperVideo.
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; video: string; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
   fit: Fit;
   fitModified: boolean;
   focus: Focus;

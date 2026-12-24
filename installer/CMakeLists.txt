@@ -29,6 +29,8 @@ set(payload_documents
     "licenses/Yoga.txt"              "${PROJECT_SOURCE_DIR}/vendor/yoga/LICENSE"
     "licenses/liquid-glass.txt"      "${PROJECT_SOURCE_DIR}/render/shaders/liquid-glass.LICENSE.txt"
     "licenses/PublicSuffixList.txt"  "${PROJECT_SOURCE_DIR}/vendor/psl/LICENSE"
+    # FFmpeg's libraries beside video.exe come under the LGPL 2.1 (vendor/ffmpeg/README.md).
+    "licenses/FFmpeg.txt"            "${PROJECT_SOURCE_DIR}/vendor/ffmpeg/COPYING.LGPLv2.1"
     # The npm packages bundled into the settings app's page (app/web/build.mjs writes it).
     "licenses/npm.txt"               "${ANIMELOGON_NPM_NOTICES}")
 # The examples the Editor offers (app/CMakeLists.txt has the list).
@@ -134,6 +136,24 @@ if(payload_arm64_dir)
         payload_add("$<TARGET_FILE_NAME:${target}>" Program 0xAA64 "${arm64_file}" ${target})
     endforeach()
 endif()
+# video.exe and FFmpeg's libraries beside it, in video\ (video/CMakeLists.txt), which decode HDR video
+# wallpapers: programs like the rest, the same names for each machine. The libraries are taken from beside
+# this build's video.exe, where they are copied, so that what a release signs there is what is carried.
+set(payload_video_names "")
+foreach(dll IN LISTS ANIMELOGON_FFMPEG_DLLS)
+    get_filename_component(name ${dll} NAME)
+    list(APPEND payload_video_names ${name})
+endforeach()
+payload_add("video/$<TARGET_FILE_NAME:video>" Program ${payload_machine} "$<TARGET_FILE:video>" video)
+foreach(name IN LISTS payload_video_names)
+    payload_add("video/${name}" Program ${payload_machine} "$<TARGET_FILE_DIR:video>/${name}" ${name})
+endforeach()
+if(payload_arm64_dir)
+    foreach(name IN ITEMS video.exe ${payload_video_names})
+        list(APPEND payload_arm64_files "${payload_arm64_dir}/video/${name}")
+        payload_add("video/${name}" Program 0xAA64 "${payload_arm64_dir}/video/${name}" ${name})
+    endforeach()
+endif()
 # The runtime of each machine: web.exe, then the CEF files.
 foreach(machine IN LISTS payload_web_machines)
     if(machine STREQUAL payload_machine)
@@ -185,11 +205,36 @@ animelogon_add_executable(installer ADMIN WIN32 LOCALES
     LIBS ${installer_libs})
 # The resource compiler reads the programs and the packed files, which a target of their own makes
 # from them; they must be built first.
-set(payload_targets overlay launcher app scene backend fetcher frontend parser uninstaller)
+set(payload_targets overlay launcher app scene backend fetcher frontend parser uninstaller video)
 if(payload_web_machines)
     list(APPEND payload_targets web)
 endif()
 add_dependencies(installer ${payload_targets})
+# The same programs without install.exe, and the list of them, one path a line, with the ARM64
+# build's when install.exe carries those: a release signs them between building the two
+# (.github/workflows/release.yml). Only what this project compiles is listed. WebView2's loader has
+# Microsoft's signature already, and the CEF runtime's files stay as its makers ship them.
+add_custom_target(installed_programs)
+add_dependencies(installed_programs ${payload_targets})
+set(payload_own "")
+foreach(target IN LISTS payload_targets)
+    string(APPEND payload_own "$<TARGET_FILE:${target}>\n")
+    if(payload_arm64_dir AND target STREQUAL "web")
+        string(APPEND payload_own "${payload_arm64_dir}/web/$<TARGET_FILE_NAME:web>\n")
+    elseif(payload_arm64_dir AND target STREQUAL "video")
+        string(APPEND payload_own "${payload_arm64_dir}/video/$<TARGET_FILE_NAME:video>\n")
+    elseif(payload_arm64_dir)
+        string(APPEND payload_own "${payload_arm64_dir}/$<TARGET_FILE_NAME:${target}>\n")
+    endif()
+endforeach()
+# FFmpeg's libraries are built from source for this project (vendor/ffmpeg/build.ps1) and signed with its programs.
+foreach(name IN LISTS payload_video_names)
+    string(APPEND payload_own "$<TARGET_FILE_DIR:video>/${name}\n")
+    if(payload_arm64_dir)
+        string(APPEND payload_own "${payload_arm64_dir}/video/${name}\n")
+    endif()
+endforeach()
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/installed_programs.txt CONTENT "${payload_own}")
 if(payload_packed_outputs)
     add_custom_target(payload_packed DEPENDS ${payload_packed_outputs})
     add_dependencies(payload_packed ${payload_targets})
@@ -212,10 +257,8 @@ animelogon_add_executable(uninstaller ADMIN WIN32 LOCALES
 
 foreach(target installer uninstaller)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-    # Both run elevated, install.exe from wherever it was downloaded to. The DLLs they import that
-    # are not KnownDLLs (dwmapi, d2d1, DWrite, bcrypt...) come from System32 only, never from the
-    # program's own folder, where anyone could have put a file of that name beside the download
-    # (0x800 is LOAD_LIBRARY_SEARCH_SYSTEM32). What they load later is limited the same way at
-    # start-up (SetDefaultDllDirectories in install.cpp and uninstall.cpp).
-    target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+    # Both run elevated, install.exe from wherever it was downloaded to, where anyone could have put a
+    # file beside it. What they import comes from System32 only, as every program's does
+    # (cmake/AnimeLogon.cmake); what they load later is limited the same way at start-up
+    # (SetDefaultDllDirectories in install.cpp and uninstall.cpp).
 endforeach()

@@ -16,6 +16,7 @@ cbuffer Draw : register(b0) {
     float inside;                     // 1 for a mesh to draw nothing where the quad would not
     float blend;                      // how it lands on what is below it (light.hlsli)
     float pieced;                     // 1 while a piece of the scene is drawn along with it (mix_ps.hlsl)
-    float2 unused;
+    float bright;                     // how many times SDR white its white is (Brighter): 1 but on a canvas of half floats
+    float unused;
     float4 room;                      // as in effects.hlsl, for a mesh: in parts of its box
 };

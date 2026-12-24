@@ -93,6 +93,8 @@ struct Preview::State {
     struct Params {
         float scale[2]{}, offset[2]{}, uvMax[2]{};
         float dim = 0, source = 1, mix = 0, padding[3]{}, liveScale[2]{}, liveOffset[2]{};
+        float hdr = 0, sourcePeak = 0, white = 0, peak = 0;  // an HDR video frame: never here (scene videos are SDR)
+        float stillMix = 0, unused[3]{};                     // a still over the frame: never here either
     };
     void Video(ID3D11Texture2D *texture, const VideoPlayer::Frame &frame) {
         D3D11_TEXTURE2D_DESC d{}; texture->GetDesc(&d);

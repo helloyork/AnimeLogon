@@ -44,6 +44,7 @@ import {
   newGesture,
   pv,
   requestLift,
+  requestPreviewAgain,
   sceneBounds,
   setValues,
   stageFrame,
@@ -360,6 +361,9 @@ export function Canvas() {
   // until the first frame of this one; meanwhile it is hidden.
   const [framePage, setFramePage] = useState(page);
 
+  // Whether the theme's video failed to play here (media.tsx WallpaperVideo): its picture then has the wallpaper in it.
+  const unplayed = s.unplayable.includes(t.wallpaper.ref);
+
   /* --- the stage's size: the display's shape, as large as the well allows --- */
   const shape = shapeOf(t.id);
   useLayoutEffect(() => {
@@ -383,7 +387,7 @@ export function Canvas() {
     ro.observe(el);
     fit();
     return () => ro.disconnect();
-  }, [shape.width, shape.height, s.noVideo, pages.length]);
+  }, [shape.width, shape.height, unplayed, pages.length]);
   // A picture frozen for picking a colour no longer fits a stage that has moved or changed size.
   useEffect(() => cancelPick(), [stage.left, stage.top, stage.width, stage.height]);
   // Another theme, or a display of another shape, is shown whole again.
@@ -486,10 +490,14 @@ export function Canvas() {
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   };
-  // A video that would not play: the picture is asked for again, with the wallpaper in it.
+  // A video that would not play, or a wallpaper put in its place: the picture is asked for again, with the wallpaper
+  // in it or without (preview.ts stageMoves). Not when the stage first comes up, which asks for its own.
+  const wasUnplayed = useRef(unplayed);
   useEffect(() => {
-    if (s.noVideo) pv.asked = '';
-  }, [s.noVideo]);
+    if (wasUnplayed.current === unplayed) return;
+    wasUnplayed.current = unplayed;
+    requestPreviewAgain();
+  }, [unplayed]);
 
   const k = pv.width ? stage.width / pv.width : 0;
   // The size the stage's picture is drawn at: as large as the stage is shown, but once zoomed past its
@@ -1246,7 +1254,7 @@ export function Canvas() {
   const divided = !scene && pv.pieces + pv.shownPieces > 0 && { static: true };
   const frame = scene || divided;
   useEffect(() => () => stageFrame(false), [t.id, !!frame]);
-  const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
+  const video = wallpaper.kind === 'video' && !!wallpaper.video && pv.shownLayer && !scene && !signIn;
   // The still under the sketch of the sign-in screen, as large as the stage, through shared memory (media.tsx).
   const signInStill = useFetched(signIn ? lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`) : '');
   const m = screenOf(t.id);
@@ -1366,7 +1374,7 @@ export function Canvas() {
                     onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>
               )}
-              {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
+              {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} file={wallpaper.video} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
               {Array.from({ length: frame ? MOST_PIECES + 1 : 1 }, (_, level) => (
                 <Fragment key={level}>
                   {level <= pv.shownPieces && !covering(level) && componentsAt(level)}

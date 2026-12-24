@@ -448,7 +448,7 @@ std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
 std::wstring Host::Said() const {
     if (!s_) return {};
     const ipc::Block &b = *s_->block;
-    return std::wstring(b.error, wcsnlen_s(b.error, std::size(b.error)));
+    return ChildText(b.error, std::size(b.error));
 }
 
 Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
@@ -459,7 +459,7 @@ Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
     if (s_->child.Arriving()) return Failure::None;
     const ipc::Block &b = *s_->block;
     auto said = [&](const std::wstring &fallback) {
-        const std::wstring error(b.error, wcsnlen_s(b.error, std::size(b.error)));
+        const std::wstring error = ChildText(b.error, std::size(b.error));
         return error.empty() ? fallback : error;
     };
     const sandbox::JobEvents events = s_->child.Events();

@@ -11,16 +11,17 @@ import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
 import { DiscoverElsewhere } from './steam/DiscoverElsewhere';
 import { DiscoverPage } from './steam/DiscoverPage';
+import { inLanguage } from './steam/language';
 import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { EDITOR, send } from './native';
 import { askPresets, takeDroppedPresets } from './editor/ownpresets';
-import { t, type Key } from './i18n';
-import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
+import { currentLang, t, type Key } from './i18n';
+import { closeNotice, goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, IconButton, Progress } from './ui/controls';
-import { Settings20Regular } from '@fluentui/react-icons';
+import { Dismiss12Regular, Settings20Regular } from '@fluentui/react-icons';
 import { UacShield } from './icons';
 
 // Something on the page failed to draw: say so and offer to start the page again, rather than
@@ -72,7 +73,7 @@ function PageButton({ tab, name }: { tab: Tab; name: Key }) {
   const s = useStore();
   return (
     <button type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
-      {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
+      {/* Locked by an administrator, the Feed page opens only once an administrator approves. */}
       {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
       {t(name)}
     </button>
@@ -104,13 +105,25 @@ function AppBar() {
       )}
       <div className="bar-end">
         <BusyBar />
-        {/* A newer version is out: its release page, where a check found it answering just now; with
-            no such place, the settings' About, which says so. */}
+        {/* A newer version is out: its setup program, downloaded in the browser from where the check
+            found it answering just now; with no such place, the settings' About, which says so. */}
         {!s.setup && s.env.update.state === 'newer' && (
           <Button size="sm" variant="primary" className="update"
-            onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
+            onClick={() => (s.env.update.link ? openLink('update') : setTab('settings'))}>
             {t('update.available', { version: s.env.update.version })}
           </Button>
+        )}
+        {/* What discover.json has the title bar say, such as that the Steam edition is out: the native side
+            decides when it shows (app/src/updates.h). */}
+        {!s.setup && s.env.notice && (
+          <div className="bar-notice">
+            <Button size="sm" variant={s.env.notice.primary ? 'primary' : 'secondary'} onClick={() => openLink('notice')}>
+              <span className="ellipsis">{inLanguage(s.env.notice.text, currentLang())}</span>
+            </Button>
+            {s.env.notice.closeDays > 0 && (
+              <IconButton size="sm" label={t(s.env.notice.closeDays === 1 ? 'notice.close_today' : 'notice.close')} icon={<Dismiss12Regular />} onClick={closeNotice} />
+            )}
+          </div>
         )}
         {!s.setup && (
           <nav className="nav" aria-label={t('nav.discover')}><PageButton tab="discover" name="nav.discover" /></nav>

@@ -1,6 +1,7 @@
 #include "animelogon/others.h"
 
 #include <windows.h>
+#include <sddl.h>
 #include <shlobj.h>
 #include <taskschd.h>
 #include <tlhelp32.h>
@@ -10,6 +11,7 @@
 
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
@@ -105,7 +107,21 @@ std::wstring ProgramDir() {
 
 std::wstring DataDir() { return KnownFolder(FOLDERID_ProgramData, L"C:\\ProgramData") + L"\\" + kFolder; }
 std::wstring MarkerPath() { return DataDir() + L"\\disabled"; }
-bool MarkerPresent() { return GetFileAttributesW(MarkerPath().c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// The marker counts when its name is in the directory itself: neither a directory that is a link
+// nor what a link named like the marker leads to is looked at (GetFileAttributesW describes a link,
+// not its target, as the program's own check sees it too).
+bool MarkerPresent() {
+    HANDLE d = CreateFileW(DataDir().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (d == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION fi{};
+    const bool plain = GetFileInformationByHandle(d, &fi) && (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                       !(fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    const bool present = plain && GetFileAttributesW(MarkerPath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    CloseHandle(d);
+    return present;
+}
 
 std::wstring Name() {
     std::wstring name = ReadString(kUninstallKey, L"DisplayName");
@@ -113,13 +129,46 @@ std::wstring Name() {
     return name;
 }
 
+// The permissions the program's own installer gives its data folder: SYSTEM's and administrators',
+// every account may read it and add to it, and what an account adds is that account's.
+constexpr const wchar_t *kDataDirSddl =
+    L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;GA;;;CO)(A;OICI;0x1200a9;;;BU)(A;CI;0x116;;;BU)";
+
 // The file whose presence means "switched off" to every part of it. Its text is for whoever finds it.
+// Written by an administrator into %ProgramData%\ShittimLogon, whoever owns that folder: the program's
+// older versions let it be made by the account that first ran its settings app, which then owns it and
+// has full control of it. What matters is that nothing is written through a link. The folder is opened
+// once by its path and refused if it is a link (a junction, a symbolic link) or not a directory, and held
+// without sharing delete, so that its name keeps naming it; the marker is made new relative to that
+// handle, never following a link (secure::CreateFileIn), so that nothing placed there beforehand -- a
+// link, a second name of another file -- is opened or written through: such an entry under the marker's
+// name counts as switched off, as it does for the program. A missing folder is made as its installer
+// makes it.
 DWORD WriteMarker() {
     if (MarkerPresent()) return ERROR_SUCCESS;
-    CreateDirectoryW(DataDir().c_str(), nullptr);
-    HANDLE h = CreateFileW(MarkerPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    const std::wstring dir = DataDir();
+    std::wstring why;
+    HANDLE held = secure::OpenPlainDirectory(dir, &why);
+    if (held == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kDataDirSddl, SDDL_REVISION_1, &sd, nullptr)) {
+            SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+            CreateDirectoryW(dir.c_str(), &sa);
+            LocalFree(sd);
+        }
+        held = secure::OpenPlainDirectory(dir, &why);
+    }
+    if (held == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        ALOG(L"others: %s %s -- the marker is not written there", dir.c_str(), why.c_str());
+        return e == ERROR_SUCCESS ? ERROR_ACCESS_DENIED : e;
+    }
+    HANDLE h = secure::CreateFileIn(held, L"disabled");
+    const DWORD opened = h == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    CloseHandle(held);
+    // Something under the marker's name appeared meanwhile: the program counts that as switched off.
+    if (opened == ERROR_FILE_EXISTS) return ERROR_SUCCESS;
+    if (h == INVALID_HANDLE_VALUE) return opened;
     SYSTEMTIME st{};
     GetLocalTime(&st);
     const std::string text = ToUtf8(Format(

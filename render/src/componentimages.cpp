@@ -159,6 +159,7 @@ public:
             }
     }
     void Clear(UINT x, UINT y, UINT w, UINT h) {
+        if (x >= width_) return;  // nothing of it is on the canvas
         for (UINT row = y; row < std::min(y + h, height_); ++row)
             std::memset(&pixels_[((size_t)row * width_ + x) * 4], 0, (size_t)(std::min(x + w, width_) - std::min(x, width_)) * 4);
     }
@@ -283,7 +284,10 @@ bool DecodeGif(const std::vector<uint8_t> &bytes, std::vector<image::Picture> *f
         ComPtr<IWICMetadataQueryReader> meta;
         ComPtr<IWICFormatConverter> converter;
         UINT fw = 0, fh = 0;
-        if (FAILED(decoder->GetFrame(i, &frame)) || FAILED(frame->GetSize(&fw, &fh)) || FAILED(wic->CreateFormatConverter(&converter)) ||
+        // A frame says its own size, apart from the canvas's: one past what a canvas may be is refused before
+        // its pixels are asked for, which would otherwise be as many as the file says.
+        if (FAILED(decoder->GetFrame(i, &frame)) || FAILED(frame->GetSize(&fw, &fh)) || !fw || !fh || fw > kMaxCanvasSide ||
+            fh > kMaxCanvasSide || FAILED(wic->CreateFormatConverter(&converter)) ||
             FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
                                          WICBitmapPaletteTypeCustom)))
             return false;

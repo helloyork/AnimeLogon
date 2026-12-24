@@ -7,6 +7,7 @@
 #include "pipemessage.h"
 #include "animelogon/alc.h"
 #include "animelogon/live.h"
+#include "animelogon/liveoutput.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -68,15 +69,18 @@ std::vector<unsigned char> SidOf(HANDLE token) {
     return {bytes, bytes + length};
 }
 
-// The pictures kept for the lock screen (livepicture.h), and the notifications, calendar and focus
-// (sessiondata.h), whichever session's: they go with live.ini. `coversOnly`: only the covers of what
-// plays, which go when settings.ini's `media` is turned off while the rest stays.
+// The pictures kept for the lock screen (livepicture.h), the notifications, calendar and focus
+// (sessiondata.h) and the default output (liveoutput.h), whichever session's: they go with live.ini.
+// `coversOnly`: only the covers of what plays, which go when settings.ini's `media` is turned off while
+// the rest stays.
 bool DeletePictures(bool coversOnly = false) {
     bool any = false;
     for (const std::wstring &file : live::PictureFiles())
         if (!coversOnly || file.find(L"\\live-cover-") != std::wstring::npos) any = DeleteFileW(file.c_str()) || any;
-    if (!coversOnly)
+    if (!coversOnly) {
         for (const std::wstring &file : sessiondata::Files()) any = DeleteFileW(file.c_str()) || any;
+        for (const std::wstring &file : live::OutputFiles()) any = DeleteFileW(file.c_str()) || any;
+    }
     return any;
 }
 
@@ -309,9 +313,27 @@ void LiveData::WriteSession(const std::string &message, DWORD session) {
     if (e != ERROR_SUCCESS) ALOG(L"live: cannot keep the notifications, calendar and focus (%lu)", e);
 }
 
+void LiveData::WriteOutput(const std::string &message, DWORD session) {
+    live::Output output;
+    std::wstring why;
+    if (!live::ParseOutput(message, &output, &why)) {
+        ALOG(L"live: the default output was refused -- %s", why.c_str());
+        return;
+    }
+    // What the lock screen's own sound plays on, whatever settings.ini's `media` says.
+    std::lock_guard<std::mutex> hold(lock_);
+    if (allowed_ != session) return;  // the console has changed hands since
+    output.session = session;
+    const std::string bytes = live::SerializeOutput(output, true);
+    const DWORD e = secure::WriteBytes(live::OutputPath(session), bytes.data(), bytes.size(), secure::kPrivateFileSddl);
+    if (e != ERROR_SUCCESS) ALOG(L"live: cannot keep the default output (%lu)", e);
+    else ALOG(L"live: kept the default output from the agent: %s", output.device.empty() ? L"none" : output.device.c_str());
+}
+
 void LiveData::Write(const std::string &message, DWORD session) {
     if (live::IsPictureMessage(message)) return WritePicture(message, session);
     if (sessiondata::IsMessage(message)) return WriteSession(message, session);
+    if (live::IsOutputMessage(message)) return WriteOutput(message, session);
     live::Live l;
     std::wstring why;
     if (!live::Parse(message, &l, &why)) {
