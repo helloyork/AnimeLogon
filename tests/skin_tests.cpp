@@ -44,6 +44,21 @@ TEST(XmlElementsAndAttributes) {
     CHECK(root.line == 2 && root.children[0].line == 3);
 }
 
+// Whatever a character reference may write is read back from what Write makes of it; the rest is refused at once.
+TEST(XmlWhatAReferenceWritesIsReadBack) {
+    for (const char *text : {"<a x=\"&#127;\"/>", "<a x=\"&#x7F;\"/>", "<a x=\"&#65534;\"/>", "<a x=\"&#xFFFF;\"/>", "<a x=\"&#1;\"/>"})
+        CHECK(!ParsesXml(text));
+    int lost = 0, taken = 0;
+    for (unsigned long code = 0; code <= 0x10FFFF; code = code == 0x10400 ? 0x10FF00 : code + 1) {
+        const std::string text = "<a x=\".&#" + std::to_string(code) + ";.\"/>";
+        xml::Element root, again;
+        if (!xml::Parse(text, &root, nullptr)) continue;
+        ++taken;
+        if (!xml::Parse(xml::Write(root), &again, nullptr) || !again.Find(L"x") || *again.Find(L"x") != *root.Find(L"x")) ++lost;
+    }
+    CHECK(taken > 60000 && lost == 0);
+}
+
 TEST(XmlRefusesWhatSkinsDoNotUse) {
     std::wstring error;
     CHECK(!ParsesXml("<!DOCTYPE a [<!ENTITY e \"x\">]><a/>"));
