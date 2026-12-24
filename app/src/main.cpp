@@ -175,10 +175,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
 
     // What imports that were cut short left behind goes, aside, while the window comes up. Only the settings window does
     // this, of which there is one, and not while the Editor is open: it may have been for days, over an import directory
-    // of its own. A sandbox is left as it is.
+    // of its own. A sandbox is left as it is, and a window with administrator rights (one is started without them where
+    // it can be, above) removes nothing from a place that programs without them can change. Closing the window waits for
+    // the sweep, which looks at `closing` before each directory: for one directory at most, whose removal is not cut
+    // short, as nothing may run on once this function returns.
     std::atomic<bool> closing{false};
     std::thread sweep;
-    if (!a.editor && !a.sandbox) {
+    if (!a.editor && !a.sandbox && !machine::IsElevated()) {
         const HANDLE editor = OpenMutexW(SYNCHRONIZE, FALSE, (name + L".Editor").c_str());
         const bool open = editor || GetLastError() != ERROR_FILE_NOT_FOUND;
         if (editor) CloseHandle(editor);

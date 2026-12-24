@@ -19,7 +19,8 @@ std::vector<std::wstring> Bases();
 // Removes, directly under each of `bases`, every directory that has a name as NewImportDir gives one, is no link, was
 // made by the account this runs as, and was last written to more than kHours ago; and says in the log how many. A
 // program that is still at work may hold one that long (the Editor's preview of a web wallpaper): whoever calls this
-// makes sure that no other window of AnimeLogon is open. `stop` is looked at before each. Returns how many were removed.
+// makes sure that no other window of AnimeLogon is open. `stop` is looked at before each
+// directory, not within one: whoever sets it waits for one directory at most, however large. Returns how many were removed.
 size_t Remove(const std::vector<std::wstring> &bases, const std::atomic<bool> &stop);
 
 }  // namespace leftimports
