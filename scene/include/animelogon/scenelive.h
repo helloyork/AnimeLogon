@@ -39,7 +39,7 @@ public:
     // waiting for it, which on a busy PC can take a second and more. Until it is there Update and PatchMask
     // are kept for it as ever, Frame gives none and ProcessId is 0; one that cannot be made is Failed.
     bool Open(const scenedraft::State &state, const scenedraft::Source &pixels, int width, int height, std::wstring *why,
-              RenderQuality quality = RenderQuality::High, bool aside = false);
+              RenderQuality quality = RenderQuality::High, bool aside = false, bool *refused = nullptr);
     // Its process is still being made (Open with `aside`).
     bool Arriving() const;
     // Shows `state` from the next frame on. Only what differs from the last state travels, and only

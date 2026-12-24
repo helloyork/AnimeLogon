@@ -512,7 +512,12 @@ TEST(LiveSceneHasRoomToChangeEverythingAtItsLargest) {
     Live live;
     LiveFrame f;
     std::wstring why;
-    CHECK(!live.Open(state(0, count + 1), draft.source, 2560, 1440, &why) && why.find(L"video memory") != std::wstring::npos);
+    // One too many is refused, and those after it are not read.
+    int read = 0;
+    bool refused_ = false;
+    const sd::Source counted = [&](const std::wstring &name) { return ++read, draft.source(name); };
+    CHECK(!live.Open(state(0, count + 4), counted, 2560, 1440, &why, RenderQuality::High, false, &refused_) && why.find(L"video memory") != std::wstring::npos);
+    CHECK(read == count + 1 && refused_);
     if (!live.Open(state(0, count), draft.source, 2560, 1440, &why) || !Current(&live, &f)) { CHECK(false); return; }
     const DWORD pid = live.ProcessId();
     for (int turn = 1; turn <= 8; ++turn) {

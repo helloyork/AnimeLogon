@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <new>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
@@ -171,6 +173,22 @@ void LiveStage::Lost(const std::wstring &why) {
     ++failures_;
 }
 
+void LiveStage::Refused(const std::wstring &why) {
+    ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
+    problem_ = why;
+    own_ = true;
+    if (!live_) retry_ = ~0ull;
+}
+
+bool LiveStage::Give(std::wstring *why) {
+    try {
+        return live_->Update(*scene_, Reading(), why);
+    } catch (const std::bad_alloc &) {
+        *why = L"there is not the memory to read it";
+        return false;
+    }
+}
+
 bool LiveStage::Open(int width, int height, RenderQuality quality) {
     LetGo(&live_);
     Abandon();
@@ -194,7 +212,14 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
     const auto make = [opening, read, width, height, quality] {
         auto live = std::make_unique<scene::Live>();
         std::wstring why;
-        if (!live->Open(*opening->state, read, width, height, &why, quality)) live.reset();
+        bool refused = false;
+        try {
+            if (!live->Open(*opening->state, read, width, height, &why, quality, false, &refused)) live.reset();
+        } catch (const std::bad_alloc &) {
+            live.reset();
+            why = L"there is not the memory to read it";
+            refused = true;
+        }
         std::unique_lock<std::mutex> hold(opening->mutex);
         // Let go of while it was made: it goes here, as it would have on a thread of its own.
         if (opening->abandoned) {
@@ -204,6 +229,7 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
         }
         opening->live = std::move(live);
         opening->why = std::move(why);
+        opening->refused = refused;
         opening->done = true;
     };
     opening_ = opening;
@@ -219,16 +245,20 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
 bool LiveStage::Adopt() {
     std::unique_ptr<scene::Live> made;
     std::wstring why;
+    bool refused = false;
     {
         std::lock_guard<std::mutex> hold(opening_->mutex);
         if (!opening_->done) return false;
+        refused = opening_->refused;
         made = std::move(opening_->live);
         why = std::move(opening_->why);
     }
     const sd::StateRef state = opening_->state;
     opening_.reset();
     if (!made) {
-        Lost(why);
+        // Another scene may have come since.
+        if (!refused) Lost(why);
+        else if (scene_ == state || *scene_ == *state) Refused(why);
         return false;
     }
     live_ = std::move(made);
@@ -238,15 +268,13 @@ bool LiveStage::Adopt() {
     Began(*state);
     // What was edited while it was made goes to it now, as an edit to a renderer that runs does.
     if (scene_ != state && !(*scene_ == *state)) {
-        if (live_->Update(*scene_, Reading(), &why)) {
+        if (Give(&why)) {
             Began(*scene_);
         } else if (live_->Failed(nullptr)) {
             Lost(why);
             return false;
         } else {
-            ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
-            problem_ = why;
-            own_ = true;
+            Refused(why);
         }
     }
     // A stroke under way goes on where it was.
@@ -266,21 +294,25 @@ void LiveStage::Abandon() {
     LetGo(&made);
 }
 
-void LiveStage::Show(const sd::StateRef &scene, const sd::Source &pixels) {
+void LiveStage::Show(const sd::StateRef &scene, const sd::Source &pixels, bool tooMuch) {
     scene_ = scene;
     pixels_ = pixels;
+    if (std::exchange(tooMuch_, tooMuch) && !tooMuch) given_ = nullptr, problem_.clear(), own_ = false;
+    if (tooMuch) {
+        if (live_ || opening_) Rest();
+        if (problem_.empty()) Refused(L"its pictures take more video memory than a scene may");
+        return;
+    }
     if (scene_ == given_ || (given_ && *scene_ == *given_)) return;
     given_ = scene_;
     // Another scene may be one that can be drawn.
     if (!live_) retry_ = 0;
     if (!live_) return;
     std::wstring why;
-    if (live_->Update(*scene_, Reading(), &why)) return Began(*scene_);
+    if (Give(&why)) return Began(*scene_);
     if (live_->Failed(nullptr)) return Lost(why);
     // Not one the renderer can show: the picture stays, until a scene comes that it can.
-    ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
-    problem_ = why;
-    own_ = true;
+    Refused(why);
 }
 
 void LiveStage::Paint(const std::wstring &asset, const sd::PixelsRef &pixels, const RECT &area) {
@@ -327,7 +359,7 @@ std::optional<double> LiveStage::InputDrawn(const std::wstring &name, double smo
 std::shared_ptr<const plugin::Layers> LiveStage::Frame(int width, int height, const scene::Inputs &given, bool running, RenderQuality quality, bool *fresh) {
     *fresh = false;
     const std::shared_ptr<const plugin::Layers> last = Last();
-    if (!scene_) return last;
+    if (!scene_ || tooMuch_) return last;
     const bool other = width != width_ || height != height_ || quality != quality_;
     // One being made at another size is of no more use; one of this size is shown once it is there.
     if (opening_ && other) Abandon();
@@ -488,6 +520,8 @@ void LiveStage::Rest() {
     LetGo(&live_);
     Abandon();
     shown_.clear();
+    // What was refused is tried once more when it is looked at again.
+    if (retry_ == ~0ull) retry_ = 0;
 }
 
 void LiveStage::Stop() {

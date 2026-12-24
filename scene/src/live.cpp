@@ -430,7 +430,8 @@ Live::Live() = default;
 Live::~Live() = default;
 
 bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int height, std::wstring *why, RenderQuality quality,
-                bool aside) {
+                bool aside, bool *refused) {
+    if (refused) *refused = false;
     s_.reset();
     auto s = std::make_unique<State>();
     if (!Device(&s->device, why)) return false;
@@ -447,6 +448,7 @@ bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int
     s->progress = Awake();
     s_ = std::move(s);
     if (Update(state, pixels, why)) return true;
+    if (refused) *refused = !Failed(nullptr);
     s_.reset();
     return false;
 }
@@ -464,6 +466,12 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
     // waits to be, and only then in the draft.
     auto next = std::make_unique<State::Next>();
     uint64_t bytes = 0;
+    // Counted as each is found, so that no more are read of a scene that has too many.
+    const auto fits = [&](int width, int height, sd::Format format) {
+        bytes += sd::VideoBytes(width, height, format);
+        return bytes <= sd::kMaxVideoBytes ||
+               Fail(why, Format(L"the scene's pictures take %llu MB of video memory or more, and may take %llu MB", bytes >> 20, sd::kMaxVideoBytes >> 20));
+    };
     std::map<std::wstring, sd::PixelsRef> asked;
     const auto get = [&](const std::wstring &asset, const std::wstring &name, sd::Format format, sd::PixelsRef *out) {
         sd::PixelsRef &ref = asked[name];
@@ -506,14 +514,14 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
             if (next->pictures.count(name)) continue;
             if (const auto held = s.pictures.find(name); held != s.pictures.end() && !held->second.texture.doubted) {
                 next->pictures[name] = nullptr;
-                bytes += sd::VideoBytes(held->second.texture.width, held->second.texture.height, sd::Format::Color);
+                if (!fits(held->second.texture.width, held->second.texture.height, sd::Format::Color)) return false;
                 continue;
             }
             sd::PixelsRef ref;
             if (s.next)
                 if (const auto waiting = s.next->pictures.find(name); waiting != s.next->pictures.end()) ref = waiting->second;
             if (!ref && !get(a.id, name, sd::Format::Color, &ref)) return false;
-            bytes += sd::VideoBytes(ref->width, ref->height, ref->format);
+            if (!fits(ref->width, ref->height, ref->format)) return false;
             next->pictures[name] = std::move(ref);
         } else {
             State::MaskPixels &m = next->masks[a.id];
@@ -523,12 +531,10 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
                     m.pixels = waiting->second.pixels;
             if (const auto held = s.masks.find(a.id); !m.pixels && held != s.masks.end() && held->second.name == name) m.pixels = held->second.pixels;
             if (!m.pixels && !get(a.id, name, sd::Format::Mask, &m.pixels)) return false;
-            bytes += sd::VideoBytes(m.pixels->width, m.pixels->height, m.pixels->format);
+            if (!fits(m.pixels->width, m.pixels->height, m.pixels->format)) return false;
         }
     }
     if (!scenegraph::CheckRigs(document, rigs, why)) return false;
-    if (bytes > sd::kMaxVideoBytes)
-        return Fail(why, Format(L"the scene's pictures take %llu MB of video memory, more than %llu MB", bytes >> 20, sd::kMaxVideoBytes >> 20));
     next->document = state.document;
     next->revision = ++s.revision;
     s.next = std::move(next);

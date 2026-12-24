@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <map>
+#include <new>
 #include <random>
 
 #include "animelogon/placement.h"
@@ -653,6 +655,75 @@ TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
 }
 
 // The stage itself, in the sandbox: an edit, a stroke, undo; another size; a renderer that ends.
+// A project whose files say that its pictures take more than they may opens and can be made smaller, and is not drawn:
+// none of them is read, whatever they say.
+TEST(LiveStageLeavesASceneThatIsTooMuch) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    for (const wchar_t *edit : {LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-1","width":64,"height":36,"fill":0})",
+                             LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-2","width":65,"height":36,"fill":0})",
+                             LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-3","width":66,"height":36,"fill":0})"})
+        CHECK(page.Edit(edit));
+    CHECK(!page.projects.TooMuch());
+    const std::wstring dir = page.projects.folder()->dir();
+    const std::map<std::wstring, std::wstring> named = page.projects.now().animation->scene.pixels;
+    CHECK(named.size() == 4);
+    page.Close();
+    for (const auto &[asset, name] : named) {
+        WIN32_FIND_DATAW found{};
+        const HANDLE h = FindFirstFileW((dir + L"\\pixels\\" + name + L"*").c_str(), &found);
+        CHECK(h != INVALID_HANDLE_VALUE);
+        FindClose(h);
+        const std::wstring path = dir + L"\\pixels\\" + found.cFileName;
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(path, &bytes, 1 << 26) && bytes.size() > 24);
+        const uint32_t huge[] = {0, 8192, 8192};
+        std::copy_n((const uint8_t *)huge, sizeof(huge), bytes.begin() + 8);
+        CHECK(scratch::WriteFileBytes(path, bytes.data(), bytes.size()));
+    }
+    CHECK(page.Open(dir) && page.projects.TooMuch());
+    app::LiveStage stage;
+    int read = 0;
+    const sd::Source pixels = [&](const std::wstring &) -> sd::PixelsRef { return ++read, nullptr; };
+    bool fresh = false, own = false;
+    for (int i = 0; i < 3; ++i) {
+        stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
+        CHECK(!stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh) && !stage.Running());
+    }
+    CHECK(!stage.Problem(&own).empty() && own && read == 0);
+    CHECK(page.Edit(LR"({"do":"remove","ids":["fill-3"]})") && !page.projects.TooMuch());
+    stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
+    CHECK(stage.Problem(&own).empty());
+}
+
+// One there is not the memory to read is a scene that cannot be drawn, and is not tried again until it is another.
+TEST(LiveStageTriesNoSceneAgainThatDoesNotFit) {
+    ComPtr<ID3D11Device> device;
+    if (!scene::Device(&device, nullptr)) return;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    app::LiveStage stage;
+    std::atomic<int> read = 0;
+    const sd::Source pixels = [&](const std::wstring &) -> sd::PixelsRef { ++read; throw std::bad_alloc(); };
+    bool fresh = false, own = false;
+    const auto frames = [&](ULONGLONG ms) {
+        for (const ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end && stage.Problem(&own).empty(); Sleep(5)) {
+            stage.Show(app::project::SceneOf(page.projects.now().animation), pixels);
+            stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
+        }
+    };
+    frames(40000);
+    CHECK(!stage.Problem(&own).empty() && own && read == 1);
+    for (int i = 0; i < 300; ++i) {
+        stage.Show(app::project::SceneOf(page.projects.now().animation), pixels);
+        stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
+        Sleep(5);
+    }
+    CHECK(read == 1 && !stage.Running());
+}
+
 TEST(LiveStageShowsWhatIsEdited) {
     ComPtr<ID3D11Device> device;
     ComPtr<IDXGIDevice> dxgi;

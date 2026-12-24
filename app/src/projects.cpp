@@ -782,6 +782,16 @@ bool Projects::TooMuch(const project::Animation &next) const {
     return all > scenedraft::kMaxVideoBytes && (!now || all > bytes(*now));
 }
 
+bool Projects::TooMuch() const {
+    if (!open_ || !open_->now.animation) return false;
+    if (open_->weighed.first != open_->now.animation) {
+        uint64_t all = 0;
+        for (const auto &[asset, name] : open_->now.animation->scene.pixels) all += open_->folder->VideoBytes(name);
+        open_->weighed = {open_->now.animation, all > scenedraft::kMaxVideoBytes};
+    }
+    return open_->weighed.second;
+}
+
 bool Projects::Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const {
     const auto [it, unknown] = open_->reaches.try_emplace({pixels, part}, true);
     const scenedraft::PixelsRef mask = unknown ? open_->folder->Get(pixels) : nullptr;

@@ -190,6 +190,9 @@ public:
     // The project for the page: an object, or null. During a drag what its theme would be is said as it was
     // before, since finding that out reads the whole scene again at every step.
     void Write(json::Writer &w, bool dragging = false) const;
+    // Whether the pictures and masks of the project's scene take more than they may, by their headers alone. No edit makes
+    // such a scene (scenedraft::kMaxVideoBytes), but one may be opened: it can still be made smaller, and is not drawn.
+    bool TooMuch() const;
     // Whether components of `shown`, the project's theme as it is seen, are only in the project's folder, or show files that
     // are: another theme that was given them would have nothing to draw. What is nowhere is not counted.
     bool OnlyHere(const animelogon::theme::Theme &shown) const;
@@ -233,6 +236,7 @@ private:
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
             int gesture = 0;
         } stroke;
+        std::pair<project::AnimationRef, bool> weighed;  // what TooMuch last said, and of which scene
         std::optional<projectbuild::AsScene> asScene;  // as the page was last told
         // For `now`: what its picture's layers are, and the stores as the library sees them.
         std::vector<sceneedit::Top> layers;
