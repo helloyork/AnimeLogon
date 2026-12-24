@@ -554,11 +554,12 @@ void Host::ProjectDone() {
     // A project closed meanwhile, or another opened, is opened once more to say what it was built as.
     if (ok && op == L"projectBuild") {
         std::unique_ptr<project::Folder> closed;
+        std::wstring link;
         project::Folder *folder = projects_.id() == projectTaken_->info.id ? projects_.folder() : nullptr;
         if (!folder) {
             const std::wstring dir = projectTaken_->folder->dir();
             projectTaken_->folder.reset();
-            closed = project::Folder::Open(dir);
+            closed = project::Folder::Open(dir, &link);
             folder = closed.get();
         }
         projectbuild::Window window;
@@ -568,7 +569,7 @@ void Host::ProjectDone() {
         std::wstring theme, old;  // `old`: the theme it takes the place of
         const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme, &old) : projectbuild::Outcome::Failed;
         ok = outcome == projectbuild::Outcome::Done;
-        if (outcome == projectbuild::Outcome::Failed) why = i18n::Tr("msg.write_failed");
+        if (outcome == projectbuild::Outcome::Failed) why = link.empty() ? i18n::Tr("msg.write_failed") : i18n::Tr("project.refused.link", {{L"name", link}});
         if (ok) {
             // The Workshop item the theme was published as is the new one's, as when a theme is renamed. So is
             // the project's own, published while the library had no theme of it.

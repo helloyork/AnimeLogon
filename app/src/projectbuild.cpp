@@ -357,7 +357,8 @@ scenedraft::State Shown(const project::Folder &folder, const project::Animation 
 
 std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Moment &moment, Settings settings) {
     auto s = std::make_unique<Snapshot>();
-    s->folder = project::Folder::Open(folder.dir());
+    // A link that came to be there meanwhile is said when what it stands for is packed (OwnStore).
+    s->folder = project::Folder::OpenAsItIs(folder.dir());
     if (!s->folder) return nullptr;
     s->info = folder.info();
     s->moment = moment;

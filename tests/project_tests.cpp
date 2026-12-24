@@ -1527,6 +1527,45 @@ static std::map<std::wstring, std::string> Whole(const std::wstring &dir) {
     return all;
 }
 
+// A project with a link in its folder is not opened, whatever the link is, and nothing is made there or taken away.
+TEST(ProjectWithALinkInItsFolderIsNotOpened) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir(), away = box.dir + L"\\away";
+    page.Close();
+    CHECK(paths::CreateDirectories(away) && scratch::WriteFileBytes(away + L"\\" + std::wstring(64, L'd'), "keep", 4) && DeleteFileW((dir + L"\\lock").c_str()));
+    const auto elsewhere = Whole(away);
+    const std::wstring wallpaper = fs::directory_iterator(dir + L"\\wallpapers")->path().filename().wstring();
+    CHECK(paths::CreateDirectories(dir + L"\\pixels") && paths::CreateDirectories(dir + L"\\wallpapers\\" + wallpaper + L"\\more"));
+    for (const std::wstring &name : {std::wstring(L"pixels"), std::wstring(L"files"), std::wstring(L"components"), std::wstring(L"new"), std::wstring(L"lock"), std::wstring(L"state.new"),
+                                     L"pixels\\" + std::wstring(64, L'a'), L"wallpapers\\" + wallpaper + L"\\more\\in"}) {
+        const std::wstring path = dir + L"\\" + name, aside = box.dir + L"\\aside";
+        const bool there = MoveFileW(path.c_str(), aside.c_str()) != 0;
+        CHECK(MakeJunction(path, away));
+        const auto before = Whole(dir);
+        page.why.clear();
+        CHECK(!page.Open(dir) && page.why.find(L"「" + name + L"」") != std::wstring::npos);
+        page.why.clear();
+        CHECK(!page.projects.Rename(dir, L"Other", &page.why) && page.why.find(L"「" + name + L"」") != std::wstring::npos);
+        page.Close();
+        CHECK(Whole(dir) == before && Whole(away) == elsewhere);
+        // The lists still say what it is: that only reads.
+        project::Info info;
+        CHECK(project::ReadInfo(dir, &info) && info.name == L"Harbour");
+        CHECK(RemoveDirectoryW(path.c_str()) && (!there || MoveFileW(aside.c_str(), path.c_str())));
+    }
+    // What is the person's own there may be one, and so may the folder.
+    CHECK(MakeJunction(dir + L"\\my notes", away) && MakeJunction(box.dir + L"\\link", dir));
+    CHECK(page.Open(box.dir + L"\\link") && page.Clock(L"3"));
+    page.Close();
+    CHECK(Whole(away) == elsewhere && page.Open(dir));
+    page.Close();
+    // A folder that is no project is said to be none.
+    page.why.clear();
+    CHECK(paths::CreateDirectories(box.dir + L"\\none") && MakeJunction(box.dir + L"\\none\\files", away) && !page.Open(box.dir + L"\\none") && page.why.find(L"files") == std::wstring::npos);
+}
+
 // Nothing in a project's folder is written or deleted through a link that comes to be there while it is open: what the
 // link leads to stays as it was.
 TEST(ProjectWritesAndDeletesNothingThroughAFolderThatIsALink) {

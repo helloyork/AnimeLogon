@@ -261,7 +261,11 @@ std::set<std::wstring> Named(const Moment &moment);
 class Folder {
 public:
     // Null when `dir` is no project this program reads. One another program has open is not writable().
-    static std::unique_ptr<Folder> Open(const std::wstring &dir);
+    // Nor is one with a link -- a symbolic link or a junction -- among what this program has in it: `link` (optional)
+    // receives its path in the folder, and is empty for every other reason. The folder itself may be one, or be under one.
+    static std::unique_ptr<Folder> Open(const std::wstring &dir, std::wstring *link = nullptr);
+    // The same without looking for links, to read what is already open here (projectbuild::Take).
+    static std::unique_ptr<Folder> OpenAsItIs(const std::wstring &dir, std::wstring *link = nullptr);
     // An empty folder for a new project: it is one once its state, then its Info have been written. `dir`
     // is made, and must be empty or not be there. Null when it cannot be.
     static std::unique_ptr<Folder> New(const std::wstring &dir);
@@ -325,6 +329,7 @@ private:
     std::wstring dir_;
     HANDLE lock_ = INVALID_HANDLE_VALUE;
     bool writable_ = false;
+    bool linked_ = false;  // Take found the lock to be a link
     bool infoWritten_ = false, stateWritten_ = false;  // the files are there, and say info_ and state_
     Info info_;
     Moment state_;

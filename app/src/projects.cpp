@@ -37,6 +37,11 @@ bool RefuseMemory(std::wstring *why) {
     return false;
 }
 
+// Why project::Folder::Open opened nothing: `link` as it said.
+bool RefuseLink(const std::wstring &link, std::wstring *why) {
+    *why = link.empty() ? i18n::Tr("project.refused.none") : i18n::Tr("project.refused.link", {{L"name", link}});
+    return false;
+}
 bool Refuse(const char *key, std::wstring *why) {
     *why = i18n::Tr(key);
     return false;
@@ -398,8 +403,9 @@ bool Reads(const project::Moment &m, std::wstring *why) {
 
 bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     if (open_ && SamePath(open_->folder->dir(), dir)) return true;
-    std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
-    if (!f) return Refuse("project.refused.none", why);
+    std::wstring link;
+    std::unique_ptr<project::Folder> f = project::Folder::Open(dir, &link);
+    if (!f) return RefuseLink(link, why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
     if (std::wstring unread; !Reads(f->state(), &unread)) {
         ALOG(L"project: %s is not one this version reads: %s", dir.c_str(), unread.c_str());
@@ -578,8 +584,9 @@ bool Projects::Rename(const std::wstring &name, std::wstring *why) {
 
 bool Projects::Rename(const std::wstring &dir, const std::wstring &name, std::wstring *why) {
     if (open_ && SameFolder(open_->folder->dir(), dir)) return Rename(name, why);
-    const std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
-    if (!f) return Refuse("project.refused.none", why);
+    std::wstring link;
+    const std::unique_ptr<project::Folder> f = project::Folder::Open(dir, &link);
+    if (!f) return RefuseLink(link, why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
     project::Info info = f->info();
     info.name = project::CleanName(name);

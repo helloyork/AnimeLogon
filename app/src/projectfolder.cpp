@@ -221,6 +221,42 @@ bool IsLink(HANDLE h) {
            IsReparseTagNameSurrogate(tag.ReparseTag);
 }
 
+bool IsLink(const std::wstring &path) {
+    const HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool link = IsLink(h);
+    CloseHandle(h);
+    return link;
+}
+
+// The first link among what the program has in a project's folder, however deep, by its path there; empty for none.
+// Anything else in the folder is the person's. A folder is listed once, whatever number of files is in it.
+std::wstring LinkIn(const std::wstring &dir) {
+    for (const wchar_t *name : {L"project.ini", L"project.ini.new", L"state", L"state.new", L"lock", L"picture.png", L"picture.png.new", L"new"})
+        if (IsLink(dir + L"\\" + name)) return name;
+    std::vector<std::wstring> folders{L"pixels", L"files", L"wallpapers", L"components"};
+    for (const std::wstring &name : folders)
+        if (IsLink(dir + L"\\" + name)) return name;
+    while (!folders.empty()) {
+        const std::wstring at = std::move(folders.back());
+        folders.pop_back();
+        WIN32_FIND_DATAW found{};
+        const HANDLE h = FindFirstFileExW((dir + L"\\" + at + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        std::wstring link;
+        do {
+            if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+            const std::wstring path = at + L"\\" + found.cFileName;
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) link = path;
+            else if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) folders.push_back(path);
+        } while (link.empty() && FindNextFileW(h, &found));
+        FindClose(h);
+        if (!link.empty()) return link;
+    }
+    return L"";
+}
+
 // One of the folders in a project's folder, for as long as something in it is written or deleted: false when it is a link,
 // or not there. While this lasts nobody can put a link in its place either, as nobody can rename it or take it away.
 class Held {
@@ -625,6 +661,7 @@ bool Folder::Take(const std::wstring &dir) {
     BY_HANDLE_FILE_INFORMATION i{};
     if (lock_ != INVALID_HANDLE_VALUE && (IsLink(lock_) || !GetFileInformationByHandle(lock_, &i) || i.nNumberOfLinks > 1)) {
         ALOG(L"project: %s\\lock is a link", dir.c_str());
+        linked_ = true;
         return false;
     }
     // Waits while another window removes something, which takes moments.
@@ -633,10 +670,29 @@ bool Folder::Take(const std::wstring &dir) {
     return true;
 }
 
-std::unique_ptr<Folder> Folder::Open(const std::wstring &dir) {
+std::unique_ptr<Folder> Folder::Open(const std::wstring &dir, std::wstring *link) {
+    if (link) link->clear();
+    Info info;
+    // Of a folder that is no project nothing more is looked at. Before anything is made in it, the lock among it.
+    const bool named = IsLink(dir + L"\\project.ini");
+    if (!named && !ReadInfo(dir, &info)) return nullptr;
+    if (const std::wstring found = named ? L"project.ini" : LinkIn(dir); !found.empty()) {
+        ALOG(L"project: %s is not opened: %s in it is a link", dir.c_str(), found.c_str());
+        if (link) *link = found;
+        return nullptr;
+    }
+    return OpenAsItIs(dir, link);
+}
+
+std::unique_ptr<Folder> Folder::OpenAsItIs(const std::wstring &dir, std::wstring *link) {
     std::unique_ptr<Folder> f(new Folder);
     // What it says is read once it is held, so that nothing it names is removed meanwhile.
-    if (!ReadInfo(dir, &f->info_) || !f->Take(dir) || !ReadInfo(dir, &f->info_) || !ReadState(dir, &f->state_)) return nullptr;
+    if (!ReadInfo(dir, &f->info_)) return nullptr;
+    if (!f->Take(dir)) {
+        if (link && f->linked_) *link = L"lock";
+        return nullptr;
+    }
+    if (!ReadInfo(dir, &f->info_) || !ReadState(dir, &f->state_)) return nullptr;
     f->infoWritten_ = f->stateWritten_ = true;
     return f;
 }

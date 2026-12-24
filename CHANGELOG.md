@@ -25,6 +25,7 @@ Changes merged into the develop branch for the next release.
 - Applying a project's components to other themes is refused, with a message, when the project contains components or files that are not installed. Before, those themes showed no components on the lock screen.
 - A project whose pictures and masks take more than 1024 MB of video memory can be opened and made smaller; its wallpaper is not shown in the Editor until they fit.
 - Exporting, building or publishing a project is refused when one of its files is a link to a file elsewhere, and the message names it. An exported theme is read back before it replaces an existing file, so exporting takes longer.
+- The Editor no longer opens a project whose folder contains a symbolic link or a junction among the project's own files and folders, for example a `pixels` folder kept on another drive; the message names it. Move the files back into the project folder, or keep the whole project folder on the other drive. The project folder itself can still be a link.
 
 ## 1.5.0
 
