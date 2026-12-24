@@ -208,7 +208,7 @@ these entries, with these lowercase names, and nothing else:
 | `theme.xml` | required, at most 64 KB |
 | `wallpaper.mp4`, `.hdr.mp4`, `.png`, `.jpg`, `.webp`, `.jxr`, `.alweb` or `.alscene` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)), `wallpaper.alscene` a scene's ([below](#scene-wallpapers-wallpaperalscene)). |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
-| `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
+| `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB. With the pictures and sounds decoded, one component is at most 512 MB and 1024 files, and all of a package's together at most 1 GB: a picture decodes to four bytes a pixel, every frame of an animated one counted. AnimeLogon 1.5.0 and earlier have no limit for all of them together. |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music ref>` names, at most 256 MB; none otherwise |
 | `music/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each file `theme.xml`'s `<music>` names as a `<sound>`, and no others; up to 32, each at most 256 MB |
 | `greeting/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each sound `theme.xml`'s `<greeting>` names, and no others; up to 16, each at most 32 MB and 30 seconds. AnimeLogon decodes each when the package is imported and keeps it in its own library, as it keeps a sound the person adds to a greeting. |

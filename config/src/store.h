@@ -82,6 +82,8 @@
 
 #include "animelogon/settings.h"
 
+#include "format2limits.h"
+
 
 namespace store {
 
@@ -199,6 +201,7 @@ struct PackageResult {
 // normalised bytes are the same (or another file of the same package's are); everything else
 // gets a new id. The theme's refs are rewritten to the ids, then the new components, the new
 // wallpaper and the theme are written in that order; a failure removes all of them again.
-int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result = nullptr);
+// Its format 2 components may come to `limits`, each and together; only tests give limits of their own.
+int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result = nullptr, const format2::Limits &limits = {});
 
 }  // namespace store

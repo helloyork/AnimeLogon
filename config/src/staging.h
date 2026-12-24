@@ -17,6 +17,8 @@
 #include "animelogon/image.h"
 #include "animelogon/theme.h"
 
+#include "format2limits.h"
+
 // animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
 namespace animelogon {
 struct Picture;
@@ -120,9 +122,11 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- each
 // layer's shape (layers/<name>.png), which theme.xml's layers must name, is decoded as Shape decodes one
 // and staged in dir\layers\<name>\, and theme.xml is written afresh, named `name` (cut as Media cuts it)
-// when one is given (a Steam Workshop item's title), otherwise as the package names it.
+// when one is given (a Steam Workshop item's title), otherwise as the package names it. A package whose format 2
+// components come to more than `limits` allow, each or together, is refused before the file that would be too much is
+// written; only tests give limits of their own.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
-               const Progress &progress, const std::wstring &name = L"");
+               const Progress &progress, const std::wstring &name = L"", const format2::Limits &limits = {});
 
 // The theme a plugin comes with (plugin.h, theme/), staged as Package stages a theme package's --
 // dir\theme.xml in package form, dir\components\..., dir\fonts\<id>\ -- for the settings app to commit
@@ -160,8 +164,10 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused
 // when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
 // under dir\lib\. `replacing` is the installed component it is to take the place of, if any, whose
-// namespace it may keep. Needs COM on the calling thread.
-Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"");
+// namespace it may keep. One that comes to more than `limits` allow is refused as Package refuses it. Needs COM on
+// the calling thread.
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"",
+                 const format2::Limits &limits = {});
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with

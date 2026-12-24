@@ -14,6 +14,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcmanifest.h"
 #include "animelogon/files.h"
+#include "animelogon/i18n.h"
 #include "animelogon/image.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
@@ -118,4 +119,141 @@ TEST(ThemeNamedWithASlashComesInWithItsSounds) {
             CHECK(files::Parse(scratch::ReadText(store::In(t, files::InfoPath(made.musicIds[0])), files::kMaxInfoBytes), &f) &&
                   f.name == (several ? L"Back  Black" : L"ACDC"));
     }
+}
+
+namespace {
+
+// Every byte in the files under `dir`, and how many files there are.
+uint64_t Held(const std::wstring &dir, size_t *files = nullptr) {
+    uint64_t total = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) total += Held(dir + L"\\" + name, files);
+        else {
+            total += ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+            if (files) ++*files;
+        }
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return total;
+}
+
+// A picture of one colour, `side` pixels each way: hundreds of bytes, and four for each pixel once decoded.
+std::vector<uint8_t> Flat(int side, uint8_t shade) {
+    std::vector<uint8_t> pixels((size_t)side * side * 4, shade), png;
+    for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+    CHECK(image::EncodePng(side, side, pixels.data(), pixels.size(), &png, nullptr));
+    return png;
+}
+
+// The archive of a component named `name` with `pictures` of them.
+std::vector<uint8_t> Alcomp(const std::string &name, int pictures, int side = 256) {
+    const std::string text = "<meta format=\"2\" name=\"" + name + "\"/>\n<div><span>1</span></div>\n";
+    alc::Component c;
+    std::wstring why;
+    CHECK(alc::Parse(text, &c, &why));
+    const std::vector<uint8_t> png = Flat(side, (uint8_t)name.size());
+    std::vector<package::Item> items{{"component.alc", L"", Bytes(text)}, {"manifest.json", L"", Bytes(alc::PackageManifest(c, text))}};
+    for (int i = 0; i < pictures; ++i) items.push_back({"assets/p" + std::to_string(i) + ".png", L"", png});
+    std::vector<uint8_t> zip;
+    CHECK(package::WriteToMemory(items, &zip, &why));
+    return zip;
+}
+
+bool Put(const std::wstring &path, const std::vector<uint8_t> &bytes) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+    CloseHandle(h);
+    return ok;
+}
+
+// A theme package in `file` that places each of `components`, named components/<its key>.alcomp.
+void Pack(const std::wstring &file, const std::vector<std::pair<std::string, std::vector<uint8_t>>> &components) {
+    theme::Theme t;
+    t.name = L"Many";
+    t.wallpaper = L"none";
+    std::vector<package::Item> items;
+    for (const auto &[name, zip] : components) {
+        const std::string entry = "components/" + name + ".alcomp";
+        t.components.push_back({FromUtf8(name), FromUtf8(entry), true, {}});
+        items.push_back({entry, L"", zip});
+    }
+    items.insert(items.begin(), {"theme.xml", L"", Bytes(theme::Normalize(t))});
+    std::wstring why;
+    CHECK(package::Write(items, file, &why));
+    if (!why.empty()) std::printf("  %s\n", ToUtf8(why).c_str());
+}
+
+}  // namespace
+
+// What a component comes to is counted as it is decoded: at its limit it is taken, and past it nothing more is written.
+TEST(ComponentIsStagedNoLargerThanItMayBe) {
+    CHECK(format2::Limits{}.files == 1024 && format2::Limits{}.bytes == 512ull << 20 && format2::Limits{}.package == 1ull << 30);
+    const Com com;
+    const Scratch s;
+    const std::wstring file = s.dir + L"\\flat.alcomp", whole = s.Import();
+    const std::vector<uint8_t> zip = Alcomp("Flat", 10);
+    CHECK(Put(file, zip));
+    CHECK(staging::Component(file, whole).ok);
+    size_t files = 0;
+    const uint64_t all = Held(whole, &files), one = 54 + 256 * 256 * 4;
+    CHECK(files == 21 && all > 10 * one);
+    format2::Limits limits;
+    limits.bytes = all;
+    limits.files = files - 1;  // component.alc is not among them
+    CHECK(staging::Component(file, s.Import(), L"", limits).ok);
+
+    limits.bytes = all - 1;
+    std::wstring dir = s.Import();
+    staging::Result r = staging::Component(file, dir, L"", limits);
+    CHECK(!r.ok && r.error == i18n::Tr("component.error.decoded_size", {{L"max", L"2 MB"}}));
+    CHECK(Held(dir) < limits.bytes && Held(dir) + one + zip.size() > limits.bytes);
+
+    limits.bytes = one * 4;
+    dir = s.Import();
+    CHECK(!staging::Component(file, dir, L"", limits).ok);
+    std::printf("  an archive of %zu bytes that decodes to %llu: %llu written before it was refused at %llu\n", zip.size(), all, Held(dir), limits.bytes);
+    CHECK(Held(dir) <= limits.bytes && Held(dir) + one + zip.size() > limits.bytes);
+
+    limits = {};
+    limits.files = 7;
+    dir = s.Import();
+    r = staging::Component(file, dir, L"", limits);
+    files = 0;
+    Held(dir, &files);
+    CHECK(!r.ok && r.error == i18n::Tr("component.error.decoded_files", {{L"n", L"7"}}) && files == 7);
+}
+
+// All of a package's components together have a limit too, on the side that stages them and again on the elevated one.
+TEST(PackageComponentsAreHeldToATotal) {
+    const Com com;
+    const Scratch s;
+    const std::atomic<bool> cancel{false};
+    const std::wstring file = s.dir + L"\\many.altheme";
+    Pack(file, {{"a", Alcomp("A", 3)}, {"b", Alcomp("Bb", 3)}, {"c", Alcomp("Ccc", 3)}});
+    const std::wstring whole = s.Import();
+    CHECK(staging::Package(file, whole, cancel, nullptr).ok);
+    const uint64_t all = Held(whole + L"\\components"), each = Held(whole + L"\\components\\a");
+    format2::Limits limits;
+    limits.package = all;
+    CHECK(staging::Package(file, s.Import(), cancel, nullptr, L"", limits).ok);
+    const scratch::PlainTarget t(s.dir + L"\\data");
+    limits.package = all - 1;
+    std::wstring dir = s.Import();
+    const staging::Result r = staging::Package(file, dir, cancel, nullptr, L"", limits);
+    CHECK(!r.ok && r.error == i18n::Tr("package.error.decoded_size", {{L"max", L"2 MB"}}));
+    CHECK(Held(dir) <= limits.package && !Exists(dir + L"\\components\\c\\component.alc") && !Exists(dir + L"\\theme.xml"));
+    // Staged all the same, by a program that does not count.
+    CHECK(store::CommitPackage(t, whole, nullptr, limits) == commit::kFailed && Held(t.Root()) == 0);
+    limits.package = each - 1;  // the first alone
+    CHECK(store::CommitPackage(t, whole, nullptr, limits) == commit::kFailed && Held(t.Root()) == 0);
+    limits.package = all;
+    store::PackageResult made;
+    CHECK(store::CommitPackage(t, whole, &made, limits) == commit::kOk && made.components.size() == 3);
 }

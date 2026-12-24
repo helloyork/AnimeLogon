@@ -488,6 +488,8 @@
   "complib.trouble.none": "无崩溃记录",
   "component.error.archive": "此文件不是有效的组件包（.alcomp）。",
   "component.error.compressed": "此组件包已压缩。.alcomp 必须是未压缩（存储）的 zip 文件，可使用 parser pack 重新打包。",
+  "component.error.decoded_files": "此组件的图片和声音解码后，组件包含的文件超过 {n} 个。",
+  "component.error.decoded_size": "此组件的图片和声音解码后，组件超过 {max}。",
   "component.error.file": "无法读取组件中的文件 {name}，或该文件过大。",
   "component.error.files": "此组件包含的文件超过 {n} 个。",
   "component.error.manifest": "组件包中的 manifest.json 与组件的内容不符。",
@@ -1728,6 +1730,7 @@
 
   "package.error.component": "主题包中的组件 {name} 有误：{why}",
   "package.error.compressed": "此主题包已压缩，无法导入。.altheme 必须是未压缩（存储）的 zip 文件。请在 7-Zip 中选择 zip 格式、压缩等级“仅存储”重新打包，或在命令提示符中运行 tar -c --format zip --options zip:compression=store -f 主题.altheme，并在其后附上包内的文件名。",
+  "package.error.decoded_size": "主题中组件的图片和声音解码后，各组件合计超过 {max}。",
   "package.error.font": "主题包中的字体文件 {name} 无法使用：字体文件无效，或内容与文件名中的哈希不符。",
   "package.error.file_too_large": "包内的文件 {name} 超过 {max}，无法导入。",
   "package.error.picture_file": "无法读取主题包中的图片文件 {name}。",

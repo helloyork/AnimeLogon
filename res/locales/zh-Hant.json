@@ -488,6 +488,8 @@
   "complib.trouble.none": "沒有當機記錄",
   "component.error.archive": "此檔案不是有效的元件套件（.alcomp）。",
   "component.error.compressed": "此元件套件已壓縮。.alcomp 必須是未壓縮（儲存）的 zip 檔案，可使用 parser pack 重新封裝。",
+  "component.error.decoded_files": "此元件的圖片和聲音解碼後，元件包含的檔案超過 {n} 個。",
+  "component.error.decoded_size": "此元件的圖片和聲音解碼後，元件超過 {max}。",
   "component.error.file": "無法讀取元件中的檔案 {name}，或該檔案過大。",
   "component.error.files": "此元件包含的檔案超過 {n} 個。",
   "component.error.manifest": "元件套件中的 manifest.json 與元件的內容不符。",
@@ -1728,6 +1730,7 @@
 
   "package.error.component": "主題套件中的元件 {name} 有誤：{why}",
   "package.error.compressed": "此主題套件已壓縮，無法匯入。.altheme 必須是未壓縮（儲存）的 zip 檔案。請在 7-Zip 中選擇 zip 格式、壓縮等級「僅儲存」重新封裝，或在命令提示字元中執行 tar -c --format zip --options zip:compression=store -f 主題.altheme，並在其後附上套件內的檔案名稱。",
+  "package.error.decoded_size": "主題中元件的圖片和聲音解碼後，各元件合計超過 {max}。",
   "package.error.font": "主題套件中的字型檔案 {name} 無法使用：字型檔案無效，或內容與檔名中的雜湊不符。",
   "package.error.file_too_large": "套件內的檔案 {name} 超過 {max}，無法匯入。",
   "package.error.picture_file": "無法讀取主題套件中的圖片檔案 {name}。",

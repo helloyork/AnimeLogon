@@ -488,6 +488,8 @@
   "complib.trouble.none": "No crashes recorded",
   "component.error.archive": "This file isn't a valid component package (.alcomp).",
   "component.error.compressed": "This component package is compressed. An .alcomp file must be an uncompressed (stored) zip file; repack it with parser pack.",
+  "component.error.decoded_files": "With its pictures and sounds decoded, the component has more than {n} files.",
+  "component.error.decoded_size": "With its pictures and sounds decoded, the component is larger than {max}.",
   "component.error.file": "The component's file {name} can't be read, or it's too large.",
   "component.error.files": "The component has more than {n} files.",
   "component.error.manifest": "The package's manifest.json doesn't match the component.",
@@ -1728,6 +1730,7 @@
 
   "package.error.component": "The package's component {name} is invalid: {why}",
   "package.error.compressed": "This theme package is compressed and can't be imported. An .altheme file must be an uncompressed (stored) zip file. Repack it in 7-Zip as a zip with the compression level “Store”, or run tar -c --format zip --options zip:compression=store -f theme.altheme followed by the package's files in Command Prompt.",
+  "package.error.decoded_size": "With their pictures and sounds decoded, the theme's components are larger than {max} in total.",
   "package.error.font": "The package's font file {name} can't be used: it isn't a font file that can be used, or its contents don't match the hash in its name.",
   "package.error.file_too_large": "The file {name} in the package is larger than {max} and can't be imported.",
   "package.error.picture_file": "The package's picture file {name} couldn't be read.",

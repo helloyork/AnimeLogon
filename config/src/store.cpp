@@ -520,9 +520,6 @@ struct StagedFormat2 {
     std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;  // relative, with '\\'
 };
 
-constexpr size_t kMaxFormat2Files = 1024;
-constexpr uint64_t kMaxFormat2Bytes = 512ull * 1024 * 1024;
-
 // Whether `rel` (under assets\, images\, sounds\ or lib\, '\\' between names) may be there, and how
 // many bytes it may have.
 bool Format2File(const std::wstring &rel, size_t *limit) {
@@ -553,7 +550,15 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
     }
 }
 
-bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why) {
+// Why a component being read is more than `size` allows (format2limits.h).
+bool TooMuch(const format2::Size &size, std::wstring *why) {
+    return Fail(why, size.over() == format2::Over::Files   ? L"the component has too many files"
+                     : size.over() == format2::Over::Bytes ? L"the component is too large"
+                                                           : L"the package's components are too large together");
+}
+
+// `size` counts it as it is read, and it is read no further than `size` allows.
+bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why, format2::Size *size) {
     std::vector<std::wstring> dirs;
     for (const wchar_t *d : {L"assets", L"images", L"sounds", L"lib"})
         if (Exists(dir + L"\\" + d)) dirs.push_back(d);
@@ -595,11 +600,11 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
     std::wstring reason;
     if (!alc::Parse(std::string_view((const char *)out->alc.data(), out->alc.size()), &parsed, &reason, imports))
         return Fail(why, L"component.alc " + reason);
-    uint64_t total = out->alc.size();
+    if (!size->AddAlc(out->alc.size())) return TooMuch(*size, why);
     for (auto &[name, bytes] : imported) {
         if (std::find(parsed.imports.begin(), parsed.imports.end(), name) == parsed.imports.end())
             return Fail(why, name + L" should not be there: component.alc does not import it");
-        total += bytes.size();
+        if (!size->AddFile(bytes.size())) return TooMuch(*size, why);
         out->files.emplace_back(name, std::move(bytes));
     }
     std::vector<std::wstring> pending(dirs.begin(), dirs.end());
@@ -620,13 +625,12 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
                 if (child.size() > 200) ok = Fail(why, child + L" is too deep");
                 else pending.push_back(child);
             } else if (!Format2File(child, &limit)) ok = Fail(why, child + L" should not be there");
-            else if (out->files.size() >= kMaxFormat2Files) ok = Fail(why, L"the component has too many files");
             else {
                 std::vector<uint8_t> bytes;
                 Handle h = OpenSource(dir + L"\\" + child, why);
                 int w = 0, ht = 0;
                 if (!h || !secure::ReadHandleBytes(h.get(), &bytes, limit)) ok = Fail(why, child + L" is unreadable or too large");
-                else if ((total += bytes.size()) > kMaxFormat2Bytes) ok = Fail(why, L"the component is too large");
+                else if (!size->AddFile(bytes.size())) ok = TooMuch(*size, why);
                 else if (child.size() > 7 && child.compare(child.size() - 7, 7, L".frames") == 0) {
                     std::vector<int> delays;
                     if (!alc::ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
@@ -1820,7 +1824,8 @@ int CommitComponent(const Target &t, const std::wstring &id, const std::wstring 
     if (!t.Ready(&why)) return Refused(L"component: data directory", why);
     if (Exists(dir + L"\\component.alc")) {
         StagedFormat2 c;
-        if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
+        format2::Size size;
+        if (!ReadStagedFormat2(dir, &c, &why, &size)) return Refused(L"component: refused", why);
         if (!WriteFormat2(t, In(t, ComponentDir(id)), c, &why)) return Refused(L"component", why);
         return commit::kOk;
     }
@@ -1857,7 +1862,8 @@ int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring 
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"component: data directory", why);
     StagedFormat2 c;
-    if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
+    format2::Size size;
+    if (!ReadStagedFormat2(dir, &c, &why, &size)) return Refused(L"component: refused", why);
     const std::wstring target = In(t, ComponentDir(id)), incoming = target + L".new", outgoing = target + L".old";
     if (!Exists(target)) return Refused(L"component", id + L" is not installed");
     // Moves `names` from one folder to another; those moved are put back when one cannot be. What is being
@@ -1939,7 +1945,7 @@ int RemoveTheme(const Target &t, const std::wstring &id) {
     return commit::kOk;
 }
 
-int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result) {
+int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result, const format2::Limits &limits) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"package: data directory", why);
@@ -2068,11 +2074,14 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     for (const std::wstring &name : componentFiles)
         if (!ReadStagedComponent(dir + L"\\" + kComponentsDirName + L"\\" + name, &staged[L"components/" + name].key, &why))
             return Refused(L"package: refused", why);
+    uint64_t held = 0;  // of the format 2 components, all in memory together until they are written
     for (const std::wstring &name : format2Dirs) {
+        format2::Size size(limits, held);
         Staged &s = staged[L"components/" + name + L".alcomp"];
         s.format2 = true;
-        if (!ReadStagedFormat2(dir + L"\\" + kComponentsDirName + L"\\" + name, &s.files, &why))
+        if (!ReadStagedFormat2(dir + L"\\" + kComponentsDirName + L"\\" + name, &s.files, &why, &size))
             return Refused(L"package: refused", L"components\\" + name + L": " + why);
+        held += size.bytes();
         if ((s.key = KeyOf(s.files)).empty()) return Refused(L"package: refused", L"components\\" + name + L" could not be hashed");
     }
 

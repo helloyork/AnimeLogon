@@ -10,6 +10,7 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 Changes merged into the develop branch for the next release.
 
 - A theme with a slash in its name, such as “AC/DC”, can now be imported from a theme package that brings its own music. So can one whose music or greeting sounds have names with a slash.
+- The format 2 components in one theme package can come to at most 1 GB in total once their pictures and sounds are decoded. A package with more, like a component of more than 512 MB, is refused with a message that says so as soon as the limit is reached.
 
 ## 1.5.0
 
