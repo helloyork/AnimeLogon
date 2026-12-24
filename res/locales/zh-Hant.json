@@ -487,6 +487,7 @@
   "complib.trouble.logs": "檢視記錄",
   "complib.trouble.none": "沒有當機記錄",
   "component.error.archive": "此檔案不是有效的元件套件（.alcomp）。",
+  "component.error.capabilities": "無法確認元件的權限。",
   "component.error.compressed": "此元件套件已壓縮。.alcomp 必須是未壓縮（儲存）的 zip 檔案，可使用 parser pack 重新封裝。",
   "component.error.decoded_files": "此元件的圖片和聲音解碼後，元件包含的檔案超過 {n} 個。",
   "component.error.decoded_size": "此元件的圖片和聲音解碼後，元件超過 {max}。",

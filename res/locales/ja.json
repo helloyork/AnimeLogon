@@ -487,6 +487,7 @@
   "complib.trouble.logs": "ログを表示",
   "complib.trouble.none": "クラッシュの記録はありません",
   "component.error.archive": "このファイルは有効なコンポーネント パッケージ (.alcomp) ではありません。",
+  "component.error.capabilities": "コンポーネントの権限を確認できません。",
   "component.error.compressed": "このコンポーネント パッケージは圧縮されています。.alcomp は非圧縮 (格納) の zip ファイルである必要があります。parser pack で再パッケージ化してください。",
   "component.error.decoded_files": "画像とサウンドをデコードすると、コンポーネントのファイルが {n} 個を超えます。",
   "component.error.decoded_size": "画像とサウンドをデコードすると、コンポーネントが {max} を超えます。",

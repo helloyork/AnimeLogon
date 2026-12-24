@@ -487,6 +487,7 @@
   "complib.trouble.logs": "View logs",
   "complib.trouble.none": "No crashes recorded",
   "component.error.archive": "This file isn't a valid component package (.alcomp).",
+  "component.error.capabilities": "The permissions of its components can't be checked.",
   "component.error.compressed": "This component package is compressed. An .alcomp file must be an uncompressed (stored) zip file; repack it with parser pack.",
   "component.error.decoded_files": "With its pictures and sounds decoded, the component has more than {n} files.",
   "component.error.decoded_size": "With its pictures and sounds decoded, the component is larger than {max}.",

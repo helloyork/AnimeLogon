@@ -25,6 +25,7 @@
 #include "arguments.h"
 #include "commit.h"
 #include "sceneimport.h"
+#include "stagedcapabilities.h"
 #include "steam_authors.h"
 #include "webimport.h"
 
@@ -274,18 +275,25 @@ void Host::ImportStaged() {
     if (worker_.joinable()) worker_.join();
     if (!cancel_.load() && !importWallpaper_) {
         // The themes staged, plugins aside: the components they bring are what may need confirming.
-        std::vector<std::wstring> dirs;
+        // One with a component of which that cannot be told is not installed, and says so.
+        std::vector<ComponentCapabilities> list;
+        int count = 0;
         bool components = true;  // nothing but components, from the Workshop
-        for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i)
-            if (importResults_[i].ok && !importJobs_[i].plugin) {
-                dirs.push_back(importJobs_[i].dir);
-                components = components && importJobs_[i].component;
+        for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i) {
+            if (!importResults_[i].ok || importJobs_[i].plugin) continue;
+            if (!StagedCapabilities(importJobs_[i].dir, &list)) {
+                importResults_[i] = {};
+                importResults_[i].error = i18n::Tr("component.error.capabilities");
+                continue;
             }
-        if (!dirs.empty() && AskCapabilities(dirs, components ? L"component" : L"theme", (int)dirs.size())) {
+            ++count;
+            components = components && importJobs_[i].component;
+        }
+        if (AskCapabilities(list, components ? L"component" : L"theme", count)) {
             // Still an import under way, so nothing else starts; the bar goes while the page asks.
             pendingThemes_ = true;
             Busy(L"", 0);
-            ALOG(L"import: %zu package(s) wait for what their components can do to be confirmed", dirs.size());
+            ALOG(L"import: %d package(s) wait for what their components can do to be confirmed", count);
             return;
         }
     }

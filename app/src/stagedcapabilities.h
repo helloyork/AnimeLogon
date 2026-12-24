@@ -20,9 +20,11 @@ struct ComponentCapabilities {
     std::vector<animelogon::alc::Capability> capabilities;
 };
 
-// The components staged in `dirs` that can do something listed, each once however many of the
-// directories bring it; those that can do nothing listed are left out.
-std::vector<ComponentCapabilities> StagedCapabilities(const std::vector<std::wstring> &dirs);
+// Adds to `list` the components staged in the import directory `dir` that can do something listed, each
+// once however many of the directories asked about bring it; those that can do nothing listed are left out.
+// False, with `list` as it was, when one of them cannot be read: what it can do would go unsaid, so
+// whoever asks imports nothing of `dir`.
+bool StagedCapabilities(const std::wstring &dir, std::vector<ComponentCapabilities> *list);
 
 // The page's `capabilities` message (app/web/src/dialogs/Capabilities.tsx): `what` is "component"
 // or "theme", `count` how many components or themes it is for.

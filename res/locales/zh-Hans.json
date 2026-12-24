@@ -487,6 +487,7 @@
   "complib.trouble.logs": "查看日志",
   "complib.trouble.none": "无崩溃记录",
   "component.error.archive": "此文件不是有效的组件包（.alcomp）。",
+  "component.error.capabilities": "无法确认组件的权限。",
   "component.error.compressed": "此组件包已压缩。.alcomp 必须是未压缩（存储）的 zip 文件，可使用 parser pack 重新打包。",
   "component.error.decoded_files": "此组件的图片和声音解码后，组件包含的文件超过 {n} 个。",
   "component.error.decoded_size": "此组件的图片和声音解码后，组件超过 {max}。",

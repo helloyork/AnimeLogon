@@ -58,6 +58,8 @@ class MachineFeed;
 
 namespace app {
 
+struct ComponentCapabilities;  // stagedcapabilities.h
+
 // A folder the person picks, starting where they last picked one through a dialog of the same
 // `client`, else in `start`; empty when they pick none.
 std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start);
@@ -323,9 +325,9 @@ private:
     // update takes the id of the component it replaces, so that the themes showing that one show it, and
     // keeps its data.
     void InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
-    // Sends the page the confirmation of what the components staged in `dirs` can do; false when
-    // none can do anything listed, and nothing is sent.
-    bool AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count);
+    // Sends the page the confirmation of what the components staged can do (`list`, StagedCapabilities);
+    // false when none can do anything listed, and nothing is sent.
+    bool AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count);
     // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
     // of it is installed.
     void ConfirmCapabilities(bool accepted);

@@ -100,8 +100,15 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
         Problem(i18n::Tr("msg.component_invalid", {{L"why", r.error}}));
         return;
     }
-    // What it can do beyond showing things is confirmed first, while it waits staged.
-    if (AskCapabilities({dir}, L"component", 1)) {
+    // What it can do beyond showing things is confirmed first, while it waits staged; one of which that
+    // cannot be told is not installed.
+    std::vector<ComponentCapabilities> list;
+    if (!StagedCapabilities(dir, &list)) {
+        secure::RemoveTree(dir);
+        Problem(i18n::Tr("msg.component_invalid", {{L"why", i18n::Tr("component.error.capabilities")}}));
+        return;
+    }
+    if (AskCapabilities(list, L"component", 1)) {
         pendingComponent_ = {dir, r.name, add};
         ALOG(L"import: component %s waits for what it can do to be confirmed", r.name.c_str());
         return;
@@ -109,8 +116,7 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
     CommitComponent({dir, r.name, add});
 }
 
-bool Host::AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count) {
-    const std::vector<ComponentCapabilities> list = StagedCapabilities(dirs);
+bool Host::AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count) {
     if (list.empty()) return false;
     json::Writer w;
     WriteCapabilities(w, what, count, list);
