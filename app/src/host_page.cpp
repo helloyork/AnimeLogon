@@ -496,7 +496,10 @@ void Host::OnMessage(const json::Value &m) {
         if (!library_.Entry(id)) return;
         // Going on at another size, the same renderer is kept until the first frame is asked for at it.
         if (ProjectAnimated(id)) {
-            if (!m[L"resized"].Bool()) StopStage();
+            if (!m[L"resized"].Bool()) {
+                KeepProjectPicture();
+                StopStage();
+            }
             return;
         }
         UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);

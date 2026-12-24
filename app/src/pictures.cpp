@@ -46,6 +46,13 @@ namespace {
 constexpr UINT kStillWidth = 1920;
 // How many wallpapers in parts are kept, up to 40 MB each.
 constexpr size_t kKeptParts = 6;
+// The library's cards, no larger than this, are drawn from the parts made about as small, a megabyte or two each: as many
+// are kept as a library has themes, so that the cards drawn again at each minute do not have their scenes drawn again.
+constexpr UINT kCardWidth = 640, kCardHeight = 360;
+constexpr size_t kKeptCards = 48;
+// A scene that could not be drawn in parts, its graphics card reset perhaps, is tried again so long after, so often.
+constexpr ULONGLONG kTryPartsAgainMs = 60000;
+constexpr int kTryParts = 3;
 
 // The size a scene placing something by the display (scenegraph::PlacesByScreen) is drawn at here for a picture
 // `width` x `height`: that shape, with as many pixels as a 16:9 still kStillWidth wide. Shapes a little apart are
@@ -538,8 +545,8 @@ public:
     Drawer(const Drawer &) = delete;
     Drawer &operator=(const Drawer &) = delete;
 
-    // What was drawn for `job`, once; null until then, and for good where it could not be. Of a theme only what is
-    // wanted last is drawn.
+    // What was drawn for `job`, once; null until then, and where it could not be. Of a theme only what is wanted last
+    // is drawn, whole and in parts each.
     std::shared_ptr<const Parts> Take(const Job &job) {
         std::lock_guard<std::mutex> l(m_);
         if (const auto it = drawn_.find(job.key); it != drawn_.end()) {
@@ -547,8 +554,12 @@ public:
             drawn_.erase(it);
             return parts;
         }
-        if (failed_.count(job.key) || doing_ == job.key) return nullptr;
-        queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Job &j) { return j.theme == job.theme; }), queue_.end());
+        const auto failed = failed_.find(job.key);
+        if (failed != failed_.end() && (failed->second.times >= kTryParts || GetTickCount64() - failed->second.at < kTryPartsAgainMs)) return nullptr;
+        if (doing_ == job.key) return nullptr;
+        queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+                                    [&](const Job &j) { return j.theme == job.theme && j.pieces.empty() == job.pieces.empty(); }),
+                     queue_.end());
         queue_.push_back(job);
         cv_.notify_all();
         return nullptr;
@@ -586,8 +597,10 @@ private:
                 if (drawn_.size() >= kKeptParts) drawn_.clear();
                 drawn_[job.key] = std::move(parts);
                 themes_.push_back(job.theme);
+                failed_.erase(job.key);
             } else {
-                failed_.insert(job.key);
+                Failure &failure = failed_[job.key];
+                failure = {failure.times + 1, GetTickCount64()};
             }
             cv_.notify_all();
         }
@@ -600,7 +613,11 @@ private:
     std::deque<Job> queue_;
     std::wstring doing_;
     std::map<std::wstring, std::shared_ptr<const Parts>> drawn_;
-    std::set<std::wstring> failed_;
+    struct Failure {
+        int times = 0;
+        ULONGLONG at = 0;
+    };
+    std::map<std::wstring, Failure> failed_;
     std::vector<std::wstring> themes_;
     std::atomic<bool> stop_{false};
     std::thread thread_;
@@ -676,6 +693,7 @@ void Pictures::Forget() {
     shapes_.clear();
     placed_.clear();
     parts_.clear();
+    cards_.clear();
     placedParts_ = {};
     ForgetFonts();
     if (loader_) QueueStills(preloadFirst_);
@@ -814,16 +832,35 @@ void Pictures::Wait() {
 std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const std::wstring &themeId, const Division &division,
                                               UINT shownWidth, UINT shownHeight, const std::vector<Screen> &screens) {
     std::wstring key = theme.wallpaper;
+    using Kept = std::vector<std::pair<std::wstring, std::shared_ptr<const Parts>>>;
+    const auto find = [&](Kept &all) -> std::shared_ptr<const Parts> {
+        const auto it = std::find_if(all.begin(), all.end(), [&](const auto &p) { return p.first == key; });
+        if (it == all.end()) return nullptr;
+        std::rotate(all.begin(), it, it + 1);
+        return all.front().second;
+    };
+    const auto add = [&](Kept &all, size_t most, std::shared_ptr<const Parts> parts) {
+        if (all.size() >= most) all.pop_back();
+        all.insert(all.begin(), {key, parts});
+        return parts;
+    };
+    const bool card = (division.scene || division.plugin) && shownWidth && shownWidth <= kCardWidth && shownHeight && shownHeight <= kCardHeight;
+    // The parts as small as a card needs them, however it fits them to itself.
+    const auto forCard = [&](std::shared_ptr<const Parts> parts) {
+        const double by = std::max((double)kCardWidth / parts->back.width, (double)kCardHeight / parts->back.height);
+        auto less = std::make_shared<Parts>();
+        if (by < 1 && ScaleParts(*parts, (UINT)std::lround(parts->back.width * by), (UINT)std::lround(parts->back.height * by), less.get())) parts = std::move(less);
+        return add(cards_, kKeptCards, std::move(parts));
+    };
     const auto kept = [&]() -> std::shared_ptr<const Parts> {
-        const auto it = std::find_if(parts_.begin(), parts_.end(), [&](const auto &p) { return p.first == key; });
-        if (it == parts_.end()) return nullptr;
-        std::rotate(parts_.begin(), it, it + 1);
-        return parts_.front().second;
+        if (card)
+            if (auto parts = find(cards_)) return parts;
+        auto parts = find(parts_);
+        return card && parts ? forCard(std::move(parts)) : parts;
     };
     const auto keep = [&](std::shared_ptr<const Parts> parts) {
-        if (parts_.size() >= kKeptParts) parts_.pop_back();
-        parts_.insert(parts_.begin(), {key, parts});
-        return parts;
+        // A card leaves the large ones to what is shown large.
+        return card ? forCard(std::move(parts)) : add(parts_, kKeptParts, std::move(parts));
     };
     if (division.plugin) {
         // The still its engine drew for the theme's next screen, with how far its layers cover it beside that
@@ -897,7 +934,7 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
     const bool byScreen = shownWidth && shownHeight && ByScreen(theme.wallpaper, scene);
     UINT width = std::min<UINT>((UINT)w->width, kStillWidth), height = std::max(1u, (UINT)((uint64_t)w->height * width / w->width));
     if (byScreen) ScreenStillSize(shownWidth, shownHeight, &width, &height);
-    if (scene::PiecesFor(byScreen ? width : w->width, byScreen ? height : w->height, pieces.size()) < pieces.size()) return nullptr;
+    if (scene::PiecesFor((int)width, (int)height, pieces.size()) < pieces.size()) return nullptr;
     const scenegraph::Values values = scenegraph::Changed(scene, library_.settings().OverridesFor(themeId).wallpaperValues);
     for (const std::wstring &id : pieces) key += L"|" + id;
     for (const auto &[name, value] : values) key += L"\n" + name + L"=" + value;
@@ -971,18 +1008,18 @@ std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, co
         from = PartsFor(theme, themeId, division, width, height, screens);
     }
     if (!from) return nullptr;
-    std::wstring key = Format(L"%p %ux%u %s %s %g %g", from.get(), width, height, ToString(theme.fit), FocusText(theme.focus).c_str(), theme.brightness, theme.blur);
+    std::wstring key = Format(L"%ux%u %s %s %g %g", width, height, ToString(theme.fit), FocusText(theme.focus).c_str(), theme.brightness, theme.blur);
     if (theme.blur > 0.0f)
         for (const Screen &s : screens)
             key += Format(L" %ld,%ld,%ld,%ld%s", s.rect.left, s.rect.top, s.rect.right, s.rect.bottom, s.primary ? L"*" : L"");
-    if (placedParts_.second && placedParts_.first == key) return placedParts_.second;
+    if (placedParts_.placed && placedParts_.from == from && placedParts_.key == key) return placedParts_.placed;
     if (unplaced) {
         *unplaced = from;
         return nullptr;
     }
     auto placed = std::make_shared<Parts>();
     if (!PlaceParts(*from, theme.fit, theme.focus, theme.brightness, theme.blur, width, height, screens, placed.get())) return nullptr;
-    placedParts_ = {key, placed};
+    placedParts_ = {from, key, placed};
     return placed;
 }
 
@@ -1204,6 +1241,10 @@ bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, st
         if (PlaceParts(*in.unplaced, theme.fit, theme.focus, theme.brightness, theme.blur, width, height, wall, placed.get())) parts = std::move(placed);
         else division = {};
     }
+    // Until a scene is there in its parts, no component lies where a layer may have to cover it, as on the logon screen
+    // (overlay/src/presenter.cpp). A plugin's cover may be long in coming, as only a theme in use has it drawn: over its
+    // still without one lie all the components, as nothing else would show them.
+    const bool whole = draw == Draw::Everything && in.whole.scene && !parts;
     Picture drawn;
     if (draw == Draw::ComponentsOnly) drawn = Clear(width, height);
     else if (parts) {
@@ -1276,7 +1317,7 @@ bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, st
             for (const layers::Step &step : steps) {
                 for (size_t n = step.first; n < step.last; ++n) {
                     const theme::Instance &i = *shown[n];
-                    if (!in.skins[n]) continue;
+                    if (!in.skins[n] || (whole && in.whole.LevelOf(in.shown[n]) < in.whole.cuts.size())) continue;
                     const skin::Skin &skin = *in.skins[n];
                     // Only the values the component takes, as the logon screen resolves them; a format 2
                     // component's words written with the clock settings, as it writes them, and its data

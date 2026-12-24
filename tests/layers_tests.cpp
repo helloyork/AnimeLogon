@@ -1821,3 +1821,51 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }
+
+// The library's cards of themes whose components lie between a scene's layers. Until its scene has been drawn in its
+// parts, a card shows no component where a layer may have to cover it; from then on it stays as it is, however many
+// others are drawn, as every card is drawn again at each minute.
+TEST(LibraryCardsNeverShowAComponentOverTheLayerThatCoversIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const std::string nodes = "<fill id=\"sky\" color=\"#204060\"/><fill id=\"her\" color=\"#C04040\" width=\"160\"/>";
+        const theme::Instance low = Ring(L"low", L"center"), high = Ring(L"high", L"center-right");
+        struct Card {
+            std::wstring theme, bare, top;
+        };
+        std::vector<Card> cards;
+        for (int n = 0; n < 7; ++n) {
+            theme::Theme t = Parsed(Xml("", "3", Scene(box, Smooth(320, 180), nodes).c_str()));
+            Card c;
+            c.bare = box.Theme(t);
+            t.components = {high};
+            c.top = box.Theme(t);
+            t.components = {low, high};
+            t.layers = {{L"her", L"her", L"", 1}};
+            c.theme = box.Theme(t);
+            cards.push_back(c);
+        }
+        app::Library library(app::DiskStores());
+        app::Pictures pictures(library);
+        const auto card = [&](const std::wstring &id, UINT width = 480) { return DrawnAside(pictures, library.Edited(id), width, width * 9 / 16, app::Draw::Everything, {}, id); };
+        bool drawn = true;
+        std::vector<Picture> first;
+        for (const Card &c : cards) {
+            // The one over every layer is there from the start, the other is not.
+            const Picture waiting = card(c.theme);
+            CHECK(Same(waiting, card(c.top)) && !Same(waiting, card(c.bare)));
+            pictures.Wait();
+            drawn = drawn && pictures.Drawn() == std::vector<std::wstring>{c.theme};
+            first.push_back(card(c.theme));
+            CHECK(!drawn || Apart(first.back(), waiting) > 40);
+        }
+        // Where no renderer runs, nothing more is to be seen.
+        if (drawn)
+            for (size_t n = 0; n < cards.size(); ++n) CHECK(Same(card(cards[n].theme), first[n]));
+        else std::printf("  no scene was drawn here\n");
+        pictures.Wait();
+        CHECK(pictures.Drawn().empty());
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
