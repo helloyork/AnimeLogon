@@ -13,6 +13,7 @@ Changes merged into the develop branch for the next release.
 - The format 2 components in one theme package can come to at most 1 GB in total once their pictures and sounds are decoded. A package with more, like a component of more than 512 MB, is refused with a message that says so as soon as the limit is reached.
 - When there is not enough memory to finish an import, it fails with a message that says so. Before, AnimeLogon closed.
 - Stopping the import of a theme package takes effect while its components, pictures and sounds are read. Before, all of them were read first.
+- Files left on the drive by an import that was cut short, for example when the computer lost power, are removed when the settings window opens, once they are a day old.
 
 ## 1.5.0
 

@@ -9,7 +9,9 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <atomic>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/i18n.h"
@@ -24,6 +26,7 @@
 #include "arguments.h"
 #include "commit.h"
 #include "host.h"
+#include "leftimports.h"
 #include "lockscreen.h"
 #include "callcli.h"
 #include "staging.h"
@@ -170,11 +173,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     staging::ConvertVideosApart();
     app::WebPreview::ForgetRemoved();
 
+    // What imports that were cut short left behind goes, aside, while the window comes up. Only the settings window does
+    // this, of which there is one, and not while the Editor is open: it may have been for days, over an import directory
+    // of its own. A sandbox is left as it is.
+    std::atomic<bool> closing{false};
+    std::thread sweep;
+    if (!a.editor && !a.sandbox) {
+        const HANDLE editor = OpenMutexW(SYNCHRONIZE, FALSE, (name + L".Editor").c_str());
+        const bool open = editor || GetLastError() != ERROR_FILE_NOT_FOUND;
+        if (editor) CloseHandle(editor);
+        if (!open) sweep = std::thread([&closing] { leftimports::Remove(leftimports::Bases(), closing); });
+    }
+
     int code = 1;
     {
         app::Host host(a.editor);
         if (host.Create(show, a.editor ? a.theme : a.show, a.open)) code = host.Run();
     }
+    closing = true;
+    if (sweep.joinable()) sweep.join();
     CoUninitialize();
     return code;
 }

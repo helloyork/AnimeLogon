@@ -26,6 +26,8 @@
 #include "animelogon/wallpaper.h"
 
 #include "commit.h"
+#include "junction.h"
+#include "leftimports.h"
 #include "scratch.h"
 #include "staging.h"
 #include "store.h"
@@ -308,4 +310,45 @@ TEST(ImportStoppedAtAComponentGoesNoFurther) {
     const std::atomic<bool> stopped{true};
     const std::wstring none = s.Import();
     CHECK(!staging::Package(file, none, stopped, nullptr).ok && Held(none) == 0);
+}
+
+// What an import that was cut short left goes a day later; nothing else that is there does.
+TEST(ImportsCutShortAreRemovedADayLater) {
+    const Scratch s;
+    const std::wstring base = s.dir + L"\\import", beside = s.dir + L"\\Import2", outside = s.dir + L"\\outside";
+    for (const std::wstring &dir : {base, beside, outside}) CreateDirectoryW(dir.c_str(), nullptr);
+    CHECK(Put(outside + L"\\kept.txt", Bytes("kept")));
+    // Last written to `hours` ago; a link itself, not what it leads to.
+    const auto age = [](const std::wstring &path, int hours) {
+        const HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        const uint64_t then = (((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime) - hours * 3600ull * 10'000'000;
+        const FILETIME t{(DWORD)then, (DWORD)(then >> 32)};
+        CHECK(h != INVALID_HANDLE_VALUE && SetFileTime(h, nullptr, nullptr, &t));
+        CloseHandle(h);
+    };
+    const auto staged = [&](const std::wstring &dir, int hours) {
+        CHECK(paths::CreateDirectories(dir + L"\\components\\a") && Put(dir + L"\\components\\a\\component.alc", Bytes("x")));
+        age(dir, hours);
+        return dir;
+    };
+    const std::wstring old = staged(base + L"\\0123456789ab", 25), there = staged(beside + L"\\abcdefabcdef", 24 * 90);
+    const std::wstring fresh = staged(base + L"\\0123456789ac", 23), made = staged(base + L"\\0123456789ad", 0);
+    std::vector<std::wstring> others;
+    for (const wchar_t *name : {L"0123456789AB0", L"0123456789a", L"0123456789ag", L"ABCDEFABCDEF", L"0123456789af-source", L"notes"})
+        others.push_back(staged(base + L"\\" + name, 48));
+    const std::wstring file = base + L"\\0123456789ae", link = base + L"\\0123456789af";
+    CHECK(Put(file, Bytes("x")) && MakeJunction(link, outside));
+    age(file, 48);
+    age(link, 48);
+
+    std::atomic<bool> stop{true};
+    CHECK(leftimports::Remove({base, beside}, stop) == 0 && Exists(old));
+    stop = false;
+    CHECK(leftimports::Remove({base, beside, s.dir + L"\\missing"}, stop) == 2 && !Exists(old) && !Exists(there));
+    CHECK(Held(fresh) == 1 && Held(made) == 1 && Exists(file) && Exists(link) && Exists(outside + L"\\kept.txt"));
+    for (const std::wstring &other : others) CHECK(Held(other) == 1);
+    RemoveDirectoryW(link.c_str());
 }

@@ -85,7 +85,7 @@ library shows these logs and the last crash under **Troubleshooting** in the det
 
 | Location | Contents |
 |---|---|
-| `%LOCALAPPDATA%\AnimeLogon\import\`, or `<drive>:\AnimeLogon\Import\` | Imports in preparation. On another drive, used for web wallpapers and theme packages, with a folder for each account that other accounts cannot open or list. Cleared by every installation. |
+| `%LOCALAPPDATA%\AnimeLogon\import\`, or `<drive>:\AnimeLogon\Import\` | Imports in preparation. On another drive, used for web wallpapers and theme packages, with a folder for each account that other accounts cannot open or list. Cleared by every installation; files left by an interrupted import are removed when the settings window opens, once they are a day old. |
 | `%LOCALAPPDATA%\AnimeLogon\restore-lock-screen.ps1` | Written when AnimeLogon is uninstalled, for each account whose lock screen picture is still to be restored and, if the themes and settings are deleted, for each account that still has data of AnimeLogon. Runs once, as that account, at its next sign-in, and deletes itself first. Not written for an account whose `AppData`, `AppData\Local` or `AnimeLogon` folder is a link. |
 
 ## Development

@@ -1529,16 +1529,20 @@ std::wstring In(const Target &t, const std::wstring &dataPath) {
     return t.Root() + dataPath.substr(data.size());
 }
 
+bool IsImportName(std::wstring_view leaf) {
+    if (leaf.size() != 12) return false;
+    for (wchar_t ch : leaf)
+        if (!((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f'))) return false;
+    return true;
+}
+
 bool IsImportDir(const std::wstring &dir) {
     if (!paths::IsPlainAbsolute(dir)) return false;
     const size_t a = dir.find_last_of(L'\\');
     const size_t b = a == std::wstring::npos || a == 0 ? std::wstring::npos : dir.find_last_of(L'\\', a - 1);
     const size_t c = b == std::wstring::npos || b == 0 ? std::wstring::npos : dir.find_last_of(L'\\', b - 1);
     if (c == std::wstring::npos) return false;
-    const std::wstring_view leaf = std::wstring_view(dir).substr(a + 1);
-    if (leaf.size() != 12) return false;
-    for (wchar_t ch : leaf)
-        if (!((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f'))) return false;
+    if (!IsImportName(std::wstring_view(dir).substr(a + 1))) return false;
     if (!EqualsNoCase(std::wstring_view(dir).substr(b + 1, a - b - 1), L"import") ||
         !EqualsNoCase(std::wstring_view(dir).substr(c + 1, b - c - 1), L"AnimeLogon"))
         return false;
