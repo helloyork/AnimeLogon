@@ -1264,7 +1264,8 @@ TEST(ProjectReplacesOnlyWhatWasBuiltFromItHere) {
     CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{first, {next}}, {L"00000000000000e1", {gift}}}));
 }
 
-// Without a record of it that can be read, a theme built before stays beside the new one; the building goes on.
+// Without a record of it that can be read, a theme built before stays beside the new one; the building goes on. A record
+// that is there and cannot be read is not written over, as it may say what other projects were built as.
 TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
     const Box box;
     Page page;
@@ -1275,6 +1276,7 @@ TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
     size_t kept = 1;
     theme::Theme t;
     for (const int how : {0, 1, 2}) {
+        if (how == 2) CHECK(page.Build(&last) == Outcome::Done && Built(L"Harbour").size() == kept);
         const std::string text = how == 1 ? std::string("\x01\xFF[=\n==\r\n") + ToUtf8(page.projects.id()) + " = ../../x " + std::string(16, 'Z')
                                           : ToUtf8(line + last + L"\r\n") + std::string(builtthemes::kMaxBytes, ' ');
         if (how == 0) CHECK(DeleteFileW(path.c_str()));
@@ -1282,17 +1284,51 @@ TEST(ProjectBuiltWithoutARecordLeavesTheThemeBefore) {
         CHECK(builtthemes::Load().themes.empty());
         const std::wstring was = last;
         CHECK(page.Build(&last) == Outcome::Done && LoadTheme(was, &t, nullptr) && Built(L"Harbour").size() == ++kept);
+        // From then on it is replaced again.
+        if (how != 2) CHECK(builtthemes::Load().Has(page.projects.id(), last));
+        else CHECK(Bytes(path) == text);
     }
-    // From then on it is replaced again.
+    // Another program holds it open.
+    const std::string whole = ToUtf8(line + last + L"\r\n00000000000000e2 = " + last + L"\r\n");
+    CHECK(scratch::WriteFileBytes(path, whole.data(), whole.size()) && builtthemes::Load().themes.size() == 2);
+    const HANDLE held = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    bool changed = false;
+    CHECK(!builtthemes::Change([&](builtthemes::Record *) { changed = true; }) && !changed);
+    CHECK(page.Build(&last) == Outcome::Done && Built(L"Harbour").size() == ++kept);
+    CloseHandle(held);
+    CHECK(Bytes(path) == whole);
+    // Once it can be read, what is built is recorded again, beside the rest.
+    CHECK(page.Build(&last) == Outcome::Done && Built(L"Harbour").size() == ++kept && builtthemes::Load().Has(page.projects.id(), last));
     CHECK(page.Build(&last) == Outcome::Done && Built(L"Harbour").size() == kept);
 
     // One no longer in the library is forgotten the next time anything is built.
-    builtthemes::Record r = builtthemes::Load();
-    r.Add(L"00000000000000e2", L"00000000000000e3");
-    r.Add(page.projects.id(), L"00000000000000e4");
-    CHECK(builtthemes::Save(r) && builtthemes::Load() == r);
-    CHECK(page.Build(&last) == Outcome::Done);
+    CHECK(DeleteFileW(path.c_str()) && builtthemes::Load().themes.empty());
+    CHECK(builtthemes::Change([&](builtthemes::Record *r) {
+        r->Add(L"00000000000000e2", L"00000000000000e3");
+        r->Add(page.projects.id(), L"00000000000000e4");
+    }));
+    CHECK(builtthemes::Load().themes.size() == 2 && page.Build(&last) == Outcome::Done);
     CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{page.projects.id(), {last}}}));
+}
+
+// Another window builds a project while this one waits for permission to remove a theme: what it records is kept.
+TEST(ProjectBuiltWhileAnotherWindowBuilds) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring other = L"00000000000000e2", theirs = L"00000000000000e3";
+    std::wstring last;
+    CHECK(page.Build() == Outcome::Done);
+    page.asked.clear();
+    page.meanwhile = [&] {
+        if (page.asked.size() != 2) return;
+        const std::string text = Bytes(ThemeFilePath(kTheme));
+        CHECK(paths::CreateDirectories(ThemeDir(theirs)) && scratch::WriteFileBytes(ThemeFilePath(theirs), text.data(), text.size()));
+        CHECK(builtthemes::Change([&](builtthemes::Record *r) { r->Add(other, theirs); }));
+    };
+    CHECK(page.Build(&last) == Outcome::Done && page.asked.size() == 2);
+    CHECK(builtthemes::Load().themes == (std::map<std::wstring, std::vector<std::wstring>>{{page.projects.id(), {last}}, {other, {theirs}}}));
 }
 
 TEST(BuiltThemesAreBounded) {

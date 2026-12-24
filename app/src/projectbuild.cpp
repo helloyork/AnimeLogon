@@ -488,7 +488,7 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     };
     project::Info info = folder.info();
     // What the folder says of themes built before is somebody else's word when the folder came from them.
-    builtthemes::Record record = builtthemes::Load();
+    const builtthemes::Record record = builtthemes::Load();
     const auto unknown = [&](const std::wstring &id) { return !record.Has(info.id, id); };
     if (!info.built.empty() && unknown(info.built)) {
         ALOG(L"project: theme %s was not built from %s here -- it is left alone", info.built.c_str(), info.id.c_str());
@@ -511,9 +511,8 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     info.built = made;
     if (theme) *theme = made;
     if (replaced) *replaced = previous;
-    // Without it the theme stays in the library when the project is built again.
-    record.Add(info.id, made);
-    if (!builtthemes::Save(record)) ALOG(L"project: %s could not be written", builtthemes::Path().c_str());
+    // Where this fails the theme stays in the library when the project is built again.
+    builtthemes::Change([&](builtthemes::Record *r) { r->Add(info.id, made); });
     folder.Change(info);
     ALOG(L"project: %s is theme %s", info.id.c_str(), made.c_str());
     // The one before, and any an earlier building could not remove.
@@ -525,10 +524,9 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     }
     info.old = kept;
     folder.Change(info);
-    // Those that went now, and any that went meanwhile some other way.
-    const builtthemes::Record all = record;
-    record.Prune([&library](const std::wstring &id) { return library.Entry(id) != nullptr; });
-    if (!(record == all) && !builtthemes::Save(record)) ALOG(L"project: %s could not be written", builtthemes::Path().c_str());
+    // Those that went now, and any that went meanwhile some other way. Asked of the disk: what another window built
+    // since is not in the library as it was last read here.
+    builtthemes::Change([](builtthemes::Record *r) { r->Prune(ThemeExists); });
     return Outcome::Done;
 }
 

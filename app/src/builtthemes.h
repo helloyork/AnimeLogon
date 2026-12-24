@@ -33,7 +33,9 @@ std::wstring Format(const Record &record);
 std::wstring Path();
 // Empty when there is none, or it cannot be read or is larger than kMaxBytes.
 Record Load();
-// Replaces the file whole. False when it could not be written.
-bool Save(const Record &record);
+// Makes `change` in the file as it is now, not as it was when it was last loaded: another window may have built a
+// project since. False, and logged, when it could not be written; or when it is there and could not be read, which
+// leaves it as it is.
+bool Change(const std::function<void(Record *record)> &change);
 
 }  // namespace app::builtthemes

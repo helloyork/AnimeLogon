@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -69,10 +70,21 @@ std::wstring Format(const Record &record) {
 
 std::wstring Path() { return paths::UserDataDir() + L"\\built.ini"; }
 
-Record Load() {
+namespace {
+// False when the file is there and cannot be read. One that is not there is an empty record.
+bool Read(Record *out) {
+    *out = {};
     std::vector<uint8_t> bytes;
-    if (!secure::ReadFileBytes(Path(), &bytes, kMaxBytes)) return {};
-    return Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
+    if (secure::ReadFileBytes(Path(), &bytes, kMaxBytes)) {
+        *out = Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
+        return true;
+    }
+    if (GetFileAttributesW(Path().c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return true;
+    }
+    ALOG(L"project: %s could not be read", Path().c_str());
+    return false;
 }
 
 bool Save(const Record &record) {
@@ -86,6 +98,23 @@ bool Save(const Record &record) {
     const bool written = WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr) && wrote == text.size();
     if (CloseHandle(h) && written && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
     DeleteFileW(temp.c_str());
+    return false;
+}
+}  // namespace
+
+Record Load() {
+    Record r;
+    Read(&r);
+    return r;
+}
+
+bool Change(const std::function<void(Record *)> &change) {
+    Record r;
+    if (!Read(&r)) return false;
+    const Record was = r;
+    change(&r);
+    if (r == was || Save(r)) return true;
+    ALOG(L"project: %s could not be written", Path().c_str());
     return false;
 }
 
