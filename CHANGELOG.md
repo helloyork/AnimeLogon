@@ -9,6 +9,8 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+- AnimeLogon is now also presented as "AnimeLogon: Lock Screen Engine", in Chinese AnimeLogon：锁屏引擎. The Chinese name is reserved on the same terms as the AnimeLogon name ([Name and logo](documentation/licenses.md#name-and-logo)). The name shown in the program is unchanged.
+
 ## 1.5.1
 
 Released 2026-12-25 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.1)

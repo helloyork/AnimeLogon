@@ -1,6 +1,6 @@
 <img src="res/readme/banner.png" alt="AnimeLogon">
 
-# AnimeLogon
+# AnimeLogon: Lock Screen Engine
 
 [![Release](https://img.shields.io/github/v/release/helloyork/AnimeLogon)](https://github.com/helloyork/AnimeLogon/releases/latest)
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
@@ -8,9 +8,9 @@
 
 [简体中文](README.zh-CN.md) · [Download](https://github.com/helloyork/AnimeLogon/releases/latest) · [Website](https://animelogon.com/en) · [Documentation](https://animelogon.com/en/docs/guide) · [Changelog](CHANGELOG.md)
 
-AnimeLogon is a customizable replacement for the Windows 10 and Windows 11 lock screen. It supports
-video, picture, web page and animated scene wallpapers, with clocks, calendars, media controls, audio
-spectrums and other components placed over them.
+AnimeLogon is a lock screen engine for Windows 10 and Windows 11: a customizable replacement for the
+system lock screen. It supports video, picture, web page and animated scene wallpapers, with clocks,
+calendars, media controls, audio spectrums and other components placed over them.
 
 [![Watch the AnimeLogon video on YouTube](https://img.youtube.com/vi/rM5juyM5IKY/maxresdefault.jpg)](https://www.youtube.com/watch?v=rM5juyM5IKY)
 
@@ -142,7 +142,7 @@ The following notice applies to every file in this repository outside `vendor/`,
 >
 > The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
 
-The AnimeLogon name and logo are reserved. See [Name and logo](documentation/licenses.md#name-and-logo)
-for the permitted uses.
+The AnimeLogon name, its Chinese name 锁屏引擎 and the logo are reserved. See
+[Name and logo](documentation/licenses.md#name-and-logo) for the permitted uses.
 
 See [Licenses](documentation/licenses.md) for the excluded files and third-party software.
