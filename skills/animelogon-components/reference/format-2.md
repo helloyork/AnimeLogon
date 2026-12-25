@@ -986,6 +986,7 @@ These limits keep a component from running away; a normal component comes nowher
 
 - One evaluation takes at most 200,000 steps. Each step of an expression, each time an `{#each}` repeats, and each element and each run of words in the markup count as one. Once the steps run out, the rest is not evaluated and not shown.
 - An `{#each}` repeats at most 1000 times; the items after that are not shown.
+- One expression chains at most 256 operations one after another (`a + b + c + …`). Write a longer one as shorter runs, each in parentheses: `(a + b + …) + (c + d + …)`.
 - A string an expression makes holds at most 4096 characters: the result of `..`, `string.format` or `t()` that would be longer is `nil`.
 - The words one evaluation shows hold at most 65,536 characters together, the `content` of `::before` and `::after` included; the rest are not shown.
 
