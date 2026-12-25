@@ -42,7 +42,10 @@
 //   components/<name>.xml           0 to kMaxComponents in all, <name> matching
 //   components/<name>.alcomp        [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
 //                                   each .alcomp (a format 2 component's own archive,
-//                                   below) at most kMaxPackedComponentBytes
+//                                   below) at most kMaxPackedComponentBytes, and all of them
+//                                   together at most kMaxDecodedComponentBytes once their pictures
+//                                   and sounds are decoded. That is the importer's check, and the
+//                                   elevated helper's again
 //   (The wallpaper and component names are checked by theme::IsPackageWallpaperRef and
 //   theme::IsPackageComponentRef, so an entry is allowed exactly when theme.xml could name it.)
 //   preview.png                     optional; at most kMaxPreviewBytes
@@ -134,6 +137,10 @@ constexpr uint32_t kMaxGreetingBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLayerBytes = 64 * 1024 * 1024;
 // A format 2 component inside a theme package: what importing one on its own stages at most.
 constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
+// All the format 2 components of one theme package together as they are staged: their own files, and every bitmap and
+// sound decoded from them (config/src/format2limits.h, which also says what one component may come to). A package's
+// size says nothing of it: a picture of one colour is a few hundred bytes packed and sixteen megabytes decoded.
+constexpr uint64_t kMaxDecodedComponentBytes = 1ull << 30;
 
 // Alc and Part: a component archive's component.alc, and the files it imports, its assets and modules;
 // Manifest its manifest.json.

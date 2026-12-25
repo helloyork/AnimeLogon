@@ -924,6 +924,9 @@ export type FromNative =
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
+  // Before a project is built over the theme `name`, built from a project of its id in another folder: answered with the op
+  // replaceTheme; either way the project is built
+  | { type: 'replaceTheme'; name: string }
   // Before a theme is exported whose components show `pictures` pictures the person chose, or use font
   // files (`fonts`): answered with the op export, the theme, whether its pictures go with it (`pictures`)
   // and whether the font files are copied beside it (`fonts`)

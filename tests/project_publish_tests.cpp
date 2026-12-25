@@ -93,6 +93,213 @@ TEST(ProjectCopiedIsAnotherProject) {
     CHECK(page.Open(box.dir + L"\\elsewhere") && page.projects.folder()->info() == info && page.projects.folder()->info().OwnItem());
 }
 
+// A folder prepared with the id of a theme in the library is a project of its own: nothing kept for the theme by its id
+// is taken for the project's, whatever is done with it.
+TEST(ProjectWithAnInstalledThemesIdIsAnother) {
+    const Box box;
+    Page page;
+    // The theme is on the logon screen, a favourite and in the rotation, adjusted, and published.
+    CHECK(page.library.Open(kTheme) && page.library.SetBrightness(0.5f, 0) && page.library.Save());
+    page.library.Close();
+    Settings set = LoadSettings(false);
+    set.favorites = {kTheme};
+    set.rotationThemes = {kTheme};
+    const std::string text = ToUtf8(SerializeSettings(set));
+    CHECK(scratch::WriteFileBytes(paths::SettingsPath(), text.data(), text.size()));
+    page.library.Reload();
+    steam_workshop::Records records;
+    records.published[L"700"] = {kTheme, 1, steam_workshop::Kind::Theme};
+    CHECK(paths::CreateDirectories(paths::UserDataDir()) && steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records));
+
+    const auto bytes = [](const std::wstring &path) {
+        std::vector<uint8_t> b;
+        CHECK(secure::ReadFileBytes(path, &b, 1 << 20) && !b.empty());
+        return b;
+    };
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir();
+    page.Close();
+    const std::vector<uint8_t> settings = bytes(paths::SettingsPath()), theme = bytes(ThemeFilePath(kTheme));
+    // `readable`: whether the theme's file reads; the id is taken all the same.
+    for (const bool readable : {true, false}) {
+        if (!readable) CHECK(scratch::WriteFileBytes(ThemeFilePath(kTheme), "?", 1));
+        project::Info info;
+        CHECK(project::ReadInfo(dir, &info));
+        info.id = info.itemOf = info.built = kTheme;
+        info.old = {kTheme};
+        info.item = L"700";
+        const std::string prepared = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(dir + L"\\project.ini", prepared.data(), prepared.size()));
+
+        CHECK(page.Open(dir));
+        info = page.projects.folder()->info();
+        CHECK(info.id != kTheme && page.projects.id() == info.id && info.built.empty() && info.old.empty() && info.item.empty() && info.itemOf.empty());
+        CHECK(records.ItemOf(steam_workshop::Kind::Theme, info.id).empty());
+        CHECK(page.Clock(readable ? L"4" : L"5") && bytes(paths::SettingsPath()) == settings);
+        if (readable) {
+            std::wstring made;
+            CHECK(page.Build(&made) == app::projectbuild::Outcome::Done && made != kTheme);
+            // What the window does with the records once a project is built.
+            CHECK(!records.Move(steam_workshop::Kind::Theme, info.id, made) && records.ItemOf(steam_workshop::Kind::Theme, kTheme) == L"700");
+            theme::Theme t;
+            CHECK(LoadTheme(kTheme, &t, nullptr) && bytes(ThemeFilePath(kTheme)) == theme);
+        }
+        page.Close();
+        CHECK(bytes(paths::SettingsPath()) == settings);
+        // It keeps the id it was given.
+        CHECK(page.Open(dir) && page.projects.id() == info.id);
+        page.Close();
+    }
+}
+
+// Nor of a theme only settings.ini still knows, as while the library's drive is off; nor are the ids of what else is there.
+TEST(ProjectWithAnIdFromSettingsIsAnother) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour"));
+    const std::wstring dir = page.projects.folder()->dir(), id = page.projects.id(), gone = L"00000000000000c5";
+    page.Close();
+    const auto text = [] {
+        std::vector<uint8_t> b;
+        CHECK(secure::ReadFileBytes(paths::SettingsPath(), &b, 1 << 20));
+        return std::string(b.begin(), b.end());
+    };
+    const auto write = [](const Settings &s) {
+        const std::string t = ToUtf8(SerializeSettings(s));
+        CHECK(scratch::WriteFileBytes(paths::SettingsPath(), t.data(), t.size()));
+    };
+    const Settings plain = LoadSettings(false);
+    for (int how = 0; how < 4; ++how) {
+        project::Info info;
+        CHECK(project::ReadInfo(dir, &info));
+        info.id = gone;
+        const std::string prepared = project::SerializeInfo(info);
+        CHECK(scratch::WriteFileBytes(dir + L"\\project.ini", prepared.data(), prepared.size()));
+        Settings s = plain;
+        if (how == 0) s.themeOverrides[gone].brightness = 0.5f;
+        if (how == 1) s.favorites = {gone};
+        if (how == 2) s.rotationThemes = {kTheme, gone};
+        // The id within a longer one, and not a theme's.
+        if (how == 3) s.themeOverrides[kTheme].instances[L"clock"].values[L"p1.font"] = L"ab" + gone + std::wstring(46, L'c');
+        write(s);
+        const std::string before = text();
+        if (how == 3) CHECK(before.find(ToUtf8(gone)) != std::string::npos);
+        CHECK(page.Open(dir) && (page.projects.id() == gone) == (how == 3));
+        CHECK(!page.library.settings().OverridesFor(page.projects.id()).brightness);
+        // It is saved, and what else is changed too.
+        CHECK(page.Clock(std::to_wstring(how + 2).c_str()) && text() == before);
+        CHECK(page.library.SetGlobal(L"favorite." + kTheme, L"true") && page.library.Save() && text() != before);
+        page.Close();
+    }
+    // Adjustments that come to be there under its id are neither shown as its own nor taken away.
+    write(plain);
+    CHECK(page.Open(dir) && page.projects.id() == gone);
+    Settings s = plain;
+    s.themeOverrides[gone].brightness = 0.25f;
+    write(s);
+    page.library.Reload();
+    CHECK(!page.library.settings().OverridesFor(gone).brightness);
+    CHECK(page.Clock(L"7") && page.library.SetGlobal(L"favorite." + kTheme, L"true") && page.library.Save());
+    CHECK(LoadSettings(false).OverridesFor(gone).brightness == 0.25f && LoadSettings(false).OverridesFor(gone).instances.empty());
+}
+
+// Which item a project is published over is what this computer knows, not what its folder says.
+TEST(ProjectsItemIsTheOnePublishedFromItHere) {
+    const std::wstring id = L"00000000000000c1", theme = L"00000000000000c2", other = L"00000000000000c3", here = L"D:\\here", away = L"E:\\away";
+    project::Info info;
+    info.id = info.itemOf = id;
+    info.item = L"700";
+    sw::Records records;
+    builtthemes::Record built;
+    const auto is = [&](const wchar_t *item, bool copied) {
+        const wp::ProjectItem i = wp::ItemOfProject(info, here, records, built);
+        return i.item == item && i.copied == copied && (item == std::wstring() || wp::PublishedFrom(info, here, item, records, built) == !copied);
+    };
+    // Its folder alone says so: moved to another computer, or prepared by somebody.
+    CHECK(is(L"700", true));
+    // Another theme's item, or another kind's.
+    records.published[L"700"] = {other, 1, sw::Kind::Theme};
+    CHECK(is(L"700", true));
+    records.published[L"700"] = {id, 1, sw::Kind::Component};
+    CHECK(is(L"700", true));
+    // Published from a project of its id, but nobody knows where, or somewhere else: whether its folder names it or not.
+    records.published[L"700"] = {id, 1, sw::Kind::Theme};
+    CHECK(is(L"700", true));
+    built.Publish(id, L"700", away);
+    CHECK(is(L"700", true));
+    info.item = info.itemOf = L"";
+    CHECK(is(L"700", true));
+    // Published from it here, as after a first upload that failed.
+    built.Publish(id, L"700", here);
+    CHECK(is(L"700", false));
+    // What is known here goes before what the folder says.
+    info.item = L"800";
+    info.itemOf = id;
+    CHECK(is(L"700", false) && !wp::PublishedFrom(info, here, L"800", records, built));
+
+    // Published as the theme built from it, here or elsewhere.
+    built.items.clear();
+    info.item = info.itemOf = L"";
+    records.published[L"700"] = {theme, 1, sw::Kind::Theme};
+    CHECK(is(L"", false));
+    built.Add(id, theme, away);
+    CHECK(is(L"700", true));
+    built.Add(id, theme, here);
+    CHECK(is(L"700", false));
+    // A copy names the first one's; and with nothing known there is none.
+    info.id = other;
+    info.item = L"700";
+    info.itemOf = id;
+    CHECK(is(L"700", true));
+    info.item.clear();
+    CHECK(is(L"", false));
+
+    // Built again, its items are the new theme's, but not those published from a project of its id elsewhere.
+    const std::wstring next = L"00000000000000c4";
+    records.published = {{L"700", {theme, 1, sw::Kind::Theme}}, {L"701", {id, 1, sw::Kind::Theme}}, {L"702", {id, 1, sw::Kind::Theme}}};
+    built = {};
+    built.Publish(id, L"701", away);
+    built.Publish(id, L"702", here);
+    CHECK(wp::MoveItems(id, here, theme, next, built, &records));
+    CHECK(records.published[L"700"].id == next && records.published[L"701"].id == id && records.published[L"702"].id == next);
+    CHECK(!wp::MoveItems(id, here, L"", next, built, &records));
+}
+
+// Those published before there was a record are taken from workshop.ini, for the projects opened here before.
+TEST(ProjectsItemsAreFilledOnce) {
+    const Box box;
+    Page page;
+    const std::wstring dir = box.dir + L"\\one";
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(dir), Projects::Plain(), L"One", &page.why)));
+    std::wstring theme;
+    CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done);
+    project::Info info = page.projects.folder()->info();
+    info.item = L"701";
+    info.itemOf = info.id;
+    CHECK(page.projects.folder()->Change(info));
+    page.Close();
+    sw::Records records;
+    records.published = {{L"700", {info.id, 1, sw::Kind::Theme}}, {L"701", {theme, 1, sw::Kind::Theme}}, {L"702", {kTheme, 1, sw::Kind::Theme}}};
+    CHECK(sw::SaveRecords(sw::RecordsPath(), records) && DeleteFileW(builtthemes::Path().c_str()) && page.Open(dir));
+    const builtthemes::Record built = builtthemes::Load();
+    const std::wstring here = builtthemes::RealFolder(dir);
+    CHECK(built.items.size() == 2 && built.PublishedIn(info.id, L"700", here) && built.PublishedIn(info.id, L"701", here) && built.BuiltIn(info.id, theme, here));
+    // A project moved, and said to be: what was published from it is its own again.
+    page.Close();
+    const std::wstring moved = box.dir + L"\\moved";
+    fs::rename(dir, moved);
+    CHECK(page.Open(moved) && wp::ItemOfProject(info, builtthemes::RealFolder(moved), records, builtthemes::Load()).copied);
+    CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done && page.questions.size() == 1);
+    const std::wstring there = builtthemes::RealFolder(moved);
+    CHECK(!wp::ItemOfProject(page.projects.folder()->info(), there, records, builtthemes::Load()).copied);
+    // Only the theme's: one published as the project itself was not asked about.
+    CHECK(wp::PublishedFrom(info, there, L"701", records, builtthemes::Load()) && !wp::PublishedFrom(info, there, L"700", records, builtthemes::Load()));
+    records.published.erase(L"701");
+    info.item = info.itemOf = L"";
+    const wp::ProjectItem asked = wp::ItemOfProject(info, there, records, builtthemes::Load());
+    CHECK(asked.copied && asked.item == L"700");
+}
+
 // Any number of projects opened since, the first one is still known.
 TEST(ProjectCopiedLongAfterItWasOpened) {
     const Box box;
@@ -131,6 +338,21 @@ TEST(ProjectTakenOffTheList) {
     CHECK(page.Open(b) && page.projects.id() == id);
     page.Close();
     CHECK(Projects::Recent() == (List{b, box.dir + L"\\copy", a}));
+}
+
+// What a folder says of itself is held to what the program would have written.
+TEST(ProjectInfoIsCleaned) {
+    const auto read = [](const std::wstring &name, const std::string &more = "") {
+        project::Info info;
+        CHECK(project::ParseInfo("format = 1\r\nid = 00000000000000c1\r\nname = " + ToUtf8(name) + "\r\n" + more, &info));
+        return info;
+    };
+    CHECK(read(L"Harbour").name == L"Harbour" && read(L"\x202E" L"gnp.exe\x2066 a\x0007" L"b").name == L"gnp.exe a b");
+    CHECK(read(std::wstring(500, L'x')).name == std::wstring(theme::kMaxLabel, L'x'));
+    CHECK(read(std::wstring(theme::kMaxLabel - 1, L'x') + L"\xD83D\xDE00").name == std::wstring(theme::kMaxLabel - 1, L'x'));
+    const std::wstring unnamed = read(L"").name;
+    CHECK(!unnamed.empty() && read(L"\x200F\x202E  ").name == unnamed);
+    CHECK(read(L"a", "item = 700\r\n").item == L"700" && read(L"a", "item = " + std::string(300, '7') + "\r\n").item.empty() && read(L"a", "item = 0\r\n").item.empty());
 }
 
 // One of the recent ones is given another name without being opened here.

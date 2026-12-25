@@ -190,9 +190,16 @@ public:
     // The project for the page: an object, or null. During a drag what its theme would be is said as it was
     // before, since finding that out reads the whole scene again at every step.
     void Write(json::Writer &w, bool dragging = false) const;
+    // Whether the pictures and masks of the project's scene take more than they may, by their headers alone. No edit makes
+    // such a scene (scenedraft::kMaxVideoBytes), but one may be opened: it can still be made smaller, and is not drawn.
+    bool TooMuch() const;
+    // Whether components of `shown`, the project's theme as it is seen, are only in the project's folder, or show files that
+    // are: another theme that was given them would have nothing to draw. What is nowhere is not counted.
+    bool OnlyHere(const animelogon::theme::Theme &shown) const;
 
     // --- projects the person had open, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt, a folder a
-    // line. It has more than are listed, and those taken off the list after a `-`, for a copy to be told by.
+    // line. It has more than are listed, those taken off the list after a `-`, and those that cannot be read for now, for
+    // a copy to be told by.
     static std::vector<std::wstring> Recent();  // those listed
     static std::vector<std::wstring> Known();   // every one that is still where it was
     static void Remember(const std::wstring &dir);
@@ -229,6 +236,7 @@ private:
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
             int gesture = 0;
         } stroke;
+        std::pair<project::AnimationRef, bool> weighed;  // what TooMuch last said, and of which scene
         std::optional<projectbuild::AsScene> asScene;  // as the page was last told
         // For `now`: what its picture's layers are, and the stores as the library sees them.
         std::vector<sceneedit::Top> layers;
@@ -240,6 +248,7 @@ private:
     struct Listed {
         std::wstring dir;
         bool listed = true;
+        bool there = true;  // it could be read
     };
     static std::vector<Listed> ReadList();
     static void WriteList(const std::vector<Listed> &list);
@@ -264,6 +273,8 @@ private:
     std::unique_ptr<Opened> open_;
     mutable uint64_t stamp_ = 0;
     bool restacked_ = false;
+    // What settings.ini has under the project's id all the same: written back as it was.
+    mutable std::optional<animelogon::ThemeOverrides> theirs_;
     mutable std::wstring written_;  // settings.ini as it was last read or written, without the project
 };
 

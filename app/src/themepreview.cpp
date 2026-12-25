@@ -629,7 +629,7 @@ private:
             still_.bgra = background::Pixels((int)width_, (int)height_);
         } else {
             Picture image;
-            if (!LoadPicture(theme_.wallpaper->imagePath, 0, &image) || !PlaceWallpaper(image, theme_.fit, width_, height_, &still_, theme_.focus)) {
+            if (!LoadStill(theme_.wallpaper->imagePath, 0, &image) || !PlaceWallpaper(image, theme_.fit, width_, height_, &still_, theme_.focus)) {
                 ALOG(L"preview: the image %s cannot be read", theme_.wallpaper->imagePath.c_str());
                 return *error = Error("export.error.picture"), false;
             }

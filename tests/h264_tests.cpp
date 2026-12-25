@@ -141,6 +141,22 @@ TEST(H264StreamCheckRefusesWhatTheLogonScreenShouldNotDecode) {
     sl = {};
     sl.qpDelta = 26;  // 26 + 26 = 52
     CHECK(auRefused({Slice(sl)}));
+    // The largest and the smallest a slice can write. Added to the 0 to 51 of a picture parameter set in 32 bits, the
+    // largest comes round to -2^31 + 50 at most and the smallest does not come round: no number written gets back into
+    // range, whatever width it is added in.
+    for (const int delta : {0x7FFFFFFF, -0x7FFFFFFF}) {
+        sl.qpDelta = delta;
+        CHECK(auRefused({Slice(sl)}));
+    }
+    // A slice's own count of the pictures it refers to, one less than it is: 16 at most, however large a number is written.
+    sl = {};
+    sl.idr = false, sl.frameNum = 1, sl.poc = 2, sl.overrideRefs = true;
+    sl.refsMinus1 = 15;
+    CHECK(!auRefused({Slice()}, {Slice(sl)}));
+    for (const uint32_t refs : {16u, 0x7FFFFFFEu, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFEu}) {
+        sl.refsMinus1 = refs;
+        CHECK(auRefused({Slice()}, {Slice(sl)}));
+    }
     // Two zero bytes and a 2 inside a NAL unit, as no encoder may write them.
     std::vector<uint8_t> forbidden = Slice();
     forbidden.insert(forbidden.end(), {0x11, 0x00, 0x00, 0x02, 0x22});

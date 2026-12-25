@@ -51,6 +51,7 @@
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 #include "updates.h"
+#include "stagedcapabilities.h"
 #include "webpreview.h"
 
 // The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
@@ -323,12 +324,16 @@ private:
     // update takes the id of the component it replaces, so that the themes showing that one show it, and
     // keeps its data.
     void InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
-    // Sends the page the confirmation of what the components staged in `dirs` can do; false when
-    // none can do anything listed, and nothing is sent.
-    bool AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count);
+    // Sends the page the confirmation of what the components staged can do (`list`, StagedCapabilities);
+    // false when none can do anything listed, and nothing is sent. Whether it reaches the page or not, it
+    // waits for the answer: a page loaded later is asked again (asking_).
+    bool AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count);
     // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
     // of it is installed.
     void ConfirmCapabilities(bool accepted);
+    // The person's answer to whether the theme being built replaces the one built in another folder
+    // (projectbuild::FromAnotherFolder): the building goes on either way, and leaves that one alone unless `accepted`.
+    void ConfirmReplace(bool accepted);
     // A component staged by ImportComponent: installed on one administrator's prompt.
     struct PendingComponent {
         std::wstring dir, name;
@@ -1057,6 +1062,15 @@ private:
     // its own (`dir` not empty), or the themes of importJobs_ (`themes`).
     PendingComponent pendingComponent_;
     bool pendingThemes_ = false;
+    // A project staged to be built waits likewise (ProjectDone), still an import under way; and what is asked about it.
+    bool pendingBuild_ = false;
+    // Then for whether it replaces this theme (ConfirmReplace), asked once a building; and the theme, once agreed to.
+    std::wstring pendingReplace_, buildReplaces_;
+    bool buildReplaceAsked_ = false;
+    // What the page was asked about the one that waits, or about pendingPlugins_: sent again to a page that says it is
+    // ready, which has nothing open. Empty once it is answered.
+    json::Writer asking_;
+    std::vector<ComponentCapabilities> buildAsks_;
     bool pendingAlone_ = false;  // brought in alone, as the one file of its import
     std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any
     std::vector<staging::Result> importResults_;

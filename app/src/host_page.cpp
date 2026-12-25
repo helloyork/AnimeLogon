@@ -548,6 +548,8 @@ void Host::OnMessage(const json::Value &m) {
         SendEnvironment();
         SendState();
         ready_ = true;
+        // What the page before it was asked and did not answer, or never got: until it is answered nothing else comes in.
+        if (!asking_.text().empty()) Send(asking_);
         if (!editor_ && !updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
@@ -656,8 +658,11 @@ void Host::OnMessage(const json::Value &m) {
         // revisions in the state.
         std::vector<std::wstring> targets;
         for (const json::Value &t : m[L"themes"].Items()) targets.push_back(t.Str());
-        const int copied = library_.CopyComponents(targets);
-        if (copied < 0) Problem(i18n::Tr("msg.components_too_large"));
+        // All of them or none: the author would not see which are missing until the screen is locked.
+        const bool here = projects_.open() && library_.open() == projects_.id() && projects_.OnlyHere(library_.Edited(library_.open()));
+        const int copied = here ? 0 : library_.CopyComponents(targets);
+        if (here) Problem(i18n::Tr("msg.components_project"));
+        else if (copied < 0) Problem(i18n::Tr("msg.components_too_large"));
         else if (copied > 0 && Save()) {
             const ThemeEntry *one = nullptr;
             for (const std::wstring &t : targets)
@@ -770,6 +775,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"capabilities") {
         // What the components coming in can do: confirmed, or not.
         ConfirmCapabilities(m[L"accept"].Bool());
+    } else if (op == L"replaceTheme") {
+        // Whether a project's theme takes the place of the one built in another folder.
+        ConfirmReplace(m[L"accept"].Bool());
     } else if (op == L"removePlugin") {
         RemovePlugin(m[L"id"].Str());
     } else if (op == L"pluginLog") {

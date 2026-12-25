@@ -74,7 +74,8 @@ bool Host::ProjectAnimated(const std::wstring &theme) const { return projects_.o
 
 void Host::ShowStage() {
     if (!ProjectAnimated(projects_.id())) StopStage();
-    else if (stage_.Running()) stage_.Show(StageScene(), StagePixels());
+    // One that was too much is told that it no longer is, for what is said of it.
+    else if (stage_.Running() || stage_.TooMuch()) stage_.Show(StageScene(), StagePixels(), projects_.TooMuch());
     SayStage();
     ShowArea(false);
 }
@@ -106,7 +107,9 @@ void Host::StopStage() {
 void Host::SayStage() {
     bool own = false;
     const std::wstring problem = stage_.Problem(&own);
-    const std::wstring why = problem.empty() ? L"" : i18n::Tr(own ? "project.stage.refused" : "project.stage.stopped");
+    const std::wstring why = problem.empty() ? L""
+                             : projects_.TooMuch() ? i18n::Tr("project.refused.video_memory", {{L"n", std::to_wstring(scenedraft::kMaxVideoBytes >> 20)}})
+                             : i18n::Tr(own ? "project.stage.refused" : "project.stage.stopped");
     if (why == stageSaid_) return;
     stageSaid_ = why;
     json::Writer w;
@@ -195,7 +198,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         entry.hears = scenegraph::Parse(stageScene_->scene.document, scenegraph::Mode::Package, &document, nullptr) && scenegraph::ReadsSound(document);
     }
     if (entry.hears && motion) SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos, &inputs.data);
-    stage_.Show(StageScene(), StagePixels());
+    stage_.Show(StageScene(), StagePixels(), projects_.TooMuch());
     bool fresh = false;
     const std::shared_ptr<const plugin::Layers> f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);
     SayStage();

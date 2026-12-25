@@ -78,9 +78,12 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "animelogon/settings.h"
+
+#include "format2limits.h"
 
 
 namespace store {
@@ -119,6 +122,8 @@ std::wstring In(const Target &t, const std::wstring &dataPath);
 // staging::NewImportDir), on a fixed drive. The elevated side may run as another account, so it
 // checks the shape rather than the profile.
 bool IsImportDir(const std::wstring &dir);
+// Whether `leaf` is a name such a directory has: 12 lowercase hex digits.
+bool IsImportName(std::wstring_view leaf);
 
 // Each returns a commit::Code: kOk, kFailed, or kBadArgs for an id or directory of the wrong
 // shape. Imported ids are 16 lowercase hex digits; built-ins ("default", "none", "clock")
@@ -199,6 +204,7 @@ struct PackageResult {
 // normalised bytes are the same (or another file of the same package's are); everything else
 // gets a new id. The theme's refs are rewritten to the ids, then the new components, the new
 // wallpaper and the theme are written in that order; a failure removes all of them again.
-int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result = nullptr);
+// Its format 2 components may come to `limits`, each and together; only tests give limits of their own.
+int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result = nullptr, const format2::Limits &limits = {});
 
 }  // namespace store

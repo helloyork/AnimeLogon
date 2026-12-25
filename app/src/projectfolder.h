@@ -22,6 +22,8 @@
 // rest of it, checked as it is read. Where another program holds a file -- a folder kept in step with a
 // cloud -- the write is tried for half a second; one that fails leaves the old state, and says so.
 //
+// Nothing in the folder is written or deleted through a link: it may come from somebody else.
+//
 // Pixels are kept as they are in memory behind a small header, compressed with XPRESS, which Windows
 // has (the Compression API): lossless, and quick to write, which matters because a mask is saved after
 // each stroke of a brush. A 4K mask of soft strokes takes some 10 ms, where PNG takes four times that,
@@ -31,6 +33,7 @@
 #include <windows.h>
 
 #include <array>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -218,19 +221,26 @@ bool Parse(std::string_view text, Moment *out);
 // What project.ini says.
 struct Info {
     // 16 lowercase hex digits. While the project is open it is also the id its theme has in the window,
-    // where no installed theme has it.
+    // where no installed theme has it: Projects::Open gives a folder that has one's another.
     std::wstring id;
     std::wstring name;              // and the name of the theme built from it
-    std::wstring built;             // the theme it was last built as, in this computer's library; or empty
-    std::vector<std::wstring> old;  // earlier ones that could not be removed yet
+    // The theme it was last built as, in this computer's library, or empty; and earlier ones that could not be removed
+    // yet. As the folder says, which may come from somebody else: only to be shown. What changes or removes one asks
+    // builtthemes.h as well.
+    std::wstring built;
+    std::vector<std::wstring> old;
     // The Steam Workshop item a project was published as, and that project's id. A copy that became a
-    // project of its own still has the first one's here, until it is published itself.
+    // project of its own still has the first one's here, until it is published itself. As the folder says, again: what
+    // is published over is asked of workshop_publish::ItemOfProject.
     std::wstring item, itemOf;
     bool OwnItem() const { return !item.empty() && itemOf == id; }
     bool operator==(const Info &o) const {
         return id == o.id && name == o.name && built == o.built && old == o.old && item == o.item && itemOf == o.itemOf;
     }
 };
+// A project's name as a theme takes one: a line of at most theme::kMaxLabel characters, without control characters and those
+// that turn the direction of what is written after them. Empty when nothing is left.
+std::wstring CleanName(std::wstring_view text);
 std::string SerializeInfo(const Info &info);
 bool ParseInfo(std::string_view text, Info *out);
 // What the folder says it is, without opening it; false when it is no project this program reads.
@@ -252,7 +262,11 @@ std::set<std::wstring> Named(const Moment &moment);
 class Folder {
 public:
     // Null when `dir` is no project this program reads. One another program has open is not writable().
-    static std::unique_ptr<Folder> Open(const std::wstring &dir);
+    // Nor is one with a link -- a symbolic link or a junction -- among what this program has in it: `link` (optional)
+    // receives its path in the folder, and is empty for every other reason. The folder itself may be one, or be under one.
+    static std::unique_ptr<Folder> Open(const std::wstring &dir, std::wstring *link = nullptr);
+    // The same without looking for links, to read what is already open here (projectbuild::Take).
+    static std::unique_ptr<Folder> OpenAsItIs(const std::wstring &dir, std::wstring *link = nullptr);
     // An empty folder for a new project: it is one once its state, then its Info have been written. `dir`
     // is made, and must be empty or not be there. Null when it cannot be.
     static std::unique_ptr<Folder> New(const std::wstring &dir);
@@ -276,7 +290,14 @@ public:
     // written, and whatever the state names was written before it was asked for.
     void WriteAside(const Moment &moment, std::function<void()> failed);
 
-    // Keeps pixels, unless the project has them already: their name, or empty when they could not be written.
+    // How the project looks, as a PNG: picture.png.
+    bool WritePicture(const std::vector<uint8_t> &png);
+    // For what a new project is made from: a folder in this one that an import is staged in (staging::Media), made here;
+    // empty when it cannot be. TakeStaged keeps the wallpaper staged there under `id`.
+    std::wstring Staging() const;
+    bool TakeStaged(const std::wstring &id);
+
+    // Keeps pixels, unless the project has them already: their name, or empty when they could not be written. From any thread.
     std::wstring Put(const animelogon::scenedraft::Pixels &pixels);
     // The pixels of a name, or null: shared with whoever else here has them. From any thread.
     animelogon::scenedraft::PixelsRef Get(const std::wstring &name) const;
@@ -309,11 +330,14 @@ private:
     std::wstring dir_;
     HANDLE lock_ = INVALID_HANDLE_VALUE;
     bool writable_ = false;
+    bool linked_ = false;  // Take found the lock to be a link
     bool infoWritten_ = false, stateWritten_ = false;  // the files are there, and say info_ and state_
     Info info_;
     Moment state_;
     std::set<std::wstring> gathered_;  // ids looked for in the library already
     mutable std::mutex mutex_;         // what follows
+    std::set<std::wstring> putting_;   // the names Put is writing now
+    std::condition_variable put_;      // one of them is done
     mutable std::map<std::wstring, std::weak_ptr<const animelogon::scenedraft::Pixels>> loaded_;
     mutable std::map<std::wstring, std::array<uint32_t, 3>> heads_;  // HeadFor's, by name
 };

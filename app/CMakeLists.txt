@@ -130,6 +130,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/json.cpp
         src/projectfolder.cpp
         src/projectbuild.cpp
+        src/builtthemes.cpp
         src/projects.cpp
         src/inflate.cpp
         src/psdfile.cpp
@@ -157,6 +158,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp
         ${config_src}/store.cpp
+        ${config_src}/leftimports.cpp
         ${config_src}/staging.cpp
         ${config_src}/sceneimport.cpp
         ${config_src}/webimport.cpp

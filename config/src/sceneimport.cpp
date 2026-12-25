@@ -157,6 +157,10 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
         Result r; r.error = newer ? animelogon::i18n::Tr("scene_import.newer") : WithDetail(animelogon::i18n::Tr("scene_import.scene_xml"), why);
         return r;
     }
+    if (std::wstring id; !sg::IdsAreFileNames(d, &id)) {
+        ALOG(L"import: the asset id %s is a device's name", id.c_str());
+        return Error(animelogon::i18n::Tr("scene_import.device_name", {{L"name", id}}));
+    }
     files.push_back(std::move(manifest));
     // Every file the scene names, once: one picture may serve as two assets.
     std::vector<std::wstring> names;
@@ -274,7 +278,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     // the stored scene derives from its asset ids, every texture's header matches its length, and the
     // rigs are whole and have the bones the scene names.
     const auto *sceneXml = sg::Find(library,L"scene.xml"); sg::Document checked;
-    if (!sceneXml || !sg::Parse(std::string_view((const char *)sceneXml->bytes.data(),sceneXml->bytes.size()),sg::Mode::Stored,&checked,&why))
+    if (!sceneXml || !sg::Parse(std::string_view((const char *)sceneXml->bytes.data(),sceneXml->bytes.size()),sg::Mode::Stored,&checked,&why) || !sg::IdsAreFileNames(checked))
         return Error(animelogon::i18n::Tr("scene_import.invalid"));
     auto expected = sg::LibraryFiles(checked);
     expected.erase(std::remove_if(expected.begin(),expected.end(),[](const std::wstring &n) { return n == L"video.mp4" || sg::IsSoundFile(n); }),expected.end());

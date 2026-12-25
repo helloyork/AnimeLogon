@@ -53,6 +53,7 @@ with AnimeLogon for built-in components.
 | `Documents\AnimeLogon\Projects\` | Projects, one folder each, unless another location was selected. Kept when AnimeLogon is uninstalled. |
 | `%LOCALAPPDATA%\AnimeLogon\presets\` | Presets saved by the user. Deleted with the themes and settings if that is selected when uninstalling, at the user's next sign-in. |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | Recently opened projects. |
+| `%LOCALAPPDATA%\AnimeLogon\built.ini` | The themes in the library built from each project, the Steam Workshop items published from it, and the folder it was in at the time. Building a project again replaces only these themes. |
 
 ## State
 
@@ -85,7 +86,7 @@ library shows these logs and the last crash under **Troubleshooting** in the det
 
 | Location | Contents |
 |---|---|
-| `%LOCALAPPDATA%\AnimeLogon\import\`, or `<drive>:\AnimeLogon\Import\` | Imports in preparation. On another drive, used for web wallpapers and theme packages, with a folder for each account that other accounts cannot open or list. Cleared by every installation. |
+| `%LOCALAPPDATA%\AnimeLogon\import\`, or `<drive>:\AnimeLogon\Import\` | Imports in preparation. On another drive, used for web wallpapers and theme packages, with a folder for each account that other accounts cannot open or list. Cleared by every installation; files left by an interrupted import are removed when the settings window opens, once they are a day old. |
 | `%LOCALAPPDATA%\AnimeLogon\restore-lock-screen.ps1` | Written when AnimeLogon is uninstalled, for each account whose lock screen picture is still to be restored and, if the themes and settings are deleted, for each account that still has data of AnimeLogon. Runs once, as that account, at its next sign-in, and deletes itself first. Not written for an account whose `AppData`, `AppData\Local` or `AnimeLogon` folder is a link. |
 
 ## Development

@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <utility>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/settings.h"
 
 using Microsoft::WRL::ComPtr;
@@ -43,10 +45,28 @@ bool LoadPicture(const std::wstring &path, UINT maxWidth, Picture *out) {
         FAILED(converter->Initialize(source.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
                                      0.0, WICBitmapPaletteTypeCustom)))
         return false;
+    if ((uint64_t)w * h > kMostPixels) return false;
+    try {
+        out->bgra.resize((size_t)w * h * 4);
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
     out->width = w;
     out->height = h;
-    out->bgra.resize((size_t)w * h * 4);
     return SUCCEEDED(converter->CopyPixels(nullptr, w * 4, (UINT)out->bgra.size(), out->bgra.data()));
+}
+
+bool LoadStill(const std::wstring &path, UINT maxWidth, Picture *out) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    uint8_t header[bitmap::kHeaderBytes];
+    LARGE_INTEGER size{};
+    DWORD got = 0;
+    int width = 0, height = 0;
+    const bool still = GetFileSizeEx(h, &size) && ReadFile(h, header, sizeof(header), &got, nullptr) &&
+                       bitmap::ReadSize(header, got, (uint64_t)size.QuadPart, &width, &height);
+    CloseHandle(h);
+    return still && LoadPicture(path, maxWidth, out);
 }
 
 bool SavePicture(const std::wstring &path, const Picture &picture) {

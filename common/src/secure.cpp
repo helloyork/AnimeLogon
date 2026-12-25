@@ -1007,11 +1007,13 @@ bool ReadFileBytes(const std::wstring &file, std::vector<uint8_t> *bytes, size_t
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
+    // Closed however this ends: there may not be the memory for what the file holds.
+    const struct Close {
+        HANDLE h;
+        ~Close() { CloseHandle(h); }
+    } close{h};
     BY_HANDLE_FILE_INFORMATION fi{};
-    const bool ok = GetFileInformationByHandle(h, &fi) && !(fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                    ReadHandleBytes(h, bytes, limit);
-    CloseHandle(h);
-    return ok;
+    return GetFileInformationByHandle(h, &fi) && !(fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && ReadHandleBytes(h, bytes, limit);
 }
 
 }  // namespace animelogon::secure

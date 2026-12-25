@@ -3373,7 +3373,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - a panel's place, size, rotation, tilt and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.rotate-y`, `p1.rotate-x`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
-- In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
+- In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each, and at most 1 GB in total with their pictures and sounds decoded.
 
 Pack the theme's folder into a theme package:
 

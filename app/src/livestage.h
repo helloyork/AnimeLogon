@@ -29,7 +29,9 @@ public:
     // a renderer an edit goes to it at once; before that, once it is there. A renderer is made on a thread
     // of its own (Frame), which asks `pixels` for the scene's pictures there: it has to be safe to call on
     // another thread, as a project's folder is (projectfolder.h Folder::Get).
-    void Show(const animelogon::scenedraft::StateRef &scene, const animelogon::scenedraft::Source &pixels);
+    // A scene that is `tooMuch`, taking more video memory than one may (scenedraft::kMaxVideoBytes), is not drawn, and
+    // its pictures are not read.
+    void Show(const animelogon::scenedraft::StateRef &scene, const animelogon::scenedraft::Source &pixels, bool tooMuch = false);
     // While a stroke lasts: `pixels` is the mask `asset` of the scene shown as it is now, painted on within
     // `area` since the last time. They stay the caller's to paint on until Show brings the scene with what
     // the stroke became, or TakeBack takes the stroke back.
@@ -83,6 +85,8 @@ public:
     // Why the scene is not drawn as it is now, in the renderer's words and empty when it is; `own` when
     // the scene itself is the reason, and not the renderer.
     std::wstring Problem(bool *own) const;
+    // The scene shown was said to be too much (Show).
+    bool TooMuch() const { return tooMuch_; }
     // There is a renderer, or one is being made.
     bool Running() const { return live_ != nullptr || opening_ != nullptr; }
     DWORD ProcessId() const { return live_ ? live_->ProcessId() : 0; }
@@ -118,6 +122,13 @@ private:
     // Lets go of the renderer being made, which goes on its thread.
     void Abandon();
     void Lost(const std::wstring &why);
+    // Its pictures could not be read just now, or there was not the memory to: tried again after a while, each time a
+    // longer one, with the renderer there is if there is one.
+    void Unread(const std::wstring &why);
+    // The scene itself cannot be drawn: nothing is tried again until there is another, or the stage was let rest.
+    void Refused(const std::wstring &why);
+    // Gives the renderer the scene as it is, and says what came of it.
+    void Give();
 
     // Where the pixels are, for the threads that make renderers, until Stop: a picture being read there
     // when Stop comes is read to the end first, and none is read after, as the pixels may go then.
@@ -133,6 +144,7 @@ private:
         bool abandoned = false;                  // nobody takes it
         std::unique_ptr<animelogon::scene::Live> live;  // null when it could not be made
         std::wstring why;
+        enum { Lost, Unread, Refused } end = Lost;  // why there is none
     };
 
     std::unique_ptr<animelogon::scene::Live> live_;
@@ -161,8 +173,10 @@ private:
     bool any_ = false;
     std::wstring problem_;
     bool own_ = false;
+    bool tooMuch_ = false;
     int failures_ = 0;
     ULONGLONG retry_ = 0;
+    ULONGLONG again_ = 0;  // when the renderer there is gets the scene it could not be given; 0 when it has it
     ULONGLONG opened_ = 0;  // when the renderer being made, or not yet drawn, was asked for
 };
 

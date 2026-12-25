@@ -83,8 +83,12 @@ int Execute(const Command &command, const store::Target &target);
 
 // The elevated child's whole run: parse, refuse unless running with administrator rights,
 // then execute in order; or, with --serve, the same for each command line the window sends.
-// Logs to config.log.
+// Logs to config.log. When it runs out of memory it says so there and leaves with kFailed, whatever it was
+// serving: what a command had written by then is not taken back, as it is when the command itself fails, so it
+// goes on with nothing more. The window starts another helper for the next change, on a prompt of its own.
 int Run(const std::vector<std::wstring> &args);
+// What `helper` gives, or kFailed and a line in the log when there is not the memory for it, or for a thread of it: what Run ends on.
+int Contained(const std::function<int()> &helper);
 
 // One command line, as the arguments after the program name (`args` of RunElevated), parsed and
 // executed against `target` in order: kOk, or the first failure's code. `accounts` are those of the

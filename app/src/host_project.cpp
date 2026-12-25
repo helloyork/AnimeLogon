@@ -53,11 +53,11 @@
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 
+#include "builtthemes.h"
 #include "commit.h"
 #include "examples.h"
 #include "importable.h"
 #include "psdproject.h"
-#include "scratch.h"
 
 using namespace animelogon;
 
@@ -345,7 +345,6 @@ void Host::KeepProjectPicture() {
     Picture p;
     const theme::Theme t = library_.Edited(id);
     const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
-    const std::wstring path = projects_.folder()->dir() + kProjectPicture;
     if (ProjectAnimated(id)) {
         const std::vector<std::wstring> between = draw == Draw::Everything ? DivisionOf(library_, id, t).Layers() : std::vector<std::wstring>();
         const std::shared_ptr<const plugin::Layers> f = stage_.Last();
@@ -360,7 +359,7 @@ void Host::KeepProjectPicture() {
             }
             parts->placed = true;
             pictures_.Show(id, std::move(parts));
-        } else if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        } else if (GetFileAttributesW((projects_.folder()->dir() + kProjectPicture).c_str()) != INVALID_FILE_ATTRIBUTES) {
             return;
         }
     }
@@ -369,7 +368,7 @@ void Host::KeepProjectPicture() {
     if (!drawn) return;
     const std::vector<uint8_t> png = Png(p);
     // Without one the list shows an empty frame: nothing to trouble the person with.
-    if (png.empty() || !scratch::WriteFileBytes(path, png.data(), png.size())) ALOG(L"project: %s could not be written", path.c_str());
+    if (!projects_.folder()->WritePicture(png)) ALOG(L"project: the picture of %s could not be written", projects_.folder()->dir().c_str());
 }
 
 void Host::NewProject(const json::Value &m, int seq) {
@@ -409,6 +408,11 @@ void Host::NewProject(const json::Value &m, int seq) {
         return ProjectOpened(op, ok, seq, why);
     }
     // The file is brought in as an import is, only into the project: a video may take minutes.
+    const std::wstring staged = folder->Staging();
+    if (staged.empty()) {
+        project::Folder::Discard(std::move(folder));
+        return AnswerProject(op, seq, false, i18n::Tr("project.refused.disk"), {});
+    }
     newProject_ = std::move(folder);
     newProjectName_ = name;
     newProjectScene_ = nullptr;
@@ -416,13 +420,13 @@ void Host::NewProject(const json::Value &m, int seq) {
     if (example) {
         // Its pictures and masks go into the folder's pixels, and the lowest picture is staged as a picture is.
         project::Folder *into = newProject_.get();
-        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, id, dir, name, into](const staging::Progress &progress) {
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, id, staged, name, into](const staging::Progress &progress) {
             staging::Result r;
             examples::Made made;
             const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
             if (!examples::Make(examples::Dir(), id, name, keep, &made, &r.error)) return r;
             progress(0.8);
-            r = staging::MediaOf(made.picture, L"", dir + L"\\new", name);
+            r = staging::MediaOf(made.picture, L"", staged, name);
             if (r.ok) newProjectScene_ = made.scene.moment;
             return r;
         });
@@ -431,12 +435,12 @@ void Host::NewProject(const json::Value &m, int seq) {
         // Its layers are drawn into the folder's pixels here, as the person; the picture of them all is staged as
         // a picture is.
         project::Folder *into = newProject_.get();
-        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name, into](const staging::Progress &progress) {
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, staged, name, into](const staging::Progress &progress) {
             staging::Result r;
             psdproject::Made made;
             const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
             if (!psdproject::Make(source, name, keep, &cancel_, [&progress](double f) { progress(f * 0.95); }, &made, &r.error)) return r;
-            r = staging::MediaOf(made.picture, source, dir + L"\\new", name);
+            r = staging::MediaOf(made.picture, source, staged, name);
             if (r.ok) {
                 newProjectScene_ = made.scene.moment;
                 newProjectNotes_ = std::move(made.notes);
@@ -444,8 +448,8 @@ void Host::NewProject(const json::Value &m, int seq) {
             return r;
         });
     }
-    ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name](const staging::Progress &progress) {
-        return staging::Media(source, dir + L"\\new", cancel_, progress, name);
+    ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, staged, name](const staging::Progress &progress) {
+        return staging::Media(source, staged, cancel_, progress, name);
     });
 }
 
@@ -482,9 +486,21 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
         return AnswerProject(op, seq, false, i18n::Tr("error.temp_dir"), {});
     }
     const std::wstring name = projectTaken_->info.name;
+    buildAsks_.clear();
+    buildReplaces_.clear();
+    buildReplaceAsked_ = false;
     ProjectWork(op, i18n::Tr("busy.packing", {{L"name", name}}), seq, [this, path, pictures](const staging::Progress &progress) {
-        if (path.empty()) return projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
         staging::Result r;
+        if (path.empty()) {
+            r = projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
+            // What the components it brings can do is confirmed before they are installed, as a theme package's is;
+            // one of which that cannot be told is not installed.
+            if (r.ok && !BuildCapabilities(projectDir_, &buildAsks_, cancel_) && !cancel_) {
+                r = {};
+                r.error = i18n::Tr("component.error.capabilities");
+            }
+            return r;
+        }
         r.ok = projectbuild::WriteTheme(*projectTaken_, path, pictures, cancel_, &r.error);
         return r;
     });
@@ -493,6 +509,27 @@ void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
 void Host::ProjectDone() {
     if (worker_.joinable()) worker_.join();
     if (projectOp_.empty()) return;
+    if (projectOp_ == L"projectBuild" && projectResult_.ok && !cancel_ && AskCapabilities(std::exchange(buildAsks_, {}), L"theme", 1)) {
+        // Still under way, so nothing else starts; the bar goes while the page asks, and ConfirmCapabilities comes back here.
+        pendingBuild_ = true;
+        Busy(L"", 0);
+        ALOG(L"project: what its components can do waits to be confirmed");
+        return;
+    }
+    if (projectOp_ == L"projectBuild" && projectResult_.ok && !cancel_ && !std::exchange(buildReplaceAsked_, true)) {
+        theme::Theme t;
+        pendingReplace_ = projectbuild::FromAnotherFolder(projectTaken_->folder->dir());
+        if (!pendingReplace_.empty() && LoadTheme(pendingReplace_, &t, nullptr)) {
+            // Waits as the question before it does; ConfirmReplace comes back here.
+            asking_ = {};
+            asking_.BeginObject().Member(L"type", L"replaceTheme").Member(L"name", t.name).EndObject();
+            Send(asking_);
+            Busy(L"", 0);
+            ALOG(L"project: whether it replaces theme %s, built in another folder, waits to be answered", pendingReplace_.c_str());
+            return;
+        }
+        pendingReplace_.clear();
+    }
     importing_ = false;
     Busy(L"", 0);
     const std::wstring op = std::exchange(projectOp_, L"");
@@ -517,27 +554,28 @@ void Host::ProjectDone() {
     // A project closed meanwhile, or another opened, is opened once more to say what it was built as.
     if (ok && op == L"projectBuild") {
         std::unique_ptr<project::Folder> closed;
+        std::wstring link;
         project::Folder *folder = projects_.id() == projectTaken_->info.id ? projects_.folder() : nullptr;
         if (!folder) {
             const std::wstring dir = projectTaken_->folder->dir();
             projectTaken_->folder.reset();
-            closed = project::Folder::Open(dir);
+            closed = project::Folder::Open(dir, &link);
             folder = closed.get();
         }
         projectbuild::Window window;
         window.elevated = [this](const std::wstring &args) { return SandboxDeclines() ? (int)commit::kDeclined : commit::RunElevated(hwnd_, args); };
         window.save = [this] { return Save(); };
-        const std::wstring old = projectTaken_->info.built;
-        std::wstring theme;
-        const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme) : projectbuild::Outcome::Failed;
+        window.replaces = buildReplaces_;
+        std::wstring theme, old;  // `old`: the theme it takes the place of
+        const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme, &old) : projectbuild::Outcome::Failed;
         ok = outcome == projectbuild::Outcome::Done;
-        if (outcome == projectbuild::Outcome::Failed) why = i18n::Tr("msg.write_failed");
+        if (outcome == projectbuild::Outcome::Failed) why = link.empty() ? i18n::Tr("msg.write_failed") : i18n::Tr("project.refused.link", {{L"name", link}});
         if (ok) {
             // The Workshop item the theme was published as is the new one's, as when a theme is renamed. So is
             // the project's own, published while the library had no theme of it.
             steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-            const bool moved = records.Move(steam_workshop::Kind::Theme, projectTaken_->info.id, theme);
-            if (((!old.empty() && records.Move(steam_workshop::Kind::Theme, old, theme)) || moved) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+            if (workshop_publish::MoveItems(folder->info().id, builtthemes::RealFolder(folder->dir()), old, theme, builtthemes::Load(), &records) &&
+                !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
                 ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
         }
         pictures_.Forget();
@@ -549,6 +587,14 @@ void Host::ProjectDone() {
     projectDir_.clear();
     SendProject();
     AnswerProject(op, projectSeq_, ok, why, {});
+}
+
+void Host::ConfirmReplace(bool accepted) {
+    if (pendingReplace_.empty()) return;
+    asking_ = {};
+    if (accepted) buildReplaces_ = pendingReplace_;
+    pendingReplace_.clear();
+    ProjectDone();
 }
 
 void Host::StopProject() {

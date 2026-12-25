@@ -27,7 +27,7 @@ public:
         U(0, bits);
         for (int i = bits; i >= 0; --i) Bit((uint32_t)((x >> i) & 1));
     }
-    void Se(int32_t v) { Ue(v > 0 ? (uint32_t)(2 * v - 1) : (uint32_t)(-2 * (int64_t)v)); }
+    void Se(int32_t v) { Ue(v > 0 ? (uint32_t)(2 * (int64_t)v - 1) : (uint32_t)(-2 * (int64_t)v)); }
     void Zeros(int n) {
         for (int i = 0; i < n; ++i) Bit(0);
     }
@@ -143,6 +143,8 @@ struct SliceFields {
     bool idr = true;
     int firstMb = 0, frameNum = 0, poc = 0, qpDelta = 0;
     bool cabac = true;
+    bool overrideRefs = false;  // a P picture's own num_ref_idx_l0_active_minus1, refsMinus1
+    uint32_t refsMinus1 = 0;
     std::vector<uint8_t> data{0xA5, 0x5A, 0x81};
 };
 
@@ -155,7 +157,8 @@ inline std::vector<uint8_t> Slice(const SliceFields &f = {}) {
     if (f.idr) b.Ue(0);  // idr_pic_id
     b.U(f.poc, 6);
     if (!f.idr) {
-        b.U(0, 1);  // num_ref_idx_active_override_flag
+        b.U(f.overrideRefs, 1);  // num_ref_idx_active_override_flag
+        if (f.overrideRefs) b.Ue(f.refsMinus1);
         b.U(0, 1);  // ref_pic_list_modification_flag_l0
     }
     if (f.idr) b.U(0, 1), b.U(0, 1);  // no_output_of_prior_pics_flag, long_term_reference_flag

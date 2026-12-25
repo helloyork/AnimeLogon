@@ -1,6 +1,6 @@
-# ThorVG 1.1.2
+# ThorVG 1.1.4
 
-Source: https://github.com/thorvg/thorvg/releases/tag/v1.1.2
+Source: https://github.com/thorvg/thorvg/releases/tag/v1.1.4
 License: MIT; see LICENSE and the notices in each source file.
 
 Only the CPU renderer, Lottie loader and embedded PNG/JPEG loaders are built.

@@ -53,6 +53,10 @@ TEST(UpdatesReadGitHubsAndGitCodesLatestRelease) {
     CHECK(!updates::ReadSums(L"aa  alc-x64.exe\nAnimeLogon--setup.exe\n-setup.exe\n", &r));
     CHECK(!updates::ReadSums(L"<!DOCTYPE html>\n<html lang=\"zh\">", &r) && !updates::ReadSums(L"", &r));
 
+    // The mirror counts when it has GitHub's release or an older one, and not when it is ahead.
+    CHECK(updates::MirrorCounts(L"1.5.0", L"1.5.0") && updates::MirrorCounts(L"1.5.0", L"1.4.0"));
+    CHECK(!updates::MirrorCounts(L"1.5.0", L"1.5.1") && !updates::MirrorCounts(L"1.5.0", L"9.0.0"));
+
     CHECK(updates::DownloadLink(updates::kGitHub, L"1.1.0") ==
           L"https://github.com/helloyork/AnimeLogon/releases/download/v1.1.0/AnimeLogon-1.1.0-setup.exe");
     CHECK(updates::PageLink(updates::kGitHub, L"1.1.0") == L"https://github.com/helloyork/AnimeLogon/releases/tag/v1.1.0");

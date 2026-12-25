@@ -47,6 +47,7 @@ export type Dialog = { id: number } & (
   | { kind: 'import' }  // what to import
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
+  | { kind: 'replaceTheme'; name: string }  // whether a theme built in another folder is replaced by the one being built
   | { kind: 'export'; theme: string; pictures: number; fonts: boolean }  // whether a theme's or the project's pictures are exported with it, and a theme's fonts beside it
   // A theme or component of the person's, to the Steam Workshop, or with '' an item's details; `form` and
   // `error` after an upload that failed.
@@ -192,6 +193,12 @@ let dialogSeq = 0;
 type NewDialog = Dialog extends infer D ? (D extends Dialog ? Omit<D, 'id'> : never) : never;
 export function openDialog(d: NewDialog) {
   setState({ dialogs: [...state.dialogs, { ...d, id: ++dialogSeq } as Dialog] });
+}
+// In place of one of its kind that is open: what is asked again, as a page loaded again asks for (host_page.cpp
+// `ready`), is one question with one answer, which must never be given to another.
+function openOnlyDialog(d: NewDialog) {
+  setState({ dialogs: state.dialogs.filter(x => x.kind !== d.kind) });
+  openDialog(d);
 }
 export function closeDialog(id: number) {
   setState({ dialogs: state.dialogs.filter(d => d.id !== id) });
@@ -994,8 +1001,9 @@ function receive(m: FromNative) {
       else if (m.ok && m.op === 'projectExport') toast(t('project.written', { name: state.project?.name ?? '' }));
       break;
     }
-    case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
-    case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'pluginWarning': openOnlyDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
+    case 'capabilities': openOnlyDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'replaceTheme': openOnlyDialog({ kind: 'replaceTheme', name: m.name }); break;
     case 'export': openDialog({ kind: 'export', theme: m.theme, pictures: m.pictures, fonts: m.fonts }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;

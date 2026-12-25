@@ -17,6 +17,8 @@
 #include "animelogon/image.h"
 #include "animelogon/theme.h"
 
+#include "format2limits.h"
+
 // animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
 namespace animelogon {
 struct Picture;
@@ -39,6 +41,11 @@ struct Result {
 };
 
 using Progress = std::function<void(double)>;
+
+// What `work` gives, or, when there is not the memory to finish it or to start a thread for it, a result that says so: what a file decodes to is
+// its author's to choose, and an import that has no room for it is one that failed, not the end of the program. What
+// it staged until then is the caller's to remove with the import directory, as after any other failure.
+Result Guarded(const std::function<Result()> &work);
 
 // Who made what is brought in and where it comes from, when that is known: for a Wallpaper Engine
 // wallpaper from the Steam Workshop, its author's name there, its title and its item id. The theme
@@ -120,9 +127,15 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- each
 // layer's shape (layers/<name>.png), which theme.xml's layers must name, is decoded as Shape decodes one
 // and staged in dir\layers\<name>\, and theme.xml is written afresh, named `name` (cut as Media cuts it)
-// when one is given (a Steam Workshop item's title), otherwise as the package names it.
+// when one is given (a Steam Workshop item's title), otherwise as the package names it. A package whose format 2
+// components come to more than `limits` allow, each or together, is refused before the file that would be too much is
+// written; only tests give limits of their own.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
-               const Progress &progress, const std::wstring &name = L"");
+               const Progress &progress, const std::wstring &name = L"", const format2::Limits &limits = {});
+// The same for a package made here, to see that it reads as one wherever it is brought in: what this computer has installed
+// is not asked, what an import makes for this computer alone (an HDR video's still.bmp and fallback.mp4) is not made,
+// and what is staged is not to be committed.
+Result Readable(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel);
 
 // The theme a plugin comes with (plugin.h, theme/), staged as Package stages a theme package's --
 // dir\theme.xml in package form, dir\components\..., dir\fonts\<id>\ -- for the settings app to commit
@@ -160,8 +173,11 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused
 // when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
 // under dir\lib\. `replacing` is the installed component it is to take the place of, if any, whose
-// namespace it may keep. Needs COM on the calling thread.
-Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"");
+// namespace it may keep. One that comes to more than `limits` allow is refused as Package refuses it. Needs COM on
+// the calling thread. `cancel` (optional) is looked at before each of its files, as Package looks at its own before
+// each thing it brings in.
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"",
+                 const format2::Limits &limits = {}, const std::atomic<bool> *cancel = nullptr);
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with

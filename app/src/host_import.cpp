@@ -25,6 +25,7 @@
 #include "arguments.h"
 #include "commit.h"
 #include "sceneimport.h"
+#include "stagedcapabilities.h"
 #include "steam_authors.h"
 #include "webimport.h"
 
@@ -203,50 +204,62 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     importPermille_ = 0;
     importIndex_ = 0;
     Busy(ImportLabel(), 0);
-    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper]() mutable {
+    // Made here, so that the thread has them whatever it runs out of: each says why it was not staged, or nothing.
+    std::vector<staging::Result> results(jobs.size());
+    worker_ = std::thread([this, jobs = std::move(jobs), results = std::move(results), wallpaper]() mutable {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        std::vector<staging::Result> results(jobs.size());
-        // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
-        // author, and goes in without the name when Steam does not say it in time.
-        std::vector<std::wstring> items;
-        for (const ImportJob &j : jobs)
-            if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
-        if (!items.empty() && !wallpaper && !cancel_) {
-            importAsking_ = true;
-            PostMessageW(hwnd_, kImportProgress, 0, 0);
-            const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
-            for (ImportJob &j : jobs) {
-                const auto name = names.find(j.origin.credit.workshop);
-                if (name != names.end()) j.origin.author = name->second;
-            }
-            importAsking_ = false;
-        }
-        for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
-            const ImportJob &j = jobs[i];
-            importIndex_ = (int)i;
-            // The bar goes once across for all of them.
-            auto progressed = [this, i, n = jobs.size()](double f) {
-                importPermille_ = (int)((i + std::clamp(f, 0.0, 1.0)) * 1000 / n);
+        // Nothing thrown leaves this thread, which would end the program and leave what was staged behind: each file's
+        // staging is a failed import when there is not the memory for it, and so is all that was not reached.
+        const staging::Result ran = staging::Guarded([&] {
+            // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
+            // author, and goes in without the name when Steam does not say it in time.
+            std::vector<std::wstring> items;
+            for (const ImportJob &j : jobs)
+                if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
+            if (!items.empty() && !wallpaper && !cancel_) {
+                importAsking_ = true;
                 PostMessageW(hwnd_, kImportProgress, 0, 0);
-            };
-            progressed(0);
-            if (FAILED(co)) {
-                results[i].error = i18n::Tr("msg.com");
-                continue;
+                const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
+                for (ImportJob &j : jobs) {
+                    const auto name = names.find(j.origin.credit.workshop);
+                    if (name != names.end()) j.origin.author = name->second;
+                }
+                importAsking_ = false;
             }
-            const bool scene = EndsWith(j.source, L".alscene");
-            const bool package = !wallpaper && EndsWith(j.source, L".altheme");
-            results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
-                         : j.component ? staging::Component(j.source, j.dir, j.replaces)
-                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
-                         : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
-                         : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
-                         : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
-                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
-            // The page shows the message; the log keeps it, with the transcoder's lines before it.
-            if (!results[i].ok && !cancel_)
-                ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
-        }
+            for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
+                const ImportJob &j = jobs[i];
+                importIndex_ = (int)i;
+                // The bar goes once across for all of them.
+                auto progressed = [this, i, n = jobs.size()](double f) {
+                    importPermille_ = (int)((i + std::clamp(f, 0.0, 1.0)) * 1000 / n);
+                    PostMessageW(hwnd_, kImportProgress, 0, 0);
+                };
+                progressed(0);
+                if (FAILED(co)) {
+                    results[i].error = i18n::Tr("msg.com");
+                    continue;
+                }
+                const bool scene = EndsWith(j.source, L".alscene");
+                const bool package = !wallpaper && EndsWith(j.source, L".altheme");
+                results[i] = staging::Guarded([&] {
+                    return j.plugin      ? staging::Plugin(j.source, j.dir)
+                           : j.component ? staging::Component(j.source, j.dir, j.replaces, {}, &cancel_)
+                           : j.web       ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
+                           : scene       ? staging::Scene(j.source, j.dir, cancel_, progressed)
+                           : package     ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
+                           : wallpaper   ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
+                                         : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
+                });
+                // The page shows the message; the log keeps it, with the transcoder's lines before it.
+                if (!results[i].ok && !cancel_)
+                    ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
+            }
+            return staging::Result{};
+        });
+        importAsking_ = false;
+        if (!ran.error.empty())
+            for (staging::Result &r : results)
+                if (!r.ok && r.error.empty()) r.error = ran.error;
         if (SUCCEEDED(co)) CoUninitialize();
         importResults_ = std::move(results);
         PostMessageW(hwnd_, kImportDone, 0, 0);
@@ -274,18 +287,25 @@ void Host::ImportStaged() {
     if (worker_.joinable()) worker_.join();
     if (!cancel_.load() && !importWallpaper_) {
         // The themes staged, plugins aside: the components they bring are what may need confirming.
-        std::vector<std::wstring> dirs;
+        // One with a component of which that cannot be told is not installed, and says so.
+        std::vector<ComponentCapabilities> list;
+        int count = 0;
         bool components = true;  // nothing but components, from the Workshop
-        for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i)
-            if (importResults_[i].ok && !importJobs_[i].plugin) {
-                dirs.push_back(importJobs_[i].dir);
-                components = components && importJobs_[i].component;
+        for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i) {
+            if (!importResults_[i].ok || importJobs_[i].plugin) continue;
+            if (!StagedCapabilities(importJobs_[i].dir, &list)) {
+                importResults_[i] = {};
+                importResults_[i].error = i18n::Tr("component.error.capabilities");
+                continue;
             }
-        if (!dirs.empty() && AskCapabilities(dirs, components ? L"component" : L"theme", (int)dirs.size())) {
+            ++count;
+            components = components && importJobs_[i].component;
+        }
+        if (AskCapabilities(list, components ? L"component" : L"theme", count)) {
             // Still an import under way, so nothing else starts; the bar goes while the page asks.
             pendingThemes_ = true;
             Busy(L"", 0);
-            ALOG(L"import: %zu package(s) wait for what their components can do to be confirmed", dirs.size());
+            ALOG(L"import: %d package(s) wait for what their components can do to be confirmed", count);
             return;
         }
     }
@@ -491,7 +511,7 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
     // update alike -- with what the plugin says of itself, and whether AnimeLogon's maintainer signed
     // it. Signed or not, it is the same confirmation, so that confirming one does not become a habit.
     // The administrator's prompt comes only once the person has confirmed it.
-    json::Writer w;
+    json::Writer &w = asking_ = {};
     w.BeginObject().Member(L"type", L"pluginWarning").Key(L"plugins").BeginArray();
     for (const PendingPlugin &p : pendingPlugins_) {
         w.BeginObject().Member(L"id", p.result.plugin).Member(L"name", p.result.name).Member(L"version", p.result.version);
@@ -555,8 +575,9 @@ std::wstring PluginComponentArgs(const std::wstring &pluginDir, const staging::R
     dirs->push_back(stage);
     bool has = false;
     std::vector<std::wstring> names;
-    const staging::Result s = staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has);
-    if (!has) return L"";
+    const staging::Result s =
+        staging::Guarded([&] { return staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has); });
+    if (!has && s.error.empty()) return L"";
     auto none = [&](const std::wstring &why) {
         ALOG(L"import: plugin %s: the components it brings are not installed (%s)", r.plugin.c_str(), why.c_str());
         ids->clear();
@@ -595,8 +616,8 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
     if (stage.empty()) return L"";
     dirs->push_back(stage);
     bool has = false;
-    const staging::Result s = staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has);
-    if (!has) return L"";
+    const staging::Result s = staging::Guarded([&] { return staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has); });
+    if (!has && s.error.empty()) return L"";
     auto none = [&](const std::wstring &why) {
         ALOG(L"import: plugin %s: the theme it comes with is not used (%s) -- it gets the clock", r.plugin.c_str(), why.c_str());
         return std::wstring();
@@ -647,6 +668,7 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
 }  // namespace
 
 void Host::ConfirmPlugins(bool accepted) {
+    asking_ = {};
     const std::vector<PendingPlugin> pending = std::move(pendingPlugins_);
     pendingPlugins_.clear();
     if (pending.empty()) return;

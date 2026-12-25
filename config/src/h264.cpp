@@ -360,7 +360,7 @@ bool Stream::TakePps(const Nal &nal, std::wstring *why) {
     Bits b(rbsp.data(), rbsp.size());
     Pps s;
     const uint32_t id = b.Ue(), spsId = b.Ue();
-    if (b.bad() || id > 255 || (int)spsId != sps_.id) return Refuse(why, L"a picture parameter set is malformed");
+    if (b.bad() || id > 255 || spsId != (uint32_t)sps_.id) return Refuse(why, L"a picture parameter set is malformed");
     s.id = (int)id;
     for (const Pps &known : pps_) {
         if (known.id != s.id) continue;
@@ -469,7 +469,7 @@ bool Stream::AccessUnit(const std::vector<Nal> &nals, std::vector<uint8_t> *out,
         if (kind != 2) *intra = false;
         const Pps *pps = nullptr;
         for (const Pps &p : pps_)
-            if (p.id == (int)ppsId) pps = &p;
+            if ((uint32_t)p.id == ppsId) pps = &p;
         if (!pps) return refuse(L"a slice names a picture parameter set it was not given");
         id.pps = pps->id;
         id.frameNum = b.U(sps_.log2MaxFrameNum);
@@ -489,8 +489,11 @@ bool Stream::AccessUnit(const std::vector<Nal> &nals, std::vector<uint8_t> *out,
         if (kind == 1) b.U(1);  // direct_spatial_mv_pred_flag
         if (kind != 2) {
             if (b.Flag()) {  // num_ref_idx_active_override_flag
-                l0 = (int)b.Ue() + 1;
-                if (kind == 1) l1 = (int)b.Ue() + 1;
+                // num_ref_idx_l0/l1_active_minus1, compared as they are read: the largest do not fit in an int.
+                const uint32_t list0 = b.Ue(), list1 = kind == 1 ? b.Ue() : 0;
+                if (list0 > 15 || list1 > 15) return refuse(L"a slice refers to too many pictures");
+                l0 = (int)list0 + 1;
+                if (kind == 1) l1 = (int)list1 + 1;
             }
             // A frame refers to at most 16 pictures in each list.
             if (l0 > 16 || (kind == 1 && l1 > 16)) return refuse(L"a slice refers to too many pictures");
@@ -545,7 +548,7 @@ bool Stream::AccessUnit(const std::vector<Nal> &nals, std::vector<uint8_t> *out,
             }
         }
         if (pps->cabac && kind != 2 && b.Ue() > 2) return refuse(L"a slice header is malformed");
-        const int32_t qp = pps->initQp + b.Se();
+        const int64_t qp = (int64_t)pps->initQp + b.Se();
         if (qp < 0 || qp > 51) return refuse(L"a slice's quantiser is out of range");
         if (pps->deblockingControl) {
             const uint32_t filter = b.Ue();

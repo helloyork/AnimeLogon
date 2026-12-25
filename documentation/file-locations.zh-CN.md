@@ -50,6 +50,7 @@
 | `文档\AnimeLogon\Projects\` | 工程，每个工程一个文件夹；可以选择其他位置。卸载 AnimeLogon 时保留。 |
 | `%LOCALAPPDATA%\AnimeLogon\presets\` | 用户保存的预设。卸载时如果选择删除主题和设置，则在该用户下次登录时一并删除。 |
 | `%LOCALAPPDATA%\AnimeLogon\projects.txt` | 最近打开的工程。 |
+| `%LOCALAPPDATA%\AnimeLogon\built.ini` | 主题库中由各工程生成的主题、由各工程发布的 Steam 创意工坊条目，以及当时工程所在的文件夹。再次生成时只替换这些主题。 |
 
 ## 状态
 
@@ -81,7 +82,7 @@
 
 | 位置 | 内容 |
 |---|---|
-| `%LOCALAPPDATA%\AnimeLogon\import\` 或 `<盘符>:\AnimeLogon\Import\` | 准备中的导入内容。后者用于网页壁纸和主题包，每个账户使用单独的文件夹，其他账户无法打开或列出。每次安装时清空。 |
+| `%LOCALAPPDATA%\AnimeLogon\import\` 或 `<盘符>:\AnimeLogon\Import\` | 准备中的导入内容。后者用于网页壁纸和主题包，每个账户使用单独的文件夹，其他账户无法打开或列出。每次安装时清空；导入意外中断后残留的文件超过一天后，在打开设置窗口时删除。 |
 | `%LOCALAPPDATA%\AnimeLogon\restore-lock-screen.ps1` | 卸载 AnimeLogon 时，为仍需恢复锁屏图片的账户写入；如果选择删除主题和设置，也为仍留有 AnimeLogon 数据的账户写入。在该账户下次登录时以该账户身份运行一次，并首先删除自身。账户的 `AppData`、`AppData\Local` 或 `AnimeLogon` 文件夹是链接时不写入。 |
 
 ## 开发

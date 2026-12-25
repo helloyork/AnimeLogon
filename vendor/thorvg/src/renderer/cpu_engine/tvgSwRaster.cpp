@@ -20,72 +20,11 @@
  * SOFTWARE.
  */
 
-#include "tvgMath.h"
-#include "tvgRender.h"
-#include "tvgSwCommon.h"
+#include "tvgSwRasterCore.h"
 
 /************************************************************************/
-/* Internal Class Implementation                                        */
+/* Helpers                                                              */
 /************************************************************************/
-
-constexpr auto DOWN_SCALE_TOLERANCE = 0.5f;
-
-struct FillLinear
-{
-    void operator()(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, SwMask op, uint8_t a)
-    {
-        fillLinear(fill, dst, y, x, len, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwMask op, uint8_t a)
-    {
-        fillLinear(fill, dst, y, x, len, cmp, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a)
-    {
-        fillLinear(fill, dst, y, x, len, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwAlpha alpha, uint8_t csize, uint8_t opacity)
-    {
-        fillLinear(fill, dst, y, x, len, cmp, alpha, csize, opacity);
-    }
-
-    void operator()(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
-    {
-        fillLinear(surface, fill, dst, y, x, len, op, op2, a);
-    }
-
-};
-
-struct FillRadial
-{
-    void operator()(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, SwMask op, uint8_t a)
-    {
-        fillRadial(fill, dst, y, x, len, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwMask op, uint8_t a)
-    {
-        fillRadial(fill, dst, y, x, len, cmp, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a)
-    {
-        fillRadial(fill, dst, y, x, len, op, a);
-    }
-
-    void operator()(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwAlpha alpha, uint8_t csize, uint8_t opacity)
-    {
-        fillRadial(fill, dst, y, x, len, cmp, alpha, csize, opacity);
-    }
-
-    void operator()(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a)
-    {
-        fillRadial(surface, fill, dst, y, x, len, op, op2, a);
-    }
-};
 
 static inline uint8_t _alpha(uint8_t* a)
 {
@@ -138,14 +77,12 @@ static inline bool _blending(const SwSurface* surface)
    This would help to enhance the performance by avoiding the unnecessary matting from the composition */
 static inline bool _compositing(const SwSurface* surface)
 {
-    if (!surface->compositor || surface->compositor->method == MaskMethod::None) return false;
-    return true;
+    return surface->compositor && surface->compositor->method != MaskMethod::None;
 }
 
 static inline bool _matting(const SwSurface* surface)
 {
-    if ((int)surface->compositor->method < (int)MaskMethod::Add) return true;
-    else return false;
+    return ((int)surface->compositor->method < (int)MaskMethod::Add);
 }
 
 static inline uint8_t _opMaskAdd(uint8_t s, uint8_t d, uint8_t a)
@@ -180,8 +117,7 @@ static inline uint8_t _opMaskDarken(uint8_t s, uint8_t d, uint8_t a)
 
 static inline bool _direct(MaskMethod method)
 {
-    if (method == MaskMethod::Subtract || method == MaskMethod::Intersect || method == MaskMethod::Darken) return true;
-    return false;
+    return (method == MaskMethod::Subtract || method == MaskMethod::Intersect || method == MaskMethod::Darken);
 }
 
 static inline SwMask _getMaskOp(MaskMethod method)
@@ -199,13 +135,13 @@ static inline SwMask _getMaskOp(MaskMethod method)
 
 static bool _compositeMaskImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox)
 {
-    auto dbuffer = &surface->buf8[bbox.min.y * surface->stride + bbox.min.x];
-    auto sbuffer = image.buf8 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
+    auto dbuffer = &surface->buf8[bbox.yMin * surface->stride + bbox.xMin];
+    auto sbuffer = image.buf8 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
 
-    for (auto y = bbox.min.y; y < bbox.max.y; ++y) {
+    for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
         auto dst = dbuffer;
         auto src = sbuffer;
-        for (auto x = bbox.min.x; x < bbox.max.x; x++, dst++, src++) {
+        for (auto x = bbox.xMin; x < bbox.xMax; x++, dst++, src++) {
             *dst = *src + MULTIPLY(*dst, ~*src);
         }
         dbuffer += surface->stride;
@@ -214,10 +150,16 @@ static bool _compositeMaskImage(SwSurface* surface, const SwImage& image, const 
     return true;
 }
 
+static inline void _rasterPixel8(uint8_t *dst, uint8_t val, uint32_t offset, int32_t len)
+{
+    memset(dst + offset, val, len);
+}
+
 #include "tvgSwRasterTexmap.h"
-#include "tvgSwRasterC.h"
-#include "tvgSwRasterAvx.h"
-#include "tvgSwRasterNeon.h"
+
+/************************************************************************/
+/* Image Sampling                                                       */
+/************************************************************************/
 
 static inline uint32_t _sampleSize(float scale)
 {
@@ -254,24 +196,11 @@ static uint32_t _interpUpScaler(const uint32_t *img, uint32_t stride, uint32_t w
     return INTERPOLATE(INTERPOLATE(c4, c3, dx), INTERPOLATE(c2, c1, dx), dy);
 }
 
-//2n x 2n Mean Kernel
-//OPTIMIZE_ME: Skip the function pointer access
-static uint32_t _interpDownScaler(const uint32_t* img, uint32_t stride, uint32_t w, uint32_t h, float sx, float sy, int32_t miny, int32_t maxy, int32_t n)
-{
-#if defined(THORVG_AVX_VECTOR_SUPPORT)
-    return avxInterpDownScaler(img, stride, w, h, sx, sy, miny, maxy, n);
-#elif defined(THORVG_NEON_VECTOR_SUPPORT)
-    return neonInterpDownScaler(img, stride, w, h, sx, sy, miny, maxy, n);
-#else
-    return cInterpDownScaler(img, stride, w, h, sx, sy, miny, maxy, n);
-#endif
-}
-
 using ImageScaleFilter = uint32_t (*)(const uint32_t* img, uint32_t stride, uint32_t w, uint32_t h, float sx, float sy, int32_t miny, int32_t maxy, int32_t n);
 
 static ImageScaleFilter _scaleMethod(const SwImage& image)
 {
-    if (image.filter == FilterMethod::Bilinear) return image.scale < DOWN_SCALE_TOLERANCE ? _interpDownScaler : _interpUpScaler;
+    if (image.filter == FilterMethod::Bilinear) return image.scale < 0.5f ? rasterDownScaler : _interpUpScaler;
     return _interpNoScaler;
 }
 
@@ -282,7 +211,7 @@ static ImageScaleFilter _scaleMethod(const SwImage& image)
 static bool _rasterCompositeMaskedRect(SwSurface* surface, const RenderRegion& bbox, SwMask maskOp, uint8_t a)
 {
     auto cstride = surface->compositor->image.stride;
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * cstride + bbox.min.x);   //compositor buffer
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * cstride + bbox.xMin);  // compositor buffer
     auto ialpha = 255 - a;
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
@@ -297,8 +226,8 @@ static bool _rasterCompositeMaskedRect(SwSurface* surface, const RenderRegion& b
 
 static bool _rasterDirectMaskedRect(SwSurface* surface, const RenderRegion& bbox, SwMask maskOp, uint8_t a)
 {
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * surface->compositor->image.stride + bbox.min.x);   //compositor buffer
-    auto dbuffer = surface->buf8 + (bbox.min.y * surface->stride + bbox.min.x);   //destination buffer
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * surface->compositor->image.stride + bbox.xMin);  // compositor buffer
+    auto dbuffer = surface->buf8 + (bbox.yMin * surface->stride + bbox.xMin);                                      // destination buffer
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
         auto cmp = cbuffer;
@@ -330,13 +259,13 @@ static bool _rasterMaskedRect(SwSurface* surface, const RenderRegion& bbox, cons
 static bool _rasterMattedRect(SwSurface* surface, const RenderRegion& bbox, const RenderColor& c)
 {
     auto csize = surface->compositor->image.channelSize;
-    auto cbuffer = surface->compositor->image.buf8 + ((bbox.min.y * surface->compositor->image.stride + bbox.min.x) * csize);   //compositor buffer
+    auto cbuffer = surface->compositor->image.buf8 + ((bbox.yMin * surface->compositor->image.stride + bbox.xMin) * csize);  // compositor buffer
     auto alpha = surface->alpha(surface->compositor->method);
 
     //32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
         auto color = surface->join(c.r, c.g, c.b, c.a);
-        auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+        auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
         for (uint32_t y = 0; y < bbox.h(); ++y) {
             auto dst = &buffer[y * surface->stride];
             auto cmp = &cbuffer[y * surface->compositor->image.stride * csize];
@@ -347,7 +276,7 @@ static bool _rasterMattedRect(SwSurface* surface, const RenderRegion& bbox, cons
         }
     //8bits grayscale
     } else if (surface->channelSize == sizeof(uint8_t)) {
-        auto buffer = surface->buf8 + (bbox.min.y * surface->stride) + bbox.min.x;
+        auto buffer = surface->buf8 + (bbox.yMin * surface->stride) + bbox.xMin;
         for (uint32_t y = 0; y < bbox.h(); ++y) {
             auto dst = &buffer[y * surface->stride];
             auto cmp = &cbuffer[y * surface->compositor->image.stride * csize];
@@ -367,7 +296,7 @@ static bool _rasterBlendingRect(SwSurface* surface, const RenderRegion& bbox, co
     }
 
     auto color = surface->join(c.r, c.g, c.b, c.a);
-    auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
         auto dst = &buffer[y * surface->stride];
@@ -378,32 +307,21 @@ static bool _rasterBlendingRect(SwSurface* surface, const RenderRegion& bbox, co
     return true;
 }
 
-static bool _rasterTranslucentRect(SwSurface* surface, const RenderRegion& bbox, const RenderColor& c)
-{
-#if defined(THORVG_AVX_VECTOR_SUPPORT)
-    return avxRasterTranslucentRect(surface, bbox, c);
-#elif defined(THORVG_NEON_VECTOR_SUPPORT)
-    return neonRasterTranslucentRect(surface, bbox, c);
-#else
-    return cRasterTranslucentRect(surface, bbox, c);
-#endif
-}
-
 static bool _rasterSolidRect(SwSurface* surface, const RenderRegion& bbox, const RenderColor& c)
 {
     //32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
         auto color = surface->join(c.r, c.g, c.b, 255);
-        auto buffer = surface->buf32 + (bbox.min.y * surface->stride);
+        auto buffer = surface->buf32 + (bbox.yMin * surface->stride);
         for (uint32_t y = 0; y < bbox.h(); ++y) {
-            rasterPixel32(buffer + y * surface->stride, color, bbox.min.x, bbox.w());
+            rasterSolidPixel32(buffer + y * surface->stride, color, bbox.xMin, bbox.w());
         }
         return true;
     }
     //8bits grayscale
     if (surface->channelSize == sizeof(uint8_t)) {
         for (uint32_t y = 0; y < bbox.h(); ++y) {
-            rasterGrayscale8(surface->buf8, 255, (y + bbox.min.y) * surface->stride + bbox.min.x, bbox.w());
+            _rasterPixel8(surface->buf8, 255, (y + bbox.yMin) * surface->stride + bbox.xMin, bbox.w());
         }
         return true;
     }
@@ -418,7 +336,7 @@ static bool _rasterRect(SwSurface* surface, const RenderRegion& bbox, const Rend
     }
     if (_blending(surface)) return _rasterBlendingRect(surface, bbox, c);
     if (c.a == 255) return _rasterSolidRect(surface, bbox, c);
-    return _rasterTranslucentRect(surface, bbox, c);
+    return rasterTranslucentRect(surface, bbox, c);
 }
 
 /************************************************************************/
@@ -549,17 +467,6 @@ static bool _rasterBlendingRle(SwSurface* surface, const SwRle* rle, const Rende
     return true;
 }
 
-static bool _rasterTranslucentRle(SwSurface* surface, const SwRle* rle, const RenderRegion& bbox, const RenderColor& c)
-{
-#if defined(THORVG_AVX_VECTOR_SUPPORT)
-    return avxRasterTranslucentRle(surface, rle, bbox, c);
-#elif defined(THORVG_NEON_VECTOR_SUPPORT)
-    return neonRasterTranslucentRle(surface, rle, bbox, c);
-#else
-    return cRasterTranslucentRle(surface, rle, bbox, c);
-#endif
-}
-
 static bool _rasterSolidRle(SwSurface* surface, const SwRle* rle, const RenderRegion& bbox, const RenderColor& c)
 {
     const SwSpan* end;
@@ -570,7 +477,7 @@ static bool _rasterSolidRle(SwSurface* surface, const SwRle* rle, const RenderRe
         auto color = surface->join(c.r, c.g, c.b, 255);
         for (auto span = rle->fetch(bbox, &end); span < end; ++span) {
             if (!span->fetch(bbox, x, len)) continue;
-            if (span->coverage == 255) rasterPixel32(surface->buf32 + span->y * surface->stride, color, x, len);
+            if (span->coverage == 255) rasterSolidPixel32(surface->buf32 + span->y * surface->stride, color, x, len);
             else {
                 auto dst = &surface->buf32[span->y * surface->stride + x];
                 auto src = ALPHA_BLEND(color, span->coverage);
@@ -584,7 +491,7 @@ static bool _rasterSolidRle(SwSurface* surface, const SwRle* rle, const RenderRe
     } else if (surface->channelSize == sizeof(uint8_t)) {
         for (auto span = rle->fetch(bbox, &end); span < end; ++span) {
             if (!span->fetch(bbox, x, len)) continue;
-            if (span->coverage == 255) rasterGrayscale8(surface->buf8, span->coverage, span->y * surface->stride + x, len);
+            if (span->coverage == 255) _rasterPixel8(surface->buf8, span->coverage, span->y * surface->stride + x, len);
             else {
                 auto dst = &surface->buf8[span->y * surface->stride + x];
                 auto ialpha = 255 - span->coverage;
@@ -607,7 +514,7 @@ static bool _rasterRle(SwSurface* surface, SwRle* rle, const RenderRegion& bbox,
     }
     if (_blending(surface)) return _rasterBlendingRle(surface, rle, bbox, c);
     if (c.a == 255) return _rasterSolidRle(surface, rle, bbox, c);
-    return _rasterTranslucentRle(surface, rle, bbox, c);
+    return rasterTranslucentRle(surface, rle, bbox, c);
 }
 
 /************************************************************************/
@@ -617,7 +524,7 @@ static bool _rasterRle(SwSurface* surface, SwRle* rle, const RenderRegion& bbox,
 #define SCALED_IMAGE_RANGE_Y(y) \
     auto sy = (y) * itransform->e22 + itransform->e23 - 0.49f; \
     if (sy <= -0.5f || (uint32_t)(sy + 0.5f) >= image.h) continue; \
-    if (scaleMethod == _interpDownScaler) { \
+    if (scaleMethod == rasterDownScaler) { \
         auto my = (int32_t)nearbyint(sy); \
         miny = my - (int32_t)sampleSize; \
         if (miny < 0) miny = 0; \
@@ -648,12 +555,12 @@ static bool _rasterScaledMattedImage(SwSurface* surface, const SwImage& image, c
     auto sampleSize = _sampleSize(image.scale);
 
     #pragma omp parallel for
-    for (auto y = bbox.min.y; y < bbox.max.y; ++y) {
+    for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
         int32_t miny = 0, maxy = 0;
         SCALED_IMAGE_RANGE_Y(y)
-        auto dst = surface->buf32 + y * surface->stride + bbox.min.x;
-        auto cmp = surface->compositor->image.buf8 + (y * surface->compositor->image.stride + bbox.min.x) * csize;
-        for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst, cmp += csize) {
+        auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
+        auto cmp = surface->compositor->image.buf8 + (y * surface->compositor->image.stride + bbox.xMin) * csize;
+        for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst, cmp += csize) {
             SCALED_IMAGE_RANGE_X
             auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
             auto tmp = ALPHA_BLEND(src, opacity == 255 ? alpha(cmp) : MULTIPLY(opacity, alpha(cmp)));
@@ -674,14 +581,14 @@ static bool _rasterScaledBlendingImage(SwSurface* surface, const SwImage& image,
     auto sampleSize = _sampleSize(image.scale);
 
     #pragma omp parallel for
-    for (auto y = bbox.min.y; y < bbox.max.y; ++y) {
+    for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
         int32_t miny = 0, maxy = 0;
         SCALED_IMAGE_RANGE_Y(y)
-        auto dst = surface->buf32 + y * surface->stride + bbox.min.x;
-        for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+        auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
+        for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
             SCALED_IMAGE_RANGE_X
             auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
-            *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(src), *dst), *dst, MULTIPLY(opacity, A(src)));
+            *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(opacity, A(src)));
         }
     }
     return true;
@@ -695,18 +602,18 @@ static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const M
     // 32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
         #pragma omp parallel for
-        for (auto y = bbox.min.y; y < bbox.max.y; ++y) {
+        for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
             int32_t miny = 0, maxy = 0;
             SCALED_IMAGE_RANGE_Y(y)
-            auto dst = surface->buf32 + y * surface->stride + bbox.min.x;
+            auto dst = surface->buf32 + y * surface->stride + bbox.xMin;
             if (image.alphaIgnored) {
                 if (opacity == 255) {
-                    for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+                    for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
                         SCALED_IMAGE_RANGE_X
                         *dst = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                     }
                 } else {
-                    for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+                    for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
                         SCALED_IMAGE_RANGE_X
                         auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                         *dst = INTERPOLATE(src, *dst, opacity);
@@ -714,13 +621,13 @@ static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const M
                 }
             } else {
                 if (opacity == 255) {
-                    for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+                    for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
                         SCALED_IMAGE_RANGE_X
                         auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                         *dst = src + ALPHA_BLEND(*dst, IA(src));
                     }
                 } else {
-                    for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+                    for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
                         SCALED_IMAGE_RANGE_X
                         auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                         src = ALPHA_BLEND(src, opacity);
@@ -731,11 +638,11 @@ static bool _rasterScaledImage(SwSurface* surface, const SwImage& image, const M
         }
     } else if (surface->channelSize == sizeof(uint8_t)) {
         #pragma omp parallel for
-        for (auto y = bbox.min.y; y < bbox.max.y; ++y) {
+        for (auto y = bbox.yMin; y < bbox.yMax; ++y) {
             int32_t miny = 0, maxy = 0;
             SCALED_IMAGE_RANGE_Y(y)
-            auto dst = surface->buf8 + y * surface->stride + bbox.min.x;
-            for (auto x = bbox.min.x; x < bbox.max.x; ++x, ++dst) {
+            auto dst = surface->buf8 + y * surface->stride + bbox.xMin;
+            for (auto x = bbox.xMin; x < bbox.xMax; ++x, ++dst) {
                 SCALED_IMAGE_RANGE_X
                 auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                 *dst = MULTIPLY(A(src), opacity);
@@ -764,12 +671,12 @@ static bool _rasterScaledMattedRleImage(SwSurface* surface, const SwImage& image
     auto sampleSize = _sampleSize(image.scale);
     int32_t miny = 0, maxy = 0;
 
-    ARRAY_FOREACH(span, image.rle->spans) {
-        SCALED_IMAGE_RANGE_Y(span->y)
-        auto dst = &surface->buf32[span->y * surface->stride + span->x];
-        auto cmp = &surface->compositor->image.buf8[(span->y * surface->compositor->image.stride + span->x) * csize];
-        auto a = MULTIPLY(span->coverage, opacity);
-        for (uint32_t x = static_cast<uint32_t>(span->x); x < static_cast<uint32_t>(span->x) + span->len; ++x, ++dst, cmp += csize) {
+    for (auto& span : image.rle->spans) {
+        SCALED_IMAGE_RANGE_Y(span.y)
+        auto dst = &surface->buf32[span.y * surface->stride + span.x];
+        auto cmp = &surface->compositor->image.buf8[(span.y * surface->compositor->image.stride + span.x) * csize];
+        auto a = MULTIPLY(span.coverage, opacity);
+        for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst, cmp += csize) {
             SCALED_IMAGE_RANGE_X
             auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
             src = ALPHA_BLEND(src, (a == 255) ? alpha(cmp) : MULTIPLY(alpha(cmp), a));
@@ -790,21 +697,21 @@ static bool _rasterScaledBlendingRleImage(SwSurface* surface, const SwImage& ima
     auto sampleSize = _sampleSize(image.scale);
     int32_t miny = 0, maxy = 0;
 
-    ARRAY_FOREACH(span, image.rle->spans) {
-        SCALED_IMAGE_RANGE_Y(span->y)
-        auto dst = &surface->buf32[span->y * surface->stride + span->x];
-        auto alpha = MULTIPLY(span->coverage, opacity);
+    for (auto& span : image.rle->spans) {
+        SCALED_IMAGE_RANGE_Y(span.y)
+        auto dst = &surface->buf32[span.y * surface->stride + span.x];
+        auto alpha = MULTIPLY(span.coverage, opacity);
         if (alpha == 255) {
-            for (uint32_t x = static_cast<uint32_t>(span->x); x < static_cast<uint32_t>(span->x) + span->len; ++x, ++dst) {
+            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
                 SCALED_IMAGE_RANGE_X
                 auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
-                *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(src), *dst), *dst, A(src));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, A(src));
             }
         } else {
-            for (uint32_t x = static_cast<uint32_t>(span->x); x < static_cast<uint32_t>(span->x) + span->len; ++x, ++dst) {
+            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
                 SCALED_IMAGE_RANGE_X
                 auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
-                *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(src), *dst), *dst, MULTIPLY(alpha, A(src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(src), *dst), *dst, MULTIPLY(alpha, A(src)));
             }
         }
     }
@@ -818,11 +725,11 @@ static bool _rasterScaledRleImage(SwSurface* surface, const SwImage& image, cons
     int32_t miny = 0, maxy = 0;
 
     if (surface->channelSize == sizeof(uint32_t)) {
-        ARRAY_FOREACH(span, image.rle->spans) {
-            SCALED_IMAGE_RANGE_Y(span->y)
-            auto dst = &surface->buf32[span->y * surface->stride + span->x];
-            auto alpha = MULTIPLY(span->coverage, opacity);
-            for (uint32_t x = static_cast<uint32_t>(span->x); x < static_cast<uint32_t>(span->x) + span->len; ++x, ++dst) {
+        for (auto& span : image.rle->spans) {
+            SCALED_IMAGE_RANGE_Y(span.y)
+            auto dst = &surface->buf32[span.y * surface->stride + span.x];
+            auto alpha = MULTIPLY(span.coverage, opacity);
+            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
                 SCALED_IMAGE_RANGE_X
                 auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                 if (alpha < 255) src = ALPHA_BLEND(src, alpha);
@@ -830,11 +737,11 @@ static bool _rasterScaledRleImage(SwSurface* surface, const SwImage& image, cons
             }
         }
     } else if (surface->channelSize == sizeof(uint8_t)) {
-        ARRAY_FOREACH(span, image.rle->spans) {
-            SCALED_IMAGE_RANGE_Y(span->y)
-            auto dst = &surface->buf8[span->y * surface->stride + span->x];
-            auto alpha = MULTIPLY(span->coverage, opacity);
-            for (uint32_t x = static_cast<uint32_t>(span->x); x < static_cast<uint32_t>(span->x) + span->len; ++x, ++dst) {
+        for (auto& span : image.rle->spans) {
+            SCALED_IMAGE_RANGE_Y(span.y)
+            auto dst = &surface->buf8[span.y * surface->stride + span.x];
+            auto alpha = MULTIPLY(span.coverage, opacity);
+            for (uint32_t x = static_cast<uint32_t>(span.x); x < static_cast<uint32_t>(span.x) + span.len; ++x, ++dst) {
                 SCALED_IMAGE_RANGE_X
                 auto src = scaleMethod(image.buf32, image.stride, image.w, image.h, sx, sy, miny, maxy, sampleSize);
                 *dst = MULTIPLY(A(src), alpha);
@@ -903,11 +810,11 @@ static bool _rasterDirectBlendingRleImage(SwSurface* surface, const SwImage& ima
         auto alpha = MULTIPLY(span->coverage, opacity);
         if (alpha == 255) {
             for (auto x = 0; x < len; ++x, ++dst, ++src) {
-                *dst = surface->blender(surface, rasterUnpremultiply(*src), *dst);
+                *dst = surface->blender(surface, UNPREMULTIPLY(*src), *dst);
             }
         } else {
             for (auto x = 0; x < len; ++x, ++dst, ++src) {
-                *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(*src), *dst), *dst, MULTIPLY(alpha, A(*src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, MULTIPLY(alpha, A(*src)));
             }
         }
     }
@@ -924,7 +831,7 @@ static bool _rasterDirectRleImage(SwSurface* surface, const SwImage& image, cons
         auto dst = &surface->buf32[span->y * surface->stride + x];
         auto img = image.buf32 + (span->y + image.oy) * image.stride + (x + image.ox);
         auto alpha = MULTIPLY(span->coverage, opacity);
-        rasterTranslucentPixel32(dst, img, len, alpha);
+        rasterTranslucentPixels(dst, img, len, alpha);
     }
     return true;
 }
@@ -950,9 +857,9 @@ static bool _rasterDirectMattedGrayscale(SwSurface* surface, const SwImage& imag
 {
     auto csize = compositor->image.channelSize;
     auto alpha = surface->alpha(compositor->method);
-    auto sbuffer = image.buf32 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
-    auto cbuffer = compositor->image.buf8 + (bbox.min.y * compositor->image.stride + bbox.min.x) * csize;  // compositor buffer
-    auto dbuffer = surface->buf8 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto sbuffer = image.buf32 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
+    auto cbuffer = compositor->image.buf8 + (bbox.yMin * compositor->image.stride + bbox.xMin) * csize;  // compositor buffer
+    auto dbuffer = surface->buf8 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
         auto cmp = cbuffer;
@@ -979,9 +886,9 @@ static bool _rasterDirectMattedImage(SwSurface* surface, const SwImage& image, c
 
     auto csize = surface->compositor->image.channelSize;
     auto alpha = surface->alpha(surface->compositor->method);
-    auto sbuffer = image.buf32 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * surface->compositor->image.stride + bbox.min.x) * csize; //compositor buffer
-    auto dbuffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto sbuffer = image.buf32 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * surface->compositor->image.stride + bbox.xMin) * csize;  // compositor buffer
+    auto dbuffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
         auto cmp = cbuffer;
@@ -1004,19 +911,19 @@ static bool _rasterDirectMattedImage(SwSurface* surface, const SwImage& image, c
 
 static bool _rasterDirectImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, int32_t w, int32_t h, uint8_t opacity)
 {
-    auto sbuffer = image.buf32 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
+    auto sbuffer = image.buf32 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
 
     //32bits channels
     if (surface->channelSize == sizeof(uint32_t)) {
-        auto dbuffer = &surface->buf32[bbox.min.y * surface->stride + bbox.min.x];
+        auto dbuffer = &surface->buf32[bbox.yMin * surface->stride + bbox.xMin];
         for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
-            if (image.alphaIgnored) rasterPixel32(dbuffer, sbuffer, w, opacity);
-            else rasterTranslucentPixel32(dbuffer, sbuffer, w, opacity);
+            if (image.alphaIgnored) rasterSolidPixels(dbuffer, sbuffer, w, opacity);
+            else rasterTranslucentPixels(dbuffer, sbuffer, w, opacity);
         }
     //8bits grayscale
     //32 -> 8 direct converting seems an avoidable stage. maybe draw to a masking image after an intermediate scene. Can get rid of this?
     } else if (surface->channelSize == sizeof(uint8_t)) {
-        auto dbuffer = &surface->buf8[bbox.min.y * surface->stride + bbox.min.x];
+        auto dbuffer = &surface->buf8[bbox.yMin * surface->stride + bbox.xMin];
         for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
             auto src = sbuffer;
             if (opacity == 255) {
@@ -1040,9 +947,9 @@ static bool _rasterDirectMattedBlendingImage(SwSurface* surface, const SwImage& 
 
     auto csize = compositor->image.channelSize;
     auto alpha = surface->alpha(compositor->method);
-    auto sbuffer = image.buf32 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
-    auto cbuffer = compositor->image.buf8 + (bbox.min.y * compositor->image.stride + bbox.min.x) * csize;  // compositor buffer
-    auto dbuffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto sbuffer = image.buf32 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
+    auto cbuffer = compositor->image.buf8 + (bbox.yMin * compositor->image.stride + bbox.xMin) * csize;  // compositor buffer
+    auto dbuffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
         auto cmp = cbuffer;
@@ -1073,18 +980,18 @@ static bool _rasterDirectBlendingImage(SwSurface* surface, const SwImage& image,
 
     if (injecting(surface->compositor)) return _rasterDirectMattedBlendingImage(surface, image, surface->compositor->recoverCmp, bbox, w, h, opacity);
 
-    auto dbuffer = &surface->buf32[bbox.min.y * surface->stride + bbox.min.x];
-    auto sbuffer = image.buf32 + (bbox.min.y + image.oy) * image.stride + (bbox.min.x + image.ox);
+    auto dbuffer = &surface->buf32[bbox.yMin * surface->stride + bbox.xMin];
+    auto sbuffer = image.buf32 + (bbox.yMin + image.oy) * image.stride + (bbox.xMin + image.ox);
 
     for (auto y = 0; y < h; ++y, dbuffer += surface->stride, sbuffer += image.stride) {
         auto src = sbuffer;
         if (opacity == 255) {
             for (auto dst = dbuffer; dst < dbuffer + w; dst++, src++) {
-                *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(*src), *dst), *dst, A(*src));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, A(*src));
             }
         } else {
             for (auto dst = dbuffer; dst < dbuffer + w; dst++, src++) {
-                *dst = INTERPOLATE(surface->blender(surface, rasterUnpremultiply(*src), *dst), *dst, MULTIPLY(opacity, A(*src)));
+                *dst = INTERPOLATE(surface->blender(surface, UNPREMULTIPLY(*src), *dst), *dst, MULTIPLY(opacity, A(*src)));
             }
         }
     }
@@ -1096,47 +1003,43 @@ static bool _rasterDirectBlendingImage(SwSurface* surface, const SwImage& image,
 /* Rect Gradient                                                        */
 /************************************************************************/
 
-template<typename fillMethod>
 static bool _rasterCompositeGradientMaskedRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill, SwMask maskOp)
 {
     auto cstride = surface->compositor->image.stride;
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * cstride + bbox.min.x);
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * cstride + bbox.xMin);
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, cbuffer, bbox.min.y + y, bbox.min.x, bbox.w(), maskOp, 255);
-        cbuffer += surface->stride;
+        fillRaster(fill, cbuffer, bbox.yMin + y, bbox.xMin, bbox.w(), maskOp, 255);
+        cbuffer += cstride;
     }
     return _compositeMaskImage(surface, surface->compositor->image, surface->compositor->bbox);
 }
 
-template<typename fillMethod>
 static bool _rasterDirectGradientMaskedRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill, SwMask maskOp)
 {
     auto cstride = surface->compositor->image.stride;
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * cstride + bbox.min.x);
-    auto dbuffer = surface->buf8 + (bbox.min.y * surface->stride + bbox.min.x);
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * cstride + bbox.xMin);
+    auto dbuffer = surface->buf8 + (bbox.yMin * surface->stride + bbox.xMin);
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, dbuffer, bbox.min.y + y, bbox.min.x, bbox.w(), cbuffer, maskOp, 255);
+        fillRaster(fill, dbuffer, bbox.yMin + y, bbox.xMin, bbox.w(), cbuffer, maskOp, 255);
         cbuffer += cstride;
         dbuffer += surface->stride;
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientMaskedRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
     auto method = surface->compositor->method;
     auto maskOp = _getMaskOp(method);
 
-    if (_direct(method)) return _rasterDirectGradientMaskedRect<fillMethod>(surface, bbox, fill, maskOp);
-    else return _rasterCompositeGradientMaskedRect<fillMethod>(surface, bbox, fill, maskOp);
+    if (_direct(method)) return _rasterDirectGradientMaskedRect(surface, bbox, fill, maskOp);
+    else return _rasterCompositeGradientMaskedRect(surface, bbox, fill, maskOp);
 
     return false;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientMattedRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
@@ -1144,91 +1047,86 @@ static bool _rasterGradientMattedRect(SwSurface* surface, const RenderRegion& bb
         return false;
     }
 
-    auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
     auto csize = surface->compositor->image.channelSize;
-    auto cbuffer = surface->compositor->image.buf8 + (bbox.min.y * surface->compositor->image.stride + bbox.min.x) * csize;
+    auto cbuffer = surface->compositor->image.buf8 + (bbox.yMin * surface->compositor->image.stride + bbox.xMin) * csize;
+    auto cstride = surface->compositor->image.stride * csize;
     auto alpha = surface->alpha(surface->compositor->method);
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, buffer, bbox.min.y + y, bbox.min.x, bbox.w(), cbuffer, alpha, csize, 255);
+        fillRaster(fill, buffer, bbox.yMin + y, bbox.xMin, bbox.w(), cbuffer, alpha, csize, 255);
         buffer += surface->stride;
-        cbuffer += surface->stride * csize;
+        cbuffer += cstride;
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientRect8(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
-    auto buffer = surface->buf8 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf8 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, buffer, bbox.min.y + y, bbox.min.x, bbox.w(), _opMaskAdd, 255);
+        fillRaster(fill, buffer, bbox.yMin + y, bbox.xMin, bbox.w(), _opMaskAdd, 255);
         buffer += surface->stride;
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterBlendingGradientRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
-    auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     if (fill->translucent) {
         for (uint32_t y = 0; y < bbox.h(); ++y) {
-            fillMethod()(surface, fill, buffer + y * surface->stride, bbox.min.y + y, bbox.min.x, bbox.w(), opBlendPreNormal, surface->blender, 255);
+            fillRaster(surface, fill, buffer + y * surface->stride, bbox.yMin + y, bbox.xMin, bbox.w(), opBlendPreNormal, surface->blender, 255);
         }
     } else {
         for (uint32_t y = 0; y < bbox.h(); ++y) {
-            fillMethod()(surface, fill, buffer + y * surface->stride, bbox.min.y + y, bbox.min.x, bbox.w(), opBlendSrcOver, surface->blender, 255);
+            fillRaster(surface, fill, buffer + y * surface->stride, bbox.yMin + y, bbox.xMin, bbox.w(), opBlendSrcOver, surface->blender, 255);
         }
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterTranslucentGradientRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
-    auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, buffer, bbox.min.y + y, bbox.min.x, bbox.w(), opBlendPreNormal, 255);
+        fillRaster(fill, buffer, bbox.yMin + y, bbox.xMin, bbox.w(), opBlendPreNormal, 255);
         buffer += surface->stride;
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterSolidGradientRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
-    auto buffer = surface->buf32 + (bbox.min.y * surface->stride) + bbox.min.x;
+    auto buffer = surface->buf32 + (bbox.yMin * surface->stride) + bbox.xMin;
 
     for (uint32_t y = 0; y < bbox.h(); ++y) {
-        fillMethod()(fill, buffer, bbox.min.y + y, bbox.min.x, bbox.w(), opBlendSrcOver, 255);
+        fillRaster(fill, buffer, bbox.yMin + y, bbox.xMin, bbox.w(), opBlendSrcOver, 255);
         buffer += surface->stride;
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientRect(SwSurface* surface, const RenderRegion& bbox, const SwFill* fill)
 {
     if (_compositing(surface)) {
-        if (_matting(surface)) return _rasterGradientMattedRect<fillMethod>(surface, bbox, fill);
-        return _rasterGradientMaskedRect<fillMethod>(surface, bbox, fill);
+        if (_matting(surface)) return _rasterGradientMattedRect(surface, bbox, fill);
+        return _rasterGradientMaskedRect(surface, bbox, fill);
     }
     //Rasterize 8-bit masks before dispatching to the 32-bit color paths.
-    if (surface->channelSize == sizeof(uint8_t)) return _rasterGradientRect8<fillMethod>(surface, bbox, fill);
-    if (_blending(surface)) return _rasterBlendingGradientRect<fillMethod>(surface, bbox, fill);
-    if (fill->translucent) return _rasterTranslucentGradientRect<fillMethod>(surface, bbox, fill);
-    return _rasterSolidGradientRect<fillMethod>(surface, bbox, fill);
+    if (surface->channelSize == sizeof(uint8_t)) return _rasterGradientRect8(surface, bbox, fill);
+    if (_blending(surface)) return _rasterBlendingGradientRect(surface, bbox, fill);
+    if (fill->translucent) return _rasterTranslucentGradientRect(surface, bbox, fill);
+    return _rasterSolidGradientRect(surface, bbox, fill);
 }
 
 /************************************************************************/
 /* Rle Gradient                                                         */
 /************************************************************************/
 
-template<typename fillMethod>
 static bool _rasterCompositeGradientMaskedRle(SwSurface* surface, const SwRle* rle, const SwFill* fill, SwMask maskOp)
 {
     auto span = rle->data();
@@ -1237,12 +1135,11 @@ static bool _rasterCompositeGradientMaskedRle(SwSurface* surface, const SwRle* r
 
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto cmp = &cbuffer[span->y * cstride + span->x];
-        fillMethod()(fill, cmp, span->y, span->x, span->len, maskOp, span->coverage);
+        fillRaster(fill, cmp, span->y, span->x, span->len, maskOp, span->coverage);
     }
     return _compositeMaskImage(surface, surface->compositor->image, surface->compositor->bbox);
 }
 
-template<typename fillMethod>
 static bool _rasterDirectGradientMaskedRle(SwSurface* surface, const SwRle* rle, const SwFill* fill, SwMask maskOp)
 {
     auto span = rle->data();
@@ -1253,23 +1150,21 @@ static bool _rasterDirectGradientMaskedRle(SwSurface* surface, const SwRle* rle,
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto cmp = &cbuffer[span->y * cstride + span->x];
         auto dst = &dbuffer[span->y * surface->stride + span->x];
-        fillMethod()(fill, dst, span->y, span->x, span->len, cmp, maskOp, span->coverage);
+        fillRaster(fill, dst, span->y, span->x, span->len, cmp, maskOp, span->coverage);
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientMaskedRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     auto method = surface->compositor->method;
     auto maskOp = _getMaskOp(method);
 
-    if (_direct(method)) return _rasterDirectGradientMaskedRle<fillMethod>(surface, rle, fill, maskOp);
-    else return _rasterCompositeGradientMaskedRle<fillMethod>(surface, rle, fill, maskOp);
+    if (_direct(method)) return _rasterDirectGradientMaskedRle(surface, rle, fill, maskOp);
+    else return _rasterCompositeGradientMaskedRle(surface, rle, fill, maskOp);
     return false;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientMattedRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     if (surface->channelSize == sizeof(uint8_t)) {
@@ -1285,113 +1180,74 @@ static bool _rasterGradientMattedRle(SwSurface* surface, const SwRle* rle, const
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto dst = &surface->buf32[span->y * surface->stride + span->x];
         auto cmp = &cbuffer[(span->y * surface->compositor->image.stride + span->x) * csize];
-        fillMethod()(fill, dst, span->y, span->x, span->len, cmp, alpha, csize, span->coverage);
+        fillRaster(fill, dst, span->y, span->x, span->len, cmp, alpha, csize, span->coverage);
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientRle8(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     auto span = rle->data();
 
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto dst = &surface->buf8[span->y * surface->stride + span->x];
-        fillMethod()(fill, dst, span->y, span->x, span->len, _opMaskAdd, span->coverage);
+        fillRaster(fill, dst, span->y, span->x, span->len, _opMaskAdd, span->coverage);
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterBlendingGradientRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     auto span = rle->data();
 
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto dst = &surface->buf32[span->y * surface->stride + span->x];
-        fillMethod()(surface, fill, dst, span->y, span->x, span->len, opBlendPreNormal, surface->blender, span->coverage);
+        fillRaster(surface, fill, dst, span->y, span->x, span->len, opBlendPreNormal, surface->blender, span->coverage);
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterTranslucentGradientRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     auto span = rle->data();
 
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto dst = &surface->buf32[span->y * surface->stride + span->x];
-        if (span->coverage == 255) fillMethod()(fill, dst, span->y, span->x, span->len, opBlendPreNormal, 255);
-        else fillMethod()(fill, dst, span->y, span->x, span->len, opBlendNormal, span->coverage);
+        if (span->coverage == 255) fillRaster(fill, dst, span->y, span->x, span->len, opBlendPreNormal, 255);
+        else fillRaster(fill, dst, span->y, span->x, span->len, opBlendNormal, span->coverage);
     }
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterSolidGradientRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     auto span = rle->data();
 
     for (uint32_t i = 0; i < rle->size(); ++i, ++span) {
         auto dst = &surface->buf32[span->y * surface->stride + span->x];
-        if (span->coverage == 255) fillMethod()(fill, dst, span->y, span->x, span->len, opBlendSrcOver, 255);
-        else fillMethod()(fill, dst, span->y, span->x, span->len, opBlendInterp, span->coverage);
+        if (span->coverage == 255) fillRaster(fill, dst, span->y, span->x, span->len, opBlendSrcOver, 255);
+        else fillRaster(fill, dst, span->y, span->x, span->len, opBlendInterp, span->coverage);
     }
 
     return true;
 }
 
-template<typename fillMethod>
 static bool _rasterGradientRle(SwSurface* surface, const SwRle* rle, const SwFill* fill)
 {
     if (_compositing(surface)) {
-        if (_matting(surface)) return _rasterGradientMattedRle<fillMethod>(surface, rle, fill);
-        return _rasterGradientMaskedRle<fillMethod>(surface, rle, fill);
+        if (_matting(surface)) return _rasterGradientMattedRle(surface, rle, fill);
+        return _rasterGradientMaskedRle(surface, rle, fill);
     }
     //Rasterize 8-bit masks before dispatching to the 32-bit color paths.
-    if (surface->channelSize == sizeof(uint8_t)) return _rasterGradientRle8<fillMethod>(surface, rle, fill);
-    if (_blending(surface)) return _rasterBlendingGradientRle<fillMethod>(surface, rle, fill);
-    if (fill->translucent) return _rasterTranslucentGradientRle<fillMethod>(surface, rle, fill);
-    return _rasterSolidGradientRle<fillMethod>(surface, rle, fill);
+    if (surface->channelSize == sizeof(uint8_t)) return _rasterGradientRle8(surface, rle, fill);
+    if (_blending(surface)) return _rasterBlendingGradientRle(surface, rle, fill);
+    if (fill->translucent) return _rasterTranslucentGradientRle(surface, rle, fill);
+    return _rasterSolidGradientRle(surface, rle, fill);
 }
 
 /************************************************************************/
-/* External Class Implementation                                        */
+/* External Interfaces                                                  */
 /************************************************************************/
-
-void rasterTranslucentPixel32(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity)
-{
-    //TODO: Support SIMD accelerations
-    cRasterTranslucentPixels(dst, src, len, opacity);
-}
-
-void rasterPixel32(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity)
-{
-    //TODO: Support SIMD accelerations
-    cRasterPixels(dst, src, len, opacity);
-}
-
-void rasterGrayscale8(uint8_t *dst, uint8_t val, uint32_t offset, int32_t len)
-{
-#if defined(THORVG_AVX_VECTOR_SUPPORT)
-    avxRasterGrayscale8(dst, val, offset, len);
-#elif defined(THORVG_NEON_VECTOR_SUPPORT)
-    neonRasterGrayscale8(dst, val, offset, len);
-#else
-    cRasterPixels(dst, val, offset, len);
-#endif
-}
-
-void rasterPixel32(uint32_t *dst, uint32_t val, uint32_t offset, int32_t len)
-{
-#if defined(THORVG_AVX_VECTOR_SUPPORT)
-    avxRasterPixel32(dst, val, offset, len);
-#elif defined(THORVG_NEON_VECTOR_SUPPORT)
-    neonRasterPixel32(dst, val, offset, len);
-#else
-    cRasterPixels(dst, val, offset, len);
-#endif
-}
 
 Result rasterCompositor(SwSurface* surface)
 {
@@ -1422,42 +1278,29 @@ bool rasterClear(SwSurface* surface, uint32_t x, uint32_t y, uint32_t w, uint32_
         uint32_t val = 0;
         //full clear
         if (w == surface->stride) {
-            rasterPixel32(surface->buf32, val, surface->stride * y, w * h);
+            rasterSolidPixel32(surface->buf32, val, surface->stride * y, w * h);
         //partial clear
         } else {
             for (uint32_t i = 0; i < h; i++) {
-                rasterPixel32(surface->buf32, val, (surface->stride * y + x) + (surface->stride * i), w);
+                rasterSolidPixel32(surface->buf32, val, (surface->stride * y + x) + (surface->stride * i), w);
             }
         }
     //8 bits
     } else if (surface->channelSize == sizeof(uint8_t)) {
         //full clear
         if (w == surface->stride) {
-            rasterGrayscale8(surface->buf8, 0x00, surface->stride * y, w * h);
+            _rasterPixel8(surface->buf8, 0x00, surface->stride * y, w * h);
         //partial clear
         } else {
             for (uint32_t i = 0; i < h; i++) {
-                rasterGrayscale8(surface->buf8, 0x00, (surface->stride * y + x) + (surface->stride * i), w);
+                _rasterPixel8(surface->buf8, 0x00, (surface->stride * y + x) + (surface->stride * i), w);
             }
         }
     }
     return true;
 }
 
-uint32_t rasterUnpremultiply(uint32_t data)
-{
-    auto a = A(data);
-    if (a == 255 || a == 0) return data;
-
-    uint8_t r = std::min(C1(data) * 255u / a, 255u);
-    uint8_t g = std::min(C2(data) * 255u / a, 255u);
-    uint8_t b = std::min(C3(data) * 255u / a, 255u);
-
-    return JOIN(a, r, g, b);
-}
-
-// TODO: +SIMD
-void rasterUnpremultiply(RenderSurface* surface)
+void rasterUnpremultiplySurface(RenderSurface* surface)
 {
     if (surface->channelSize != sizeof(uint32_t)) return;
 
@@ -1465,16 +1308,12 @@ void rasterUnpremultiply(RenderSurface* surface)
 
     #pragma omp parallel for
     for (int32_t y = 0; y < (int32_t)surface->h; y++) {
-        auto buffer = surface->buf32 + surface->stride * uint32_t(y);
-        for (uint32_t x = 0; x < surface->w; ++x) {
-            buffer[x] = rasterUnpremultiply(buffer[x]);
-        }
+        rasterUnpremultiply(surface->buf32 + surface->stride * uint32_t(y), surface->w);
     }
     surface->premultiplied = false;
 }
 
-// TODO: +SIMD
-void rasterPremultiply(RenderSurface* surface)
+void rasterPremultiplySurface(RenderSurface* surface)
 {
     ScopedLock lock(surface->key);
     if (surface->premultiplied || (surface->channelSize != sizeof(uint32_t))) return;
@@ -1484,12 +1323,7 @@ void rasterPremultiply(RenderSurface* surface)
 
     #pragma omp parallel for
     for (int32_t y = 0; y < (int32_t)surface->h; ++y) {
-        auto dst = surface->buf32 + surface->stride * uint32_t(y);
-        for (uint32_t x = 0; x < surface->w; ++x, ++dst) {
-            auto c = *dst;
-            if (A(c) == 255) continue;
-            *dst = PREMULTIPLY(c, A(c));
-        }
+        rasterPremultiply(surface->buf32 + surface->stride * uint32_t(y), surface->w);
     }
 }
 
@@ -1506,8 +1340,8 @@ bool rasterScaledRleImage(SwSurface* surface, const SwImage& image, const Matrix
 bool rasterDirectImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity)
 {
     //calculate an actual drawing image size
-    auto w = std::min(bbox.max.x - bbox.min.x, int32_t(image.w) - (bbox.min.x + image.ox));
-    auto h = std::min(bbox.max.y - bbox.min.y, int32_t(image.h) - (bbox.min.y + image.oy));
+    auto w = std::min(bbox.xMax - bbox.xMin, int32_t(image.w) - (bbox.xMin + image.ox));
+    auto h = std::min(bbox.yMax - bbox.yMin, int32_t(image.h) - (bbox.yMin + image.oy));
 
     if (_compositing(surface)) {
         if (_matting(surface)) {
@@ -1545,14 +1379,9 @@ bool rasterGradientShape(SwSurface* surface, SwShape* shape, const RenderRegion&
         return a > 0 ? rasterShape(surface, shape, bbox, c) : true;
     }
 
-    auto type = fdata->type();
-    if (shape->fastTrack) {
-        if (type == Type::LinearGradient) return _rasterGradientRect<FillLinear>(surface, bbox, shape->fill);
-        else if (type == Type::RadialGradient) return _rasterGradientRect<FillRadial>(surface, bbox, shape->fill);
-    } else if (shape->rle && shape->rle->valid()) {
-        if (type == Type::LinearGradient) return _rasterGradientRle<FillLinear>(surface, shape->rle, shape->fill);
-        else if (type == Type::RadialGradient) return _rasterGradientRle<FillRadial>(surface, shape->rle, shape->fill);
-    } return false;
+    if (shape->fastTrack) return _rasterGradientRect(surface, bbox, shape->fill);
+    else if (shape->rle && shape->rle->valid()) return _rasterGradientRle(surface, shape->rle, shape->fill);
+    return false;
 }
 
 bool rasterGradientStroke(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, const Fill* fdata, uint8_t opacity)
@@ -1564,11 +1393,7 @@ bool rasterGradientStroke(SwSurface* surface, SwShape* shape, const RenderRegion
         c.a = MULTIPLY(c.a, opacity);
         return c.a > 0 ? rasterStroke(surface, shape, bbox, c) : true;
     }
-
-    auto type = fdata->type();
-    if (type == Type::LinearGradient) return _rasterGradientRle<FillLinear>(surface, shape->strokeRle, shape->stroke->fill);
-    else if (type == Type::RadialGradient) return _rasterGradientRle<FillRadial>(surface, shape->strokeRle, shape->stroke->fill);
-    return false;
+    return _rasterGradientRle(surface, shape->strokeRle, shape->stroke->fill);
 }
 
 bool rasterShape(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, RenderColor& c)
@@ -1598,51 +1423,15 @@ bool rasterConvertCS(RenderSurface* surface, ColorSpace to)
     ScopedLock lock(surface->key);
     if (surface->cs == to) return true;
 
-    //TODO: Support SIMD accelerations
     auto from = surface->cs;
 
     if (((from == ColorSpace::ABGR8888) || (from == ColorSpace::ABGR8888S)) && ((to == ColorSpace::ARGB8888) || (to == ColorSpace::ARGB8888S))) {
         surface->cs = to;
-        return cRasterABGRtoARGB(surface);
+        return rasterABGRtoARGB(surface);
     }
     if (((from == ColorSpace::ARGB8888) || (from == ColorSpace::ARGB8888S)) && ((to == ColorSpace::ABGR8888) || (to == ColorSpace::ABGR8888S))) {
         surface->cs = to;
-        return cRasterARGBtoABGR(surface);
+        return rasterABGRtoARGB(surface);
     }
     return false;
-}
-
-//TODO: SIMD OPTIMIZATION?
-void rasterXYFlip(uint32_t* src, uint32_t* dst, int32_t stride, int32_t w, int32_t h, const RenderRegion& bbox, bool flipped)
-{
-    constexpr int32_t BLOCK = 8;  //experimental decision
-
-    if (flipped) {
-        src += ((bbox.min.x * stride) + bbox.min.y);
-        dst += ((bbox.min.y * stride) + bbox.min.x);
-    } else {
-        src += ((bbox.min.y * stride) + bbox.min.x);
-        dst += ((bbox.min.x * stride) + bbox.min.y);
-    }
-
-    #pragma omp parallel for
-    for (int32_t x = 0; x < w; x += BLOCK) {
-        auto bx = std::min(w, x + BLOCK) - x;
-        auto in = &src[x];
-        auto out = &dst[x * stride];
-        for (int32_t y = 0; y < h; y += BLOCK) {
-            auto p = &in[y * stride];
-            auto q = &out[y];
-            auto by = std::min(h, y + BLOCK) - y;
-            for (int32_t xx = 0; xx < bx; ++xx) {
-                for (int32_t yy = 0; yy < by; ++yy) {
-                    *q = *p;
-                    p += stride;
-                    ++q;
-                }
-                p += 1 - by * stride;
-                q += stride - by;
-            }
-        }
-    }
 }

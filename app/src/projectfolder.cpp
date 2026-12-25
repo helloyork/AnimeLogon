@@ -9,12 +9,16 @@
 #include <system_error>
 #include <thread>
 
+#include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+
+#include "steam_client.h"
 
 using namespace animelogon;
 using scenedraft::Pixels;
@@ -203,10 +207,111 @@ bool Read(const std::wstring &path, std::vector<uint8_t> *bytes, size_t limit) {
     return ok;
 }
 
-// Puts `bytes` in place of what `path` holds, all of it or none.
+// --- links in a project's folder ---
+// The folder may come from somebody else, with links in it to anywhere on this computer. The folder itself, and what is
+// above it, are where the person keeps it, and may be links; nothing in it is written or deleted through one. It holds
+// files, and folders of files (Held); what is in those was made here a moment ago (CopyFolder) or goes as it is met
+// (secure::RemoveTree, which removes a link and not what it leads to).
+
+// Whether what `h` is open on, not followed, is a symbolic link or a junction. A file only kept in a cloud for now, which
+// is a reparse point too, is none.
+bool IsLink(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    return GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) && (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+           IsReparseTagNameSurrogate(tag.ReparseTag);
+}
+
+bool IsLink(const std::wstring &path) {
+    const HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool link = IsLink(h);
+    CloseHandle(h);
+    return link;
+}
+
+// The first link among what the program has in a project's folder, however deep, by its path there; empty for none.
+// Anything else in the folder is the person's. A folder is listed once, whatever number of files is in it.
+std::wstring LinkIn(const std::wstring &dir) {
+    for (const wchar_t *name : {L"project.ini", L"project.ini.new", L"state", L"state.new", L"lock", L"picture.png", L"picture.png.new", L"new"})
+        if (IsLink(dir + L"\\" + name)) return name;
+    std::vector<std::wstring> folders{L"pixels", L"files", L"wallpapers", L"components"};
+    for (const std::wstring &name : folders)
+        if (IsLink(dir + L"\\" + name)) return name;
+    while (!folders.empty()) {
+        const std::wstring at = std::move(folders.back());
+        folders.pop_back();
+        WIN32_FIND_DATAW found{};
+        const HANDLE h = FindFirstFileExW((dir + L"\\" + at + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        std::wstring link;
+        do {
+            if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L"..")) continue;
+            const std::wstring path = at + L"\\" + found.cFileName;
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) link = path;
+            else if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) folders.push_back(path);
+        } while (link.empty() && FindNextFileW(h, &found));
+        FindClose(h);
+        if (!link.empty()) return link;
+    }
+    return L"";
+}
+
+// One of the folders in a project's folder, for as long as something in it is written or deleted: false when it is a link,
+// or not there. While this lasts nobody can put a link in its place either, as nobody can rename it or take it away.
+class Held {
+public:
+    Held(const std::wstring &dir, const wchar_t *name, bool make) {
+        const std::wstring path = dir + name;
+        Open(path);
+        // Made only where nothing has the name, not even a link that leads nowhere.
+        if (h_ == INVALID_HANDLE_VALUE && make && GetLastError() == ERROR_FILE_NOT_FOUND && CreateDirectoryW(path.c_str(), nullptr)) Open(path);
+        if (h_ == INVALID_HANDLE_VALUE) return;
+        BY_HANDLE_FILE_INFORMATION i{};
+        ok_ = GetFileInformationByHandle(h_, &i) && (i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsLink(h_);
+        if (!ok_) ALOG(L"project: %s is a link, or no folder: nothing in it is touched", path.c_str());
+    }
+    ~Held() {
+        if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
+    }
+    Held(const Held &) = delete;
+    Held &operator=(const Held &) = delete;
+    explicit operator bool() const { return ok_; }
+
+private:
+    void Open(const std::wstring &path) {
+        // Shared for renaming only with somebody who is already at it.
+        for (const DWORD share : {FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE}) {
+            h_ = CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (h_ != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+        }
+    }
+    HANDLE h_ = INVALID_HANDLE_VALUE;
+    bool ok_ = false;
+};
+
+// Makes room for a new file: what has the name goes, a link and not what it leads to, one name of a file with others and
+// not the file.
+bool Clear(const std::wstring &path) {
+    return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+}
+
+// Puts `bytes` in place of what `path` holds, all of it or none. They are written into a file made here and nowhere else,
+// and the rename takes the place of what has the name, a link itself too. A folder of the project that `path` is in is Held.
 bool Replace(const std::wstring &path, const void *bytes, size_t size) {
     const std::wstring fresh = path + L".new";
-    HANDLE h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    // One left there may be held by another program for a moment, as anything just written is.
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (attempt) Sleep(10);
+        if (!Clear(fresh)) continue;
+        // Nobody takes it away or renames it until it is whole; it can be read meanwhile.
+        h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h != INVALID_HANDLE_VALUE) break;
+        const DWORD e = GetLastError();
+        if (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_FILE_EXISTS) break;
+    }
     if (h == INVALID_HANDLE_VALUE) {
         ALOG(L"project: %s cannot be written (%lu)", fresh.c_str(), GetLastError());
         return false;
@@ -270,14 +375,15 @@ std::vector<std::wstring> In(const std::wstring &dir, const std::wstring &patter
 }
 bool IsNew(const std::wstring &name) { return name.size() > 4 && name.compare(name.size() - 4, 4, L".new") == 0; }
 
-// A folder of the library, with everything in it. Links are not followed: the library has none.
+// A folder of the library, with everything in it, as one that is not there yet, so that all it is written into is made
+// here. Links are not followed: the library has none.
 bool CopyFolder(const std::wstring &from, const std::wstring &to) {
-    if (!paths::CreateDirectories(to)) return false;
+    if (!CreateDirectoryW(to.c_str(), nullptr)) return false;
     for (const std::wstring &name : In(from)) {
         const std::wstring source = from + L"\\" + name, target = to + L"\\" + name;
         const DWORD a = GetFileAttributesW(source.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-        if (!((a & FILE_ATTRIBUTE_DIRECTORY) ? CopyFolder(source, target) : CopyFileW(source.c_str(), target.c_str(), FALSE) != 0)) return false;
+        if (!((a & FILE_ATTRIBUTE_DIRECTORY) ? CopyFolder(source, target) : CopyFileW(source.c_str(), target.c_str(), TRUE) != 0)) return false;
     }
     return true;
 }
@@ -403,6 +509,17 @@ bool Parse(std::string_view text, Moment *out) {
     return true;
 }
 
+std::wstring CleanName(std::wstring_view text) {
+    std::wstring name;
+    for (const wchar_t c : text) {
+        const bool turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+        if (!turns) name += c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 ? L' ' : c;
+    }
+    name = std::wstring(Trim(name)).substr(0, theme::kMaxLabel);
+    if (!name.empty() && IS_HIGH_SURROGATE(name.back())) name.pop_back();
+    return std::wstring(Trim(name));
+}
+
 std::string SerializeInfo(const Info &info) {
     std::wstring old;
     for (const std::wstring &id : info.old) old += (old.empty() ? L"" : L" ") + id;
@@ -424,15 +541,16 @@ bool ParseInfo(std::string_view text, Info *out) {
         const std::wstring key(Trim(std::wstring_view(wide).substr(0, eq))), value(Trim(std::wstring_view(wide).substr(eq + 1)));
         if (key == L"format") ParseInt(value, &format);
         else if (key == L"id") info.id = value;
-        else if (key == L"name") info.name = value;
+        else if (key == L"name") info.name = CleanName(value);
         else if (key == L"built" && IsHex(value, 16)) info.built = value;
-        else if (key == L"item" && std::all_of(value.begin(), value.end(), iswdigit)) info.item = value;
+        else if (key == L"item" && steam::IsItemId(value)) info.item = value;
         else if (key == L"item-of" && IsHex(value, 16)) info.itemOf = value;
         else if (key == L"old")
             for (size_t at = 0; at < value.size(); at += 17)
                 if (const std::wstring id = value.substr(at, 16); IsHex(id, 16)) info.old.push_back(id);
     }
     if (format != kFormat || !IsHex(info.id, 16)) return false;
+    if (info.name.empty()) info.name = i18n::Tr("project.unnamed");
     *out = std::move(info);
     return true;
 }
@@ -543,17 +661,43 @@ Folder::~Folder() {
 bool Folder::Take(const std::wstring &dir) {
     dir_ = dir;
     lock_ = CreateFileW((dir + L"\\lock").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    // Nothing is written into it, but another file's bytes are not to be locked, nor one made elsewhere.
+    BY_HANDLE_FILE_INFORMATION i{};
+    if (lock_ != INVALID_HANDLE_VALUE && (IsLink(lock_) || !GetFileInformationByHandle(lock_, &i) || i.nNumberOfLinks > 1)) {
+        ALOG(L"project: %s\\lock is a link", dir.c_str());
+        linked_ = true;
+        return false;
+    }
     // Waits while another window removes something, which takes moments.
     if (lock_ == INVALID_HANDLE_VALUE || !LockByte(lock_, kOpen, 0)) return false;
     writable_ = LockByte(lock_, kWriter, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY);
     return true;
 }
 
-std::unique_ptr<Folder> Folder::Open(const std::wstring &dir) {
+std::unique_ptr<Folder> Folder::Open(const std::wstring &dir, std::wstring *link) {
+    if (link) link->clear();
+    Info info;
+    // Of a folder that is no project nothing more is looked at. Before anything is made in it, the lock among it.
+    const bool named = IsLink(dir + L"\\project.ini");
+    if (!named && !ReadInfo(dir, &info)) return nullptr;
+    if (const std::wstring found = named ? L"project.ini" : LinkIn(dir); !found.empty()) {
+        ALOG(L"project: %s is not opened: %s in it is a link", dir.c_str(), found.c_str());
+        if (link) *link = found;
+        return nullptr;
+    }
+    return OpenAsItIs(dir, link);
+}
+
+std::unique_ptr<Folder> Folder::OpenAsItIs(const std::wstring &dir, std::wstring *link) {
     std::unique_ptr<Folder> f(new Folder);
     // What it says is read once it is held, so that nothing it names is removed meanwhile.
-    if (!ReadInfo(dir, &f->info_) || !f->Take(dir) || !ReadInfo(dir, &f->info_) || !ReadState(dir, &f->state_)) return nullptr;
+    if (!ReadInfo(dir, &f->info_)) return nullptr;
+    if (!f->Take(dir)) {
+        if (link && f->linked_) *link = L"lock";
+        return nullptr;
+    }
+    if (!ReadInfo(dir, &f->info_) || !ReadState(dir, &f->state_)) return nullptr;
     f->infoWritten_ = f->stateWritten_ = true;
     return f;
 }
@@ -571,7 +715,7 @@ void Folder::Discard(std::unique_ptr<Folder> f) {
     if (!f) return;
     const std::wstring dir = f->dir_;
     f.reset();
-    for (const wchar_t *name : {L"\\project.ini", L"\\project.ini.new", L"\\state", L"\\state.new", L"\\lock"}) DeleteFileW((dir + name).c_str());
+    for (const wchar_t *name : {L"\\project.ini", L"\\project.ini.new", L"\\state", L"\\state.new", L"\\picture.png", L"\\picture.png.new", L"\\lock"}) DeleteFileW((dir + name).c_str());
     for (const wchar_t *name : {L"\\new", L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"}) secure::RemoveTree(dir + name);
     RemoveDirectoryW(dir.c_str());
 }
@@ -584,6 +728,18 @@ bool Folder::Change(const Info &info) {
     info_ = info;
     infoWritten_ = true;
     return true;
+}
+
+bool Folder::WritePicture(const std::vector<uint8_t> &png) { return writable_ && !png.empty() && Replace(dir_ + L"\\picture.png", png.data(), png.size()); }
+
+std::wstring Folder::Staging() const {
+    const std::wstring dir = dir_ + L"\\new";
+    return writable_ && CreateDirectoryW(dir.c_str(), nullptr) ? dir : L"";
+}
+
+bool Folder::TakeStaged(const std::wstring &id) {
+    const Held from(dir_, L"\\new", false), to(dir_, L"\\wallpapers", true);
+    return writable_ && from && to && MoveFileExW((dir_ + L"\\new\\wallpaper").c_str(), (dir_ + L"\\wallpapers\\" + id).c_str(), MOVEFILE_WRITE_THROUGH);
 }
 
 const Moment &Folder::state() const {
@@ -662,10 +818,12 @@ bool Folder::Gather(const Moment &moment, const std::wstring &library) {
             there = GetFileAttributesW((dir_ + L"\\files\\" + id + L".ini").c_str()) != INVALID_FILE_ATTRIBUTES;
             // The file, then what is said of it: only the two together are one.
             std::vector<std::wstring> names = there ? std::vector<std::wstring>() : In(library + L"\\files", id + L".*");
+            std::optional<Held> held;
+            if (!names.empty()) ok = (bool)held.emplace(dir_, L"\\files", true);
             std::stable_partition(names.begin(), names.end(), [&](const std::wstring &n) { return n != id + L".ini"; });
             for (const std::wstring &name : names) {
                 const std::wstring to = dir_ + L"\\files\\" + name;
-                ok = ok && paths::CreateDirectories(dir_ + L"\\files") && CopyFileW((library + L"\\files\\" + name).c_str(), (to + L".new").c_str(), FALSE) &&
+                ok = ok && Clear(to + L".new") && CopyFileW((library + L"\\files\\" + name).c_str(), (to + L".new").c_str(), TRUE) &&
                      MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
                 there = ok;
             }
@@ -677,8 +835,9 @@ bool Folder::Gather(const Moment &moment, const std::wstring &library) {
                     continue;
                 }
                 if (GetFileAttributesW(from.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-                secure::RemoveTree(to + L".new");
-                ok = there = CopyFolder(from, to + L".new") && MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH);
+                const Held held(dir_, kind, true);
+                if (held) secure::RemoveTree(to + L".new");
+                ok = there = held && CopyFolder(from, to + L".new") && MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH);
             }
         }
         if (there) gathered_.insert(id);
@@ -691,10 +850,29 @@ bool Folder::Gather(const Moment &moment, const std::wstring &library) {
 std::wstring Folder::Put(const Pixels &pixels) {
     const std::wstring name = NameOf(pixels);
     if (!writable_ || name.empty()) return L"";
+    // One thread writes a name at a time, and whoever puts the same meanwhile finds it there after: each would write
+    // the same file beside it, and take the other's away.
+    const struct Turn {
+        Folder &f;
+        const std::wstring &name;
+        Turn(Folder &folder, const std::wstring &n) : f(folder), name(n) {
+            std::unique_lock<std::mutex> hold(f.mutex_);
+            f.put_.wait(hold, [this] { return !f.putting_.count(name); });
+            f.putting_.insert(name);
+        }
+        ~Turn() {
+            {
+                std::lock_guard<std::mutex> hold(f.mutex_);
+                f.putting_.erase(name);
+            }
+            f.put_.notify_all();
+        }
+    } turn(*this, name);
     // Written whole under this name, or not there.
     if (GetFileAttributesW(PixelsPath(name).c_str()) == INVALID_FILE_ATTRIBUTES) {
         const std::vector<uint8_t> file = Pack(pixels);
-        if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+        const Held held(dir_, L"\\pixels", !file.empty());
+        if (file.empty() || !held || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
     }
     // Its sizes known here: the file just written is not opened again to read them (HeadFor), which took the
     // window a few milliseconds after each stroke of the bones' brush while the disk still had it.
@@ -786,14 +964,17 @@ void Folder::Tidy() {
             for (const auto &[id, parts] : state_.animation->lids) named.insert(parts.repair);
         }
         // Only what has a name of the project's making: anything else in the folder is the person's.
-        for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"})
+        for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"}) {
+            const Held held(dir_, kind, false);
+            if (!held) continue;
             for (const std::wstring &name : In(dir_ + kind)) {
                 const std::wstring id = name.substr(0, name.find(L'.')), path = dir_ + kind + L"\\" + name;
                 if ((!IsHex(id, 64) && !IsHex(id, 16)) || (named.count(id) && !IsNew(name))) continue;
                 if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_DIRECTORY) secure::RemoveTree(path);
                 else DeleteFileW(path.c_str());
             }
-        for (const wchar_t *name : {L"\\state.new", L"\\project.ini.new"}) DeleteFileW((dir_ + name).c_str());
+        }
+        for (const wchar_t *name : {L"\\state.new", L"\\project.ini.new", L"\\picture.png.new"}) DeleteFileW((dir_ + name).c_str());
         gathered_.clear();
         {
             std::lock_guard<std::mutex> hold(mutex_);

@@ -553,6 +553,18 @@ TEST(AThemeWithAnHdrVideoGoesOutAsWallpaperHdrMp4AndComesBack) {
     CHECK(staged.ok);
     CHECK(ReadAll(back + L"\\wallpaper\\hdr.mp4") == hdr && !Exists(back + L"\\wallpaper.hdr.mp4"));
     CHECK(scratch::ReadText(back + L"\\theme.xml", 1 << 20).find("wallpaper.hdr.mp4") != std::string::npos);
+    // Only tried, nothing is made of it for this machine, even where the card cannot decode it; in the child as here.
+    hdrimport::TakeTheCardForUnableToDecode(true);
+    const std::wstring tried = ImportDir(scratch);
+    CHECK(staging::Readable(file, tried, cancel).ok && ReadAll(tried + L"\\wallpaper\\hdr.mp4") == hdr);
+    CHECK(!Exists(tried + L"\\wallpaper\\still.bmp") && !Exists(tried + L"\\wallpaper\\fallback.mp4"));
+    hdrimport::TakeTheCardForUnableToDecode(false);
+    transcode::Source whole;
+    whole.path = tried + L"\\wallpaper\\hdr.mp4";
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const std::wstring apart = ImportDir(scratch) + L"\\wallpaper";
+    CHECK(transcode::RunApart(whole, apart, L"HDR", cancel, nullptr, self, true, false).ok && Exists(apart + L"\\hdr.mp4") && !Exists(apart + L"\\still.bmp"));
     store::PackageResult second;
     CHECK(store::CommitPackage(t, back, &second) == commit::kOk && second.wallpaperReused && second.wallpaperId == installed.wallpaperId);
 

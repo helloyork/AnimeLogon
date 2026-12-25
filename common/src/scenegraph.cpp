@@ -2033,6 +2033,15 @@ std::vector<std::pair<std::wstring, std::wstring>> StoredNames(const Document &d
         for (size_t i = 0; i < a.files.size(); ++i) out.emplace_back(a.files[i], StoredName(a, i));
     return out;
 }
+bool IdsAreFileNames(const Document &d, std::wstring *id) {
+    for (const auto &a : d.assets)
+        // A video's file has a name of its own, and its first frame is kept as a texture named by its id.
+        if (!PackagePath(a.kind == AssetKind::Video ? PosterName(a) : StoredName(a, 0))) {
+            if (id) *id = a.id;
+            return false;
+        }
+    return true;
+}
 bool Stored(const Document &package, Document *out, std::wstring *why) {
     xml::Element root = package.xml;
     for (auto &e : root.children) {

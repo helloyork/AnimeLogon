@@ -11,6 +11,10 @@ bool IsSpace(wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L
 bool IsNameStart(wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || c == L'_'; }
 bool IsNameChar(wchar_t c) { return IsNameStart(c) || (c >= L'0' && c <= L'9') || c == L'-' || c == L'.'; }
 
+// What no file may hold, written as it is or as a character reference: Parse refuses the one, so a reference to one
+// would be read and then written back as a file that is not.
+bool IsControl(wchar_t c) { return (c < 0x20 && !IsSpace(c)) || c == 0x7F || c == 0xFFFE || c == 0xFFFF; }
+
 class Reader {
 public:
     Reader(const std::wstring &text, const Limits &limits) : s_(text), limits_(limits) {}
@@ -101,6 +105,7 @@ private:
             *out += (wchar_t)(0xD800 + (code >> 10));
             *out += (wchar_t)(0xDC00 + (code & 0x3FF));
         } else {
+            if (IsControl((wchar_t)code)) return Fail(L"a bad character reference");
             *out += (wchar_t)code;
         }
         return true;
@@ -190,6 +195,7 @@ void Escape(const std::wstring &value, std::wstring *out) {
         case L'>': *out += L"&gt;"; break;
         case L'&': *out += L"&amp;"; break;
         case L'"': *out += L"&quot;"; break;
+        case L'\t': *out += L"&#9;"; break;  // as it is, it would be read back as a space
         default: *out += c;
         }
     }
@@ -237,8 +243,7 @@ bool Parse(std::string_view utf8, Element *root, std::wstring *error, const Limi
         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), (int)utf8.size(), text.data(), n);
     }
     for (wchar_t c : text)
-        if ((c < 0x20 && !IsSpace(c)) || c == 0x7F || c == 0xFFFE || c == 0xFFFF)
-            return fail(L"the file contains control characters");
+        if (IsControl(c)) return fail(L"the file contains control characters");
     Reader reader(text, limits);
     Element parsed;
     if (!reader.Document(&parsed)) {

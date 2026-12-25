@@ -2,8 +2,10 @@
 
 #include <shlobj.h>
 #include <knownfolders.h>
+#include <winnetwk.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include "animelogon/data.h"
@@ -14,8 +16,11 @@
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 
+#include "builtthemes.h"
 #include "projectbuild.h"
 #include "scratch.h"
+
+#pragma comment(lib, "mpr.lib")
 
 using namespace animelogon;
 
@@ -23,7 +28,7 @@ namespace app {
 namespace {
 
 // Painting takes many small steps, each a few names beside the scene's text.
-constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200;
+constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200, kMostGone = 50;
 // The id the changes are written under on their way through settings.ini's form.
 const std::wstring kAnyTheme = L"0000000000000000";
 
@@ -32,6 +37,11 @@ bool RefuseMemory(std::wstring *why) {
     return false;
 }
 
+// Why project::Folder::Open opened nothing: `link` as it said.
+bool RefuseLink(const std::wstring &link, std::wstring *why) {
+    *why = link.empty() ? i18n::Tr("project.refused.none") : i18n::Tr("project.refused.link", {{L"name", link}});
+    return false;
+}
 bool Refuse(const char *key, std::wstring *why) {
     *why = i18n::Tr(key);
     return false;
@@ -65,14 +75,6 @@ bool SameFolder(const std::wstring &a, const std::wstring &b) {
         if (!read) return SamePath(a, b);
     }
     return ids[0].VolumeSerialNumber == ids[1].VolumeSerialNumber && !memcmp(&ids[0].FileId, &ids[1].FileId, sizeof(ids[0].FileId));
-}
-
-// A theme's name: one line, no longer than a theme takes.
-std::wstring ProjectName(const std::wstring &text) {
-    std::wstring name(Trim(text));
-    for (wchar_t &c : name)
-        if (c < 32 || c == 127) c = L' ';
-    return std::wstring(Trim(name.substr(0, theme::kMaxLabel)));
 }
 
 }  // namespace
@@ -346,12 +348,24 @@ Settings Projects::ReadSettings() const {
     return s;
 }
 
+// Whether settings.ini has the theme somewhere: on a display, in a list of themes, as the one used.
+static bool NamesTheme(const Settings &s, const std::wstring &id) {
+    const auto in = [&](const std::vector<std::wstring> &list) { return std::find(list.begin(), list.end(), id) != list.end(); };
+    return s.theme == id || in(s.recent) || in(s.favorites) || in(s.themeOrder) || in(s.rotationThemes) ||
+           std::any_of(s.screens.begin(), s.screens.end(), [&](const auto &screen) { return screen.second == id; }) ||
+           std::any_of(s.rotationPeriods.begin(), s.rotationPeriods.end(), [&](const RotationPeriod &p) { return in(p.themes); });
+}
+
 bool Projects::TryReadSettings(Settings *out, std::wstring *why) const {
     std::wstring reason;
     const bool read = disk_.TryReadSettings(out, why ? why : &reason);
     if (!open_) return read;
     written_ = SerializeSettings(*out);
-    if (!open_->now.edits->empty()) out->themeOverrides[id()] = OverridesOf(*open_->now.edits);
+    // What the file has under the project's id is not the project's (Open): it is not shown as if it were, and stays there.
+    const auto theirs = out->themeOverrides.find(id());
+    theirs_ = theirs == out->themeOverrides.end() ? std::nullopt : std::optional(theirs->second);
+    if (open_->now.edits->empty()) out->themeOverrides.erase(id());
+    else out->themeOverrides[id()] = OverridesOf(*open_->now.edits);
     return read;
 }
 
@@ -359,12 +373,13 @@ bool Projects::WriteSettings(const std::wstring &text) const {
     if (!open_) return disk_.WriteSettings(text);
     Settings s = ParseSettings(text);
     Take(EditsOf(s.OverridesFor(id())));
-    s.themeOverrides.erase(id());
+    if (theirs_) s.themeOverrides[id()] = *theirs_;
+    else s.themeOverrides.erase(id());
     bool ok = Save();
     const std::wstring rest = SerializeSettings(s);
     if (rest == written_) return ok;
     // A project is no theme to put on the logon screen, or anywhere else settings.ini names one.
-    if (rest.find(id()) != std::wstring::npos) {
+    if (NamesTheme(s, id())) {
         ALOG(L"project: settings.ini would name project %s -- not written", id().c_str());
         return false;
     }
@@ -388,15 +403,22 @@ bool Reads(const project::Moment &m, std::wstring *why) {
 
 bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     if (open_ && SamePath(open_->folder->dir(), dir)) return true;
-    std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
-    if (!f) return Refuse("project.refused.none", why);
+    std::wstring link;
+    std::unique_ptr<project::Folder> f = project::Folder::Open(dir, &link);
+    if (!f) return RefuseLink(link, why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
     if (std::wstring unread; !Reads(f->state(), &unread)) {
         ALOG(L"project: %s is not one this version reads: %s", dir.c_str(), unread.c_str());
         return Refuse("project.refused.none", why);
     }
     const std::vector<std::wstring> known = Known();
-    const bool copy = std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
+    // Before this folder is one of them; where that cannot be kept, it does not become one now.
+    const bool filled = builtthemes::FillOnce(known);
+    // The one things here were built or published from is the original, though a copy was opened while it could not be read.
+    const builtthemes::Record built = builtthemes::Load();
+    const auto home = built.homes.find(f->info().id);
+    const bool original = home != built.homes.end() && builtthemes::SameFolder(home->second, builtthemes::RealFolder(dir));
+    const bool copy = !original && std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
         project::Info other;
         return project::ReadInfo(d, &other) && other.id == f->info().id && !SameFolder(d, dir);
     });
@@ -408,13 +430,30 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
         info.old.clear();
         if (!f->Change(info)) return Refuse("project.refused.disk", why);
     }
+    // Ids are made at random, so only a folder somebody prepared has an installed theme's. In the window it would pass
+    // for that theme, whose adjustments and Workshop item would be taken for the project's: it becomes one of its own,
+    // and names no item either, as the one it names may be that theme's. A theme settings.ini still knows is one too: its
+    // folder may be on a drive that is off.
+    Settings set;
+    disk_.TryReadSettings(&set, nullptr);
+    if (ThemeExists(f->info().id) || set.themeOverrides.count(f->info().id) || NamesTheme(set, f->info().id)) {
+        project::Info info = f->info();
+        ALOG(L"project: %s has the id of theme %s of the library -- it gets another", dir.c_str(), info.id.c_str());
+        info.id = RandomHex(8);
+        info.built.clear();
+        info.old.clear();
+        info.item.clear();
+        info.itemOf.clear();
+        if (!f->Change(info)) return Refuse("project.refused.disk", why);
+    }
     Close();
+    theirs_.reset();
     open_ = std::make_unique<Opened>();
     open_->now = f->state();
     if (open_->now.animation) TakeIn(&open_->now);
     open_->folder = std::move(f);
     Stand(true);
-    Remember(dir);
+    if (filled) Remember(dir);
     ALOG(L"project: %s is open (%s)", id().c_str(), dir.c_str());
     return true;
 }
@@ -423,7 +462,7 @@ bool Projects::Begin(std::unique_ptr<project::Folder> f, const project::Moment &
     if (!f) return Refuse("project.refused.folder", why);
     project::Info info;
     info.id = RandomHex(8);
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (info.name.empty()) info.name = i18n::Tr("project.unnamed");
     const std::wstring dir = f->dir();
     if (f->Gather(moment, library::Dir()) && f->Write(moment) && f->Change(info)) {
@@ -440,8 +479,7 @@ bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstrin
     const std::wstring staged = f->dir() + L"\\new", id = NewWallpaperId();
     theme::Theme t;
     if (!theme::Parse(scratch::ReadText(staged + L"\\theme.xml", theme::kMaxBytes), theme::Form::Package, &t, why) ||
-        !paths::CreateDirectories(f->dir() + L"\\wallpapers") ||
-        !MoveFileExW((staged + L"\\wallpaper").c_str(), (f->dir() + L"\\wallpapers\\" + id).c_str(), MOVEFILE_WRITE_THROUGH)) {
+        !f->TakeStaged(id)) {
         project::Folder::Discard(std::move(f));
         return Refuse("project.refused.disk", why);
     }
@@ -537,7 +575,7 @@ void Projects::Close() {
 
 bool Projects::Rename(const std::wstring &name, std::wstring *why) {
     project::Info info = open_ ? open_->folder->info() : project::Info{};
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (!open_ || info.name.empty()) return Refuse("project.refused.name", why);
     if (!open_->folder->Change(info)) return Refuse("project.refused.disk", why);
     Stand(true);
@@ -546,11 +584,12 @@ bool Projects::Rename(const std::wstring &name, std::wstring *why) {
 
 bool Projects::Rename(const std::wstring &dir, const std::wstring &name, std::wstring *why) {
     if (open_ && SameFolder(open_->folder->dir(), dir)) return Rename(name, why);
-    const std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
-    if (!f) return Refuse("project.refused.none", why);
+    std::wstring link;
+    const std::unique_ptr<project::Folder> f = project::Folder::Open(dir, &link);
+    if (!f) return RefuseLink(link, why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
     project::Info info = f->info();
-    info.name = ProjectName(name);
+    info.name = project::CleanName(name);
     if (info.name.empty()) return Refuse("project.refused.name", why);
     return f->Change(info) || Refuse("project.refused.disk", why);
 }
@@ -747,6 +786,16 @@ bool Projects::TooMuch(const project::Animation &next) const {
     };
     const uint64_t all = bytes(next);
     return all > scenedraft::kMaxVideoBytes && (!now || all > bytes(*now));
+}
+
+bool Projects::TooMuch() const {
+    if (!open_ || !open_->now.animation) return false;
+    if (open_->weighed.first != open_->now.animation) {
+        uint64_t all = 0;
+        for (const auto &[asset, name] : open_->now.animation->scene.pixels) all += open_->folder->VideoBytes(name);
+        open_->weighed = {open_->now.animation, all > scenedraft::kMaxVideoBytes};
+    }
+    return open_->weighed.second;
 }
 
 bool Projects::Reaches(const std::wstring &pixels, const std::array<double, 4> &part) const {
@@ -988,6 +1037,19 @@ void Projects::Write(json::Writer &w, bool dragging) const {
     w.EndObject();
 }
 
+bool Projects::OnlyHere(const theme::Theme &shown) const {
+    if (!open_) return false;
+    const std::wstring own = open_->folder->dir() + L"\\files\\";
+    const auto there = [](const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    return std::any_of(shown.components.begin(), shown.components.end(), [&](const theme::Instance &i) {
+        skin::Skin s;
+        if (!open_->store->LoadComponent(i.ref, &s, nullptr)) return false;
+        return !disk_.Store().LoadComponent(i.ref, &s, nullptr) || std::any_of(i.sets.begin(), i.sets.end(), [&](const auto &value) {
+            return files::IsFileId(value.second) && there(own + value.second + L".ini") && !there(files::InfoPath(value.second));
+        });
+    });
+}
+
 // --- where projects are ----------------------------------------------------------------------------
 
 static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.txt"; }
@@ -995,18 +1057,39 @@ static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.tx
 std::vector<std::wstring> Projects::Recent() {
     std::vector<std::wstring> dirs;
     for (Listed &p : ReadList())
-        if (p.listed && dirs.size() < kMostRecent) dirs.push_back(std::move(p.dir));
+        if (p.there && p.listed && dirs.size() < kMostRecent) dirs.push_back(std::move(p.dir));
     return dirs;
 }
 
 std::vector<std::wstring> Projects::Known() {
     std::vector<std::wstring> dirs;
-    for (Listed &p : ReadList()) dirs.push_back(std::move(p.dir));
+    for (Listed &p : ReadList())
+        if (p.there) dirs.push_back(std::move(p.dir));
     return dirs;
+}
+
+// Whether the drive a path is on can be looked at, without waiting for one that is off: a network drive that is not
+// connected, or a letter nothing has. One whose server does not answer is waited for once.
+static bool DriveThere(wchar_t letter) {
+    const wchar_t upper = (wchar_t)towupper(letter), root[] = {upper, L':', L'\\', 0}, name[] = {upper, L':', 0};
+    if (upper < L'A' || upper > L'Z' || !(GetLogicalDrives() & (1u << (upper - L'A')))) return false;
+    if (GetDriveTypeW(root) == DRIVE_REMOTE) {
+        wchar_t share[1024];
+        DWORD size = ARRAYSIZE(share);
+        if (WNetGetConnectionW(name, share, &size) == ERROR_CONNECTION_UNAVAIL) return false;
+    }
+    // A card reader without a card is no reason for Windows to ask for one.
+    DWORD mode = 0;
+    const BOOL quiet = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &mode);
+    // Somebody may be let into a folder there and not see its root.
+    const bool there = GetFileAttributesW(root) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+    if (quiet) SetThreadErrorMode(mode, nullptr);
+    return there;
 }
 
 std::vector<Projects::Listed> Projects::ReadList() {
     std::vector<Listed> list;
+    std::map<wchar_t, bool> drives;
     const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
     for (size_t at = 0; at < text.size();) {
         const size_t end = std::min(text.find(L'\n', at), text.size());
@@ -1015,8 +1098,12 @@ std::vector<Projects::Listed> Projects::ReadList() {
         if (!listed) line.remove_prefix(1);
         const std::wstring dir(line);
         project::Info info;
-        // One that has been moved or deleted is not listed; it comes back if it does.
-        if (paths::IsPlainAbsolute(dir) && project::ReadInfo(dir, &info)) list.push_back({dir, listed});
+        // One that has been moved or deleted, or is on a drive that is not there, is kept: it comes back if that does.
+        if (paths::IsPlainAbsolute(dir)) {
+            const auto [drive, unknown] = drives.try_emplace((wchar_t)towupper(dir[0]), false);
+            if (unknown) drive->second = DriveThere(dir[0]);
+            list.push_back({dir, listed, drive->second && project::ReadInfo(dir, &info)});
+        }
         at = end + 1;
     }
     return list;
@@ -1026,7 +1113,12 @@ void Projects::Remember(const std::wstring &dir) {
     std::vector<Listed> list = ReadList();
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Listed &p) { return SamePath(p.dir, dir); }), list.end());
     list.insert(list.begin(), {dir, true});
-    if (list.size() > kMostKnown) list.resize(kMostKnown);
+    // Those that are not there go first, the longest ago opened first; many of them are kept by nobody's wish.
+    for (size_t gone = std::count_if(list.begin(), list.end(), [](const Listed &p) { return !p.there; }); gone > kMostGone || list.size() > kMostKnown;) {
+        const auto last = std::find_if(list.rbegin(), list.rend(), [](const Listed &p) { return !p.there; });
+        if (last != list.rend()) --gone;
+        list.erase(last == list.rend() ? std::prev(list.end()) : std::prev(last.base()));
+    }
     WriteList(list);
 }
 
@@ -1056,7 +1148,7 @@ std::wstring Projects::NewDir(const std::wstring &name) {
         if (root.empty()) return L"";
     }
     // As Windows takes a folder's name: no characters it has another use for, no dot at either end.
-    std::wstring leaf = ProjectName(name);
+    std::wstring leaf = project::CleanName(name);
     for (wchar_t &c : leaf)
         if (wcschr(L"\\/:*?\"<>|", c)) c = L' ';
     leaf = Trim(leaf);

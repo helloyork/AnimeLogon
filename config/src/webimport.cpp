@@ -96,8 +96,11 @@ std::wstring PlainText(const std::wstring &html, size_t max) {
             text += L' ';
             i = end;
         } else if (c == L'&') {
-            const size_t end = html.find(L';', i);
-            const std::wstring entity = end == std::wstring::npos || end - i > 10 ? L"" : html.substr(i + 1, end - i - 1);
+            // Its end is looked for only as far as the longest one read here goes: text that is all '&' would
+            // otherwise be gone through again for each.
+            const size_t length = std::wstring_view(html).substr(i, 11).find(L';');
+            const size_t end = i + length;
+            const std::wstring entity = length == std::wstring_view::npos ? L"" : html.substr(i + 1, length - 1);
             wchar_t decoded = 0;
             if (entity == L"amp") decoded = L'&';
             else if (entity == L"lt") decoded = L'<';
@@ -374,6 +377,11 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     *missed = Missed::Stopped;
     const std::wstring scratch = NewImportDir(true);
     if (scratch.empty()) return *why = L"no directory to run in", false;
+    // Removed however this ends, after the host below has stopped the program that runs in it.
+    const struct Remove {
+        const std::wstring &dir;
+        ~Remove() { secure::RemoveTree(dir); }
+    } remove{scratch};
     web::Options options;
     options.pak = pak;
     options.page = ToUtf8(page);
@@ -422,7 +430,6 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
              said.empty() ? L"" : L": ", said.c_str());
     }
     host.Stop();
-    secure::RemoveTree(scratch);
     // Any frame is the page as it shows: when it has not settled in time, the last one.
     *drawn = !latest.empty();
     *missed = *drawn ? Missed::Nothing : stopped ? Missed::Stopped : Missed::Nothing;

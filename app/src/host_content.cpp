@@ -94,14 +94,21 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
         Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
         return;
     }
-    const staging::Result r = staging::Component(path, dir);
+    const staging::Result r = staging::Guarded([&] { return staging::Component(path, dir); });
     if (!r.ok) {
         secure::RemoveTree(dir);
         Problem(i18n::Tr("msg.component_invalid", {{L"why", r.error}}));
         return;
     }
-    // What it can do beyond showing things is confirmed first, while it waits staged.
-    if (AskCapabilities({dir}, L"component", 1)) {
+    // What it can do beyond showing things is confirmed first, while it waits staged; one of which that
+    // cannot be told is not installed.
+    std::vector<ComponentCapabilities> list;
+    if (!StagedCapabilities(dir, &list)) {
+        secure::RemoveTree(dir);
+        Problem(i18n::Tr("msg.component_invalid", {{L"why", i18n::Tr("component.error.capabilities")}}));
+        return;
+    }
+    if (AskCapabilities(list, L"component", 1)) {
         pendingComponent_ = {dir, r.name, add};
         ALOG(L"import: component %s waits for what it can do to be confirmed", r.name.c_str());
         return;
@@ -109,16 +116,16 @@ void Host::ImportComponentFile(const std::wstring &path, bool add) {
     CommitComponent({dir, r.name, add});
 }
 
-bool Host::AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count) {
-    const std::vector<ComponentCapabilities> list = StagedCapabilities(dirs);
+bool Host::AskCapabilities(const std::vector<ComponentCapabilities> &list, const std::wstring &what, int count) {
     if (list.empty()) return false;
-    json::Writer w;
-    WriteCapabilities(w, what, count, list);
-    Send(w);
+    asking_ = {};
+    WriteCapabilities(asking_, what, count, list);
+    Send(asking_);
     return true;
 }
 
 void Host::ConfirmCapabilities(bool accepted) {
+    asking_ = {};
     if (!pendingComponent_.dir.empty()) {
         const PendingComponent pending = std::move(pendingComponent_);
         pendingComponent_ = {};
@@ -128,6 +135,15 @@ void Host::ConfirmCapabilities(bool accepted) {
         Toast(i18n::Tr("msg.import_cancelled"));
         SendState();
         return;
+    }
+    if (pendingBuild_) {
+        pendingBuild_ = false;
+        // Not confirmed: the building ends as one declined at the administrator's prompt does.
+        if (!accepted) {
+            ALOG(L"project: what its components can do was not confirmed -- nothing installed");
+            cancel_ = true;
+        }
+        return ProjectDone();
     }
     if (!pendingThemes_) return;
     pendingThemes_ = false;
@@ -230,8 +246,8 @@ void Host::ImportSound(bool music, const std::wstring &setting) {
         // A greeting is a short sound; music may last as long as the library keeps any (files.h).
         // Decoding minutes of it takes a moment, during which the window waits.
         const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-        const staging::Result r =
-            staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
+        const staging::Result r = staging::Guarded(
+            [&] { return staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds); });
         SetCursor(was);
         if (!r.ok) {
             secure::RemoveTree(dir);
@@ -328,7 +344,7 @@ void Host::ChooseStill() {
     DWORD wrote = 0;
     const bool written = h != INVALID_HANDLE_VALUE && WriteFile(h, still.data(), (DWORD)still.size(), &wrote, nullptr) && wrote == still.size();
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-    if (written) r = staging::PageFile(file, dir, true, false, &id, &kind);
+    if (written) r = staging::Guarded([&] { return staging::PageFile(file, dir, true, false, &id, &kind); });
     else r.error = i18n::Tr("error.temp_file");
     secure::RemoveTree(source);
     if (!r.ok) {
@@ -383,8 +399,9 @@ void Host::ImportPageFile(const std::wstring &key) {
                                   ext == L"ogg" || ext == L"opus");
     const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     double seconds = 0;
-    const staging::Result r = sound ? staging::Sound(path, dir, files::kMaxSoundSeconds, &id, &seconds)
-                                    : staging::PageFile(path, dir, images, videos, &id, &kind);
+    const staging::Result r = staging::Guarded([&] {
+        return sound ? staging::Sound(path, dir, files::kMaxSoundSeconds, &id, &seconds) : staging::PageFile(path, dir, images, videos, &id, &kind);
+    });
     SetCursor(was);
     if (sound) kind = L"audio";
     if (!r.ok) {
@@ -420,7 +437,7 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
         return;
     }
     std::wstring id, family;
-    const staging::Result r = staging::Font(path, dir, &id, &family);
+    const staging::Result r = staging::Guarded([&] { return staging::Font(path, dir, &id, &family); });
     if (!r.ok) {
         secure::RemoveTree(dir);
         Problem(r.error);
@@ -479,7 +496,7 @@ void Host::ImportPicture(const std::wstring &instance, const std::wstring &key) 
     // Decoded here, as the person: a large photo takes a moment, during which the window waits.
     std::wstring id;
     const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    const staging::Result r = staging::Picture(path, dir, &id);
+    const staging::Result r = staging::Guarded([&] { return staging::Picture(path, dir, &id); });
     SetCursor(was);
     if (!r.ok) {
         secure::RemoveTree(dir);

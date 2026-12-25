@@ -11,8 +11,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <new>
 #include <random>
 
 #include "animelogon/placement.h"
@@ -650,6 +653,123 @@ TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     CHECK(page.Undo() && mask()->bytes[0] == 100 && page.Undo() && page.Now() == start);
     CHECK(paint({0, 0, 8, 8}, 100, 7) && page.Clock(L"9") && page.Undo() && mask()->bytes[0] == 100 && page.Undo() && page.Now() == start);
     CHECK(!paint({0, 0, 8, 8}, 1, 8, L"image-1") && !paint({0, 0, 8, 8}, 1, 8, L"layer-9") && !why.empty() && page.Now() == start);
+}
+
+// A project whose files say that its pictures take more than they may opens and can be made smaller, and is not drawn:
+// none of them is read, whatever they say.
+TEST(LiveStageLeavesASceneThatIsTooMuch) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    for (const wchar_t *edit : {LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-1","width":64,"height":36,"fill":0})",
+                             LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-2","width":65,"height":36,"fill":0})",
+                             LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-3","width":66,"height":36,"fill":0})"})
+        CHECK(page.Edit(edit));
+    CHECK(!page.projects.TooMuch());
+    const std::wstring dir = page.projects.folder()->dir();
+    const std::map<std::wstring, std::wstring> named = page.projects.now().animation->scene.pixels;
+    CHECK(named.size() == 4);
+    page.Close();
+    for (const auto &[asset, name] : named) {
+        WIN32_FIND_DATAW found{};
+        const HANDLE h = FindFirstFileW((dir + L"\\pixels\\" + name + L"*").c_str(), &found);
+        CHECK(h != INVALID_HANDLE_VALUE);
+        FindClose(h);
+        const std::wstring path = dir + L"\\pixels\\" + found.cFileName;
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(path, &bytes, 1 << 26) && bytes.size() > 24);
+        const uint32_t huge[] = {0, 8192, 8192};
+        std::copy_n((const uint8_t *)huge, sizeof(huge), bytes.begin() + 8);
+        CHECK(scratch::WriteFileBytes(path, bytes.data(), bytes.size()));
+    }
+    CHECK(page.Open(dir) && page.projects.TooMuch());
+    app::LiveStage stage;
+    int read = 0;
+    const sd::Source pixels = [&](const std::wstring &) -> sd::PixelsRef { return ++read, nullptr; };
+    bool fresh = false, own = false;
+    for (int i = 0; i < 3; ++i) {
+        stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
+        CHECK(!stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh) && !stage.Running());
+    }
+    CHECK(!stage.Problem(&own).empty() && own && read == 0 && stage.TooMuch());
+    CHECK(page.Edit(LR"({"do":"remove","ids":["fill-3"]})") && !page.projects.TooMuch());
+    stage.Show(app::project::SceneOf(page.projects.now().animation), pixels, page.projects.TooMuch());
+    CHECK(stage.Problem(&own).empty() && !stage.TooMuch());
+}
+
+// Frames asked of the stage for `ms`, or until `done`: whether it was.
+static bool Ask(app::LiveStage *stage, const sd::StateRef &scene, const sd::Source &pixels, ULONGLONG ms, const std::function<bool(const plugin::Layers *)> &done) {
+    for (const ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(5)) {
+        bool fresh = false;
+        stage->Show(scene, pixels);
+        if (done(stage->Frame(320, 180, {}, false, RenderQuality::High, &fresh).get())) return true;
+    }
+    return false;
+}
+
+// A scene there is not the memory to read is tried again, each time after longer; one that no renderer takes, never.
+TEST(LiveStageTriesAgainOnlyWhatMayBeDrawnLater) {
+    ComPtr<ID3D11Device> device;
+    if (!scene::Device(&device, nullptr)) return;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const sd::StateRef scene = app::project::SceneOf(page.projects.now().animation);
+    bool own = false;
+    {
+        app::LiveStage stage;
+        std::atomic<int> read = 0;
+        const sd::Source none = [&](const std::wstring &) -> sd::PixelsRef { ++read; throw std::bad_alloc(); };
+        const ULONGLONG from = GetTickCount64();
+        CHECK(Ask(&stage, scene, none, 40000, [&](const auto *) { return !stage.Problem(&own).empty(); }));
+        CHECK(!own && read == 2 && GetTickCount64() - from >= 1000);
+        CHECK(!Ask(&stage, scene, none, 1500, [&](const auto *) { return read > 2; }) && !stage.Running());
+    }
+    app::LiveStage stage;
+    std::atomic<int> read = 0;
+    // The pixels of a picture that are a mask's.
+    const sd::Source wrong = [&](const std::wstring &) -> sd::PixelsRef {
+        ++read;
+        auto p = std::make_shared<sd::Pixels>();
+        p->width = p->height = 1;
+        p->format = sd::Format::Mask;
+        p->bytes = {255};
+        return p;
+    };
+    CHECK(Ask(&stage, scene, wrong, 40000, [&](const auto *) { return !stage.Problem(&own).empty(); }) && own && read == 1);
+    CHECK(!Ask(&stage, scene, wrong, 2000, [&](const auto *) { return read > 1; }) && !stage.Running());
+}
+
+// A picture that cannot be read just then, as while another program holds its file, is shown once it can be: when the
+// renderer is made, and by the one there is.
+TEST(LiveStageShowsAPictureOnceItCanBeRead) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC card{};
+    if (!scene::Device(&device, nullptr) || FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&card)) ||
+        (card.VendorId == 0x1414 && card.DeviceId == 0x8c)) {
+        std::printf("  skipped: no hardware adapter for the sandboxed renderer\n");
+        return;
+    }
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    app::LiveStage stage;
+    std::atomic<int> misses = 1;
+    const sd::Source pixels = [&](const std::wstring &name) -> sd::PixelsRef { return misses > 0 && misses-- > 0 ? nullptr : page.projects.folder()->Get(name); };
+    const auto drawn = [](const plugin::Layers *f) { return f && f->current; };
+    CHECK(Ask(&stage, app::project::SceneOf(page.projects.now().animation), pixels, 40000, drawn) && misses == 0);
+    bool own = false;
+    CHECK(stage.Problem(&own).empty());
+    const DWORD pid = stage.ProcessId();
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#FF0000"},{"do":"maskAdd","id":"fill-1","width":64,"height":36,"fill":255})"));
+    misses = 1;
+    const sd::StateRef scene = app::project::SceneOf(page.projects.now().animation);
+    // Until then no frame passes for one of the scene as it is.
+    const ULONGLONG from = GetTickCount64();
+    CHECK(Ask(&stage, scene, pixels, 40000, drawn) && misses == 0 && GetTickCount64() - from >= 1000);
+    CHECK(stage.Under(.5, .5) == (std::vector<std::wstring>{L"fill-1", L"layer-1"}) && stage.ProcessId() == pid && stage.Problem(&own).empty());
 }
 
 // The stage itself, in the sandbox: an edit, a stroke, undo; another size; a renderer that ends.

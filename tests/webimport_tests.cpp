@@ -222,6 +222,30 @@ TEST(WebProjectJsonBecomesSettings) {
           p.settings.settings.empty());
 }
 
+// Words that are most of a megabyte of '&' without a ';' take no longer to read than any others: each is looked at only as
+// far as the longest reference goes. Held against as many bytes of whole references, in the processor cycles of this
+// thread, so that neither a fast machine nor a busy one changes the answer: looking to the end each time takes hundreds
+// of times as many.
+TEST(WebProjectLabelsFullOfAmpersandsAreReadAtOnce) {
+    const auto cycles = [](const std::string &text) {
+        const std::string json = R"({"type": "web", "file": "index.html", "general": {"properties": {"a": {"order": 0, "type": "bool", "value": true, "text": ")" +
+                                 text + R"("}}}})";
+        staging::WebProject p;
+        std::wstring type, why;
+        ULONG64 start = 0, end = 0;
+        QueryThreadCycleTime(GetCurrentThread(), &start);
+        CHECK(staging::ReadWebProject(json, &p, &type, &why));
+        QueryThreadCycleTime(GetCurrentThread(), &end);
+        CHECK(p.settings.settings.size() == 1 && p.settings.settings[0].label.fallback.find(L"&&&") == 0);
+        return end - start;
+    };
+    std::string whole;
+    while (whole.size() < 700000) whole += "&amp;";
+    const ULONG64 usual = cycles(whole), bare = cycles(std::string(700000, '&'));
+    std::printf("  %.1f million cycles, and %.1f for whole references\n", bare / 1e6, usual / 1e6);
+    CHECK(bare < usual * 20);
+}
+
 TEST(WebImportCountsVideoAndSoundItCannotPlay) {
     const std::wstring root = Scratch();
     CHECK(Put(root + L"\\a.mp4", Mp4With("avc1")));

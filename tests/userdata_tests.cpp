@@ -453,14 +453,46 @@ TEST(StagedComponentsListWhatTheyCanDoOncePerComponent) {
     CreateDirectoryW((package + L"\\components").c_str(), nullptr);
     for (const wchar_t *name : {L"one", L"two"}) CreateDirectoryW((package + L"\\components\\" + name).c_str(), nullptr);
     WriteText(package + L"\\components\\one\\component.alc", ToUtf8(cover));
-    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\"/>\n<div><span>{Time.text}</span></div>"));
-    const std::vector<app::ComponentCapabilities> list = app::StagedCapabilities({dir, package});
+    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\" name=\"Plain\"/>\n<div><span>{Time.text}</span></div>"));
+    std::vector<app::ComponentCapabilities> list, none;
+    CHECK(app::StagedCapabilities(dir, &list) && app::StagedCapabilities(package, &list));
     CHECK(list.size() == 1 && list[0].name == L"Cover" && Ids(list[0].capabilities) == std::vector<std::string>({"media", "cover"}));
-    CHECK(app::StagedCapabilities({package + L"\\components\\two"}).empty());
+    CHECK(app::StagedCapabilities(package + L"\\components\\two", &none) && none.empty());
     json::Writer w;
     app::WriteCapabilities(w, L"theme", 1, list);
     CHECK(w.text().find(L"\"type\":\"capabilities\"") != std::wstring::npos && w.text().find(L"\"id\":\"cover\"") != std::wstring::npos);
     secure::RemoveTree(dir);
+    secure::RemoveTree(package);
+}
+
+// A component whose component.alc cannot be read, or is not there, is never passed over: nothing is said of what the
+// others staged with it can do either, so that whoever asks refuses the import.
+TEST(StagedComponentThatCannotBeReadIsNotPassedOver) {
+    const std::string cover = ToUtf8(L"<meta format=\"2\" name=\"Cover\"/>\n<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>"
+                                     L"<div><p><img src={Media.cover}/></p></div>");
+    const std::wstring package = Temp(L"staged-unread-"), one = package + L"\\components\\one", two = package + L"\\components\\two";
+    CreateDirectoryW((package + L"\\components").c_str(), nullptr);
+    CreateDirectoryW(one.c_str(), nullptr);
+    CreateDirectoryW(two.c_str(), nullptr);
+    WriteText(one + L"\\component.alc", cover);
+    std::vector<app::ComponentCapabilities> list;
+    CHECK(!app::StagedCapabilities(package, &list) && list.empty());  // no component.alc
+    WriteText(two + L"\\component.alc", "<meta format=\"2\" name=\"Two\"/>\n<div><span>{Media.nosuch}</span></div>");
+    CHECK(!app::StagedCapabilities(package, &list) && list.empty());  // one that does not parse
+    CHECK(!app::StagedCapabilities(two, &list) && list.empty());      // as a component's own import
+    WriteText(two + L"\\component.alc", cover);
+    {
+        // One another program holds.
+        const HANDLE held = CreateFileW((two + L"\\component.alc").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE && !app::StagedCapabilities(package, &list) && list.empty());
+        CloseHandle(held);
+    }
+    CHECK(app::StagedCapabilities(package, &list) && list.size() == 1);
+    // A theme without components has nothing to say.
+    list.clear();
+    const std::wstring bare = Temp(L"staged-bare-");
+    CHECK(app::StagedCapabilities(bare, &list) && list.empty());
+    secure::RemoveTree(bare);
     secure::RemoveTree(package);
 }
 

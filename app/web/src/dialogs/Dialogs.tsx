@@ -88,6 +88,8 @@ function One({ d }: { d: DialogState }) {
       return <PluginWarningDialog d={d} />;
     case 'capabilities':
       return <CapabilitiesDialog d={d} />;
+    case 'replaceTheme':
+      return <ReplaceThemeDialog d={d} />;
     case 'export':
       return <ExportDialog d={d} />;
     case 'age':
@@ -136,6 +138,34 @@ function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentL
         </div>
       )}
     </Frame>
+  );
+}
+
+// The building waits for the answer, so a click beside the dialog gives none; Esc keeps both themes, as does the button
+// that has the focus.
+function ReplaceThemeDialog({ d }: { d: Extract<DialogState, { kind: 'replaceTheme' }> }) {
+  const answered = useRef(false);
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => keep.current?.focus(), []);
+  const answer = (accept: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    closeDialog(d.id);
+    send('replaceTheme', { accept });
+  };
+  return (
+    <Dialog open modalType="alert" onOpenChange={(_, data) => !data.open && answer(false)}>
+      <DialogSurface className="dialog" style={{ maxWidth: '440px' }}>
+        <DialogBody>
+          <DialogTitle>{tr('dialog.replace_theme.title')}</DialogTitle>
+          <DialogContent><div className="dlg-text"><p>{tr('dialog.replace_theme.body', { name: d.name })}</p></div></DialogContent>
+          <DialogActions>
+            <Button ref={keep} onClick={() => answer(false)}>{tr('dialog.replace_theme.keep')}</Button>
+            <Button variant="primary" onClick={() => answer(true)}>{tr('dialog.replace_theme.action')}</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
   );
 }
 

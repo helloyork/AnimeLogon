@@ -162,6 +162,19 @@ TEST(SceneThatCannotBeImportedSaysWhy) {
     CHECK(scene(zip({{"scene.xml", L"", xml("3", "")}})).find(L"art/sky.png") != std::wstring::npos);
     CHECK(scene(zip({{"scene.xml", L"", xml("3", "")}, picture, {"art/more.png", L"", picture.bytes}})).find(L"art/more.png") != std::wstring::npos);
 
+    // An id that would become the name of a device rather than of a file, whatever the asset: refused before a file is made.
+    for (const char *id : {"nul", "con", "aux", "prn", "com1", "lpt9"})
+        for (const bool sound : {true, false}) {
+            const std::string asset = sound ? "<sound id=\"" + std::string(id) + "\" file=\"art/wind.wav\"/>" : "<image id=\"" + std::string(id) + "\" file=\"art/sky.png\"/>";
+            const std::vector<uint8_t> bytes = zip({{"scene.xml", L"", Bytes("<scene format=\"3\" name=\"Dawn\"><assets>" + asset + "</assets><fill color=\"#204060\" full=\"true\"/></scene>")},
+                                                    {sound ? "art/wind.wav" : "art/sky.png", L"", picture.bytes}});
+            const std::wstring file = s.dir + L"\\" + RandomHex(4) + L".alscene", dir = s.Import();
+            CHECK(s.Put(file, bytes));
+            const staging::Result r = staging::Scene(file, dir, cancel, nullptr);
+            CHECK(!r.ok && r.error.find(i18n::Tr("scene_import.device_name", {{L"name", FromUtf8(id)}})) != std::wstring::npos);
+            CHECK(GetFileAttributesW((dir + L"\\wallpaper").c_str()) == INVALID_FILE_ATTRIBUTES);
+        }
+
     const auto package = [&](const std::vector<uint8_t> &bytes) {
         const std::wstring file = s.dir + L"\\" + RandomHex(4) + L".altheme";
         CHECK(s.Put(file, zip({{"theme.xml", L"", Bytes("<theme format=\"2\" name=\"Dawn\"><wallpaper ref=\"wallpaper.alscene\" fit=\"fill\"/></theme>")},

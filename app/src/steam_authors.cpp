@@ -228,11 +228,20 @@ std::map<std::wstring, std::wstring> Names(const std::vector<std::wstring> &give
             else if (!ok) ALOG(L"import: %s did not give the name of a Workshop author (%lu, %lu)", kCommunityHost, answered, failed);
         }
     };
-    std::vector<std::thread> askers;
-    for (size_t i = 1; i < std::min(kAskersAtOnce, accounts.size()); ++i) askers.emplace_back(asker);
-    asker();
-    for (std::thread &t : askers) t.join();
-    WinHttpCloseHandle(session);
+    {
+        std::vector<std::thread> askers;
+        // Waited for however this ends, and the session closed after them: one more thread may not have the memory to start.
+        const struct Join {
+            std::vector<std::thread> &askers;
+            HINTERNET session;
+            ~Join() {
+                for (std::thread &t : askers) t.join();
+                WinHttpCloseHandle(session);
+            }
+        } join{askers, session};
+        for (size_t i = 1; i < std::min(kAskersAtOnce, accounts.size()); ++i) askers.emplace_back(asker);
+        asker();
+    }
 
     for (const auto &[item, account] : publishers) {
         const auto name = byAccount.find(account);

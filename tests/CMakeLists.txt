@@ -234,6 +234,8 @@ target_link_options(animelogon_tests PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mf
 
 # Exporting a theme with its font files beside the package, with small fonts made in memory.
 target_sources(animelogon_tests PRIVATE export_fonts_tests.cpp)
+# Theme packages and components written by hand: what is refused of them, and what is made of their names.
+target_sources(animelogon_tests PRIVATE formatlimits_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/leftimports.cpp)
 # Exporting a video wallpaper with its sound and importing it again, with Media Foundation for
 # real on a clip made by the test.
 target_sources(animelogon_tests PRIVATE export_sound_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/remux.cpp)
@@ -256,6 +258,7 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/eyemaker.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/builtthemes.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp

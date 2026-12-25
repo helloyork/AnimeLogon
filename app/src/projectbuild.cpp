@@ -19,6 +19,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "builtthemes.h"
 #include "commit.h"
 #include "exporter.h"
 #include "projects.h"
@@ -255,6 +256,93 @@ struct Work {
 
 constexpr const wchar_t *kSceneFile = L"wallpaper.alscene";
 
+// A project's store that gives nothing whose files are links: what is packed goes to other people, and a folder that came
+// from somebody else could have the package take in any file of the author's. Links of the folder itself, or above it,
+// are the author's own; files that are only elsewhere for now, as OneDrive's, are no links.
+class OwnStore : public ProjectStore {
+public:
+    OwnStore(const std::wstring &dir, const project::Info &info, const project::Moment &moment) : ProjectStore(dir, info, moment), dir_(dir) {}
+    bool LoadWallpaper(const std::wstring &id, WallpaperInfo *info, std::wstring *why) const override {
+        return DiskStore().LoadWallpaper(id, info, why) || (IsWallpaperId(id) && Own(L"wallpapers\\" + id) && ProjectStore::LoadWallpaper(id, info, why));
+    }
+    bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const override {
+        return DiskStore().LoadComponent(id, component, why) || (IsWallpaperId(id) && Own(L"components\\" + id) && ProjectStore::LoadComponent(id, component, why));
+    }
+    bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return DiskStore().LoadSound(id, file, why) || (OwnFiles(id) && ProjectStore::LoadSound(id, file, why));
+    }
+    bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return DiskStore().LoadFont(id, file, why) || (OwnFiles(id) && ProjectStore::LoadFont(id, file, why));
+    }
+    bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const override {
+        return DiskStore().LoadPicture(id, picture, why) || (OwnFiles(id) && ProjectStore::LoadPicture(id, picture, why));
+    }
+    bool LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return DiskStore().LoadShape(id, file, why) || (OwnFiles(id) && ProjectStore::LoadShape(id, file, why));
+    }
+    // The first link met, by its path in the project's folder; empty while there was none.
+    const std::wstring &Link() const { return link_; }
+
+private:
+    // `path`, in the folder, and all that is in it. What is not there is no link: loading it says so.
+    bool Own(const std::wstring &path) const {
+        for (size_t end = path.find(L'\\'); end != std::wstring::npos; end = path.find(L'\\', end + 1))
+            if (!Plain(path.substr(0, end), nullptr)) return false;
+        return Tree(path);
+    }
+    // The file of the project with this id, whatever its kind, and what is said of it.
+    bool OwnFiles(const std::wstring &id) const {
+        if (!files::IsFileId(id) || !Plain(L"files", nullptr)) return false;
+        for (const std::wstring &name : Names(L"files\\" + id + L".*"))
+            if (!Plain(L"files\\" + name, nullptr)) return false;
+        return true;
+    }
+    bool Tree(const std::wstring &path) const {
+        bool folder = false;
+        if (!Plain(path, &folder)) return false;
+        if (folder)
+            for (const std::wstring &name : Names(path + L"\\*"))
+                if (!Tree(path + L"\\" + name)) return false;
+        return true;
+    }
+    std::vector<std::wstring> Names(const std::wstring &pattern) const {
+        std::vector<std::wstring> names;
+        WIN32_FIND_DATAW d;
+        const HANDLE h = FindFirstFileW((dir_ + L"\\" + pattern).c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE) return names;
+        do {
+            if (wcscmp(d.cFileName, L".") && wcscmp(d.cFileName, L"..")) names.push_back(d.cFileName);
+        } while (FindNextFileW(h, &d));
+        FindClose(h);
+        return names;
+    }
+    // Looked at without following it, which would already ask another computer for a file a link names there.
+    bool Plain(const std::wstring &path, bool *folder) const {
+        const std::wstring full = dir_ + L"\\" + path;
+        WIN32_FIND_DATAW d;
+        const HANDLE found = FindFirstFileW(full.c_str(), &d);
+        if (found == INVALID_HANDLE_VALUE) return true;
+        FindClose(found);
+        bool link = (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(d.dwReserved0);
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            // Nor is a second name of a file that has another, which may be anywhere on the drive.
+            const HANDLE h = CreateFileW(full.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            BY_HANDLE_FILE_INFORMATION i{};
+            if (h != INVALID_HANDLE_VALUE) {
+                link = link || (GetFileInformationByHandle(h, &i) && i.nNumberOfLinks > 1);
+                CloseHandle(h);
+            }
+        } else if (folder) {
+            *folder = true;
+        }
+        if (link) link_ = path;
+        return !link;
+    }
+
+    std::wstring dir_;
+    mutable std::wstring link_;
+};
+
 // The project's scene without what is hidden in it.
 scenedraft::State Shown(const project::Folder &folder, const project::Animation &animation) {
     return sceneedit::Built(animation, [&](const scenegraph::Placed &placed) {
@@ -269,7 +357,8 @@ scenedraft::State Shown(const project::Folder &folder, const project::Animation 
 
 std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Moment &moment, Settings settings) {
     auto s = std::make_unique<Snapshot>();
-    s->folder = project::Folder::Open(folder.dir());
+    // A link that came to be there meanwhile is said when what it stands for is packed (OwnStore).
+    s->folder = project::Folder::OpenAsItIs(folder.dir());
     if (!s->folder) return nullptr;
     s->info = folder.info();
     s->moment = moment;
@@ -280,12 +369,19 @@ std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Mom
 
 bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const std::atomic<bool> &cancel, std::vector<package::Item> *items,
            std::wstring *error) {
-    const ProjectStore store(p.folder->dir(), p.info, p.moment);
+    const OwnStore store(p.folder->dir(), p.info, p.moment);
     Settings settings = p.settings;
     // The exporter packs the wallpapers a library keeps, which the project's scene is not one of: the
     // theme goes without one, and is given the scene after.
     if (p.moment.animation) settings.themeOverrides[p.info.id].wallpaper = kNoWallpaper;
-    if (!exporter::Build(p.info.id, settings, store, workDir, items, error, true, pictures)) return false;
+    const bool packed = exporter::Build(p.info.id, settings, store, workDir, items, error, true, pictures);
+    // The exporter may do without what it does not get, and nothing is to be missing from a theme without a word.
+    if (!store.Link().empty()) {
+        ALOG(L"project: %s is a link in %s", store.Link().c_str(), p.folder->dir().c_str());
+        *error = i18n::Tr("project.refused.link", {{L"name", store.Link()}});
+        return false;
+    }
+    if (!packed) return false;
     if (cancel) return false;
     if (!p.moment.animation) return true;
     std::wstring why;
@@ -330,10 +426,26 @@ bool WriteTheme(const Snapshot &p, const std::wstring &path, bool pictures, cons
     std::wstring why;
     if (work.dir.empty()) return *error = i18n::Tr("error.temp_dir"), false;
     if (!Items(p, work.dir, pictures, cancel, &items, error) || cancel) return false;
-    if (package::Write(items, path, &why)) return true;
-    ALOG(L"project: %s", why.c_str());
-    *error = i18n::Tr("export.error.write", {{L"path", path}});
-    return false;
+    // Beside where it goes, and read back before it takes the place of what is there: a file nobody can bring in is no theme.
+    const std::wstring made = path + L"." + RandomHex(4) + L".tmp";
+    const auto failed = [&](const std::wstring &said) {
+        ALOG(L"project: %s", said.c_str());
+        DeleteFileW(made.c_str());
+        *error = cancel ? L"" : i18n::Tr("export.error.write", {{L"path", path}});
+        return false;
+    };
+    if (!package::Write(items, made, &why)) return failed(why);
+    items.clear();
+    const std::wstring import = staging::NewImportDir();
+    if (import.empty()) return failed(L"there is no folder to read the package back in");
+    const staging::Result read = staging::Readable(made, import, cancel);
+    secure::RemoveTree(import);
+    if (cancel || !read.ok) {
+        failed(L"the package does not read as one: " + read.error);
+        if (!cancel) *error = read.error.empty() ? i18n::Tr("project.build.failed") : read.error;
+        return false;
+    }
+    return MoveFileExW(made.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) || failed(L"the package cannot be put in its place: " + std::to_wstring(GetLastError()));
 }
 
 scenedraft::State BuiltScene(const project::Folder &folder, const project::Animation &animation) { return Shown(folder, animation); }
@@ -459,7 +571,17 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     return r;
 }
 
-Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme) {
+std::wstring FromAnotherFolder(const std::wstring &dir) {
+    project::Info info;
+    theme::Theme t;
+    if (!project::ReadInfo(dir, &info) || info.built.empty()) return {};
+    const builtthemes::Record record = builtthemes::Load();
+    return record.Has(info.id, info.built) && !record.BuiltIn(info.id, info.built, builtthemes::RealFolder(dir)) && LoadTheme(info.built, &t, nullptr)
+               ? info.built
+               : std::wstring();
+}
+
+Outcome Commit(Library &library, project::Folder &folder, const std::wstring &dir, const Window &window, std::wstring *theme, std::wstring *replaced) {
     std::set<std::wstring> before;
     for (const ThemeEntry &e : library.themes()) before.insert(e.id);
     const int code = window.elevated(L"--commit-package " + commit::Quote(dir));
@@ -486,7 +608,19 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
         return args;
     };
     project::Info info = folder.info();
-    if (library.Entry(info.built)) {
+    // What the folder says of themes built before is somebody else's word when the folder came from them.
+    const builtthemes::Record record = builtthemes::Load();
+    const std::wstring here = builtthemes::RealFolder(folder.dir());
+    const auto unknown = [&](const std::wstring &id) {
+        return !record.BuiltIn(info.id, id, here) && !(id == window.replaces && record.Has(info.id, id));
+    };
+    if (!info.built.empty() && unknown(info.built)) {
+        ALOG(L"project: theme %s was not built from %s here -- it is left alone", info.built.c_str(), info.id.c_str());
+        info.built.clear();
+    }
+    info.old.erase(std::remove_if(info.old.begin(), info.old.end(), unknown), info.old.end());
+    const std::wstring previous = info.built;
+    if (!previous.empty() && library.Entry(previous)) {
         const std::wstring was = SerializeSettings(library.settings());
         library.Move(info.built, made);
         if (SerializeSettings(library.settings()) != was && !window.save()) {
@@ -500,6 +634,15 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     }
     info.built = made;
     if (theme) *theme = made;
+    if (replaced) *replaced = previous;
+    std::vector<std::wstring> items;
+    for (const auto &[item, published] : steam_workshop::LoadRecords(steam_workshop::RecordsPath()).published)
+        if (published.kind == steam_workshop::Kind::Theme && published.id == previous) items.push_back(item);
+    // Where this fails the theme stays in the library when the project is built again.
+    builtthemes::Change([&](builtthemes::Record *r) {
+        if (!previous.empty() && previous == window.replaces) r->Moved(info.id, previous, items, here);
+        r->Add(info.id, made, here);
+    });
     folder.Change(info);
     ALOG(L"project: %s is theme %s", info.id.c_str(), made.c_str());
     // The one before, and any an earlier building could not remove.
@@ -511,6 +654,9 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     }
     info.old = kept;
     folder.Change(info);
+    // Those that went now, and any that went meanwhile some other way. Asked of the disk: what another window built
+    // since is not in the library as it was last read here.
+    builtthemes::Change([](builtthemes::Record *r) { r->Prune(ThemeExists); });
     return Outcome::Done;
 }
 

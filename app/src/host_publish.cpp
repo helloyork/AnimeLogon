@@ -25,6 +25,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "builtthemes.h"
 #include "exporter.h"
 #include "importable.h"
 #include "scratch.h"
@@ -196,16 +197,12 @@ void Host::OpenPublishProject() {
     publishProject_ = projects_.folder()->dir();
     publishTaken_ = projectbuild::Take(*projects_.folder(), projects_.now(), library_.settings());
     if (!publishTaken_) return ClosePublish(), Problem(i18n::Tr("project.refused.none"));
-    // Its own item; one whose first upload failed; or that of the project it was copied from, which the person
-    // is asked about.
-    const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-    std::wstring item = info.OwnItem() ? info.item : records.ItemOf(steam_workshop::Kind::Theme, info.id);
-    if (item.empty() && !info.built.empty()) item = records.ItemOf(steam_workshop::Kind::Theme, info.built);
-    const bool copied = item.empty() && !info.item.empty();
+    const workshop_publish::ProjectItem own =
+        workshop_publish::ItemOfProject(info, builtthemes::RealFolder(publishProject_), steam_workshop::LoadRecords(steam_workshop::RecordsPath()), builtthemes::Load());
     json::Writer w;
     w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", info.id);
     w.Member(L"name", publishName_).Member(L"pictures", (int)library_.PicturesKept(info.id)).Member(L"description", L"");
-    w.Member(L"item", copied ? info.item : item).Member(L"copied", copied).EndObject();
+    w.Member(L"item", own.item).Member(L"copied", own.copied).EndObject();
     Send(w);
     std::wstring error;
     if (ownPreviewFrom_.first == info.id && !ownPreviewFrom_.second.empty() && TakePreview(ownPreviewFrom_.second, &error)) SendPreviewPicture();
@@ -263,6 +260,7 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
     }
     ownComing_.clear();
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+    const builtthemes::Record built = builtthemes::Load();
     std::vector<std::pair<std::wstring, project::Info>> projects;
     for (const std::wstring &dir : Projects::Known())
         if (project::Info info; project::ReadInfo(dir, &info)) projects.emplace_back(dir, info);
@@ -284,10 +282,11 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
             const bool here = made != records.published.end() && made->second.kind == kind && made->second.id != projects_.id() &&
                               (kind == steam_workshop::Kind::Component ? Component(made->second.id) != nullptr : library_.Entry(made->second.id) != nullptr);
             w.Member(L"kind", workshop_item::NameOf(kind)).Member(L"source", here ? made->second.id : std::wstring());
-            // The project it was published from, where that was last opened.
+            // The project it was published from, in the folder it was in then: not one that only says so, or has its id.
             const auto from = std::find_if(projects.begin(), projects.end(), [&](const auto &p) {
-                return kind == steam_workshop::Kind::Theme && ((p.second.OwnItem() && p.second.item == item[L"id"].Str()) ||
-                                                               (made != records.published.end() && made->second.id == p.second.id));
+                const auto of = built.items.find(item[L"id"].Str());
+                return kind == steam_workshop::Kind::Theme && made != records.published.end() && of != built.items.end() &&
+                       of->second.project == p.second.id && builtthemes::SameFolder(of->second.folder, builtthemes::RealFolder(p.first));
             });
             w.Member(L"project", from == projects.end() ? std::wstring() : from->first).EndObject();
         }
@@ -554,11 +553,20 @@ void Host::PublishItem(const std::wstring &item) {
     // An item whose details were changed stays that of the theme or component it was.
     if (publishId_.empty()) return;
     std::wstring id = publishId_;
-    if (project::Info info; !publishProject_.empty() && project::ReadInfo(publishProject_, &info) && library_.Entry(info.built)) id = info.built;
+    const std::wstring folder = publishProject_.empty() ? std::wstring() : builtthemes::RealFolder(publishProject_);
+    if (project::Info info; !publishProject_.empty() && project::ReadInfo(publishProject_, &info) && library_.Entry(info.built) &&
+        builtthemes::Load().BuiltIn(publishId_, info.built, folder))
+        id = info.built;
     steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     records.published[item] = {id, (long long)std::time(nullptr), publishKind_};
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
         ALOG(L"publish: %s could not be written", steam_workshop::RecordsPath().c_str());
+    // It is the project's from now on, wherever that was before; or no project's, published as another theme of the library.
+    builtthemes::Change([&](builtthemes::Record *r) {
+        const auto was = r->items.find(item);
+        if (!publishProject_.empty()) r->Publish(publishId_, item, folder);
+        else if (was != r->items.end() && !r->Has(was->second.project, id)) r->items.erase(was);
+    });
 }
 
 void Host::ProjectPublished(const std::wstring &item) {

@@ -53,10 +53,10 @@ Probed Probe(const transcode::Source &source);
 // The settings app's import of a video into `outputDir`: an HDR one staged as an HDR video wallpaper --
 // hdr.mp4, audio.wav when it has sound, still.bmp, fallback.mp4 when this machine needs one, and wallpaper.ini --
 // any other converted by transcode::Run (`path` as transcode::Options::path). Result::info.hdr says which became
-// of it. Needs COM.
+// of it. Without `forHere`, for a video that is only tried, still.bmp and fallback.mp4 are not made. Needs COM.
 transcode::Result Import(const transcode::Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                          const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-                         transcode::Path path = transcode::Path::Auto);
+                         transcode::Path path = transcode::Path::Auto, bool forHere = true);
 
 // What an HDR video's frames look like on an SDR display, as the lock screen draws them there
 // (overlay/shaders/video.hlsl HdrRgb with a display of 203 nits): BT.2020 Y'CbCr of 10 bits, PQ or HLG, to
