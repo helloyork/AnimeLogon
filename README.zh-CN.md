@@ -1,6 +1,6 @@
 <img src="res/readme/banner.png" alt="AnimeLogon">
 
-# AnimeLogon
+# AnimeLogon：锁屏引擎
 
 [![Release](https://img.shields.io/github/v/release/helloyork/AnimeLogon)](https://github.com/helloyork/AnimeLogon/releases/latest)
 [![Build](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/helloyork/AnimeLogon/actions/workflows/build.yml)
@@ -8,7 +8,7 @@
 
 [English](README.md) · [下载](https://github.com/helloyork/AnimeLogon/releases/latest) · [网站](https://animelogon.com) · [文档](https://animelogon.com/docs/guide) · [更新日志](CHANGELOG.zh-CN.md)
 
-AnimeLogon 是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片、网页和动态场景壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
+AnimeLogon（锁屏引擎）是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片、网页和动态场景壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
 
 <a href="https://www.bilibili.com/video/BV1aTsH65Ex8"><img src="https://i1.hdslb.com/bfs/archive/5db1ba56734cb5628b0c6ce796eed1262ade1cca.jpg@1280w_720h.jpg" alt="在哔哩哔哩观看 AnimeLogon 介绍视频" referrerpolicy="no-referrer"></a>
 
@@ -121,6 +121,6 @@ Mozilla Public License 2.0，附加 Commons Clause © 2026 Nomen (helloyork)。�
 >
 > The "Commons Clause" License Condition v1.0 in [LICENSE](LICENSE) also applies.
 
-保留 AnimeLogon 名称和 Logo 的权利，允许的使用方式见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)。
+保留 AnimeLogon 名称、中文名「锁屏引擎」和 Logo 的权利，允许的使用方式见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)。
 
 上述例外文件及第三方软件的许可条款见[许可证](documentation/licenses.zh-CN.md)。

@@ -8,6 +8,8 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 已经合入 develop 分支、将随下一个版本发布的变化。
 
+- AnimeLogon 对外同时使用中文名「锁屏引擎」，写作「AnimeLogon：锁屏引擎」，英文为「AnimeLogon: Lock Screen Engine」。中文名与 AnimeLogon 名称按相同条款保留权利（见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)）。程序中显示的名称不变。
+
 ## 1.5.1
 
 2026-12-25 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.1)

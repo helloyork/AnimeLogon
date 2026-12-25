@@ -32,7 +32,7 @@
 
 ## 名称和 Logo
 
-AnimeLogon 的名称和 Logo 不在上述许可证的授权范围内。`res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 保留所有权利。
+AnimeLogon 的名称、中文名「锁屏引擎」和 Logo 不在上述许可证的授权范围内。`res/animelogon.ico`、`res/animelogon.svg` 和 `res/readme/banner.png` 保留所有权利。以下条款适用于两个名称。
 
 - 可以使用名称和 Logo 指代 AnimeLogon，例如在文章、视频和教程中。
 - 可以随未修改的 AnimeLogon 一起分发。

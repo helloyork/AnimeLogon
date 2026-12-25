@@ -36,8 +36,9 @@ required to use the license of AnimeLogon, and may be sold.
 
 ## Name and logo
 
-The AnimeLogon name and logo are not licensed under the licenses above. All rights are reserved in
-`res/animelogon.ico`, `res/animelogon.svg` and `res/readme/banner.png`.
+The AnimeLogon name, its Chinese name 锁屏引擎 and the logo are not licensed under the licenses above.
+All rights are reserved in `res/animelogon.ico`, `res/animelogon.svg` and `res/readme/banner.png`. The
+terms below apply to both names.
 
 - The name and logo may be used to refer to AnimeLogon, for example in articles, videos and tutorials.
 - They may be distributed with unmodified copies of AnimeLogon.
