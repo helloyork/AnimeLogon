@@ -10,7 +10,8 @@
 
 AnimeLogon（锁屏引擎）是适用于 Windows 10 和 Windows 11 的自定义锁屏程序，用于替换系统锁屏界面。支持视频、图片、网页和动态场景壁纸，并可在壁纸上放置时钟、日历、媒体控制、音频频谱等组件。
 
-<a href="https://www.bilibili.com/video/BV1awSYzREDr"><img src="https://i1.hdslb.com/bfs/archive/58a461c2a1021bae4766f49adb0ecb557c6e13cd.jpg@1280w_720h.jpg" alt="在哔哩哔哩观看 AnimeLogon 介绍视频" referrerpolicy="no-referrer"></a>
+<a href="https://www.bilibili.com/video/BV1awSYzREDr"><img src="https://i1.hdslb.com/bfs/archive/58a461c2a1021bae4766f49adb0ecb557c6e13cd.jpg@1280w_720h.jpg" alt="在哔哩哔哩观看 AnimeLogon 介绍视频" referrerpolicy="no-referrer"></a><br>
+<sub>封面壁纸：<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3752019942">洛茜-Rossi 窗畔书香</a>，作者 white，来自 Wallpaper Engine 创意工坊</sub>
 
 ## 功能
 

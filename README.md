@@ -12,7 +12,8 @@ AnimeLogon is a lock screen engine for Windows 10 and Windows 11: a customizable
 system lock screen. It supports video, picture, web page and animated scene wallpapers, with clocks,
 calendars, media controls, audio spectrums and other components placed over them.
 
-<a href="https://www.bilibili.com/video/BV1awSYzREDr"><img src="https://i1.hdslb.com/bfs/archive/58a461c2a1021bae4766f49adb0ecb557c6e13cd.jpg@1280w_720h.jpg" alt="Watch the AnimeLogon video on Bilibili (in Chinese)" referrerpolicy="no-referrer"></a>
+<a href="https://www.bilibili.com/video/BV1awSYzREDr"><img src="https://i1.hdslb.com/bfs/archive/58a461c2a1021bae4766f49adb0ecb557c6e13cd.jpg@1280w_720h.jpg" alt="Watch the AnimeLogon video on Bilibili (in Chinese)" referrerpolicy="no-referrer"></a><br>
+<sub>Wallpaper on the cover: <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3752019942">洛茜-Rossi 窗畔书香</a> by white, Wallpaper Engine Workshop</sub>
 
 ## Features
 
