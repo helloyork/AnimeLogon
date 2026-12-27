@@ -9,6 +9,8 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 已经合入 develop 分支、将随下一个版本发布的变化。
 
 - AnimeLogon 对外同时使用中文名「锁屏引擎」，写作「AnimeLogon：锁屏引擎」，英文为「AnimeLogon: Lock Screen Engine」。中文名与 AnimeLogon 名称按相同条款保留权利（见[名称和 Logo](documentation/licenses.zh-CN.md#名称和-logo)）。程序中显示的名称不变。
+- 组件可以固定到屏幕的角、边或中心：在组件页的「坐标 › 更多…」中设置「定位点」。固定后，组件到该处的距离按屏幕高度计算，从角落横向排开的多个组件在任何宽高比的屏幕上间距都保持不变。默认为「自动」，组件位置与此前相同。包含固定组件的主题需要此版本或更高版本。
+- 面向组件作者：面板新增属性 `pin`，启用后 `margin` 和 `offset-x` 以屏幕高度的百分比计。`theme.xml` 中设置了 `p1.pin` 的主题写作 `format="6"`。
 
 ## 1.5.1
 

@@ -124,6 +124,7 @@ import {
   quadOf,
   rectOf,
   offsetsTurnedTo,
+  pinnedMargin,
   roundTo,
   scaleRange,
   sideGrown,
@@ -894,7 +895,7 @@ export function Canvas() {
       last = wholePlacement(inst, pk, g, { [pk + '.anchor']: place.anchor, [pk + '.offset-x']: String(place.ox), [pk + '.offset-y']: String(place.oy) });
       const at = middleMoved(g, place.left - g.r.left, place.top - g.r.top);
       setDrag({ inst, pk, g, lift: lf.lift, left: place.left, top: place.top, anchor: place.anchor, col: place.col, row: place.row, bx: place.bx, by: place.by,
-        rx: place.rx, ry: place.ry, lines: place.lines, readout: centreText(at.x, at.y, digitsOf(g.step)), view: from ? from.view : viewKey });
+        rx: place.rx, ry: place.ry, lines: place.lines, readout: placeText(g, at, place.ox, place.oy), view: from ? from.view : viewKey });
       setDraft({ inst, values: { ...last, '#x': at.x.toFixed(digitsOf(g.step)), '#y': at.y.toFixed(digitsOf(g.step)) } });
       lf.step(last);
     };
@@ -1051,6 +1052,12 @@ export function Canvas() {
       finish(inst, last, null, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
+  // Where a panel moved to these offsets is, as its position fields say it: its middle on the display, or, pinned,
+  // how far it is from where it is pinned.
+  const placeText = (g: Geometry, at: { x: number; y: number }, ox: number, oy: number) => {
+    const m = pinnedMargin(g);
+    return g.pin ? centreText(m.x + ox, m.y + oy, digitsOf(g.step)) : centreText(at.x, at.y, digitsOf(g.step));
+  };
   const cornerText = (g: Geometry, p: { x: number; y: number }) => centreText(((p.x - g.f.left) / g.W) * 100, ((p.y - g.f.top) / g.H) * 100, digitsOf(g.step));
 
   // The knob above a panel turns it about the middle of its box, following the pointer round. Shift

@@ -982,6 +982,9 @@
   "inspector.corner.se": "右下",
   "inspector.corner.sw": "左下",
   "inspector.place": "座標",
+  "inspector.place_more": "更多…",
+  "inspector.pin.detail": "選擇螢幕的角、邊或中心後，元件到該處的距離按螢幕高度計算，不隨螢幕寬高比變化。",
+  "inspector.pin.auto": "自動",
   "inspector.remove": "刪除",
   "inspector.order.front": "移到最上層",
   "inspector.order.forward": "上移一層",
@@ -1027,8 +1030,10 @@
   "inspector.wallpaper.reset": "還原主題預設桌布",
   "inspector.x": "水平位置",
   "inspector.x.detail": "元件中心到螢幕左邊緣的距離。",
+  "inspector.x.pinned": "到定位點的水平距離，向右為正值。",
   "inspector.y": "垂直位置",
   "inspector.y.detail": "元件中心到螢幕上邊緣的距離。",
+  "inspector.y.pinned": "到定位點的垂直距離，向下為正值。",
 
   "inspector.author_settings": "桌布屬性",
 
@@ -1195,6 +1200,7 @@
   "label.平滑度": "平滑度",
   "label.年份": "年份",
   "label.延迟": "延遲",
+  "label.定位点": "定位點",
   "label.开": "開",
   "label.当前位置": "目前位置",
   "label.当日文字": "當日文字",

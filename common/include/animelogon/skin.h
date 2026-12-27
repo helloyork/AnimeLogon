@@ -649,6 +649,10 @@ struct Panel {
     float size = 10.0f;    // 1 em, in percent of the display's height
     float margin = 7.0f;   // percent of the display's shorter side
     float offsetX = 0.0f, offsetY = 0.0f;  // percent of the display's width and height
+    // Format 2: whether the panel is pinned to its anchor, which a person can always set
+    // (alc::IsPlacement): offsetX and margin are then percent of the display's height, as its size and
+    // offsetY are, so that panels pinned to one corner stand as far apart on a display of any shape.
+    bool pin = false;
     Align align = Align::Auto;
     std::vector<Line> lines;
     std::vector<Shadow> shadows;

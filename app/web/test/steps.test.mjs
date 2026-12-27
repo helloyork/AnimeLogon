@@ -33,6 +33,7 @@ test('where a component is, and that alone, is placing it', () => {
   assert.ok(placing(['p1.offset-x', 'p1.offset-y']));
   assert.ok(placing(['p2.offset-y']));
   assert.ok(placing(['p1.offset-x', 'p1.anchor']));
+  assert.ok(placing(['p1.anchor', 'p1.offset-x', 'p1.offset-y', 'p1.pin']));
   assert.ok(!placing(['p1.anchor']));
   assert.ok(!placing(['p1.offset-x', 'p1.size']));
   assert.ok(!placing(['color']));

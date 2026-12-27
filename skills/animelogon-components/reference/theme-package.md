@@ -40,7 +40,8 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
   by its corners or delayed (`p1.rotate-x`, `p1.rotate-y`, `p1.perspective`, `p1.plane`, `p1.reflection-plane`,
   `p1.delay`), says `3`: AnimeLogon 1.2 and earlier do not read it, and say that it needs a newer AnimeLogon. A
   theme with `<material>` says `4`, which AnimeLogon 1.3 and earlier do not read. A theme whose wallpaper is an HDR
-  picture (`wallpaper.jxr`) or an HDR video (`wallpaper.hdr.mp4`) says `5`, which AnimeLogon 1.4 and earlier do not read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  picture (`wallpaper.jxr`) or an HDR video (`wallpaper.hdr.mp4`) says `5`, which AnimeLogon 1.4 and earlier do not read. A theme
+  with a component whose panel is pinned to its anchor (`p1.pin`) says `6`, which AnimeLogon 1.5 and earlier do not read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
   wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its

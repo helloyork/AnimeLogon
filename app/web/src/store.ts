@@ -358,14 +358,19 @@ export function startAdding(under = false) {
 }
 // The effect browser, for an effect on the layer selected.
 export const startBrowsing = () => setState({ browsing: true, adding: false, addHover: null });
-// The new instance's first panel, centred on where it was dropped: its offsets are percentages of
-// the display from the anchor (editor/geometry.ts).
+// What centres an instance's first panel on `at`, in fractions of its display: its offsets are percentages of
+// the display from the anchor (editor/geometry.ts), so one its component pins is let go of.
+function centredOn(instance: string, at: { x: number; y: number }) {
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  const pinned = instOf(instance)?.parts?.some(p => p.adjustments.some(a => a.key === 'p1.pin' && a.value === 'true'));
+  return { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y), ...(pinned ? { 'p1.pin': 'false' } : {}) };
+}
+// The new instance's first panel, centred on where it was dropped.
 function placeDropped(instance: string) {
   const at = dropAt;
   dropAt = null;
   if (!at) return;
-  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
-  liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y) }, newGesture());
+  liveSet(instance, centredOn(instance, at), newGesture());
   endGesture();
 }
 
@@ -442,8 +447,7 @@ async function drawnBox(url: string): Promise<{ left: number; top: number; right
 // The component just added under every layer goes to `to`, the middle of it in fractions of the stage, in the gesture it
 // was added in: one step with its adding, called that.
 export function moveAddedUnder(instance: string, to: { x: number; y: number }) {
-  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
-  setValues(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(to.x), 'p1.offset-y': pct(to.y) }, underGesture);
+  setValues(instance, centredOn(instance, to), underGesture);
 }
 // The component just added there is placed so, and it is said whether it was moved and whether the layers cover it.
 async function placeUnder(instance: string) {

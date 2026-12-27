@@ -336,6 +336,9 @@ void AddTop(std::vector<ElementWord> *out) {
         W(L"margin", L"Distance from the screen edges the anchor is next to, in percent of the shorter side: 0 to 40.", L"7"),
         W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -500 to 500.", L"0"),
         W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -500 to 500.", L"0"),
+        Choose(L"pin", L"Whether the panel is pinned to its anchor: margin and offset-x are then in percent of the screen's height, so that panels pinned to "
+                       L"one corner stand as far apart on a screen of any shape.",
+               {L"true", L"false"}),
         W(L"rotate", L"Degrees the panel is turned clockwise about the point its anchor holds: -180 to 180.", L"-3"),
         W(L"rotate-y", L"Degrees the panel is tilted about an upright line, seen in perspective: its right side goes away from the viewer, or its left "
                        L"side when negative: -75 to 75. It is turned by rotate first.",

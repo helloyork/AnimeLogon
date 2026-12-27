@@ -82,7 +82,14 @@ struct PanelFitting {
 // stays centred. A panel whose point lies on or past a side of the display hangs past it on purpose,
 // as one dragged out on the settings page is held by the anchor of that side, and is left as it is.
 // On a display at least kPanelMadeFor wide nothing changes; within half a pixel a panel is on it.
-PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height);
+// `pin`: a panel pinned to its anchor (skin::Panel::pin), whose offset and margin are percent of the
+// height, so that it stands as far from its side on every shape of display and has lost no margin.
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height, bool pin = false);
+
+// Where a panel's anchor, margin and offsets put the point it is held by on a display `width` by
+// `height` pixels; and its margin there, in pixels.
+float PanelMargin(const skin::Panel &panel, float width, float height);
+D2D1_POINT_2F PanelPoint(const skin::Panel &panel, float width, float height);
 
 // Lays the Han characters of `text`, and the CJK punctuation among them (han::Runs), out in `forms`
 // (han::FormsFor the layout's own language), so that DirectWrite picks their font, and the glyphs of a

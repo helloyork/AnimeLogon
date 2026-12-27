@@ -10,6 +10,8 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 Changes merged into the develop branch for the next release.
 
 - AnimeLogon is now also presented as "AnimeLogon: Lock Screen Engine", in Chinese AnimeLogon：锁屏引擎. The Chinese name is reserved on the same terms as the AnimeLogon name ([Name and logo](documentation/licenses.md#name-and-logo)). The name shown in the program is unchanged.
+- A component can be pinned to a corner, a side or the center of the screen: **Anchor**, under **Coordinates › More…** on the component's page. Its distance from there then goes by the screen's height, so a row of components from a corner keeps its spacing on screens of any shape. The default, **Auto**, places components as before. A theme with a pinned component needs this version or later.
+- For component authors: panels take the attribute `pin`, with which `margin` and `offset-x` are in percent of the screen's height. In `theme.xml`, a theme that sets `p1.pin` says `format="6"`.
 
 ## 1.5.1
 
