@@ -441,7 +441,7 @@ TEST(ThemeSaysFormat3WhereverAPanelHasWhat13Added) {
     CHECK(format(L"delay", L"1.5") == 2);
 }
 
-// Versions through 1.5 call a theme with a panel pinned to its anchor damaged: it says format 6, so that they
+// Versions through 1.5.1 call a theme with a panel pinned to its anchor damaged: it says format 6, so that they
 // say it needs a newer AnimeLogon instead. What else a theme has does not make it an earlier one.
 TEST(ThemeSaysFormat6WhereAPanelIsPinned) {
     theme::Theme t;

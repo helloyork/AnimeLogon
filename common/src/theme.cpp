@@ -986,7 +986,7 @@ std::string Normalize(const Theme &theme) {
     const bool fourth = !theme.material.empty();
     // And HDR content for a wallpaper in a package says format 5, which 1.4 answers the same way.
     const bool fifth = theme.wallpaper == kHdrStillWallpaper || theme.wallpaper == kHdrVideoWallpaper;
-    // And a component's panel pinned to its anchor says format 6, which 1.5 answers the same way.
+    // And a component's panel pinned to its anchor says format 6, which 1.5.1 answers the same way.
     const bool sixth = std::any_of(theme.components.begin(), theme.components.end(), [](const Instance &i) {
         return std::any_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return IsPinKey(set.first); });
     });
