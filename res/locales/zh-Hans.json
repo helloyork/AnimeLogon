@@ -982,6 +982,9 @@
   "inspector.corner.se": "右下",
   "inspector.corner.sw": "左下",
   "inspector.place": "坐标",
+  "inspector.place_more": "更多…",
+  "inspector.pin.detail": "选择屏幕的角、边或中心后，组件到该处的距离按屏幕高度计算，不随屏幕宽高比变化。",
+  "inspector.pin.auto": "自动",
   "inspector.remove": "删除",
   "inspector.order.front": "置于顶层",
   "inspector.order.forward": "上移一层",
@@ -1027,8 +1030,10 @@
   "inspector.wallpaper.reset": "恢复主题默认壁纸",
   "inspector.x": "水平位置",
   "inspector.x.detail": "组件中心到屏幕左边缘的距离。",
+  "inspector.x.pinned": "到定位点的水平距离，向右为正值。",
   "inspector.y": "垂直位置",
   "inspector.y.detail": "组件中心到屏幕上边缘的距离。",
+  "inspector.y.pinned": "到定位点的垂直距离，向下为正值。",
 
   "inspector.author_settings": "壁纸属性",
 
@@ -1195,6 +1200,7 @@
   "label.平滑度": "平滑度",
   "label.年份": "年份",
   "label.延迟": "延迟",
+  "label.定位点": "定位点",
   "label.开": "开",
   "label.当前位置": "当前位置",
   "label.当日文字": "当日文字",

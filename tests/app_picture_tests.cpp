@@ -1131,6 +1131,11 @@ TEST(PanelFitBringsAPanelBackOntoANarrowerDisplay) {
     // 1920 high (3413 wide): it may hang as far here, and no further.
     const float made = 1920.0f * 16.0f / 9.0f, there = made / 2.0f + 0.4f * made, allowed = there + 500.0f - made;
     CHECK(same(PanelFit(1, 40.0f, 7.0f, 100.0f, 500.0f, 1080.0f, 1920.0f), (108.0f + allowed) / 500.0f, 0.0f));
+    // Pinned, 40% of the height from the corner: as far from it as on a 16:9 display, no margin lost to give
+    // back, and smaller about its point where it would reach past the other side.
+    CHECK(same(PanelFit(0, 10.0f, 7.0f, 100.0f, 400.0f, 1080.0f, 1920.0f, true), 1.0f, 0.0f));
+    CHECK(same(PanelFit(0, 40.0f, 7.0f, 0.0f, 300.0f, 1080.0f, 1920.0f, true), (1080.0f - 0.47f * 1920.0f) / 300.0f, 0.0f));
+    CHECK(same(PanelFit(0, 40.0f, 7.0f, 0.0f, 300.0f, 1920.0f, 1080.0f, true), 1.0f, 0.0f));
     // 4:3: a panel that fits is as placed.
     CHECK(same(PanelFit(1, 2.0f, 7.0f, 300.0f, 400.0f, 1440.0f, 1080.0f), 1.0f, 0.0f));
 }

@@ -3398,7 +3398,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     const skin::Box &root = *tree;
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
-    const float margin = panel.margin / 100.0f * std::min(w, h);
+    const float margin = PanelMargin(panel, w, h);
     Units u;
     u.width = w;
     u.height = h;
@@ -3449,7 +3449,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         const D2D1_MATRIX_3X2_F about =
             panel.rotate != 0.0f ? D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F(hx, hy)) : D2D1::IdentityMatrix();
         const D2D1_RECT_F all = parts::Covered(layout->Covered(*laid), about), own = parts::Covered(b, about);
-        fitting = own.right - own.left < w ? PanelFit(column, panel.offsetX, panel.margin, hx - all.left, all.right - hx, w, h) : PanelFitting{};
+        fitting = own.right - own.left < w ? PanelFit(column, panel.offsetX, panel.margin, hx - all.left, all.right - hx, w, h, panel.pin) : PanelFitting{};
         if (fitting.scale >= 1.0f || pass == 3) break;
         u.em *= fitting.scale;
         if (!lay()) return false;
@@ -3551,8 +3551,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // does not move; kept on the display by all it covers, turned. `placed` is where the panel's own
     // origin lands on the display, which the bitmap's offsets below do not change.
     const D2D1_RECT_F covers = parts::Covered(box, turn);
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
-    const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
+    const D2D1_POINT_2F point = PanelPoint(panel, w, h);
+    const float anchorX = point.x + fitting.shift, anchorY = point.y;
     D2D1_POINT_2F placed;
     {
         const float ox = std::round(pad - ink.left), oy = std::round(pad - ink.top);

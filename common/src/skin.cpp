@@ -807,6 +807,8 @@ const Offer kBoxOffers[] = {
     // And its entrance can wait, in hundredths of a second; the words are those of format 1's
     // enter-delay, which the interface languages already have.
     {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
+    // And it can be pinned to its anchor, which the theme page offers with the anchor's nine places.
+    {L"panel", L"pin", L"定位点", L"", Control::Toggle, 0, 0, 0, L"false"},
 };
 
 // A format 2 panel's place and size go as far as its attributes do (kPanel2), in place of format 1's:
@@ -1162,6 +1164,7 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->margin = a.Number(L"margin", panel->margin);
     panel->offsetX = a.Number(L"offset-x", 0.0f);
     panel->offsetY = a.Number(L"offset-y", 0.0f);
+    panel->pin = a.String(L"pin") == L"true";
     const std::wstring align = a.String(L"align", L"auto");
     panel->align = align == L"left" ? Align::Left : align == L"center" ? Align::Center : align == L"right" ? Align::Right
                                                                                                         : Align::Auto;
@@ -1372,6 +1375,7 @@ const AttributeSpec kPanel2[] = {{L"size", Type::Number, 1, 200},
                                  {L"plane", Type::Plane},
                                  {L"reflection-plane", Type::Lie},
                                  {L"delay", Type::Number, 0, 60},
+                                 {L"pin", Type::Bool},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
                                  // What the theme page calls the panel among a component's others.
@@ -2748,7 +2752,7 @@ bool Same(const Panel &a, const Panel &b) {
         if (x.blur != y.blur || x.opacity != y.opacity || x.x != y.x || x.y != y.y || x.color != y.color) return false;
     }
     return a.anchor == b.anchor && a.size == b.size && a.margin == b.margin && a.offsetX == b.offsetX &&
-           a.offsetY == b.offsetY && a.align == b.align && a.backdrop == b.backdrop &&
+           a.offsetY == b.offsetY && a.pin == b.pin && a.align == b.align && a.backdrop == b.backdrop &&
            a.backdropColor == b.backdropColor && a.backdropShape == b.backdropShape &&
            a.backdropRadius == b.backdropRadius && a.backdropPaddingX == b.backdropPaddingX &&
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&

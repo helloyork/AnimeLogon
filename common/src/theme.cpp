@@ -113,7 +113,7 @@ public:
         if (root.name != L"theme") return Fail(root, L"the root element must be <theme>");
         // A newer format first, as anything else in it may be new as well.
         for (const auto &[name, value] : root.attributes)
-            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 5) {
+            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 6) {
                 newer_ = true;
                 return Fail(root, L"format " + value + L" needs a newer AnimeLogon");
             }
@@ -121,9 +121,9 @@ public:
         bool format = false, second = false, third = false, fourth = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2" && value != L"3" && value != L"4" && value != L"5") return Fail(root, L"unsupported format " + value);
+                if (value != L"1" && value != L"2" && value != L"3" && value != L"4" && value != L"5" && value != L"6") return Fail(root, L"unsupported format " + value);
                 format = true;
-                fifth_ = value == L"5";
+                fifth_ = value == L"5" || value == L"6";
                 fourth = fifth_ || value == L"4";
                 third = fourth || value == L"3";
                 second = third || value == L"2";
@@ -437,7 +437,7 @@ private:
     Form form_;
     Theme *theme_;
     bool newer_ = false;
-    bool fifth_ = false;  // the theme says format 5
+    bool fifth_ = false;  // the theme says at least format 5
     std::wstring error_;
 };
 
@@ -520,13 +520,19 @@ bool Is10Instance(const Instance &i) {
     return std::all_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is10SetKey(set.first); });
 }
 
+// The attribute of a panel's key (p1.delay); empty for any other key.
+std::wstring PanelAttribute(const std::wstring &key) {
+    const size_t dot = key.find(L'.');
+    return dot != std::wstring::npos && key[0] == L'p' && key.find_first_not_of(L"0123456789", 1) == dot ? key.substr(dot + 1) : L"";
+}
+
 // Whether it is a panel's key no version before 1.3 knows: its tilt, the planes its corners lie on, its
 // entrance's wait. Those versions call a format 1 or 2 theme with one damaged.
-bool Is13SetKey(const std::wstring &key) {
-    const size_t dot = key.find(L'.');
-    return dot != std::wstring::npos && key[0] == L'p' && key.find_first_not_of(L"0123456789", 1) == dot &&
-           Among(k13Panel, key.substr(dot + 1));
-}
+bool Is13SetKey(const std::wstring &key) { return Among(k13Panel, PanelAttribute(key)); }
+
+// Whether it is the one no version before format 6 knows: whether a panel is pinned to its anchor. Those
+// versions call a theme of an earlier format with it damaged.
+bool IsPinKey(const std::wstring &key) { return PanelAttribute(key) == L"pin"; }
 
 }  // namespace
 
@@ -584,13 +590,13 @@ bool IsInstanceId(const std::wstring &id) {
 bool IsSetKey(const std::wstring &key) {
     // theme.<id>.<instance>.ref and .visible in settings.ini are the instance's own.
     if (key == L"ref" || key == L"visible") return false;
-    // A format 2 panel's free box, its turn, its tilt and its entrance's wait: p, a number from 1 without
+    // A format 2 panel's free box, its turn, its tilt, its entrance's wait and whether it is pinned: p, a number from 1 without
     // leading zeros, the name.
     const size_t dot = key.find(L'.');
     if (dot >= 2 && dot <= 3 && key[0] == L'p' && key[1] >= L'1' && key[1] <= L'9' && (dot == 2 || (key[2] >= L'0' && key[2] <= L'9'))) {
         const std::wstring name = key.substr(dot + 1);
         if (name == L"width" || name == L"height" || name == L"rotate" || name == L"rotate-x" || name == L"rotate-y" ||
-            name == L"perspective" || name == L"plane" || name == L"reflection-plane" || name == L"delay")
+            name == L"perspective" || name == L"plane" || name == L"reflection-plane" || name == L"delay" || name == L"pin")
             return true;
     }
     // Format 2 setting keys may have _ in them, and a group and a dot before them (alc.h).
@@ -980,7 +986,11 @@ std::string Normalize(const Theme &theme) {
     const bool fourth = !theme.material.empty();
     // And HDR content for a wallpaper in a package says format 5, which 1.4 answers the same way.
     const bool fifth = theme.wallpaper == kHdrStillWallpaper || theme.wallpaper == kHdrVideoWallpaper;
-    root.attributes = {{L"format", fifth ? L"5" : fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
+    // And a component's panel pinned to its anchor says format 6, which 1.5.1 answers the same way.
+    const bool sixth = std::any_of(theme.components.begin(), theme.components.end(), [](const Instance &i) {
+        return std::any_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return IsPinKey(set.first); });
+    });
+    root.attributes = {{L"format", sixth ? L"6" : fifth ? L"5" : fourth ? L"4" : third ? L"3" : second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     if (credit) {
         xml::Element c;

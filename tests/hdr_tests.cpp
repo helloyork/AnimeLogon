@@ -158,9 +158,9 @@ TEST(AThemePackageWithAnHdrVideoIsOfFormatFive) {
     std::string four = text;
     four.replace(four.find("format=\"5\""), 10, "format=\"4\"");
     CHECK(!theme::Parse(four, theme::Form::Package, &again, &why, &newer) && !newer);
-    std::string six = text;
-    six.replace(six.find("format=\"5\""), 10, "format=\"6\"");
-    CHECK(!theme::Parse(six, theme::Form::Package, &again, &why, &newer) && newer);
+    std::string later = text;
+    later.replace(later.find("format=\"5\""), 10, "format=\"7\"");
+    CHECK(!theme::Parse(later, theme::Form::Package, &again, &why, &newer) && newer);
     t.wallpaper = L"0123456789abcdef";
     CHECK(theme::Normalize(t).find("format=\"5\"") == std::string::npos);
 }

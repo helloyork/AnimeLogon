@@ -982,6 +982,9 @@
   "inspector.corner.se": "Bottom right",
   "inspector.corner.sw": "Bottom left",
   "inspector.place": "Coordinates",
+  "inspector.place_more": "More…",
+  "inspector.pin.detail": "With a corner, side or the center of the screen chosen, the component's distance from it goes by the screen's height and stays the same on screens of any shape.",
+  "inspector.pin.auto": "Auto",
   "inspector.remove": "Remove",
   "inspector.order.front": "Bring to front",
   "inspector.order.forward": "Bring forward",
@@ -1027,8 +1030,10 @@
   "inspector.wallpaper.reset": "Use the theme's own wallpaper",
   "inspector.x": "Horizontal",
   "inspector.x.detail": "From the screen's left edge to the component's center.",
+  "inspector.x.pinned": "Horizontal distance from the anchor; positive values are to the right.",
   "inspector.y": "Vertical",
   "inspector.y.detail": "From the screen's top edge to the component's center.",
+  "inspector.y.pinned": "Vertical distance from the anchor; positive values are down.",
 
   "inspector.author_settings": "Wallpaper properties",
 
@@ -1195,6 +1200,7 @@
   "label.平滑度": "Smoothing",
   "label.年份": "Year",
   "label.延迟": "Delay",
+  "label.定位点": "Anchor",
   "label.开": "On",
   "label.当前位置": "Position",
   "label.当日文字": "On the day",

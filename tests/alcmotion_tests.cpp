@@ -1939,9 +1939,9 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     };
     CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
     // Every panel can be turned and tilted, and its entrance delayed, as it can be moved, whatever it says about its size.
-    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate rotate-y rotate-x perspective plane reflection-plane delay ");
-    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate rotate-y rotate-x perspective plane reflection-plane delay ");
-    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate rotate-y rotate-x perspective plane reflection-plane delay ");
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate rotate-y rotate-x perspective plane reflection-plane delay pin ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate rotate-y rotate-x perspective plane reflection-plane delay pin ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate rotate-y rotate-x perspective plane reflection-plane delay pin ");
     CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
     CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
     CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
@@ -2680,6 +2680,55 @@ TEST(alcmotion_a_panels_tilt_is_set_within_its_limits) {
         for (const skin::Adjustment &a : p.adjustments) offered[a.key] = skin::Effective(s, {}, a);
     CHECK(offered[L"p1.rotate-x"] == L"10" && offered[L"p1.rotate-y"] == L"-20" && offered[L"p1.perspective"] == L"0.5");
     CHECK(Fails(L"<div rotate-x=\"80\">a</div>", L"is not a value for rotate-x on a panel"));
+}
+
+TEST(alcmotion_pinned_panels_stand_as_far_apart_on_a_display_of_any_shape) {
+    // Whether a panel is pinned to its anchor is the person's to say, and the component's before that.
+    CHECK(Fails(L"<div pin=\"yes\">a</div>", L"is not a value for pin on a panel"));
+    CHECK(Compile(L"<div><p pin=\"true\">a</p></div>") == nullptr);
+    const auto c = Compile(L"<div pin=\"true\">a</div><div resize=\"none\">b</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    CHECK(skin::Accepts(s, L"p2.pin", L"true") && skin::Accepts(s, L"p1.pin", L"false") && !skin::Accepts(s, L"p1.pin", L"1"));
+    std::map<std::wstring, std::wstring> offered;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) offered[a.key] = skin::Effective(s, {}, a);
+    CHECK(offered[L"p1.pin"] == L"true" && offered[L"p2.pin"] == L"false");
+    CHECK(theme::IsSetKey(L"p1.pin") && theme::IsSetKey(L"p12.pin") && !theme::IsSetKey(L"p1.l1.pin") && !theme::IsSetKey(L"p1.pins"));
+    std::vector<std::wstring> problems;
+    const Settings read = ParseSettings(L"theme = default\ntheme.default.clock.p1.pin = true\n", &problems);
+    CHECK(problems.empty() && read.themeOverrides.at(L"default").instances.at(L"clock").values.at(L"p1.pin") == L"true");
+
+    // Three in a row from a corner, each 3 em wide: on every shape of display the first as far from the corner
+    // and the others as far from it, in shares of the height, which what is not pinned does not do.
+    const std::wstring row = L"<div anchor=\"bottom-left\" size=\"5\" style=\"width: 3em; height: 1em; background: #FF0000\"></div>"
+                             L"<div anchor=\"bottom-left\" size=\"5\" offset-x=\"20\" style=\"width: 3em; height: 1em; background: #FF0000\"></div>"
+                             L"<div anchor=\"bottom-left\" size=\"5\" offset-x=\"40\" style=\"width: 3em; height: 1em; background: #FF0000\"></div>";
+    auto gaps = [&](bool pin, UINT width, UINT height) {
+        std::map<std::wstring, std::wstring> set;
+        if (pin) set = {{L"p1.pin", L"true"}, {L"p2.pin", L"true"}, {L"p3.pin", L"true"}};
+        Canvas canvas;
+        CHECK(canvas.Show(row, 50, nullptr, set));
+        canvas.Draw(width, height);
+        const D2D1_RECT_F a = canvas.BoundOf(L"p1"), b = canvas.BoundOf(L"p2"), d = canvas.BoundOf(L"p3");
+        const float h = (float)height;
+        return std::array<float, 4>{a.left / h, (b.left - a.right) / h, (d.left - b.right) / h, (h - a.bottom) / h};
+    };
+    for (const auto &[width, height] : {std::pair<UINT, UINT>{640, 360}, {640, 274}, {480, 360}, {576, 360}, {270, 360}}) {
+        const std::array<float, 4> g = gaps(true, width, height);
+        const float pixel = 1.5f / (float)height;
+        CHECK(Near(g[0], 0.07f, pixel) && Near(g[1], 0.05f, pixel) && Near(g[2], 0.05f, pixel) && Near(g[3], 0.07f, pixel));
+    }
+    CHECK(gaps(false, 640, 274)[1] > gaps(false, 480, 360)[1] + 0.1f);
+
+    // Held at the right, at the middle and on its own, by the same rule.
+    for (const auto &[anchor, left] : {std::pair<const wchar_t *, float>{L"top-right", 480.0f - 0.07f * 360 - 54 - 36}, {L"center", 240.0f - 27 - 36}}) {
+        Canvas canvas;
+        CHECK(canvas.Show(L"<div size=\"5\" pin=\"true\" offset-x=\"-10\" style=\"width: 3em; height: 1em; background: #FF0000\"></div>", 50, nullptr, {{L"p1.anchor", anchor}}));
+        canvas.Draw(480, 360);
+        CHECK(Near(canvas.BoundOf(L"p1").left, left, 1.5f));
+    }
 }
 
 TEST(alcmotion_panels_may_be_far_larger_than_the_display) {

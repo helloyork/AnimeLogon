@@ -9,7 +9,35 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.5.2
+
+Released 2026-12-29 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.2)
+
+### Components
+
+- A component can be pinned to a corner, a side or the center of the screen: **Anchor**, under **Coordinates › More…** on the component's page. Its distance from there then goes by the screen's height, so a row of components from a corner keeps its spacing on screens of any shape. The default, **Auto**, places components as before. A theme with a pinned component needs AnimeLogon 1.5.2 or later.
+- For component authors: panels take the attribute `pin`, with which `margin` and `offset-x` are in percent of the screen's height. In `theme.xml`, a theme that sets `p1.pin` says `format="6"`.
+
+### Name
+
 - AnimeLogon is now also presented as "AnimeLogon: Lock Screen Engine", in Chinese AnimeLogon：锁屏引擎. The Chinese name is reserved on the same terms as the AnimeLogon name ([Name and logo](documentation/licenses.md#name-and-logo)). The name shown in the program is unchanged.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.5.0 or earlier, also read the upgrade notes of the versions below.
+2. **Themes with pinned components need 1.5.2**: AnimeLogon 1.5.1 and earlier do not import a theme with a component pinned to an anchor, and say that a newer version is needed. Before you share such a theme with someone on an earlier version, set its components' **Anchor** back to **Auto**. Themes without pinned components are not affected.
+
+### Known issues
+
+- Windows may still show "Windows protected your PC" while few people have downloaded this release. Select **More info › Run anyway**.
+- HDR videos, and videos at 120 frames a second, have been tried only on an NVIDIA graphics card.
+- Importing a video that has to be converted can, on rare occasions, stop with an error; importing it again works.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.5.1
 

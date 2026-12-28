@@ -243,7 +243,7 @@ TEST(ThemeNewerFormat) {
     theme::Theme t;
     std::wstring error;
     bool newer = false;
-    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"6\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
+    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"7\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(newer);
     CHECK(!theme::Parse(Theme(kWallpaper, "format=\"x\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(!newer);
@@ -439,6 +439,28 @@ TEST(ThemeSaysFormat3WhereverAPanelHasWhat13Added) {
     CHECK(format(L"p1.width", L"20") == 2);
     CHECK(format(L"panel.delay", L"1.5") == 2);
     CHECK(format(L"delay", L"1.5") == 2);
+}
+
+// Versions through 1.5.1 call a theme with a panel pinned to its anchor damaged: it says format 6, so that they
+// say it needs a newer AnimeLogon instead. What else a theme has does not make it an earlier one.
+TEST(ThemeSaysFormat6WhereAPanelIsPinned) {
+    theme::Theme t;
+    t.name = L"pinned";
+    t.wallpaper = L"wallpaper.png";
+    t.material = L"liquid";
+    t.components = {theme::Instance{L"one", L"components/new.alcomp", true, {{L"p1.delay", L"1"}, {L"p2.pin", L"true"}}}};
+    const std::string text = theme::Normalize(t);
+    theme::Theme back;
+    std::wstring error;
+    CHECK(text.find("format=\"6\"") != std::string::npos);
+    CHECK(theme::Parse(text, theme::Form::Package, &back, &error) && theme::Normalize(back) == text && back.material == L"liquid");
+    t.components[0].sets.erase(L"p2.pin");
+    CHECK(theme::Normalize(t).find("format=\"4\"") != std::string::npos);
+    // A setting of the component's own that only looks like it says nothing.
+    t.components[0].sets = {{L"panel.pin", L"true"}, {L"pin", L"true"}};
+    t.material.clear();
+    CHECK(theme::Normalize(t).find("format=\"2\"") != std::string::npos);
+    CHECK(!Parses(Theme(kWallpaper + kClock, "format=\"7\" name=\"t\""), theme::Form::Installed, &error) && error.find(L"newer") != std::wstring::npos);
 }
 
 // AnimeLogon 1.0 reads format 1 alone, and calls anything else in theme.xml damaged: a theme it cannot

@@ -17,7 +17,7 @@ import type { Group, Instance, Part, SceneControls, Setting, ThemeLayer } from '
 import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
-import { adjustment, centreOf, clamp, cornersTo, geometry, isLaid, isReflectionLaid, laidAt, offsetsTiltedTo, offsetsTurnedTo, placeCentre, planeCorners, planeHeldAt, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
+import { adjustment, centreOf, clamp, cornersTo, geometry, isLaid, isReflectionLaid, KEEP_STEP, laidAt, offsetLimits, offsetsTiltedTo, offsetsTurnedTo, pinnedMargin, pinnedTo, placeCentre, planeCorners, planeHeldAt, roundTo, shownOffset, SIZE_STEP, valueOf, wholePlacement, type Geometry } from './geometry';
 import { widthKept } from './keepon';
 import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
@@ -778,15 +778,16 @@ function PanelNumber({ instId, a, value, write }: { instId: string; a: Part['adj
 // Where a panel is: where the middle of its box is, in percent of its display, and for a component's
 // panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage; it turns
 // about the point its anchor holds, so its offsets follow as the knob's do: offsetsTurnedTo). The
-// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// anchor follows the position, as it does for a drag, unless the person pins the panel to one (p1.pin),
+// when its position is said from there in percent of the display's height; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
-// display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
+// display's edges and what it is pinned to are folded under a link; a pinned panel's position has its margin in it. While the panel is dragged, resized or turned on the stage,
 // the fields show where it is going. A position may carry it partly past the display's edges, as long
 // as a quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
 function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const [more, setMore] = useState(false);
   const anchor = adjustment(instId, pk + '.anchor');
-  const modified = ['anchor', 'offset-x', 'offset-y'].some(k => adjustment(instId, pk + '.' + k)?.modified);
+  const modified = ['anchor', 'offset-x', 'offset-y', 'pin'].some(k => adjustment(instId, pk + '.' + k)?.modified);
   const full = (useDraft(instId)?.[pk + '.anchor'] ?? (anchor ? anchor.value : 'top')) === 'full';
   const { draft, g, keeping } = useKeeping(instId, pk, full);
   const c = g ? centreOf(g) : null;
@@ -799,7 +800,25 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
   };
-  const placing = [pk + '.anchor', pk + '.offset-x', pk + '.offset-y'];
+  const pin = instId !== 'wallpaper' ? adjustment(instId, pk + '.pin') : null, pinned = !!g?.pin;
+  const placing = [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(pin ? [pin.key] : [])];
+  // Held by another point of it, a panel its corners lay on a plane has that told about that point.
+  const pinTo = (to: string) => {
+    if (!g || !pin) return;
+    const pins = to !== 'auto', p = pinnedTo(g, pins ? to : null);
+    setValues(instId, { [pk + '.anchor']: p.anchor, [pk + '.offset-x']: String(p.ox), [pk + '.offset-y']: String(p.oy), [pin.key]: String(pins),
+      ...(g.laid ? { [pk + '.plane']: planeHeldAt(g, p.anchor) } : {}) });
+  };
+  // Where a pinned panel is from what it is pinned to, and how far that can go.
+  const from = g && pinned ? pinnedMargin(g) : null, lim = g && pinned ? offsetLimits(g) : null, at = g && pinned ? shownOffset(g) : null;
+  const putFrom = (axis: 'x' | 'y', v: number, gesture?: number) => {
+    if (!from || !lim) return;
+    const [lo, hi] = axis === 'x' ? [lim.x0, lim.x1] : [lim.y0, lim.y1];
+    const values = { [pk + '.offset-' + axis]: String(clamp(roundTo(v - from[axis], KEEP_STEP), lo, hi)) };
+    if (gesture) liveSet(instId, values, gesture);
+    else setValues(instId, values);
+  };
+  const fromAt = (axis: 'x' | 'y') => String(roundTo(from![axis] + +(draft?.[pk + '.offset-' + axis] ?? (axis === 'x' ? at!.ox : at!.oy)), KEEP_STEP));
   const reset = () => {
     if (!g?.laid) return clearValues(instId, [...placing, ...(plugged ? [pk + '.size'] : [])]);
     // Held by another point again, the plane its corners lay it on is told about that one.
@@ -815,7 +834,15 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
         <ToggleField id={`fill-${pk}`} label={tr('inspector.fill_picture')} value={full}
           write={on => (on ? setValue(instId, pk + '.anchor', 'full') : setValues(instId, { [pk + '.anchor']: 'center', [pk + '.offset-x']: '0', [pk + '.offset-y']: '0' }))} />
       )}
-      {c && (
+      {from && lim && (
+        <>
+          <NumberField id={`pos-${instId}-${pk}-x`} label={tr('inspector.x')} detail={tr('inspector.x.pinned')} min={roundTo(from.x + lim.x0, KEEP_STEP)} max={roundTo(from.x + lim.x1, KEEP_STEP)} step={0.1}
+            value={fromAt('x')} modified={false} view={POSITION_VIEW(tr('unit.screen_height'))} write={(v, gesture) => putFrom('x', v, gesture)} onReset={reset} />
+          <NumberField id={`pos-${instId}-${pk}-y`} label={tr('inspector.y')} detail={tr('inspector.y.pinned')} min={roundTo(from.y + lim.y0, KEEP_STEP)} max={roundTo(from.y + lim.y1, KEEP_STEP)} step={0.1}
+            value={fromAt('y')} modified={false} view={POSITION_VIEW(tr('unit.screen_height'))} write={(v, gesture) => putFrom('y', v, gesture)} onReset={reset} />
+        </>
+      )}
+      {c && !pinned && (
         <>
           <NumberField id={`pos-${instId}-${pk}-x`} label={tr('inspector.x')} detail={tr('inspector.x.detail')} min={c.x0} max={c.x1} step={0.1}
             value={draft?.['#x'] ?? String(clamp(c.x, c.x0, c.x1))} modified={false} view={POSITION_VIEW(tr('unit.screen_width'))}
@@ -826,17 +853,21 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
         </>
       )}
       {turn && <PanelNumber instId={instId} a={turn} value={draft?.[turn.key]} write={turnTo} />}
+      {pin && anchor && g && (more || pinned) && (
+        <ChoiceField id={`pin-${instId}-${pk}`} label={pin.label} detail={tr('inspector.pin.detail')} options={[{ value: 'auto', label: tr('inspector.pin.auto') }, ...anchor.options]}
+          value={pinned ? anchor.value : 'auto'} modified={pin.modified} write={pinTo} onReset={() => pinTo(pin.own === 'true' ? anchor.own ?? anchor.value : 'auto')} />
+      )}
       {!full && (margin || modified) && (
         <div className="pmore">
-          {margin && (
+          {margin && !pinned && (
             <button type="button" className="link quietlink" aria-expanded={more} onClick={() => setMore(!more)}>
-              {more ? tr('inspector.fewer') : tr('inspector.margin_more')}
+              {more ? tr('inspector.fewer') : tr(pin ? 'inspector.place_more' : 'inspector.margin_more')}
             </button>
           )}
           {modified && <button type="button" className="link" onClick={reset}>{tr('inspector.reset_place')}</button>}
         </div>
       )}
-      {margin && !full && more && <AdjustmentField instId={instId} a={margin} onReset={() => clearValues(instId, [margin.key])} />}
+      {margin && !full && !pinned && more && <AdjustmentField instId={instId} a={margin} onReset={() => clearValues(instId, [margin.key])} />}
     </div>
   );
 }

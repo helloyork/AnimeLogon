@@ -982,6 +982,9 @@
   "inspector.corner.se": "右下",
   "inspector.corner.sw": "左下",
   "inspector.place": "座標",
+  "inspector.place_more": "その他…",
+  "inspector.pin.detail": "画面の角、辺、または中央を選ぶと、そこからコンポーネントまでの距離は画面の高さを基準に決まり、画面の縦横比が変わっても変わりません。",
+  "inspector.pin.auto": "自動",
   "inspector.remove": "削除",
   "inspector.order.front": "最前面へ移動",
   "inspector.order.forward": "前面へ移動",
@@ -1027,8 +1030,10 @@
   "inspector.wallpaper.reset": "テーマの既定の壁紙に戻す",
   "inspector.x": "水平位置",
   "inspector.x.detail": "画面の左端からコンポーネントの中心までの距離です。",
+  "inspector.x.pinned": "基準点からの水平距離です。右方向が正の値です。",
   "inspector.y": "垂直位置",
   "inspector.y.detail": "画面の上端からコンポーネントの中心までの距離です。",
+  "inspector.y.pinned": "基準点からの垂直距離です。下方向が正の値です。",
 
   "inspector.author_settings": "壁紙のプロパティ",
 
@@ -1195,6 +1200,7 @@
   "label.平滑度": "スムージング",
   "label.年份": "年",
   "label.延迟": "遅延",
+  "label.定位点": "基準点",
   "label.开": "オン",
   "label.当前位置": "再生位置",
   "label.当日文字": "当日の表示",

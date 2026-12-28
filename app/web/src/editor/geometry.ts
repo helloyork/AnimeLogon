@@ -1,7 +1,8 @@
 // Where things are on the stage. The native side reports bounds in the picture's pixels; the
 // stage shows the picture scaled by k = stage width / picture width. Panels are placed by an
 // anchor (one of nine points of their display), a margin from the display's edges, and an offset
-// in percent of the display. A turned panel turns about the point of its box its anchor holds
+// in percent of the display: across, of its width, or of its height once the panel is pinned to its
+// anchor (p1.pin), so that panels pinned to one corner stand as far apart whatever the display's shape. A turned panel turns about the point of its box its anchor holds
 // (boxview.cpp), which therefore stays where the anchor and offsets put it.
 import { pv } from '../preview';
 import { instOf, stackIndex } from '../store';
@@ -118,6 +119,11 @@ export interface Geometry {
   W: number;
   H: number;
   M: number;        // the margin, in stage pixels
+  margin: number;   // and as it is set, in percent (marginOf)
+  // Whether it is pinned to its anchor (p1.pin), which then stays as it is wherever the panel goes; and
+  // the length on the stage its offset across is a share of (acrossOf).
+  pin: boolean;
+  A: number;
   col: number;      // the anchor's column and row
   row: number;
   r: Rect;          // the panel: all it covers, turned or not
@@ -160,6 +166,12 @@ export interface Geometry {
   px: number;
 }
 
+// What a panel's margin, and its offset across, are shares of on a display: the shorter side and the width, or
+// the height for both once it is pinned (skinview.cpp PanelMargin, PanelPoint).
+const marginOf = (margin: number, pin: boolean, W: number, H: number) => (margin / 100) * (pin ? H : Math.min(W, H));
+const acrossOf = (pin: boolean, W: number, H: number) => (pin ? H : W);
+export const isPinned = (instId: string, pk: string) => valueOf(instId, pk + '.pin') === 'true';
+
 // How far a box's offsets go, in percent (Geometry.limit).
 export const offsetLimit = (g: Geometry) => g.limit;
 
@@ -181,11 +193,11 @@ export function geometry(instId: string, pk: string, k: number, stage: { width: 
   const part = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
   const owner = instId !== 'wallpaper' ? instOf(instId) : undefined;
   const big = !part && !!owner && 'format2' in owner && !!owner.format2;
-  const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
+  const pin = isPinned(instId, pk), margin = +valueOf(instId, pk + '.margin') || 0, M = marginOf(margin, pin, W, H);
   const hx = b.hold ? b.hold.slice(0, 3).map(v => (v + movedIn(b).x) * k) : [fr.left, fr.left + fr.width / 2, fr.left + fr.width];
   const hy = b.hold ? b.hold.slice(3, 6).map(v => (v + movedIn(b).y) * k) : [fr.top, fr.top + fr.height / 2, fr.top + fr.height];
   const g: Geometry = {
-    f, W, H, M, col, row, r, fr, around: aroundOf(b, k), turn, tilt, hx, hy, part, step, big,
+    f, W, H, M, margin, pin, A: acrossOf(pin, W, H), col, row, r, fr, around: aroundOf(b, k), turn, tilt, hx, hy, part, step, big,
     laid: isLaid(instId, pk),
     em: b.em ? b.em * k : ((+valueOf(instId, pk + '.size') || 10) / 100) * H,
     mirror: mirrorIn(b, k),
@@ -241,7 +253,7 @@ export function hangsOff(g: Geometry) {
 // native side stops a panel there in any case (skinview.cpp), so past these an offset would change
 // nothing on the screen.
 export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
-  const { f, W, H, r } = g;
+  const { f, W, H, A, r } = g;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Where the box's left and top edges may go, and how far each is from the point it is held by.
   const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
@@ -254,7 +266,7 @@ export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
     const a = clamp(ceilTo(lo, g.step), -n, n), b = clamp(floorTo(hi, g.step), -n, n);
     return [a, Math.max(a, b)];
   };
-  const [x0, x1] = span(((l0 + left - bx) / W) * 100, ((l1 + left - bx) / W) * 100);
+  const [x0, x1] = span(((l0 + left - bx) / A) * 100, ((l1 + left - bx) / A) * 100);
   const [y0, y1] = span(((t0 + above - by) / H) * 100, ((t1 + above - by) / H) * 100);
   return { x0, x1, y0, y1 };
 }
@@ -263,9 +275,9 @@ export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
 // stops it short of them (an older setting, or a theme made on a display of another shape). The
 // picture's pixels are whole, so within a pixel and a half the stored values are taken as exact.
 export function shownOffset(g: Geometry) {
-  const vx = ((g.rx - g.bx) / g.W) * 100, vy = ((g.ry - g.by) / g.H) * 100;
+  const vx = ((g.rx - g.bx) / g.A) * 100, vy = ((g.ry - g.by) / g.H) * 100;
   return {
-    ox: Math.abs(g.rx - g.bx - (g.ox / 100) * g.W) <= 1.5 ? g.ox : roundTo(vx, g.step),
+    ox: Math.abs(g.rx - g.bx - (g.ox / 100) * g.A) <= 1.5 ? g.ox : roundTo(vx, g.step),
     oy: Math.abs(g.ry - g.by - (g.oy / 100) * g.H) <= 1.5 ? g.oy : roundTo(vy, g.step),
   };
 }
@@ -281,14 +293,14 @@ export interface SnapLine {
 const SNAP = 6;  // how near, in stage pixels, a panel has to come to a line to snap to it
 
 // Where a panel dragged by (dx, dy) lands, said the way the sliders say it: the nearest of the
-// nine anchors and an offset from it. It may go past the display's edges until only a quarter of
+// nine anchors, or the one it is pinned to, and an offset from it. It may go past the display's edges until only a quarter of
 // it is left on (edgeRange). Unless `free`, it snaps when the point it would be held by comes
 // near an anchor's line (the offset is then exactly zero, which puts that point on the anchor, not
 // the middle of its box), when an edge comes near the display's edge -- so an edge stops flush
 // with it first, and dragging on carries it past -- or when an edge or its middle comes near
 // another panel's.
 export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: boolean; others?: Rect[] } = {}) {
-  const { f, W, H, r } = g;
+  const { f, W, H, A, r } = g;
   const [l0, l1] = edgeRange(g, r.width, f.left, W), [t0, t1] = edgeRange(g, r.height, f.top, H);
   const keepX = (d: number) => clamp(d, l0 - r.left, l1 - r.left);
   const keepY = (d: number) => clamp(d, t0 - r.top, t1 - r.top);
@@ -328,15 +340,16 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
     }
   }
   const L0 = r.left + dx, T0 = r.top + dy, fx = L0 + r.width / 2 - f.left, fy = T0 + r.height / 2 - f.top;
-  // One laid on a plane stays held by the point that is told about.
-  const col = g.laid ? g.col : fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = g.laid ? g.row : fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
+  // One laid on a plane stays held by the point that is told about, and a pinned one by the one it is pinned by.
+  const stays = g.laid || g.pin;
+  const col = stays ? g.col : fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2, row = stays ? g.row : fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Held at another anchor, a turned panel turns about another point of its box; that point is
   // where it is drawn now, so held there it is drawn where it is.
   const held = holdAt(g, col, row), rx = held.x + dx, ry = held.y + dy;
   // On the same anchor, the offset moves by exactly what the pointer did.
   const shown = shownOffset(g);
-  let ox = col === g.col ? shown.ox + (dx / W) * 100 : ((rx - bx) / W) * 100;
+  let ox = col === g.col ? shown.ox + (dx / A) * 100 : ((rx - bx) / A) * 100;
   let oy = row === g.row ? shown.oy + (dy / H) * 100 : ((ry - by) / H) * 100;
   if (Math.abs(rx - bx) < 0.5) ox = 0;
   if (Math.abs(ry - by) < 0.5) oy = 0;
@@ -355,7 +368,7 @@ export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: 
 // picture's whole pixels, so a value typed in reads back as typed.
 function middle(g: Geometry) {
   const s = shownOffset(g), m = holdAt(g, 1, 1);
-  return { x: g.bx + (s.ox / 100) * g.W + (m.x - g.rx), y: g.by + (s.oy / 100) * g.H + (m.y - g.ry) };
+  return { x: g.bx + (s.ox / 100) * g.A + (m.x - g.rx), y: g.by + (s.oy / 100) * g.H + (m.y - g.ry) };
 }
 export function centreOf(g: Geometry) {
   const { f, W, H, r } = g, m = middle(g), held = holdAt(g, 1, 1);
@@ -383,6 +396,27 @@ export function placeCentre(g: Geometry, x: number | null, y: number | null) {
   const dy = y == null ? 0 : f.top + (y / 100) * H - m.y;
   return placeDragged(g, dx, dy, { free: true });
 }
+
+// What pins a panel to one of the nine anchors, or with none lets its anchor follow its position again,
+// where it is now: the anchor it is then held by, and its offsets from that.
+export function pinnedTo(g: Geometry, anchor: string | null) {
+  const pin = anchor !== null, { f, W, H, r } = g;
+  const h: Geometry = { ...g, pin, A: acrossOf(pin, W, H), M: marginOf(g.margin, pin, W, H) };
+  const third = (v: number, length: number) => (v < length / 3 ? 0 : v < (length * 2) / 3 ? 1 : 2);
+  const i = pin ? Math.max(0, ANCHORS.indexOf(anchor)) : g.laid ? g.row * 3 + g.col
+    : third(r.top + r.height / 2 - f.top, H) * 3 + third(r.left + r.width / 2 - f.left, W);
+  const col = i % 3, row = Math.floor(i / 3), held = holdAt(g, col, row), s = shownOffset(g), lim = offsetLimits(h, col, row);
+  // From the stored offsets rather than the picture's whole pixels, as middle() reckons.
+  const x = g.bx + (s.ox / 100) * g.A + held.x - g.rx, y = g.by + (s.oy / 100) * H + held.y - g.ry;
+  return {
+    anchor: ANCHORS[i],
+    ox: clamp(roundTo(((x - anchorX(h, col)) / h.A) * 100, KEEP_STEP), lim.x0, lim.x1),
+    oy: clamp(roundTo(((y - anchorY(h, row)) / H) * 100, KEEP_STEP), lim.y0, lim.y1),
+  };
+}
+// How far a pinned panel's margin alone puts it from the display's corner, side or middle it is pinned to, in percent
+// of the display's height: with its offsets, how far the panel is from there, which is how its position is said.
+export const pinnedMargin = (g: Geometry) => ({ x: (1 - g.col) * g.margin, y: (1 - g.row) * g.margin });
 
 // A point turned `deg` degrees clockwise about (cx, cy), on the stage, whose y runs down.
 export function turnPoint(x: number, y: number, cx: number, cy: number, deg: number) {
@@ -420,7 +454,7 @@ export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, sca
   const shown = shownOffset(g);
   const hx = o.x + (g.rx - o.x) * scale, hy = o.y + (g.ry - o.y) * scale;
   const n = offsetLimit(g);
-  return { ox: clamp(roundTo(shown.ox + ((hx - g.rx) / g.W) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((hy - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
+  return { ox: clamp(roundTo(shown.ox + ((hx - g.rx) / g.A) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((hy - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
 }
 // The offsets that keep a panel's middle where it is as it is turned to `turn` degrees. It turns
 // about the point its anchor holds, so that point goes round the middle by the change of turn and
@@ -432,7 +466,7 @@ export const offsetsTurnedTo = (g: Geometry, turn: number): { ox: number; oy: nu
 export function offsetsHeldAt(g: Geometry, p: { x: number; y: number }) {
   const shown = shownOffset(g), n = offsetLimit(g);
   if (Math.hypot(p.x - g.rx, p.y - g.ry) < 1e-3) return shown;
-  return { ox: clamp(roundTo(shown.ox + ((p.x - g.rx) / g.W) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((p.y - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
+  return { ox: clamp(roundTo(shown.ox + ((p.x - g.rx) / g.A) * 100, KEEP_STEP), -n, n), oy: clamp(roundTo(shown.oy + ((p.y - g.ry) / g.H) * 100, KEEP_STEP), -n, n) };
 }
 // The point a panel is held by, of its box drawn flat once it is turned `turn` degrees.
 const heldIn = (g: Geometry, turn = g.turn): Point => {

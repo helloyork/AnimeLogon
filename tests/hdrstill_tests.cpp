@@ -426,7 +426,7 @@ TEST(ThemeFormatFiveIsAPackageWithAnHdrStill) {
     CHECK(!theme::Parse(xml("4", "wallpaper.jxr"), theme::Form::Package, &t, &why, &newer) && !newer);
     CHECK(!theme::Parse(xml("1", "wallpaper.jxr"), theme::Form::Package, &t, &why));
     CHECK(theme::Parse(xml("5", "wallpaper.png"), theme::Form::Package, &t, &why));
-    CHECK(!theme::Parse(xml("6", "wallpaper.png"), theme::Form::Package, &t, &why, &newer) && newer);
+    CHECK(!theme::Parse(xml("7", "wallpaper.png"), theme::Form::Package, &t, &why, &newer) && newer);
     // Written as format 5 exactly when its wallpaper is one.
     t = theme::Theme();
     t.name = L"t";

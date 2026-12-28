@@ -239,7 +239,8 @@ export function stepOf(op: string, a: Args): string {
   return '';
 }
 
-// Whether a component's values are only where one of its panels is: its offsets, and the anchor they are from.
-export const placing = (keys: string[]) => keys.some(k => /\.offset-[xy]$/.test(k)) && keys.every(k => /\.(offset-[xy]|anchor)$/.test(k));
+// Whether a component's values are only where one of its panels is: its offsets, the anchor they are from, and
+// whether it is pinned to that.
+export const placing = (keys: string[]) => keys.some(k => /\.offset-[xy]$/.test(k)) && keys.every(k => /\.(offset-[xy]|anchor|pin)$/.test(k));
 
 nameSteps(stepOf);

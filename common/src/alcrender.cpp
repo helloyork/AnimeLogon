@@ -1594,7 +1594,7 @@ private:
         skin::Panel panel;
         static const wchar_t *const kPlacing[] = {L"anchor", L"size",  L"margin",      L"offset-x",      L"offset-y",
                                                   L"rotate", L"rotate-x", L"rotate-y", L"perspective", L"plane",
-                                                  L"reflection-plane", L"delay", L"enter",
+                                                  L"reflection-plane", L"delay", L"pin", L"enter",
                                                   L"enter-delay", L"enter-duration"};
         skin::Evaluated attributes;
         for (const Attribute &a : n.attributes) {

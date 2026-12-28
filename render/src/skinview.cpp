@@ -1085,15 +1085,26 @@ float PanelShift(float lo, float hi, float limit, bool large) {
     return 0.0f;
 }
 
-PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height) {
+float PanelMargin(const skin::Panel &panel, float width, float height) {
+    return panel.margin / 100.0f * (panel.pin ? height : std::min(width, height));
+}
+
+D2D1_POINT_2F PanelPoint(const skin::Panel &panel, float width, float height) {
+    const int column = panel.anchor % 3, row = panel.anchor / 3;
+    const float margin = PanelMargin(panel, width, height);
+    return {(column == 0 ? margin : column == 1 ? width / 2.0f : width - margin) + panel.offsetX / 100.0f * (panel.pin ? height : width),
+            (row == 0 ? margin : row == 1 ? height / 2.0f : height - margin) + panel.offsetY / 100.0f * height};
+}
+
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height, bool pin) {
     constexpr float kNear = 0.5f;
     PanelFitting fit;
     const float made = std::max(width, height * kPanelMadeFor);
     if (made <= width) return fit;
     // Where the anchor and offset put the point it is held by, across a display `w` wide.
     auto at = [&](float w) {
-        const float m = margin / 100.0f * std::min(w, height);
-        return (column == 0 ? m : column == 1 ? w / 2.0f : w - m) + offset / 100.0f * w;
+        const float m = margin / 100.0f * (pin ? height : std::min(w, height));
+        return (column == 0 ? m : column == 1 ? w / 2.0f : w - m) + offset / 100.0f * (pin ? height : w);
     };
     float anchor = at(width);
     const float there = at(made);
@@ -1103,7 +1114,7 @@ PanelFitting PanelFit(int column, float offset, float margin, float before, floa
     const float left = std::max(0.0f, before - there), right = std::max(0.0f, there + after - made);
     const float overLeft = before - (anchor + left), overRight = after - (width - anchor + right);
     // In from its own side, by no more than its margin lost, nor than the other side has room for.
-    const float lost = margin / 100.0f * (std::min(made, height) - std::min(width, height));
+    const float lost = pin ? 0.0f : margin / 100.0f * (std::min(made, height) - std::min(width, height));
     if (column == 2 && overRight > kNear) fit.shift = -std::min({overRight, lost, std::max(0.0f, -overLeft)});
     if (column == 0 && overLeft > kNear) fit.shift = std::min({overLeft, lost, std::max(0.0f, -overRight)});
     anchor += fit.shift;
@@ -2861,7 +2872,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
                             : panel.align == skin::Align::Center ? 1
                                                                  : 2;
     const float w = (float)width, h = (float)height;
-    const float margin = panel.margin / 100.0f * std::min(w, h);
+    const float margin = PanelMargin(panel, w, h);
 
     float px = h * panel.size / 100.0f;
     std::vector<Line> lines(panel.lines.size());
@@ -2940,7 +2951,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
             const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
             spill = std::max(spill, l.spill + SpillOf(TurnOf(panel.lines[i].live, ink, px), ink));
         }
-        fitting = before + after < w ? PanelFit(column, panel.offsetX, panel.margin, before, after, w, h) : PanelFitting{};
+        fitting = before + after < w ? PanelFit(column, panel.offsetX, panel.margin, before, after, w, h, panel.pin) : PanelFitting{};
         if (fitting.scale >= 1.0f || fit == 3) break;
         px *= fitting.scale;
     }
@@ -2973,8 +2984,8 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     if (FAILED(hr)) return false;
     Rooms(built, index, lines, size, px);
 
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
-    const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
+    const D2D1_POINT_2F point = PanelPoint(panel, w, h);
+    const float anchorX = point.x + fitting.shift, anchorY = point.y;
     const float refY = row == 0 ? top : row == 1 ? (top + lastBaseline) / 2.0f : lastBaseline;
     built.at = D2D1::Point2F(std::floor(anchorX - refX), std::floor(anchorY - (originY + refY)));
     // The panel may hang past the edges of its display, cut off there, but no further than
@@ -3045,7 +3056,7 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     const auto &words = words_[index];
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
-    const float margin = panel.margin / 100.0f * std::min(w, h);
+    const float margin = PanelMargin(panel, w, h);
     float px = h * panel.size / 100.0f;
     std::vector<Line> lines(panel.lines.size());
     // Each line's box -- its words' layout box, or the ink of shapes and images alone -- with the
@@ -3094,7 +3105,7 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
                 reachRight = std::max(reachRight, boxes[i].right), reachBottom = std::max(reachBottom, boxes[i].bottom);
             }
         const float held = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
-        fitting = right - left < w ? PanelFit(column, panel.offsetX, panel.margin, held - reachLeft, reachRight - held, w, h) : PanelFitting{};
+        fitting = right - left < w ? PanelFit(column, panel.offsetX, panel.margin, held - reachLeft, reachRight - held, w, h, panel.pin) : PanelFitting{};
         if (fitting.scale >= 1.0f || fit == 3) break;
         px *= fitting.scale;
     }
@@ -3130,8 +3141,8 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     Rooms(built, index, lines, size, px);
 
     // Placed by its box as a flow panel is by its ink.
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
-    const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
+    const D2D1_POINT_2F point = PanelPoint(panel, w, h);
+    const float anchorX = point.x + fitting.shift, anchorY = point.y;
     const float boxX = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
     const float boxY = row == 0 ? upper : row == 1 ? (upper + lower) / 2.0f : lower;
     built.at = D2D1::Point2F(std::floor(anchorX - (ox + boxX)), std::floor(anchorY - (oy + boxY)));
