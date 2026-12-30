@@ -117,7 +117,8 @@
       {#if (Media.status or '') ~= ''}<span class="text" extend="idle_status" style="--space: {Settings.idle_status.space}rem">{Media.status}</span>{/if}
     {/if}
   </div>
-  {#if Media.artist}
+  <!-- A row with nothing switched on in it is left out, so that it takes no room under the ones above. -->
+  {#if Settings.content.artist and (Media.artist or '') ~= '' or Settings.content.album and (Media.album or '') ~= ''}
     <div class="row" style="--gap: {Settings.artist.gap}rem">
       {#if Settings.content.artist}
         {#if (Media.artist or '') ~= ''}<span class="text" extend="artist">{Media.artist}</span>{/if}
@@ -127,7 +128,7 @@
       {/if}
     </div>
   {/if}
-  {#if Media.progress}
+  {#if Media.progress and (Settings.content.icon or Settings.content.progress or Settings.content.time)}
     <div class="row" style="--gap: {Settings.state_icon.gap}rem"><div class="line">
       {#if Settings.content.icon}
         {#if (Media.glyph or '') ~= ''}<span class="text icon" extend="state_icon">{Media.glyph}</span>{/if}
