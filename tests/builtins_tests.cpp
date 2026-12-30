@@ -594,6 +594,43 @@ TEST(BuiltInsDrawNoEmptyCard) {
     CHECK(shade(L"media", quiet) == 0.0f && shade(L"media", paused) > 0.0f);
 }
 
+// What is switched off in the media component takes no room: with the icon, the bar and the time off, a
+// track whose position is known looks as one whose is not; with the artist and album off, a track that
+// names them looks as one that does not. Any one of them on, it shows.
+TEST(MediaLeavesNoRoomForWhatIsOff) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const data::Snapshot full = Paused(true);
+    data::Snapshot untimed = full, unnamed = full;
+    untimed.media.position = untimed.media.duration = 0.0;  // not known
+    unnamed.media.artist.clear();
+    unnamed.media.album.clear();
+    Picture background;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 255);
+    SkinPreview preview;
+    auto draw = [&](const skin::Values &values, const data::Snapshot &data) {
+        skin::Skin s;
+        Picture out;
+        CHECK(BuiltInComponent(L"media", &s) && s.format2);
+        if (s.format2)
+            CHECK(preview.Render(background, std::make_shared<const alc::Instance>(s.format2, values), true, ClockStyle{},
+                                 StandardFormat(L"en-US"), Day(2026, 11, 27), &out, nullptr, false, &data));
+        return out.bgra;
+    };
+    const auto off = [](std::initializer_list<const wchar_t *> names) {
+        skin::Values values;
+        for (const wchar_t *name : names) values[std::wstring(L"content.") + name] = L"false";
+        return values;
+    };
+    CHECK(draw(off({L"icon", L"progress", L"time"}), full) == draw(off({L"icon", L"progress", L"time"}), untimed));
+    CHECK(draw(off({L"artist", L"album"}), full) == draw(off({L"artist", L"album"}), unnamed));
+    for (const auto &two : {off({L"icon", L"progress"}), off({L"icon", L"time"}), off({L"progress", L"time"})})
+        CHECK(draw(two, full) != draw(two, untimed));
+    CHECK(draw(off({L"album"}), full) != draw(off({L"album"}), unnamed));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The four built-in components with words take format 2's ready-made text effects, off as they come:
 // with an outline or a glow set, every text of theirs has it.
 TEST(BuiltInsTakeTextEffects) {

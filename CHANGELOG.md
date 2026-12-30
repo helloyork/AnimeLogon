@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Components
+
+- **Now playing** no longer leaves an empty line for what is switched off. With **Playback icon**, **Progress bar** and **Playback time** off, the title and artist sat higher while a player that reports its position was playing; with **Artist** and **Album** off, the title sat higher too.
+
 ## 1.5.2
 
 Released 2026-12-29 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.2)
