@@ -9,9 +9,29 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.5.3
+
+Released 2026-12-31 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.3)
+
 ### Components
 
 - **Now playing** no longer leaves an empty line for what is switched off. With **Playback icon**, **Progress bar** and **Playback time** off, the title and artist sat higher while a player that reports its position was playing; with **Artist** and **Album** off, the title sat higher too.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.0 or later. Your themes, wallpapers and settings are kept. If you are upgrading from 1.5.1 or earlier, also read the upgrade notes of the versions below.
+
+### Known issues
+
+- Windows may still show "Windows protected your PC" while few people have downloaded this release. Select **More info › Run anyway**.
+- HDR videos, and videos at 120 frames a second, have been tried only on an NVIDIA graphics card.
+- Importing a video that has to be converted can, on rare occasions, stop with an error; importing it again works.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper, a 4K animated picture with many effects or a theme with many components may fall short of the frame rate set; lower the quality of animated pictures, try a 1080p video, or use fewer components.
+- On a 4K display with a modest GPU, a component that fills the screen, such as a large **Ring spectrum**, can still lower the frame rate; make it smaller or lower its glow.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.5.2
 
