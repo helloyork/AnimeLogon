@@ -554,6 +554,28 @@ TEST(alcanimated_lottie_is_drawn_into_frames) {
     CHECK(!scene::ReadLottieFiles(changed, &back, &why));
 }
 
+// A stroke's dash entries were counted in a byte: the 255th made the array they are kept in empty and
+// the ones before it were copied past its end. A stroke now keeps its first 254.
+TEST(alcanimated_lottie_with_hundreds_of_dashes_on_a_stroke_is_drawn) {
+    std::string dashes;
+    for (int i = 0; i < 300; ++i) dashes += std::string(i ? "," : "") + "{\"n\":\"" + (i % 2 ? "g" : "d") + "\",\"nm\":\"d\",\"v\":{\"a\":0,\"k\":2}}";
+    const std::string stroke = "{\"ty\":\"st\",\"nm\":\"s\",\"c\":{\"a\":0,\"k\":[0,1,0,1]},\"o\":{\"a\":0,\"k\":100},\"w\":{\"a\":0,\"k\":4},"
+                               "\"lc\":1,\"lj\":1,\"ml\":4,\"d\":[" + dashes + "]},";
+    std::string dashed = kLottie;
+    const size_t fill = dashed.find("{\"ty\":\"fl\"");
+    CHECK(fill != std::string::npos);
+    if (fill == std::string::npos) return;
+    dashed.insert(fill, stroke);
+    for (int again = 0; again < 8; ++again) {
+        scene::LottieFrames f;
+        std::wstring why;
+        CHECK(scene::DrawLottie(Bytes(dashed), 32, &f, &why));
+        CHECK(f.frames.size() == 60);
+        // The square under the stroke is as it is without it.
+        if (f.frames.size() == 60) CHECK(Near(At(f.frames[0], 16, 16), 0, 0, 255, 255) && Near(At(f.frames[59], 16, 16), 255, 0, 0, 255));
+    }
+}
+
 TEST(alcanimated_lottie_is_drawn_in_the_sandboxed_renderer) {
     scene::LottieFrames in, here;
     std::wstring why;

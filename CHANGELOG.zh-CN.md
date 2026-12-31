@@ -8,6 +8,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 已经合入 develop 分支、将随下一个版本发布的变化。
 
+### 修复
+
+- 读取场景和组件中的 Lottie 动画时，已包含 ThorVG 在 1.1.4 之后公布、尚未随新版本发布的安全修复。
+
 ## 1.5.3
 
 2026-12-31 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.3)

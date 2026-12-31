@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Fixed
+
+- The Lottie animations of scenes and components are read with the security fixes ThorVG has published since 1.1.4, ahead of its next release.
+
 ## 1.5.3
 
 Released 2026-12-31 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.3)

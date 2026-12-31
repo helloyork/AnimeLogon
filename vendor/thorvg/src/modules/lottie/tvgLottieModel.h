@@ -60,6 +60,11 @@ struct LottieStroke
     {
         if (!dashattr) dashattr = new DashAttr;
 
+        // AnimeLogon: size and allocated are uint8_t, and growing past 254 entries wrapped allocated
+        // to 0, so that the copy below wrote past the new array (GHSA-mm64-4gxf-p8vp). A stroke keeps
+        // its first 254 entries; any further one is read into the last of them.
+        if (dashattr->size >= 254) return dashattr->values[253];
+
         if (dashattr->size + 1 > dashattr->allocated) {
             dashattr->allocated = dashattr->size + 2;
             auto newValues = new LottieFloat[dashattr->allocated];
