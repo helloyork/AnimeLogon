@@ -135,6 +135,14 @@ These are user settings: a workspace cannot set them.
 To check against a build of AnimeLogon instead of the installed one, set the environment variable
 `ALC_PARSER` to that build's `parser.exe` before starting VS Code.
 
+## Restricted Mode
+
+In a workspace you have not trusted, the extension checks nothing on its own: no `alc check` when a
+file is opened or saved, and no language server, so a folder from somebody else can be looked at
+before anything of AnimeLogon's reads it. The grammar, snippets, folding and the Projects view work,
+and so do the commands, which run only when you run them. Trusting the workspace starts the checks
+and the language server.
+
 ## Where to start
 
 **AnimeLogon: New Project…** (or `alc new my-component` in a terminal) makes a component or a theme

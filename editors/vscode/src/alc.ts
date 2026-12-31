@@ -24,6 +24,14 @@ export function initAlc(context: vscode.ExtensionContext): void {
 
 export const settings = () => vscode.workspace.getConfiguration('animelogon');
 
+/**
+ * Whether the extension may hand the workspace's projects to alc without being asked: only in a
+ * workspace the person trusts. In Restricted Mode a folder somebody else made is opened to be looked
+ * at, so nothing is checked when a file is opened or saved and no language server runs; a command
+ * the person runs is their own asking, and works.
+ */
+export const checksOnItsOwn = () => vscode.workspace.isTrusted;
+
 // Looked for each time: an alc installed while VS Code runs is used at once.
 export function findAlc(): AlcProgram | undefined {
   return locateAlc({

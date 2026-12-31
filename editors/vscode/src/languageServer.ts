@@ -1,10 +1,11 @@
-// The language server, where the installed AnimeLogon has one (lsp.ts): started with the extension,
-// and again whenever alc is looked for anew (installed, updated, animelogon.alcPath or alcMirror
-// changed) or animelogon.languageServer is turned back on. While it runs, the problems of the files it
+// The language server, where the installed AnimeLogon has one (lsp.ts): started with the extension
+// in a workspace the person trusts (and when they come to trust it), and again whenever alc is looked
+// for anew (installed, updated, animelogon.alcPath or alcMirror changed) or animelogon.languageServer
+// is turned back on. While it runs, the problems of the files it
 // is told of come from it as they are typed: the checks on save then leave the Problems panel to it
 // and only keep the Projects view's results. Without one, the checks on save show problems as before.
 import * as vscode from 'vscode';
-import { alcEnvironment, findAlc, firstLine, output, settings } from './alc';
+import { alcEnvironment, checksOnItsOwn, findAlc, firstLine, output, settings } from './alc';
 import { LanguageClient } from './lsp';
 
 let client: LanguageClient | undefined;
@@ -35,7 +36,8 @@ let starting = Promise.resolve();
 export function restartLanguageServer(): Promise<void> {
   starting = starting.then(async () => {
     await stopLanguageServer();
-    if (!settings().get<boolean>('languageServer', true)) return;
+    // The server reads the workspace's projects as they are typed: not in Restricted Mode.
+    if (!checksOnItsOwn() || !settings().get<boolean>('languageServer', true)) return;
     const program = findAlc();
     if (!program) return;
     const c: LanguageClient = new LanguageClient(program.path, { ...process.env, ...alcEnvironment() }, output, (why) => {

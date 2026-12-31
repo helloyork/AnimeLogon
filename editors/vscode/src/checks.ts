@@ -4,7 +4,7 @@
 // problems as they were and is said once in a session, never as a problem.
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { findAlc, NO_ALC, offerInstall, output, RELEASES, run, settings, whyNot, firstLine } from './alc';
+import { checksOnItsOwn, findAlc, NO_ALC, offerInstall, output, RELEASES, run, settings, whyNot, firstLine } from './alc';
 import { isFile, key, projectFs, projectOf } from './disk';
 import { languageServerRunning } from './languageServer';
 import { readsNoPlugins } from './info';
@@ -144,9 +144,9 @@ export function hideProblems(): void {
   reported.clear();
 }
 
-/** Checks the project of a document opened or saved, when checking on save is on. */
+/** Checks the project of a document opened or saved, when checking on save is on and the workspace is trusted. */
 export function requestCheck(doc: vscode.TextDocument): void {
-  if (doc.uri.scheme !== 'file' || !settings().get<boolean>('checkOnSave', true)) return;
+  if (doc.uri.scheme !== 'file' || !checksOnItsOwn() || !settings().get<boolean>('checkOnSave', true)) return;
   const project = projectOf(doc.uri);
   if (project) scheduler.request(project.root);
 }

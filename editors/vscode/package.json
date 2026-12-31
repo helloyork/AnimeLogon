@@ -32,7 +32,8 @@
   },
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "description": "In Restricted Mode the extension checks nothing on its own: no check when a file is opened or saved, and no language server. Its commands still work."
     }
   },
   "main": "./out/extension.js",

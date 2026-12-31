@@ -99,6 +99,11 @@ export function activate(context: vscode.ExtensionContext): Api {
     vscode.workspace.onDidOpenTextDocument(requestCheck),
     vscode.window.onDidChangeActiveTextEditor(render),
     vscode.window.onDidCloseTerminal(terminalClosed),
+    // Restricted Mode left: what a trusted workspace gets from the start.
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
+      void restartLanguageServer();
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('animelogon.alcPath') || e.affectsConfiguration('animelogon.alcMirror')) lookAgain();
       else if (e.affectsConfiguration('animelogon.languageServer')) void restartLanguageServer();
