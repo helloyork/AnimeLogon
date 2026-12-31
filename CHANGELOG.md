@@ -17,6 +17,7 @@ Changes merged into the develop branch for the next release.
 
 - `alc check`, `alc dev` and the language server draw a component's Lottie animations in the sandboxed renderer, as importing the component does. Before, `parser.exe` read them itself.
 - The VS Code extension checks nothing on its own in a workspace you have not trusted (Restricted Mode): no check when a file is opened or saved, and no language server. Its commands still work, and trusting the workspace turns the checks on.
+- Released versions of alc are signed from the next one on. A signed alc updates itself (`alc update`) only to a file whose signature Windows trusts and that comes from the same publisher. When it refuses a download, install alc again with `install.ps1`.
 
 ## 1.5.3
 

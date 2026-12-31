@@ -13,6 +13,7 @@ in and the `.alc` work folder there, and passes the work on.
 | `src/parserlink.cpp` | Finding the parser (`--parser`, `ALC_PARSER`, the installed AnimeLogon), the handshake, running it. |
 | `src/project.cpp` | The project root, `.alc\`, `.gitignore`, command lines. |
 | `src/update.cpp` | `alc update`, from the release `alc-latest` or a mirror of it. |
+| `src/signer.cpp` | Who signed a program: a signed alc updates itself only to a file signed under the same name. |
 | `install.ps1` | `irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 \| iex` |
 | `version.txt` | alc's version, apart from AnimeLogon's. |
 
@@ -35,6 +36,11 @@ The install script keeps the mirror it installed from as the person's `ALC_MIRRO
 variable, which `alc update` reads; `alc info` says where updates come from. The files are checked
 against the mirror's own `SHA256SUMS.txt`, so a mirror is trusted as much as the person choosing it.
 
+A released `alc.exe` is signed, and `alc update` in a signed alc replaces it only with a file whose
+signature Windows trusts and that is signed under the same name, wherever it was downloaded from.
+When it refuses a download, install alc again with `install.ps1`. An alc built from source carries
+no signature and takes what its source lists.
+
 To work on alc against a build of AnimeLogon, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`
 (the AnimeLogon on this computer need not be a development build).
 
@@ -45,9 +51,13 @@ release (not published to the Visual Studio Marketplace or Open VSX by the workf
 ## Releasing
 
 1. Set `version.txt`, merge to `master` through a pull request from `develop`.
-2. Tag that commit `alc-v<version>` and push the tag. [`alc.yml`](../.github/workflows/alc.yml)
-   builds both architectures and the VS Code extension, makes the release `alc-v<version>` (never
-   the repository's latest), and moves `alc-latest` to it for a stable version: from then on
+2. Grant the signing identity its signer role on the release certificate profile, as for a release
+   of AnimeLogon, and take it away once the run has finished.
+3. Tag that commit `alc-v<version>` and push the tag. [`alc.yml`](../.github/workflows/alc.yml)
+   packs the VS Code extension, builds both architectures and, once the run is approved in the
+   environment `release`, signs them; then it makes the release `alc-v<version>` (never the
+   repository's latest), and moves `alc-latest` to it for a stable version: from then on
    `install.ps1` and `alc update` get the new version. A prerelease (`0.2.0-beta.1`) gets a release
-   of its own and leaves `alc-latest` as it is.
-3. Rehearse without publishing: `gh workflow run alc.yml --ref develop -R helloyork/AnimeLogon`.
+   of its own and leaves `alc-latest` as it is. Tags `alc-v*` cannot be moved or deleted.
+4. Rehearse without publishing: `gh workflow run alc.yml --ref develop -R helloyork/AnimeLogon`
+   (add `-f sign=true` to sign with the test certificate, which waits for the same approval).

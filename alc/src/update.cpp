@@ -12,9 +12,11 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/beside.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "parserlink.h"
+#include "signer.h"
 
 namespace alc {
 namespace fs = std::filesystem;
@@ -173,10 +175,30 @@ int Update(const std::wstring &given) {
             return 1;
         }
     }
+    // A signed alc takes only a file signed under the same name (signer.h): the list above comes
+    // from where the file does, and says nothing of who made it. The file is held from the check to
+    // the move, so that what was checked is what takes this program's place.
+    HANDLE held = CreateFileW(fresh.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    std::wstring ours, oursWhy, theirs, theirsWhy;
+    const bool signedNow = animelogon::beside::MayCarrySignature(self);
+    if (signedNow && held != INVALID_HANDLE_VALUE) {
+        ours = TrustedSigner(self, INVALID_HANDLE_VALUE, &oursWhy);
+        theirs = TrustedSigner(fresh.wstring(), held, &theirsWhy);
+    }
+    if (held == INVALID_HANDLE_VALUE || !UpdateMayReplace(signedNow, ours, oursWhy, theirs, theirsWhy, asset, &why)) {
+        if (held == INVALID_HANDLE_VALUE) why = fresh.wstring() + L" could not be read";
+        else CloseHandle(held);
+        fs::remove(fresh, ec);
+        std::fwprintf(stderr, L"alc could not be updated: %s\n", why.c_str());
+        return 1;
+    }
     // Read before the move: for the path of a running program Windows answers with that program's version.
     const std::wstring now = FileVersion(fresh);
-    if (!MoveFileExW(current.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING) || !MoveFileExW(fresh.c_str(), current.c_str(), 0)) {
-        std::fwprintf(stderr, L"alc could not be updated: %s could not be replaced (%lu)\n", current.c_str(), GetLastError());
+    const bool moved = MoveFileExW(current.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING) && MoveFileExW(fresh.c_str(), current.c_str(), 0);
+    const DWORD error = moved ? 0 : GetLastError();
+    CloseHandle(held);
+    if (!moved) {
+        std::fwprintf(stderr, L"alc could not be updated: %s could not be replaced (%lu)\n", current.c_str(), error);
         MoveFileExW(aside.c_str(), current.c_str(), 0);
         fs::remove(fresh, ec);
         return 1;

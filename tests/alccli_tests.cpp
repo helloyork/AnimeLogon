@@ -1,6 +1,7 @@
 // alc's own knowledge of an author's folders (alc/src/project.h): which folder is the project, its .alc
 // work folder, the .gitignore line for it, and command lines that come back as they were given; and the
-// line typed into alc dev's console (alc/src/lineedit.h).
+// line typed into alc dev's console (alc/src/lineedit.h); and who signed the file alc update downloads
+// (alc/src/signer.h).
 #include "check.h"
 
 #include <windows.h>
@@ -14,6 +15,7 @@
 
 #include "lineedit.h"
 #include "project.h"
+#include "signer.h"
 
 namespace fs = std::filesystem;
 
@@ -199,4 +201,45 @@ TEST(AlcConsoleCompletesTheCommand) {
     e.Home();
     e.WordRight();
     CHECK(e.Complete(commands) && e.text() == L"call clock tick" && e.cursor() == 4);
+}
+
+TEST(AlcTellsWhoSignedAProgram) {
+    wchar_t self[MAX_PATH * 2]{};
+    GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+    // The loader beside the tests carries Microsoft's signature; the tests themselves carry none.
+    std::wstring why;
+    const std::wstring loader = (fs::path(self).parent_path() / L"WebView2Loader.dll").wstring();
+    CHECK(alc::TrustedSigner(loader, INVALID_HANDLE_VALUE, &why) == L"Microsoft Corporation");
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    HANDLE held = CreateFileW(loader.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE && alc::TrustedSigner(loader, held, &why) == L"Microsoft Corporation");
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+    why.clear();
+    CHECK(alc::TrustedSigner(self, INVALID_HANDLE_VALUE, &why).empty() && why == L"it carries no signature");
+    // The same file with a byte changed: the signature is there, and Windows does not trust it.
+    Tree t;
+    std::string bytes = Read(loader);
+    CHECK(bytes.size() > 0x400);
+    if (bytes.size() > 0x400) bytes[0x400] ^= 0x01;
+    t.File(L"changed.dll", bytes);
+    why.clear();
+    CHECK(alc::TrustedSigner((t.root / L"changed.dll").wstring(), INVALID_HANDLE_VALUE, &why).empty() && why.find(L"not one Windows trusts") != std::wstring::npos);
+}
+
+TEST(AlcUpdateTakesOnlyAFileSignedAsItIs) {
+    std::wstring why;
+    // An alc built from source carries no signature and takes what its source lists.
+    CHECK(alc::UpdateMayReplace(false, L"", L"", L"", L"it carries no signature", L"alc-x64.exe", &why) && why.empty());
+    CHECK(alc::UpdateMayReplace(false, L"", L"", L"Somebody", L"", L"alc-x64.exe", &why));
+    // A signed one takes a file signed under the same name,
+    CHECK(alc::UpdateMayReplace(true, L"Nomen", L"", L"Nomen", L"", L"alc-x64.exe", &why) && why.empty());
+    // not one that carries no signature, one Windows does not trust, or somebody else's;
+    CHECK(!alc::UpdateMayReplace(true, L"Nomen", L"", L"", L"it carries no signature", L"alc-x64.exe", &why));
+    CHECK(why == L"alc-x64.exe is not signed as this alc is: it carries no signature");
+    CHECK(!alc::UpdateMayReplace(true, L"Nomen", L"", L"Somebody", L"", L"alc-arm64.exe", &why));
+    CHECK(why == L"alc-arm64.exe is signed by Somebody, not by Nomen as this alc is");
+    CHECK(!alc::UpdateMayReplace(true, L"Nomen", L"", L"nomen", L"", L"alc-x64.exe", &why));
+    // and one whose own signer Windows cannot tell takes none.
+    CHECK(!alc::UpdateMayReplace(true, L"", L"its signature is not one Windows trusts (0x800b0109)", L"Nomen", L"", L"alc-x64.exe", &why));
+    CHECK(why.find(L"this alc is signed, but its signature is not one Windows trusts") == 0);
 }

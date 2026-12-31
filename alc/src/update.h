@@ -2,7 +2,8 @@
 // alc-latest (https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/), or only from a
 // mirror when one is given (--mirror, else the ALC_MIRROR environment variable): a base address under
 // which the same files are found by the same names (alc-x64.exe, alc-arm64.exe, SHA256SUMS.txt,
-// install.ps1). The file is checked against that source's SHA256SUMS.txt before anything is replaced.
+// install.ps1). The file is checked against that source's SHA256SUMS.txt before anything is replaced,
+// and an alc that carries a signature takes only a file signed under the same name (signer.h).
 #pragma once
 
 #include <string>

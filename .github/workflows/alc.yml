@@ -4,12 +4,12 @@ name: alc
 # here: people install it with install.ps1 and it updates itself with alc update. Pushing a tag such
 # as alc-v0.1.0, or alc-v0.2.0-beta.1 for a prerelease, on a commit whose alc/version.txt says that
 # version:
-#   - builds alc.exe for x64 and ARM64, with install.ps1 and SHA256SUMS.txt;
 #   - for a stable version, packs the VS Code extension (editors/vscode) into one VSIX, which runs
 #     the alc that install.ps1 put on the computer, listed in SHA256SUMS.txt and attached to the
 #     releases below with the other files. A prerelease has none: a VSIX's version is three numbers.
 #     Nothing is published to the Visual Studio Marketplace or Open VSX, which take the publisher's
 #     own tokens;
+#   - builds alc.exe for x64 and ARM64 and signs both, with install.ps1 and SHA256SUMS.txt;
 #   - makes the GitHub release alc-vX.Y.Z, never marked latest: the repository's latest release is
 #     AnimeLogon's, which releases/latest and the GitCode mirror go by;
 #   - for a stable version, moves the tag alc-latest to the commit and puts the same files on its
@@ -17,10 +17,29 @@ name: alc
 #     files by the same names.
 # Run by hand (Actions > alc > Run workflow) it builds and packs everything and publishes nothing,
 # to rehearse a release.
+#
+# alc.exe is signed as AnimeLogon's programs are (.github/workflows/release.yml), with Azure Artifact
+# Signing: the job that builds it runs in the environment `release` and waits there until a reviewer
+# approves it, and the identity's signer role on the release certificate profile is granted for the
+# day of the release, so a tag pushed without it fails at signing (403) and makes no release. A
+# signed alc updates itself only to a file signed under the same name (alc/src/signer.h), so a
+# release must not go out unsigned. A rehearsal is not signed unless it is run with `sign`
+# (-f sign=true): then it waits for the same approval and signs with the test certificate, which
+# Windows does not trust.
+#
+# Any step of a job that may ask GitHub for that environment's token could sign with it. So the job
+# that signs runs no code from npm: the VS Code extension, which npm packages build, is packed in a
+# job of its own, which may sign nothing, and comes to the signing job as a file. The actions are
+# named by commit, since a tag can be moved.
 on:
   push:
     tags: ['alc-v*']
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the test certificate (waits for approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,23 +49,21 @@ defaults:
     shell: pwsh
 
 jobs:
-  build:
+  # The version, and the VS Code extension at it, its unit tests run first. It carries no alc.exe.
+  extension:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Configuring needs Node.js and npm (app/CMakeLists.txt); the VS Code extension is built with it.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            app/web/package-lock.json
-            editors/vscode/package-lock.json
+          cache-dependency-path: editors/vscode/package-lock.json
 
       - name: Read the version
         id: version
@@ -58,6 +75,50 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$(if ($version.Contains('-')) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
+      - name: Package the VS Code extension
+        if: steps.version.outputs.prerelease == 'false'
+        working-directory: editors/vscode
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          New-Item -ItemType Directory ../../extension | Out-Null
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm pkg set "version=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx vsce package --no-dependencies --out "../../extension/animelogon-components-$version.vsix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.version.outputs.prerelease == 'false'
+        with:
+          name: extension
+          path: extension/
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    needs: extension
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # No environment, and so no approval, when nothing is signed.
+    environment: ${{ (github.event_name == 'push' || inputs.sign) && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SIGN: ${{ github.event_name == 'push' || inputs.sign }}
+      # The certificate profiles of the signing account.
+      PROFILE: ${{ github.event_name == 'push' && 'animelogon-release' || 'animelogon-test' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Configuring looks for Node.js and npm (app/CMakeLists.txt); building alc runs neither.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
 
       # Only alc and what it links: no tests, tools or AnimeLogon programs.
       - name: Build
@@ -76,20 +137,40 @@ jobs:
           Copy-Item build/arm64/bin/Release/alc.exe dist/alc-arm64.exe -ErrorAction Stop
           Copy-Item alc/install.ps1 dist/install.ps1 -ErrorAction Stop
 
-      # The VS Code extension at alc's version, its unit tests run first. It carries no alc.exe.
-      - name: Package the VS Code extension
-        if: steps.version.outputs.prerelease == 'false'
-        working-directory: editors/vscode
+      - name: Sign alc
+        if: env.SIGN == 'true'
+        uses: ./.github/actions/sign
+        with:
+          files: |
+            ${{ github.workspace }}\dist\alc-x64.exe
+            ${{ github.workspace }}\dist\alc-arm64.exe
+          profile: ${{ env.PROFILE }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Each signature needs a timestamp, since the certificates are valid for a few days only.
+      # Windows trusts the release's certificate and not the test one, whose signatures are only
+      # checked to be there and to match their files.
+      - name: Check the signatures
+        if: env.SIGN == 'true'
         run: |
-          $version = '${{ steps.version.outputs.version }}'
-          npm ci
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm test
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm pkg set "version=$version"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npx vsce package --no-dependencies --out "../../dist/animelogon-components-$version.vsix"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $accepted = if ($env:PROFILE -eq 'animelogon-release') { @('Valid') } else { @('Valid', 'NotTrusted', 'UnknownError') }
+          $wrong = 0
+          foreach ($file in (Resolve-Path dist/alc-x64.exe).Path, (Resolve-Path dist/alc-arm64.exe).Path) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            $good = "$($signature.Status)" -in $accepted -and $signature.SignerCertificate -and $signature.TimeStamperCertificate
+            if (-not $good) { $wrong++ }
+            '{0}  {1}  {2}  {3}' -f $(if ($good) { 'ok   ' } else { 'WRONG' }), $signature.Status, $file, $signature.SignerCertificate.Subject
+          }
+          if ($wrong) { throw "$wrong files are not signed as they should be" }
+
+      # Only a file from the job above, which nothing here runs.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.extension.outputs.prerelease == 'false'
+        with:
+          name: extension
+          path: dist
 
       # Every file of the release, by its name: install.ps1 and alc update look up their own lines.
       - name: List the files
@@ -109,15 +190,15 @@ jobs:
 
   github:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [extension, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.build.outputs.version }}
-      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      VERSION: ${{ needs.extension.outputs.version }}
+      PRERELEASE: ${{ needs.extension.outputs.prerelease }}
     defaults:
       run:
         shell: bash
@@ -129,7 +210,7 @@ jobs:
           name: alc
           path: dist
 
-      - name: Release alc-v${{ needs.build.outputs.version }}
+      - name: Release alc-v${{ needs.extension.outputs.version }}
         run: |
           set -euo pipefail
           notes="alc $VERSION, the command line for developing AnimeLogon components and theme packages. It needs AnimeLogon 1.1 or later on the computer.
@@ -146,7 +227,7 @@ jobs:
 
       # install.ps1 and alc update download from releases/download/alc-latest/.
       - name: Move alc-latest
-        if: needs.build.outputs.prerelease == 'false'
+        if: needs.extension.outputs.prerelease == 'false'
         run: |
           set -euo pipefail
           git tag -f alc-latest "$GITHUB_SHA"
