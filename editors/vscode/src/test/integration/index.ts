@@ -24,6 +24,9 @@
 //                     plugin.xml in front, after the step "lingering": time for a screenshot (optional);
 //   ALC_IT_LSP        when set, the language server is checked too: it needs a parser that has one
 //                     (AnimeLogon 1.2 on); the checks on save are checked with it turned off;
+//   ALC_IT_RESTRICTED when set, VS Code was started with workspace trust on and the folder not
+//                     trusted (Restricted Mode): only that nothing is checked on its own, that no
+//                     language server runs and that the Check command still checks are checked;
 //   ALC_PARSER        as alc reads it, when the parser is not the installed AnimeLogon's.
 //
 // Run it with the installed VS Code, a profile of its own and no other extensions:
@@ -84,7 +87,8 @@ async function languageServer(uri: vscode.Uri, doc: vscode.TextDocument, api: Ap
   step('the language server runs');
   const lines = doc.getText().split(/\r?\n/);
   const line = lines.findIndex((l) => l.includes('<p>{Settings.words}</p>'));
-  const column = lines[line].indexOf('<p>');
+  // The server marks the attribute the element has not got.
+  const column = lines[line].indexOf('<p>') + '<p '.length;
   const typed = async (from: string, to: string) => {
     const at = doc.getText().indexOf(from);
     const edit = new vscode.WorkspaceEdit();
@@ -396,6 +400,23 @@ async function grammar(sample: string): Promise<void> {
   step(`grammar: ${want.length} scopes as expected in ${tokens.length} tokens`);
 }
 
+// Restricted Mode (ALC_IT_RESTRICTED): a saved error brings no problem and no language server runs;
+// the Check command, which the person runs, checks.
+async function restricted(uri: vscode.Uri, doc: vscode.TextDocument, api: Api): Promise<void> {
+  check(!vscode.workspace.isTrusted, 'ALC_IT_RESTRICTED needs a workspace that is not trusted');
+  await replace(doc, '<p>{Settings.words}</p>', '<p fade="1">{Settings.words}</p>');
+  await pause(10000);
+  const shown = [...alcProblems(uri), ...serverProblems(uri)];
+  check(shown.length === 0, `problems in Restricted Mode: ${JSON.stringify(shown)}`);
+  check(!api.languageServer(), 'the language server runs in Restricted Mode');
+  step('Restricted Mode: a saved error brought no problem, and no language server runs');
+  await vscode.commands.executeCommand('animelogon.check', uri);
+  const problem = await until("the Check command's problem", () => alcProblems(uri)[0], 60);
+  check(/fade/.test(problem.message), `the problem says ${problem.message}`);
+  step(`Restricted Mode: the Check command checked: ${problem.message}`);
+  await replace(doc, '<p fade="1">', '<p>');
+}
+
 export async function run(): Promise<void> {
   try {
     const folder = process.env.ALC_IT_COMPONENT;
@@ -429,6 +450,13 @@ export async function run(): Promise<void> {
       .map((i) => (typeof i.label === 'string' ? i.label : i.label.label));
     check(['each', 'meta', 'settings', 'service'].every((s) => snippets.includes(s)), `snippets offered: ${JSON.stringify(snippets)}`);
     step(`snippets: ${snippets.length} offered`);
+
+    if (process.env.ALC_IT_RESTRICTED) {
+      await restricted(uri, doc, extension!.exports as Api);
+      result.ok = true;
+      write();
+      return;
+    }
 
     // The component as it is has no problem.
     await pause(3000);
