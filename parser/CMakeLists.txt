@@ -52,7 +52,9 @@ add_library(animelogon_checker STATIC src/checker.cpp src/plugins.cpp src/refere
 target_include_directories(animelogon_checker PUBLIC src ${PROJECT_SOURCE_DIR}/config/src ${PROJECT_SOURCE_DIR}/app/src
                            PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 # The language server finds a file's project as alc does (alc/src/project.cpp).
-target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_render animelogon_lottie animelogon_lua alc_project)
+# A component's Lottie animations are drawn by scene.exe in its sandbox (checker.h SandboxedLottie):
+# neither the checker nor parser.exe links the Lottie reader.
+target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_render animelogon_scene_host animelogon_lua alc_project)
 
 # The development session (parser dev, parser shot): the overlay's own component layer draws the
 # component, its scripts and requests run in the product's sandboxes from beside the program
@@ -87,7 +89,7 @@ animelogon_add_executable(parser WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp ${parser_staging_sources}
     DESCRIPTION "AnimeLogon Parser"
-    LIBS animelogon_checker animelogon_render animelogon_lottie animelogon_frontend_link animelogon_scene_host animelogon_lua
+    LIBS animelogon_checker animelogon_render animelogon_frontend_link animelogon_scene_host animelogon_lua
          animelogon_web_host animelogon_video_host webview2::loader d3d11 dxgi d2d1 crypt32 ole32 shell32 mfplat mfreadwrite mfuuid delayimp)
 set_target_properties(parser PROPERTIES WIN32_EXECUTABLE OFF)
 target_include_directories(parser PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
@@ -95,6 +97,6 @@ target_include_directories(parser PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PR
 # when a plugin's theme is staged, so the parser still starts where it is missing (Windows N).
 target_link_options(parser PRIVATE /DELAYLOAD:WebView2Loader.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 animelogon_digest(parser webview2_loader kWebView2LoaderDigest)
-add_dependencies(parser backend frontend fetcher)
+add_dependencies(parser backend frontend fetcher scene)
 add_custom_command(TARGET parser POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:parser>)

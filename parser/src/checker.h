@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "animelogon/componentimages.h"
+
 namespace animelogon::checker {
 
 enum class Severity { Error, Warning, Note };
@@ -141,8 +143,10 @@ const std::vector<Template> &Templates();
 // Writes template `name` into `folder`, which must not hold any of its files yet.
 bool WriteTemplate(const std::wstring &name, const std::filesystem::path &folder, std::wstring *why);
 
-// Drawing a Lottie animation starts and ends the vector renderer, which two threads may not do at
-// once: the checks draw them holding this, and so does anything else in the program that draws one.
-std::mutex &LottieLock();
+// Draws a component's Lottie animation in the sandboxed scene renderer beside the program
+// (scene::BakeLottie), as the settings app's import draws it, one at a time. The file may be one
+// somebody else wrote, so no part of this program reads it: where the renderer cannot start, the
+// animation is not drawn and `why` says so.
+LottieBaker SandboxedLottie();
 
 }  // namespace animelogon::checker

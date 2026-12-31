@@ -25,6 +25,7 @@
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
 #include "check.h"
+#include "checker.h"
 
 #include "commit.h"
 #include "scratch.h"
@@ -593,6 +594,40 @@ TEST(alcanimated_lottie_is_drawn_in_the_sandboxed_renderer) {
     expression.replace(expression.find("\"o\":{\"a\":0,\"k\":100}"), 19, "\"o\":{\"a\":0,\"k\":100,\"x\":\"time\"}");
     why.clear();
     CHECK(!scene::BakeLottie(Bytes(expression), 32, &in, &why) && why.find(L"expressions") != std::wstring::npos);
+}
+
+TEST(alcanimated_checks_draw_lottie_in_the_sandboxed_renderer) {
+    // The checks read a component somebody else may have written, so its Lottie animation is drawn
+    // where the import draws it, and what that renderer refuses is what the check says.
+    const std::wstring src = ScratchDir();
+    paths::CreateDirectories(src + L"\\assets");
+    const std::string alc = "<meta format=\"2\" name=\"Moving\"/>\n<div size=\"1\"><p><img src=\"assets/eq.json\" segment=\"red\"/></p></div>\n";
+    scratch::WriteFileBytes(src + L"\\component.alc", alc.data(), alc.size());
+    scratch::WriteFileBytes(src + L"\\assets\\eq.json", kLottie.data(), kLottie.size());
+    const checker::Result drawn = checker::Check(src);
+    bool missing = false, plays = false;
+    for (const checker::Diagnostic &d : drawn.report.items()) {
+        if (d.severity == checker::Severity::Error && SandboxMissing(d.message)) missing = true;
+        if (d.message.find(L"plays 60 frames") != std::wstring::npos) plays = true;
+        if (d.severity == checker::Severity::Error) std::printf("  %ls\n", d.message.c_str());
+    }
+    if (missing) {
+        // Nothing else draws it: where the renderer cannot start, the check fails.
+        CHECK(!drawn.ok());
+        std::printf("  skipped: the sandboxed renderer cannot start here\n");
+        secure::RemoveTree(src);
+        return;
+    }
+    CHECK(drawn.ok() && plays);
+    std::string expression = kLottie;
+    expression.replace(expression.find("\"o\":{\"a\":0,\"k\":100}"), 19, "\"o\":{\"a\":0,\"k\":100,\"x\":\"time\"}");
+    scratch::WriteFileBytes(src + L"\\assets\\eq.json", expression.data(), expression.size());
+    const checker::Result refused = checker::Check(src);
+    bool said = false;
+    for (const checker::Diagnostic &d : refused.report.items())
+        if (d.severity == checker::Severity::Error && d.file == L"assets/eq.json" && d.message.find(L"expressions") != std::wstring::npos) said = true;
+    CHECK(!refused.ok() && said);
+    secure::RemoveTree(src);
 }
 
 TEST(alcanimated_segments_play_on_the_clock) {

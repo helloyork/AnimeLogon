@@ -52,7 +52,6 @@
 #include "animelogon/beside.h"
 #include "animelogon/clock.h"
 #include "animelogon/componentdata.h"
-#include "animelogon/lottiebake.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/skinpreview.h"
@@ -589,17 +588,9 @@ int App::Run(const Args &args) {
     o.user = args_.user;
     o.values = args_.values;
     o.situation.locked = !args_.startup;
-    // Lottie images drawn here, for the author, as skin_preview draws them; the import draws them in
-    // the sandboxed renderer. The checks draw them too, on a thread of their own.
-    o.lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
-        std::lock_guard<std::mutex> hold(checker::LottieLock());
-        scene::LottieFrames f;
-        if (!scene::DrawLottie(json, side, &f, why)) return false;
-        into->frames = std::move(f.frames);
-        into->delays = std::move(f.delays);
-        into->segments = std::move(f.segments);
-        return true;
-    };
+    // Lottie images drawn in the sandboxed renderer, as the import draws them. The checks draw them
+    // too, on a thread of their own.
+    o.lottie = checker::SandboxedLottie();
     o.echo = [](const devtool::LogLine &line) {
         if (!g_json) return Print(Format(L"%8.2f  %-8s %s", line.at, line.source.c_str(), line.text.c_str()));
         json::Writer w;

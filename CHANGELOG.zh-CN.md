@@ -12,6 +12,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 - 读取场景和组件中的 Lottie 动画时，已包含 ThorVG 在 1.1.4 之后公布、尚未随新版本发布的安全修复。
 
+### 面向创作者
+
+- `alc check`、`alc dev` 和语言服务器改在沙盒渲染器中绘制组件的 Lottie 动画，与导入组件时一致。此前由 `parser.exe` 自行读取。
+
 ## 1.5.3
 
 2026-12-31 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.3)

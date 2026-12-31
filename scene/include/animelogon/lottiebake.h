@@ -1,7 +1,8 @@
 // A format 2 component's Lottie animation drawn into frames, as its import keeps an animated GIF:
 // pictures of one size, how long each shows, and its markers as named parts (alc::Segment). The
-// settings app's import does this in the sandboxed scene renderer (scene::BakeLottie); authors'
-// tools do it themselves.
+// settings app's import and the parser do this in the sandboxed scene renderer (scene::BakeLottie),
+// which is where a file somebody else wrote is read; skin_preview, a tool of this repository's own
+// build, draws its own.
 #pragma once
 
 #include <cstddef>

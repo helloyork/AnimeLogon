@@ -13,6 +13,10 @@ Changes merged into the develop branch for the next release.
 
 - The Lottie animations of scenes and components are read with the security fixes ThorVG has published since 1.1.4, ahead of its next release.
 
+### For creators
+
+- `alc check`, `alc dev` and the language server draw a component's Lottie animations in the sandboxed renderer, as importing the component does. Before, `parser.exe` read them itself.
+
 ## 1.5.3
 
 Released 2026-12-31 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.5.3)

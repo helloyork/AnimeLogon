@@ -21,10 +21,10 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
-#include "animelogon/lottiebake.h"
 #include "animelogon/luascan.h"
 #include "animelogon/netallow.h"
 #include "animelogon/package.h"
+#include "animelogon/scenehost.h"
 #include "animelogon/scriptcheck.h"
 #include "animelogon/sha256.h"
 #include "animelogon/skin.h"
@@ -639,16 +639,7 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
         if (alc::IsImportName(FromUtf8(name)) && std::find(c->imports.begin(), c->imports.end(), FromUtf8(name)) == c->imports.end())
             r->Error(FromUtf8(name), FromUtf8(name) + L" is beside component.alc, which does not import it: the import refuses it");
     size_t images = 0, sounds = 0;
-    // A Lottie animation drawn here, as the import draws it in the sandboxed renderer.
-    const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *problem) {
-        std::lock_guard<std::mutex> hold(LottieLock());
-        scene::LottieFrames f;
-        if (!scene::DrawLottie(json, side, &f, problem)) return false;
-        into->frames = std::move(f.frames);
-        into->delays = std::move(f.delays);
-        into->segments = std::move(f.segments);
-        return true;
-    };
+    const LottieBaker lottie = SandboxedLottie();
     std::map<std::wstring, Animation> decoded;  // the images, for what the markup plays of them
     for (const auto &[name, bytes] : files) {
         const std::wstring wide = FromUtf8(name);
@@ -974,9 +965,17 @@ void CheckPackedManifest(const Files &files, const alc::Component &c, Report *r)
 
 }  // namespace
 
-std::mutex &LottieLock() {
-    static std::mutex lock;
-    return lock;
+LottieBaker SandboxedLottie() {
+    return [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
+        static std::mutex one;
+        std::lock_guard<std::mutex> hold(one);
+        scene::LottieFrames f;
+        if (!scene::BakeLottie(json, side, &f, why)) return false;
+        into->frames = std::move(f.frames);
+        into->delays = std::move(f.delays);
+        into->segments = std::move(f.segments);
+        return true;
+    };
 }
 
 Result CheckEdited(const fs::path &folder, const std::map<std::string, std::string> &edited) {
