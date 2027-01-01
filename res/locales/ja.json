@@ -2686,6 +2686,8 @@
   "settings.render.video_memory.n": "{n} MB",
   "settings.restart_sign_in": "再起動後にサインイン画面を表示",
   "settings.restart_sign_in.detail": "Windows Update などで再起動した後、自動的にサインインしてロックする代わりに、サインイン画面を表示します。オフにすると、Windows のサインイン オプションに従います。",
+  "settings.sign_in_background_for_all": "すべてのアカウントで同じサインイン背景を使用",
+  "settings.sign_in_background_for_all.detail": "起動後のサインイン画面に現在のテーマの画像が表示されない場合は、オンにしてください。オンにすると、サインイン画面では各アカウントのロック画面の画像を使用しません。",
   "settings.keep_display_on": "ロック中は画面をオンのままにする",
   "settings.keep_display_on.always": "常にオン",
   "settings.keep_display_on.detail": "Windows はロックから約 1 分後に画面をオフにします。オンにすると、ロック画面の表示中は画面がオンのままになります。ロック画面を閉じた後は、Windows の設定に従って画面がオフになります。",

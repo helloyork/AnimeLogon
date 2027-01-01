@@ -449,6 +449,8 @@ void Changes(std::wstring &out) {
                  (machine::LogonBackgroundDisabledByPolicy() ? L"set" : L"not set"));
     Add(out, std::wstring(L"This account's lock screen picture: ") +
                  (lockscreen::RestorePending() ? L"set by AnimeLogon, the original kept to put back" : L"not set by AnimeLogon"));
+    const std::wstring machinePicture = RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP", L"LockScreenImagePath");
+    Add(out, L"Lock screen picture for the whole computer (PersonalizationCSP): " + (machinePicture.empty() ? std::wstring(L"not set") : machinePicture));
     signin::Want want;
     std::wstring why;
     Add(out, signin::Load(&want, &why) ? L"Sign-in background last made from theme " + want.theme : L"Sign-in background made by the lock screen: none (" + why + L")");

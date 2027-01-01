@@ -13,7 +13,8 @@ namespace animelogon::machine {
 
 // Turns Windows' own lock screen off, so the credential screen (and the video over it)
 // comes up directly. The sign-in background is each person's own lock screen picture, which
-// their agent sets (signin.h); a PersonalizationCSP picture AnimeLogon 1.0 set is put back.
+// their agent sets (signin.h); a PersonalizationCSP picture AnimeLogon set, as 1.0 always did, is
+// put back, and the overlay names one again where the settings ask for it.
 DWORD ApplyWindowsLockScreen();
 DWORD RestoreWindowsLockScreen();
 bool WindowsLockScreenApplied();
@@ -29,6 +30,12 @@ bool KeepWindowsLockScreenOff(DWORD *error);
 // first, or, with `showSignIn` false, put back as it was. Writes only on a change.
 DWORD ApplyRestartSignIn(bool showSignIn);
 bool RestartSignInApplied();
+
+// The picture behind the credential screen for the whole computer (settings.h
+// sign_in_background_for_all): `image` named through PersonalizationCSP, what was there recorded first,
+// or, with an empty `image`, put back as it was. Windows shows it before any account's own lock screen
+// picture. Writes only on a change; `*changed` says whether it did.
+DWORD ApplyMachinePicture(const std::wstring &image, bool *changed);
 
 // Group policy that makes Windows ignore the lock screen image and paint a flat colour.
 bool LogonBackgroundDisabledByPolicy();

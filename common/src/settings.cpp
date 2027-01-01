@@ -680,6 +680,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseBool(value, &s.componentNetwork);
         } else if (key == L"restart_sign_in") {
             ok = ParseBool(value, &s.restartSignIn);
+        } else if (key == L"sign_in_background_for_all") {
+            ok = ParseBool(value, &s.signInBackgroundForAll);
         } else if (key == L"keep_display_on") {
             ok = Parse(value, &s.keepDisplayOn);
         } else if (key == L"password_return") {
@@ -867,6 +869,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"component_input = " + std::wstring(s.componentInput ? L"true" : L"false") + L"\r\n";
     out += L"component_network = " + std::wstring(s.componentNetwork ? L"true" : L"false") + L"\r\n";
     out += L"restart_sign_in = " + std::wstring(s.restartSignIn ? L"true" : L"false") + L"\r\n";
+    out += L"sign_in_background_for_all = " + std::wstring(s.signInBackgroundForAll ? L"true" : L"false") + L"\r\n";
     out += L"keep_display_on = " + std::wstring(ToString(s.keepDisplayOn)) + L"\r\n";
     out += L"password_return = " + std::to_wstring(s.passwordReturn) + L"\r\n";
     const ClockStyle &style = s.clock;

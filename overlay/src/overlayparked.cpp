@@ -10,6 +10,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/monitors.h"
 #include "animelogon/resolve.h"
+#include "animelogon/signin.h"
 
 #include "bake.h"
 #include "displaylayout.h"
@@ -30,6 +31,25 @@ constexpr ULONGLONG kSessionReadMs = 500;
 // background -- may go without a step before the watchdog ends the process. Baking from a long
 // video on a slow disk takes a while.
 constexpr ULONGLONG kParkedWorkMs = 60000;
+
+// The picture handed to the agent named for the whole computer as well while the settings ask for it, and
+// what was there put back once they no longer do (settings.h sign_in_background_for_all). Windows prepares a
+// picture named there only at its next credential screen, so this runs while somebody is at the desktop.
+void FollowMachinePicture() {
+    static DWORD failed = ERROR_SUCCESS;  // the last error said, so that one is not said at every look
+    const bool on = animelogon::LoadSettings(false).signInBackgroundForAll;
+    animelogon::signin::Want want;
+    std::wstring why;
+    if (on && !animelogon::signin::Load(&want, &why)) return;  // nothing baked yet
+    bool changed = false;
+    const DWORD e = animelogon::machine::ApplyMachinePicture(on ? want.image : std::wstring(), &changed);
+    if (e != ERROR_SUCCESS) {
+        if (e != failed) ALOG(L"sign-in background: the picture for the whole computer could not be %s (%lu)", on ? L"named" : L"put back", e);
+    } else if (changed) {
+        ALOG(L"sign-in background: the picture for the whole computer is %s", on ? want.image.c_str() : L"as it was before AnimeLogon");
+    }
+    failed = e;
+}
 
 // The parked wait: return when a logon screen is the desktop on the glass, or the service is
 // stopping. `dismissed` is true after somebody has waved the video away; while it is, the wait
@@ -136,6 +156,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                 bake::Refresh();
                 LoadStill(presenter);
             }
+            FollowMachinePicture();
             g_watched.store(false);
             bakedAt = GetTickCount64();
         }

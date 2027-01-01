@@ -2686,6 +2686,8 @@
   "settings.render.video_memory.n": "{n} MB",
   "settings.restart_sign_in": "Show the sign-in screen after a restart",
   "settings.restart_sign_in.detail": "After a restart, such as for a Windows update, the sign-in screen shows instead of Windows signing in and locking automatically. When off, Windows’ sign-in options decide.",
+  "settings.sign_in_background_for_all": "Use the same sign-in background for all accounts",
+  "settings.sign_in_background_for_all.detail": "Turn this on if the sign-in screen after startup does not show the current theme’s picture. The sign-in screen then no longer uses each account’s own lock screen picture.",
   "settings.keep_display_on": "Keep the display on while locked",
   "settings.keep_display_on.always": "Always",
   "settings.keep_display_on.detail": "Windows turns the display off about a minute after locking. When on, the display stays on while the lock screen shows; after you wake it, Windows decides when the display turns off.",

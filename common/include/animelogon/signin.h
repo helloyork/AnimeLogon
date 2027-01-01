@@ -7,7 +7,8 @@
 // is made then -- so the next credential screen has it from its first frame, and one changed while
 // a credential screen is up is cross-faded in by Windows itself. (A picture named through the
 // PersonalizationCSP policy instead is only prepared once a credential screen is already being
-// drawn: every change of it left a credential screen without a picture, for seconds at a boot.)
+// drawn: every change of it left a credential screen without a picture, for seconds at a boot. It is named
+// there as well only where settings.h sign_in_background_for_all asks for it.)
 //
 // The overlay (SYSTEM) bakes the picture of the theme shown into Dir() and names it in signin.ini
 // (Path()); the agent in the signed-in person's session (app/src/agent.cpp) sets it as their lock

@@ -399,6 +399,9 @@ export function SettingsPage() {
             <Row title={t('settings.restart_sign_in')} description={t('settings.restart_sign_in.detail')}>
               {() => <Switch label={t('settings.restart_sign_in')} checked={set.restartSignIn} onChange={v => global('restartSignIn', v)} />}
             </Row>
+            <Row title={t('settings.sign_in_background_for_all')} description={t('settings.sign_in_background_for_all.detail')}>
+              {() => <Switch label={t('settings.sign_in_background_for_all')} checked={set.signInBackgroundForAll} onChange={v => global('signInBackgroundForAll', v)} />}
+            </Row>
           </Group>
 
           {/* What the lock screen does with the display: held on, or left to Windows' own timeout; and

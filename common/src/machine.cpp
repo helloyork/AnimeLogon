@@ -30,8 +30,8 @@ struct Tracked {
 };
 
 const Tracked kNoLockScreen = {kPolicyKey, L"NoLockScreen", L"Personalization.NoLockScreen"};
-// The sign-in background as AnimeLogon 1.0 set it, through the PersonalizationCSP policy. It is no
-// longer set (signin.h): an install that recorded these puts them back when it is next turned on.
+// The sign-in background for the whole computer, through the PersonalizationCSP policy: what AnimeLogon
+// 1.0 always set, and now only where the settings ask for it (ApplyMachinePicture).
 const Tracked kCspValues[] = {
     {kCspKey, L"LockScreenImagePath", L"PersonalizationCSP.LockScreenImagePath"},
     {kCspKey, L"LockScreenImageUrl", L"PersonalizationCSP.LockScreenImageUrl"},
@@ -175,7 +175,7 @@ const Tracked kRestartSignOn = {L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\
 const Tracked kDisabledByPolicy = {kSystemPolicyKey, L"DisableLogonBackgroundImage",
                                    L"System.DisableLogonBackgroundImage"};
 
-// The PersonalizationCSP values AnimeLogon 1.0 recorded, put back; then the key, if it made it.
+// The PersonalizationCSP values AnimeLogon recorded, put back; then the key, if it made it.
 DWORD RestoreCspValues() {
     DWORD first = ERROR_SUCCESS;
     for (const Tracked &t : kCspValues) {
@@ -267,8 +267,8 @@ DWORD ApplyWindowsLockScreen() {
         if (e != ERROR_SUCCESS) return e;
     }
     // A sign-in background named through PersonalizationCSP would cover each person's own lock
-    // screen picture, which is where AnimeLogon puts it now (signin.h); one AnimeLogon 1.0 named
-    // there goes, as it was before.
+    // screen picture, which is where AnimeLogon puts it now (signin.h); one AnimeLogon named there
+    // goes, as it was before. Where the settings ask for one, the overlay names it again.
     return RestoreCspValues();
 }
 
@@ -293,6 +293,31 @@ DWORD ApplyRestartSignIn(bool showSignIn) {
     if (RestartSignInApplied()) return ERROR_SUCCESS;
     const DWORD e = Remember(kRestartSignOn);
     return e == ERROR_SUCCESS ? WriteDword(kRestartSignOn.key, kRestartSignOn.value, 1) : e;
+}
+
+DWORD ApplyMachinePicture(const std::wstring &image, bool *changed) {
+    *changed = false;
+    if (image.empty()) {
+        for (const Tracked &t : kCspValues) {
+            DWORD recorded = 0;
+            if (AsDword(ReadValue(kRestoreKey, (std::wstring(t.tag) + L".Recorded").c_str()), &recorded) && recorded) *changed = true;
+        }
+        return *changed ? RestoreCspValues() : ERROR_SUCCESS;
+    }
+    DWORD status = 0;
+    if (AsString(ReadValue(kCspKey, L"LockScreenImagePath")) == image && AsString(ReadValue(kCspKey, L"LockScreenImageUrl")) == image &&
+        AsDword(ReadValue(kCspKey, L"LockScreenImageStatus"), &status) && status == 1)
+        return ERROR_SUCCESS;
+    // Nothing changes until every original is safely recorded.
+    DWORD e = RememberKey(kCspTrackedKey);
+    for (const Tracked &t : kCspValues)
+        if (e == ERROR_SUCCESS) e = Remember(t);
+    if (e != ERROR_SUCCESS) return e;
+    *changed = true;
+    e = WriteString(kCspKey, L"LockScreenImagePath", image);
+    if (e == ERROR_SUCCESS) e = WriteString(kCspKey, L"LockScreenImageUrl", image);
+    if (e == ERROR_SUCCESS) e = WriteDword(kCspKey, L"LockScreenImageStatus", 1);
+    return e;
 }
 
 bool WindowsLockScreenApplied() {

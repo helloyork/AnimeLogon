@@ -2686,6 +2686,8 @@
   "settings.render.video_memory.n": "{n} MB",
   "settings.restart_sign_in": "重新啟動後顯示登入畫面",
   "settings.restart_sign_in.detail": "因 Windows 更新等原因重新啟動後，不自動登入並鎖定，而是先顯示登入畫面。關閉後由 Windows 的登入選項決定。",
+  "settings.sign_in_background_for_all": "所有帳戶使用同一登入背景",
+  "settings.sign_in_background_for_all.detail": "如果開機後的登入畫面未顯示目前主題的畫面，請開啟此項。開啟後，登入畫面不再使用各帳戶自己的鎖定畫面圖片。",
   "settings.keep_display_on": "鎖定時螢幕常亮",
   "settings.keep_display_on.always": "一律常亮",
   "settings.keep_display_on.detail": "Windows 在鎖定約 1 分鐘後關閉螢幕。開啟後，顯示鎖定畫面期間螢幕保持常亮；喚醒後仍由 Windows 決定何時關閉螢幕。",

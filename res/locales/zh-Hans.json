@@ -2686,6 +2686,8 @@
   "settings.render.video_memory.n": "{n} MB",
   "settings.restart_sign_in": "重启后显示登录界面",
   "settings.restart_sign_in.detail": "因 Windows 更新等原因重启后，不自动登录并锁定，而是先显示登录界面。关闭后由 Windows 的登录选项决定。",
+  "settings.sign_in_background_for_all": "所有账户使用同一登录背景",
+  "settings.sign_in_background_for_all.detail": "如果开机后的登录界面未显示当前主题的画面，请开启此项。开启后，登录界面不再使用各账户自己的锁屏图片。",
   "settings.keep_display_on": "锁屏时屏幕常亮",
   "settings.keep_display_on.always": "始终常亮",
   "settings.keep_display_on.detail": "Windows 在锁定约 1 分钟后关闭屏幕。开启后，显示锁屏界面期间屏幕保持常亮；唤醒后仍由 Windows 决定何时关闭屏幕。",

@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Lock screen
+
+- **Use the same sign-in background for all accounts** (Settings › General, off by default): on some PCs, the sign-in screen shows Windows’ default blue picture right after startup instead of the theme’s. If yours does, turn this on and restart. The sign-in screen then shows the theme’s picture for every account.
+
 ### Fixed
 
 - The Lottie animations of scenes and components are read with the security fixes ThorVG has published since 1.1.4, ahead of its next release.

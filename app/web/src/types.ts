@@ -76,6 +76,7 @@ export interface Settings {
   componentInput: boolean;
   componentNetwork: boolean;
   restartSignIn: boolean;
+  signInBackgroundForAll: boolean;
   keepDisplayOn: 'off' | 'always' | 'plugged_in';  // the display held on while the lock screen shows
   passwordReturn: number;  // seconds without input on the password screen before the lock screen returns; 0 never
   tray: boolean;       // the icon in the system tray (app/src/tray.h)

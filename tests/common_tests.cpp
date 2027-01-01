@@ -118,6 +118,7 @@ TEST(SettingsRoundTrip) {
     s.audio.musicYields = false;
     s.componentInput = false;
     s.restartSignIn = false;
+    s.signInBackgroundForAll = true;
     s.disabledPlugins = {L"00000000c0ffee01", L"00000000c0ffee02"};
     s.standaloneComponents = {L"0123456789abcdef", L"fedcba9876543210"};
     std::vector<std::wstring> problems;
@@ -135,6 +136,7 @@ TEST(SettingsRoundTrip) {
     CHECK(t.monitorMode == MonitorMode::PerMonitor);
     CHECK(!t.componentInput && Settings{}.componentInput);
     // On unless it is turned off.
+    CHECK(t.signInBackgroundForAll && !Settings{}.signInBackgroundForAll && !ParseSettings(L"", &problems).signInBackgroundForAll);
     CHECK(!t.restartSignIn && Settings{}.restartSignIn && ParseSettings(L"", &problems).restartSignIn);
     CHECK(t.theme == s.theme);
     CHECK(t.screens.size() == 1 && t.screens.at(L"00000000000000aa") == L"fedcba9876543210");

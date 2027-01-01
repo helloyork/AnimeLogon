@@ -356,6 +356,12 @@ struct Settings {
     // screen follows a change to it, and turning AnimeLogon off or uninstalling it puts back what was
     // there (machine.h ApplyRestartSignIn).
     bool restartSignIn = true;
+    // `sign_in_background_for_all`: the sign-in background is also named for the whole computer, through
+    // PersonalizationCSP, which Windows shows before any account's own lock screen picture. For a computer
+    // whose first sign-in screen after a start shows Windows' default picture although the account's own is
+    // set. The overlay follows it while somebody is at the desktop; turning AnimeLogon off or uninstalling
+    // it puts back what was there (machine.h ApplyMachinePicture).
+    bool signInBackgroundForAll = false;
     KeepDisplayOn keepDisplayOn = KeepDisplayOn::Off;  // `keep_display_on`
     int passwordReturn = 0;                            // `password_return`: seconds, 0 for never
     // `clock_hours`, `clock_ampm`, `clock_date`, `clock_language`: what the clock says,

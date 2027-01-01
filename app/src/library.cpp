@@ -1814,6 +1814,8 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.componentNetwork);
     } else if (key == L"restartSignIn") {
         ok = flag(&set_.restartSignIn);
+    } else if (key == L"signInBackgroundForAll") {
+        ok = flag(&set_.signInBackgroundForAll);
     } else if (key == L"keepDisplayOn") {
         KeepDisplayOn k;
         if ((ok = Parse(value, &k))) set_.keepDisplayOn = k;
@@ -2133,7 +2135,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
-    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"componentNetwork", set_.componentNetwork).Member(L"restartSignIn", set_.restartSignIn);
+    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"componentNetwork", set_.componentNetwork).Member(L"restartSignIn", set_.restartSignIn).Member(L"signInBackgroundForAll", set_.signInBackgroundForAll);
     w.Member(L"keepDisplayOn", ToString(set_.keepDisplayOn)).Member(L"passwordReturn", set_.passwordReturn);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
     // The favourites that are installed, in the order they were marked.
