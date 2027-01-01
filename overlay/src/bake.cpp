@@ -39,6 +39,8 @@ constexpr const wchar_t *kVersion = L"2";
 // Windows scales the image to the display; beyond this it only costs bytes.
 constexpr int kMaxSide = 2560;
 constexpr size_t kMaxKeyBytes = 4096;
+// What the picture for the whole computer is called in signin::Dir(), before its 16 digits (bake.h ForComputer).
+constexpr const wchar_t *kForComputer = L"computer-";
 
 std::wstring KeyPath() { return animelogon::paths::DataDir() + L"\\background.key"; }
 
@@ -227,6 +229,7 @@ void Prune(const std::wstring &keep) {
     if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (f.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (wcsncmp(f.cFileName, kForComputer, wcslen(kForComputer)) == 0) continue;
         found.push_back({dir + L"\\" + f.cFileName, (ULONGLONG)f.ftLastWriteTime.dwHighDateTime << 32 | f.ftLastWriteTime.dwLowDateTime});
     } while (FindNextFileW(h, &f));
     FindClose(h);
@@ -274,6 +277,62 @@ bool HandOver(const std::wstring &key, const std::wstring &theme, const std::vec
     return true;
 }
 
+std::wstring NameOf(const std::wstring &path) { return path.substr(path.find_last_of(L'\\') + 1); }
+
+bool IsImage(const plan::Wallpaper &w) {
+    return w.source == plan::Source::Image || w.source == plan::Source::Scene || w.source == plan::Source::Plugin || w.source == plan::Source::Web;
+}
+
+// What the background is made from: two that would bake the same bytes have the same key. `steady` leaves out what
+// moves on by itself while the theme and its values stay as they are: when a still of the moment was drawn, and which
+// room a plugin's engine has queued.
+std::wstring KeyOf(const plan::Display &primary, const plan::Wallpaper &wallpaper, bool steady) {
+    const int windowW = primary.rect.right - primary.rect.left, windowH = primary.rect.bottom - primary.rect.top;
+    const bool video = wallpaper.source == plan::Source::Video;
+    const bool image = IsImage(wallpaper);
+    // Where the wallpaper sits on the primary display, as it is drawn there. A fill around a focal
+    // point other than the middle says so; one around the middle keeps the key it always had.
+    const bool focused = wallpaper.fit == animelogon::Scaling::Fill && wallpaper.focus != animelogon::Focus{};
+    const std::wstring fitted = std::wstring(animelogon::ToString(wallpaper.fit)) +
+                                (focused ? L" focus " + animelogon::FocusText(wallpaper.focus) : std::wstring());
+    const std::wstring placed =
+        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", fitted.c_str(),
+                           primary.canvas.left - primary.rect.left, primary.canvas.top - primary.rect.top,
+                           primary.canvas.right - primary.rect.left, primary.canvas.bottom - primary.rect.top, windowW,
+                           windowH);
+    // The theme's brightness is baked in, so that the sign-in background Windows shows before the
+    // logon screen covers it, and the still the logon screen covers it with, are as dark as the
+    // wallpaper that follows. It is in the key only below 1: a theme that keeps its wallpaper as
+    // it is keeps the key, and the background, it always had.
+    const float brightness = wallpaper.brightness;
+    const bool darker = brightness < animelogon::kBrightness;
+    std::wstring dimmed = darker ? animelogon::Format(L"|brightness %g", brightness) : std::wstring();
+    // The blur likewise, at the size the background is baked: its sigma is that share of the
+    // baked picture's height, as it is of the display's on the logon screen.
+    const bool blurred = wallpaper.blur > 0.0f;
+    if (blurred) dimmed += animelogon::Format(L"|blur %g", wallpaper.blur);
+    // A scene or a web page drawn with its theme's values is another picture than its own still.bmp;
+    // one that is not keeps the key it always had.
+    const bool now = !wallpaper.momentStill.empty() && wallpaper.path == wallpaper.momentStill;
+    const bool own = now || (!wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill);
+    std::wstring file = own ? L" " + NameOf(wallpaper.path) : std::wstring();
+    // One of the scene as it looks now is another picture each time it is drawn over.
+    if (now && !steady) file += kWritten + Written(wallpaper.path);
+    std::wstring drawn =
+        wallpaper.source == plan::Source::Scene || wallpaper.source == plan::Source::Web ? file : std::wstring();
+    // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer
+    // version, or another room, is baked again.
+    if (wallpaper.source == plan::Source::Plugin) {
+        if (own && steady) file = L" " + NameOf(animelogon::PluginStillPath(primary.themeId, wallpaper.id, wallpaper.pluginVersion, -1, wallpaper.values));
+        drawn = L" plugin " + wallpaper.pluginVersion + file;
+    }
+    // A video's key is what it was before themes, so the same video keeps the same background.
+    return (video ? animelogon::Format(L"%s|%s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())
+            : image ? animelogon::Format(L"%s|image %s%s|%s", kVersion, wallpaper.id.c_str(), drawn.c_str(), placed.c_str())
+                    : std::wstring(L"default")) +
+           dimmed;
+}
+
 }  // namespace
 
 bool FirstFrameOn(const std::wstring &video, const RECT &canvas, const RECT &rect, animelogon::Scaling fit,
@@ -306,49 +365,9 @@ bool Of(const plan::Display &primary, const std::wstring &preview) {
     // With a theme whose wallpaper is "none" there is nothing to follow: the background stays
     // as it is.
     if (wallpaper.source == plan::Source::None) return false;
-    const bool video = wallpaper.source == plan::Source::Video;
-    const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene ||
-                       wallpaper.source == plan::Source::Plugin || wallpaper.source == plan::Source::Web;
-    // Where the wallpaper sits on the primary display, as it is drawn there. A fill around a focal
-    // point other than the middle says so; one around the middle keeps the key it always had.
-    const bool focused = wallpaper.fit == animelogon::Scaling::Fill && wallpaper.focus != animelogon::Focus{};
-    const std::wstring fitted = std::wstring(animelogon::ToString(wallpaper.fit)) +
-                                (focused ? L" focus " + animelogon::FocusText(wallpaper.focus) : std::wstring());
-    const std::wstring placed =
-        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", fitted.c_str(),
-                           primary.canvas.left - primary.rect.left, primary.canvas.top - primary.rect.top,
-                           primary.canvas.right - primary.rect.left, primary.canvas.bottom - primary.rect.top, windowW,
-                           windowH);
-    // The theme's brightness is baked in, so that the sign-in background Windows shows before the
-    // logon screen covers it, and the still the logon screen covers it with, are as dark as the
-    // wallpaper that follows. It is in the key only below 1: a theme that keeps its wallpaper as
-    // it is keeps the key, and the background, it always had.
-    const float brightness = wallpaper.brightness;
-    const bool darker = brightness < animelogon::kBrightness;
-    std::wstring dimmed = darker ? animelogon::Format(L"|brightness %g", brightness) : std::wstring();
-    // The blur likewise, at the size the background is baked: its sigma is that share of the
-    // baked picture's height, as it is of the display's on the logon screen.
-    const bool blurred = wallpaper.blur > 0.0f;
-    if (blurred) dimmed += animelogon::Format(L"|blur %g", wallpaper.blur);
-    const bool plain = !darker && !blurred;
-    // A scene or a web page drawn with its theme's values is another picture than its own still.bmp;
-    // one that is not keeps the key it always had.
-    const bool now = !wallpaper.momentStill.empty() && wallpaper.path == wallpaper.momentStill;
-    const bool own = now || (!wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill);
-    std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
-    // One of the scene as it looks now is another picture each time it is drawn over.
-    if (now) file += kWritten + Written(wallpaper.path);
-    std::wstring drawn =
-        wallpaper.source == plan::Source::Scene || wallpaper.source == plan::Source::Web ? file : std::wstring();
-    // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer
-    // version, or another room, is baked again.
-    if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion + file;
-    // A video's key is what it was before themes, so the same video keeps the same background.
-    const std::wstring key =
-        (video ? animelogon::Format(L"%s|%s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())
-         : image ? animelogon::Format(L"%s|image %s%s|%s", kVersion, wallpaper.id.c_str(), drawn.c_str(), placed.c_str())
-                 : std::wstring(L"default")) +
-        dimmed;
+    const bool video = wallpaper.source == plan::Source::Video, image = IsImage(wallpaper);
+    const bool plain = !(wallpaper.brightness < animelogon::kBrightness) && !(wallpaper.blur > 0.0f);
+    const std::wstring key = KeyOf(primary, wallpaper, false);
     if (preview.empty() && key == ReadKey()) {
         if (HandedOver(key)) return false;
         // Baked before there was anything to hand the agent (or its picture went): the same bytes.
@@ -430,6 +449,31 @@ bool Of(const plan::Display &primary, const std::wstring &preview) {
     animelogon::secure::WriteBytes(KeyPath(), keyBytes.data(), keyBytes.size());
     ALOG(L"bake: sign-in background is now %s (%zu bytes)", key.c_str(), png.size());
     return true;
+}
+
+std::wstring ForComputer(const plan::Display &primary) {
+    const plan::Wallpaper wallpaper = plan::StillOf(primary.wallpaper);
+    if (wallpaper.source == plan::Source::None) return {};
+    const std::wstring steady = animelogon::signin::ImageFor(primary.themeId + L"|" + KeyOf(primary, wallpaper, true));
+    const std::wstring image = animelogon::signin::Dir() + L"\\" + kForComputer + NameOf(steady);
+    std::wstring why;
+    if (animelogon::secure::IsTrusted(image, &why)) return image;
+    // Made from the picture handed to the agent, once that is of the theme as it is now.
+    const std::wstring key = KeyOf(primary, wallpaper, false);
+    std::vector<uint8_t> png;
+    if (!HandedOver(key) || !animelogon::secure::ReadFileBytes(animelogon::signin::ImageFor(key), &png, 64 * 1024 * 1024) || !Write(image, png)) return {};
+    return image;
+}
+
+void KeepForComputer(const std::wstring &image) {
+    WIN32_FIND_DATAW f{};
+    const std::wstring dir = animelogon::signin::Dir() + L"\\";
+    HANDLE h = FindFirstFileW((dir + kForComputer + L"*.png").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (_wcsicmp((dir + f.cFileName).c_str(), image.c_str()) != 0) DeleteFileW((dir + f.cFileName).c_str());
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
 }
 
 }  // namespace bake

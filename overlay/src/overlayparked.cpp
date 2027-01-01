@@ -10,7 +10,6 @@
 #include "animelogon/machine.h"
 #include "animelogon/monitors.h"
 #include "animelogon/resolve.h"
-#include "animelogon/signin.h"
 
 #include "bake.h"
 #include "displaylayout.h"
@@ -32,21 +31,21 @@ constexpr ULONGLONG kSessionReadMs = 500;
 // video on a slow disk takes a while.
 constexpr ULONGLONG kParkedWorkMs = 60000;
 
-// The picture handed to the agent named for the whole computer as well while the settings ask for it, and
-// what was there put back once they no longer do (settings.h sign_in_background_for_all). Windows prepares a
-// picture named there only at its next credential screen, so this runs while somebody is at the desktop.
-void FollowMachinePicture() {
+// The sign-in background named for the whole computer as well while the settings ask for it (bake.h ForComputer), and
+// what was there put back once they no longer do (settings.h sign_in_background_for_all).
+void FollowMachinePicture(const plan::Plan &shown) {
     static DWORD failed = ERROR_SUCCESS;  // the last error said, so that one is not said at every look
     const bool on = animelogon::LoadSettings(false).signInBackgroundForAll;
-    animelogon::signin::Want want;
-    std::wstring why;
-    if (on && !animelogon::signin::Load(&want, &why)) return;  // nothing baked yet
+    std::wstring image;
+    if (on) image = shown.displays.empty() ? std::wstring() : bake::ForComputer(shown.displays.front());  // the primary is first
+    if (on && image.empty()) return;  // nothing baked yet
     bool changed = false;
-    const DWORD e = animelogon::machine::ApplyMachinePicture(on ? want.image : std::wstring(), &changed);
+    const DWORD e = animelogon::machine::ApplyMachinePicture(image, &changed);
+    if (e == ERROR_SUCCESS) bake::KeepForComputer(image);
     if (e != ERROR_SUCCESS) {
         if (e != failed) ALOG(L"sign-in background: the picture for the whole computer could not be %s (%lu)", on ? L"named" : L"put back", e);
     } else if (changed) {
-        ALOG(L"sign-in background: the picture for the whole computer is %s", on ? want.image.c_str() : L"as it was before AnimeLogon");
+        ALOG(L"sign-in background: the picture for the whole computer is %s", on ? image.c_str() : L"as it was before AnimeLogon");
     }
     failed = e;
 }
@@ -156,7 +155,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                 bake::Refresh();
                 LoadStill(presenter);
             }
-            FollowMachinePicture();
+            FollowMachinePicture(shown);
             g_watched.store(false);
             bakedAt = GetTickCount64();
         }

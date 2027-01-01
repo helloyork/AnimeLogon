@@ -27,6 +27,15 @@ bool Refresh(const std::wstring &preview = {});
 // The same for a primary display that has been planned already. Either on any thread with COM; a second waits for the first.
 bool Of(const plan::Display &primary, const std::wstring &preview = {});
 
+// The picture to name for the whole computer (settings.h sign_in_background_for_all), in a file of its own. Windows
+// prepares a picture named there only once a credential screen is up, which takes seconds, and until then that screen is
+// black behind the password box; one it has prepared before is there at once. So it is the same file for as long as the
+// theme, its values and the display stay as they are, although the room a plugin draws or the light of a scene has moved
+// on since. Empty while there is none yet: what is named stays named.
+std::wstring ForComputer(const plan::Display &primary);
+// Deletes those pictures, all but `image`.
+void KeepForComputer(const std::wstring &image);
+
 // The first frame of `video` as the display `rect` shows it, fitted to `canvas` by `fit` around
 // `focus`, at the display's size: what the background would be if that display were the primary.
 // B G R, 3 bytes a pixel, rows top to bottom. The caller has found the file administrators-only.

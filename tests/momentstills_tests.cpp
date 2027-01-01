@@ -22,6 +22,7 @@
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+#include "bake.h"
 #include "momentstills.h"
 #include "picture.h"
 #include "plan.h"
@@ -232,6 +233,9 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         CHECK(!turn(stills, 1500));
         signin::Want after;
         CHECK(signin::Load(&after, &why) && after.key == want.key);
+        // The picture for the whole computer is a copy of it, which stays as the scene moves on.
+        const std::wstring computer = bake::ForComputer(p.displays[0]);
+        CHECK(!computer.empty() && computer != want.image && GetFileAttributesW(computer.c_str()) != INVALID_FILE_ATTRIBUTES);
         // Drawn over once more, the picture handed over before is gone: there is one of a scene.
         Write(still, bitmap::Build(320, 180, wrong.data(), wrong.size()));
         HalfADayOld(still);
@@ -239,6 +243,7 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         again.Keep(p);
         CHECK(turn(again, 10000) && signin::Load(&after, &why) && after.key != want.key && GetFileAttributesW(after.image.c_str()) != INVALID_FILE_ATTRIBUTES &&
               GetFileAttributesW(want.image.c_str()) == INVALID_FILE_ATTRIBUTES);
+        CHECK(bake::ForComputer(p.displays[0]) == computer && GetFileAttributesW(computer.c_str()) != INVALID_FILE_ATTRIBUTES);
         // One that is a little off: at the desktop the presenter is given the new one and nothing is written; once the
         // screen is up the file follows, at once.
         const uint8_t off = (uint8_t)(now < 128 ? now + 8 : now - 8);
@@ -258,4 +263,50 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
         CHECK(!presenter.Given(held) && !turn(third, 1000, true));
     }
     CoUninitialize();
+}
+
+// Windows is slow with a picture named for the whole computer that it has not seen: a plugin's theme keeps the one it has
+// while its engine goes from room to room, and gets another with other values, another look or another theme.
+TEST(ThePictureForTheWholeComputerStaysWhileAPluginChangesRooms) {
+    Library library("", "");
+    plan::Display d;
+    d.themeId = library.theme;
+    d.rect = d.canvas = {0, 0, 320, 180};
+    d.wallpaper.source = plan::Source::Plugin;
+    d.wallpaper.id = library.scene;
+    d.wallpaper.pluginVersion = L"1.0";
+    d.wallpaper.values[L"light"] = L"1";
+    const auto room = [&](long revision, uint8_t shade) {
+        d.wallpaper.path = d.wallpaper.ownStill = PluginStillPath(d.themeId, d.wallpaper.id, d.wallpaper.pluginVersion, revision, d.wallpaper.values);
+        const std::vector<uint8_t> pixels = Plain(320, 180, shade, shade, shade);
+        Write(d.wallpaper.path, bitmap::Build(320, 180, pixels.data(), pixels.size()));
+    };
+    const auto there = [](const std::wstring &path) { return !path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    std::wstring why;
+    signin::Want one, two;
+    room(1, 40);
+    CHECK(bake::ForComputer(d).empty());  // nothing baked yet
+    CHECK(bake::Of(d) && signin::Load(&one, &why));
+    const std::wstring first = bake::ForComputer(d);
+    CHECK(there(first));
+    // Enough rooms for the ones before to be deleted from the agent's pictures.
+    for (long r = 2; r < 2 + (long)signin::kKeep + 2; ++r) {
+        room(r, (uint8_t)(40 + r));
+        CHECK(bake::ForComputer(d) == first && bake::Of(d) && bake::ForComputer(d) == first);
+    }
+    CHECK(signin::Load(&two, &why) && two.image != one.image && there(two.image) && !there(one.image) && there(first));
+    // Other values: none until the background is baked with them.
+    d.wallpaper.values[L"light"] = L"2";
+    room(20, 90);
+    CHECK(bake::ForComputer(d).empty() && bake::Of(d));
+    const std::wstring lit = bake::ForComputer(d);
+    CHECK(there(lit) && lit != first);
+    d.wallpaper.blur = 2;
+    CHECK(bake::ForComputer(d).empty() && bake::Of(d));
+    const std::wstring blurred = bake::ForComputer(d);
+    CHECK(there(blurred) && blurred != lit);
+    bake::KeepForComputer(blurred);
+    CHECK(there(blurred) && !there(lit) && !there(first) && signin::Load(&two, &why) && there(two.image));
+    bake::KeepForComputer({});
+    CHECK(!there(blurred) && there(two.image));
 }

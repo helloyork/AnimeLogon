@@ -14,7 +14,7 @@ update.
 | Sign-in screen background replaced | The lock screen picture of each signed-in account is set to the current theme's picture, and Windows Spotlight is turned off for the account. A picture chosen in Windows Settings is replaced. |
 | `DisableLogonBackgroundImage` removed | This Windows policy shows a plain color instead of the sign-in screen background. If it is set, its value is recorded and the policy is removed. |
 | `DisableAutomaticRestartSignOn` set | After a restart, such as for a Windows update, Windows shows the sign-in screen instead of signing in and locking automatically. Controlled by **Settings > General > Show the sign-in screen after a restart**, on by default. |
-| `PersonalizationCSP` lock screen picture set | Only with **Settings > General > Use the same sign-in background for all accounts** on, off by default. Windows shows the theme's picture on the sign-in screen for every account, before their own lock screen pictures. Any value already there is recorded. |
+| `PersonalizationCSP` lock screen picture set | Only with **Settings > General > Use the same sign-in background for all accounts** on, off by default. Windows shows the theme's picture on the sign-in screen for every account, before their own lock screen pictures. The picture changes with the theme and its settings, not each time a plugin shows another scene. Any value already there is recorded. |
 
 Lock screen pictures and Windows Spotlight are restored immediately for accounts that are signed in, and
 at the next sign-in for other accounts.
