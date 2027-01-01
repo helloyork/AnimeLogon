@@ -268,6 +268,7 @@ TEST(AStillOfAnotherTimeOfDayIsDrawnOverAsTheSceneLooksNow) {
 // Windows is slow with a picture named for the whole computer that it has not seen: a plugin's theme keeps the one it has
 // while its engine goes from room to room, and gets another with other values, another look or another theme.
 TEST(ThePictureForTheWholeComputerStaysWhileAPluginChangesRooms) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // the pictures are encoded through WIC
     Library library("", "");
     plan::Display d;
     d.themeId = library.theme;
@@ -309,4 +310,5 @@ TEST(ThePictureForTheWholeComputerStaysWhileAPluginChangesRooms) {
     CHECK(there(blurred) && !there(lit) && !there(first) && signin::Load(&two, &why) && there(two.image));
     bake::KeepForComputer({});
     CHECK(!there(blurred) && there(two.image));
+    CoUninitialize();
 }
