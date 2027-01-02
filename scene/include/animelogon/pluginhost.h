@@ -77,6 +77,8 @@ public:
     void Stop(DWORD waitMs = 1000);
     // Only asks it to leave: Exited says when it has, and Stop is still to be called then.
     void AskToStop();
+    // The host's screen comes back over the engine's window, or no longer does (Command::covering).
+    void ComeBackOver(bool on);
     // Ends it at once.
     void Kill();
     bool Started() const;

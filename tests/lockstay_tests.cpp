@@ -7,6 +7,7 @@
 #include "displayhold.h"
 #include "lockedturn.h"
 #include "passwordreturn.h"
+#include "wayout.h"
 
 using animelogon::KeepDisplayOn;
 using animelogon::ParseSettings;
@@ -49,6 +50,47 @@ TEST(KeepDisplayOnAndPasswordReturnRejectWhatTheyDoNotKnow) {
     CHECK(read(L"password_return = -30").passwordReturn == 0);
     CHECK(read(L"password_return = soon").passwordReturn == 0);
     CHECK(bad == 5);
+}
+
+TEST(PasswordReturnKeyIsOffUnlessSet) {
+    using animelogon::PasswordReturnKey;
+    std::vector<std::wstring> problems;
+    CHECK(Settings{}.passwordReturnKey == PasswordReturnKey::None);
+    CHECK(ParseSettings(L"theme = default\r\n", &problems).passwordReturnKey == PasswordReturnKey::None);
+    Settings s;
+    s.passwordReturnKey = PasswordReturnKey::Esc;
+    CHECK(ParseSettings(SerializeSettings(s), &problems).passwordReturnKey == PasswordReturnKey::Esc);
+    CHECK(ParseSettings(L"theme = default\r\npassword_return_key = Esc\r\n", &problems).passwordReturnKey == PasswordReturnKey::Esc);
+    CHECK(problems.empty());
+    CHECK(ParseSettings(L"theme = default\r\npassword_return_key = a\r\n", &problems).passwordReturnKey == PasswordReturnKey::None);
+    CHECK(problems.size() == 1);
+}
+
+TEST(PasswordReturnKeyIsHeldOnlyOnThePasswordScreen) {
+    using passwordreturn::HoldKey;
+    CHECK(HoldKey(true, true, false, false, false, false));
+    CHECK(!HoldKey(false, true, false, false, false, false));  // not set
+    CHECK(!HoldKey(true, false, false, false, false, false));  // the lock screen is up
+    CHECK(!HoldKey(true, true, true, false, true, false));     // signed in: it goes back to Windows
+    CHECK(!HoldKey(true, true, false, true, true, false));     // Windows is shutting down
+    CHECK(!HoldKey(true, true, false, false, false, true));    // the press that woke the screen, still down
+    CHECK(HoldKey(true, true, false, false, true, true));      // the press it is held for
+}
+
+TEST(ScreenComesBackAsItWentBackwards) {
+    using animelogon::WakeStyle;
+    for (const WakeStyle style : {WakeStyle::Fade, WakeStyle::Zoom, WakeStyle::Slide, WakeStyle::Cut}) {
+        const wayout::Look whole = wayout::At(style, 0.0f);
+        CHECK(whole.opacity == 1.0f && whole.scale == 1.0f && whole.rise == 0.0f);
+        const wayout::Look away = wayout::At(style, 1.0f);
+        CHECK(away.opacity == 0.0f || away.rise == -1.0f);
+    }
+    CHECK(wayout::At(WakeStyle::Zoom, 0.5f).scale > 1.0f);
+    CHECK(wayout::At(WakeStyle::Slide, 0.5f).opacity == 1.0f);
+    CHECK(wayout::Returning(0.0, 0.5f) == 1.0f);
+    CHECK(wayout::Returning(0.25, 0.5f) == 0.5f);
+    CHECK(wayout::Returning(0.6, 0.5f) == 0.0f);
+    CHECK(wayout::Returning(0.0, 0.0f) == 0.0f);
 }
 
 TEST(DisplayIsHeldOnlyWhileCoveredAndAsTheModeSays) {

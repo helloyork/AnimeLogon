@@ -220,8 +220,16 @@ struct Command {
     // texture as front is, in the handle list but not on the command line. 0 with four layers or fewer, and in
     // prepare mode, where the engine writes files.
     uint64_t cover2 = 0;
+    // Host, after kTookOver: nonzero while AnimeLogon's screen comes back over the engine's window, from
+    // before the first of it shows until the engine is asked to leave; 0 again when it went away before it
+    // had covered that window, which then has the password screen as before. Meanwhile the engine draws on
+    // and leaves its window where it is among the others: one that keeps its window on top of the rest does
+    // not put it above AnimeLogon's. Written by itself. Added at the end, so `size` tells an engine whether
+    // it is there; with an engine that does not know it, AnimeLogon puts its own windows on top again.
+    volatile LONG covering = 0;
+    uint32_t coveringReserved = 0;
 };
-static_assert(sizeof(Command) == 17752 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+static_assert(sizeof(Command) == 17760 && offsetof(Command, covering) == 17752 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
                   offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
                   offsetof(Command, soundDevice) == 17160 && offsetof(Command, layerCount) == 17672 && offsetof(Command, under) == 17680 &&
                   offsetof(Command, cover2) == 17744,

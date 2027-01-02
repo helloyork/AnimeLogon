@@ -38,6 +38,7 @@
 #include "systemcontrol.h"
 #include "trackfollow.h"
 #include "videocap.h"
+#include "wayout.h"
 
 namespace overlay {
 
@@ -53,6 +54,8 @@ constexpr double kRestingSeconds = 0.25;
 constexpr ULONGLONG kPowerReadMs = 500;
 // How often the frame loop looks at which desktop is in front, while a plugin's engine runs.
 constexpr ULONGLONG kGlassCheckMs = 100;
+// How long what was beneath a screen that came back stays after it is whole: until that frame is on the glass.
+constexpr ULONGLONG kBeneathMs = 60;
 // How long the windows stay hidden waiting for the first frame. Until they show, Windows'
 // own background -- that same frame -- is what is on the screen.
 constexpr ULONGLONG kFirstFrameWaitMs = 1500;
@@ -167,6 +170,9 @@ private:
     void TendComponents();
     void Listen(ULONGLONG now, bool draw);
     void HandOver();
+    float GoneNow(double shownAt);
+    void Returned();
+    void BeginPlugin(bool replaces);
     Flow Draw(double shownAt, double t, bool lit, bool componentsChanged, bool draw, bool wallpaperHeld, int fpsCap,
               float opacity);
     Flow WatchLogon(ULONGLONG now);
@@ -238,6 +244,18 @@ private:
     // The screen is covered with the baked still; it is covered first, before the videos are opened.
     bool withStill = false;
     bool coverFirst = false;
+    // The screen comes back over the password screen, as its wake transition played backwards (wayout.h): from
+    // the first frame on, which is its wallpaper's, until it is whole. `gone` is how far off it still is.
+    // Meanwhile what was on the displays stays beneath: a plugin's engine that has the password screen
+    // (`pluginWaits`), and the other displays' stills. Woken before it is whole, it leaves from where it is
+    // and they stay (`turnedBack`).
+    bool returning = false, pluginWaits = false, turnedBack = false;
+    double returnStart = 0.0;
+    ULONGLONG returnedAt = 0;  // it is whole since then, and what was beneath is still to go
+    float gone = 0.0f;
+    // How the way back went, for the log: the frames drawn and the longest wait for one.
+    int returnFrames = 0;
+    double returnDrawnAt = 0.0, returnGap = 0.0;
     // What each window shows now: its wallpaper when that is ready, else the still if the
     // screen was covered with it, else black. `ready` turns false while a video has no frame yet
     // or an image is still being read; `changed` turns true when any window's picture is new.

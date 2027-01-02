@@ -103,6 +103,18 @@ public:
     // goes there while it is connected (pluginipc.h Command::soundDevice).
     void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
                const std::wstring &soundDevice);
+    // The screen comes back over the engine that has the password screen, if one has, or went again before it was whole:
+    // meanwhile that engine does not put its window above ours (pluginipc.h Command::covering). One that does not
+    // know this does so twice a second; ours are put back on top at every turn (Appearance::Turn).
+    void ComeBackOver(bool on);
+    // The engine beneath a screen that came back is still to leave.
+    bool Leaving() const { return live_ && partBy_ != 0; }
+    // As Begin, once the screen is back whole over an engine that has the password screen (Watching): that
+    // one is asked to leave, and the new one starts once it has, at most kPartMs later. Its still shows
+    // meanwhile. Until this is called the one before keeps the password screen, and is watched on if the
+    // screen goes again first.
+    void Replace(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
+                 const std::wstring &soundDevice);
     // Another theme takes the place of the one before on some displays while the screen is up: the engine
     // goes on if it still draws for the display it did, as it did. Otherwise its lock ends here, and the
     // one `plan` asks for, if any, starts with what Begin takes once it has left -- at most kPartMs later;

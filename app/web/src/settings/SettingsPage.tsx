@@ -419,6 +419,9 @@ export function SettingsPage() {
                   options={passwordReturns(set.passwordReturn)} />
               )}
             </Row>
+            <Row title={t('settings.password_return_key')}>
+              {() => <Switch label={t('settings.password_return_key')} checked={set.passwordReturnKey === 'esc'} onChange={v => global('passwordReturnKey', v ? 'esc' : 'none')} />}
+            </Row>
           </Group>
 
           <Group section="clock">

@@ -2701,6 +2701,7 @@
   "settings.password_return.never": "永不",
   "settings.password_return.seconds_n": "{n} 秒",
   "settings.password_return.seconds_n.one": "{n} 秒",
+  "settings.password_return_key": "在密碼畫面按 Esc 返回鎖定畫面",
   "settings.screen.follow": "跟隨目前主題（{name}）",
   "settings.sound": "聲音",
   "settings.sound.device": "輸出裝置",

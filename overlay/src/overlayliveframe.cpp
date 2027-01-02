@@ -136,29 +136,28 @@ Appearance::Flow Appearance::Turn() {
     HandOver();
 
     // Woken: the screen gives way to the sign-in screen as the primary display's theme says
-    // (plan.h): fading, growing as it fades, sliding up off the display, or at once.
-    float opacity = 1.0f, leaveScale = 1.0f, leaveRise = 0.0f;
+    // (plan.h): fading, growing as it fades, sliding up off the display, or at once. Coming back over the
+    // password screen, it does the same backwards (wayout.h).
+    const bool moving = g_overlay.woke || returning;
+    gone = GoneNow(shownAt);
+    wayout::Look look = wayout::At(plan.wake, gone);
     if (g_overlay.woke) {
-        const float k = wakeK = WakeProgress(plan, shownAt);
-        const float c = std::min(k, 1.0f), smooth = c * c * (3.0f - 2.0f * c);
-        switch (plan.wake) {
-        case animelogon::WakeStyle::Zoom:
-            opacity = 1.0f - smooth;
-            leaveScale = 1.0f + 0.08f * (1.0f - (1.0f - c) * (1.0f - c) * (1.0f - c));
-            break;
-        case animelogon::WakeStyle::Slide: leaveRise = -smooth; break;
-        case animelogon::WakeStyle::Cut: opacity = 0.0f; break;
-        default: opacity = 1.0f - c; break;
-        }
-        if (k >= 1.0f) {  // gone: hand the screen back and park
-            opacity = 0.0f;
+        wakeK = gone;
+        if (plan.wake == animelogon::WakeStyle::Cut) look.opacity = 0.0f;
+        if (gone >= 1.0f) {  // gone: hand the screen back and park
+            look.opacity = 0.0f;
             done = true;
             end = LiveEnd::Dismissed;
             wokeAway = true;
         }
-        presenter.SetLeave(leaveScale, leaveRise);
     }
-    if (!opt.windowed) g_otherDisplays.Live(g_overlay.woke, WakeProgress(plan, shownAt));
+    const float opacity = look.opacity;
+    if (moving) presenter.SetLeave(look.scale, look.rise);
+    // From the wake on the key that brings the lock screen back counts; pressed before the screen has gone, it
+    // does so once it has (WaitForLogonScreen).
+    if (!opt.windowed)
+        HoldReturnKey(settings.passwordReturnKey == animelogon::PasswordReturnKey::Esc, g_overlay.woke, false);
+    if (!opt.windowed && !returning && !turnedBack) g_otherDisplays.Live(g_overlay.woke, WakeProgress(plan, shownAt));
 
     // A video that stopped decoding is replaced before this tick's picture is composed, so
     // the built-in wallpaper is drawn in its place at once.
@@ -201,7 +200,20 @@ Appearance::Flow Appearance::Turn() {
         }
     }
 
-    if (now - lastKeepTop > 500) {
+    if (returnedAt && now - returnedAt >= kBeneathMs) {
+        returnedAt = 0;
+        if (pluginWaits && g_overlay.woke) plugins.ComeBackOver(false);
+        else if (pluginWaits) BeginPlugin(true);
+        if (!g_overlay.woke) {
+            g_otherDisplays.Prepare(plan, settings.otherDisplays, WakeSeconds(plan));
+            g_momentStills.Keep(plan);
+        }
+        pluginWaits = false;
+    }
+
+    // The engine beneath a screen that comes back may put its own window on top until it has left (Plugins::ComeBackOver).
+    const bool contested = (pluginWaits && (returning || returnedAt)) || plugins.Leaving();
+    if (contested || now - lastKeepTop > 500) {
         lastKeepTop = now;
         if (emergency) staticCover.KeepOnTop(); else presenter.KeepOnTop();
     }
@@ -225,7 +237,7 @@ void Appearance::WaitForTurn() {
     double period = 1.0 / 30.0;
     for (auto &[id, player] : players) period = std::min(period, player->frameSeconds());
     period = std::max(period, 1.0 / 120.0);
-    if (g_overlay.woke) period = std::min(period, refresh);
+    if (g_overlay.woke || returning) period = std::min(period, refresh);
     // A spectrum moves at the display's rate, up to 60 frames a second.
     if (listening && !emergency) period = std::min(period, std::max(refresh, 1.0 / 60.0));
     // Wake just after the compositor's next frame, so the picture drawn then is ready for
@@ -404,6 +416,34 @@ void Appearance::Listen(ULONGLONG now, bool draw) {
     }
 }
 
+// How far gone the screen is at `shownAt`: on its way out after a wake, on its way back over the password
+// screen (wayout.h), or not at all.
+float Appearance::GoneNow(double shownAt) {
+    if (returning && g_overlay.woke) {
+        // It leaves from where it had got to, and what it was coming back over stays.
+        returning = false;
+        turnedBack = true;
+        if (pluginWaits) plugins.ComeBackOver(false);
+        g_overlay.fadeStart = PreciseSeconds() - gone * WakeSeconds(plan);
+        ALOG(L"return: woken before the screen was back whole -- it leaves again from there");
+    }
+    if (g_overlay.woke) return WakeProgress(plan, shownAt);
+    if (!returning) return 0.0f;
+    const float left = wayout::Returning(shownAt - returnStart, WakeSeconds(plan));
+    if (left <= 0.0f) Returned();
+    return left;
+}
+
+// The screen is back whole over the password screen: what was beneath it goes, and what waited for that starts.
+void Appearance::Returned() {
+    returning = false;
+    ALOG(L"return: the screen is back over the password screen, %s over %.2f s backwards -- %d frames drawn, longest gap %.1f ms",
+         animelogon::ToString(plan.wake), WakeSeconds(plan), returnFrames, returnGap * 1000.0);
+    // This is the turn whose frame is the first that covers the displays whole; what is beneath may be seen
+    // until it is on them, a couple of the compositor's frames from now.
+    returnedAt = GetTickCount64();
+}
+
 // A wake that goes to a plugin's engine first (plugins.h): the screen's own transition waits while it is handed over.
 void Appearance::HandOver() {
     if (g_overlay.woke && handing == Handing::NotYet) {
@@ -446,7 +486,7 @@ Appearance::Flow Appearance::Draw(double shownAt, double t, bool lit, bool compo
                                   float opacity) {
     // Drawn only when something on it changed: a still wallpaper costs nothing between
     // the minutes, and a high refresh rate need not cost a full-screen draw per tick.
-    bool fresh = lit || componentsChanged || g_overlay.woke || componentsFading;
+    bool fresh = lit || componentsChanged || g_overlay.woke || returning || returnedAt || componentsFading;
     animelogon::scene::Inputs sceneInputs = sceneInputsAt(t);
     // How far the screen has gone after a wake, which a scene can follow (`wake`).
     sceneInputs.data.wake = g_overlay.woke ? std::clamp((double)WakeProgress(plan, shownAt), 0.0, 1.0) : 0.0;
@@ -541,6 +581,12 @@ Appearance::Flow Appearance::Draw(double shownAt, double t, bool lit, bool compo
         }
         if (presenter.Render(pictures, 0.0f, opacity)) {
             rendered(pictures);
+            if (returning) {
+                const double at = PreciseSeconds();
+                ++returnFrames;
+                if (returnDrawnAt > 0.0) returnGap = std::max(returnGap, at - returnDrawnAt);
+                returnDrawnAt = at;
+            }
             // Frames drawn while the screen is being handed to a plugin's engine are no part
             // of a transition.
             if (g_overlay.woke && !g_overlay.holdFade) {

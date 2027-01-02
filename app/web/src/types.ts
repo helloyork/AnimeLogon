@@ -79,6 +79,7 @@ export interface Settings {
   signInBackgroundForAll: boolean;
   keepDisplayOn: 'off' | 'always' | 'plugged_in';  // the display held on while the lock screen shows
   passwordReturn: number;  // seconds without input on the password screen before the lock screen returns; 0 never
+  passwordReturnKey: 'none' | 'esc';  // the key that brings the lock screen back from the password screen
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
   favorites: string[];  // the installed themes marked as favourites, in the order they were marked

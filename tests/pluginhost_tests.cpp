@@ -256,6 +256,29 @@ TEST(PluginEngineSaysWhatItsLayersCover) {
     }
 }
 
+TEST(PluginEngineIsToldThatTheScreenComesBackOverIt) {
+    const ComPtr<ID3D11Device> device = Warp();
+    if (!device) return;
+    plugin::Engine e;
+    std::wstring why;
+    e.ComeBackOver(true);  // none started: nothing to tell
+    CHECK(e.Start(device.Get(), FakeLaunch(L"covered"), &why));
+    CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+    e.Wake();
+    CHECK(Within(e, 15000, [&] { return e.TookOver() && e.room() == "covering=0"; }));
+    e.ComeBackOver(true);
+    CHECK(Within(e, 15000, [&] { return e.room() == "covering=1"; }));
+    // The screen went again before it was whole: the engine has the password screen as before.
+    e.ComeBackOver(false);
+    CHECK(Within(e, 15000, [&] { return e.room() == "covering=0"; }));
+    DWORD code = 0;
+    CHECK(!e.Exited(&code));
+    e.ComeBackOver(true);
+    e.AskToStop();
+    CHECK(Within(e, 15000, [&] { return e.Exited(&code); }));
+    CHECK(code == pluginipc::kExitDismissed);
+}
+
 TEST(PluginEngineExitCodesAfterATakeover) {
     CHECK(plugin::LeftAsItMay(pluginipc::kExitDismissed));
     CHECK(plugin::LeftAsItMay(pluginipc::kExitNotWoken));

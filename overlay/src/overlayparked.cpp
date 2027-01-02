@@ -64,6 +64,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
     screen::Session s;
     ULONGLONG sessionAt = 0;
     int returnAfter = -1;  // `password_return` once read; -1 not yet
+    bool returnKey = false;  // `password_return_key` is set, read with it
+    g_overlay.returning = false;
     lockgpu::Watch card;
     // What was drawn over while the screen was up is ready for the next one.
     if (!g_momentStills.Empty()) {
@@ -183,9 +185,13 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
 
         // A wake that went nowhere: with `password_return` set, the password screen is covered again
         // once nobody has given any input for that long (passwordreturn.h). The setting is read once
-        // per parked wait, and only after a wake in this process.
+        // per parked wait. So is the key that does the same at once.
         if (*dismissed && !used) {
-            if (returnAfter < 0) returnAfter = g_overlay.woke ? animelogon::LoadSettings(false).passwordReturn : 0;
+            if (returnAfter < 0) {
+                const animelogon::Settings now = animelogon::LoadSettings(false);
+                returnAfter = now.passwordReturn;
+                returnKey = now.passwordReturnKey == animelogon::PasswordReturnKey::Esc;
+            }
             LASTINPUTINFO li{sizeof(li), 0};
             passwordreturn::Input back;
             back.seconds = returnAfter;
@@ -196,10 +202,18 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             if (passwordreturn::Due(back)) {
                 ALOG(L"overlay: nobody used the password screen for %d s (password_return) -- the logon screen is covered again",
                      returnAfter);
+                g_overlay.returning = true;
+            } else if (g_overlay.returnAsked && !goingDown) {
+                ALOG(L"overlay: Esc on the password screen (password_return_key) -- the logon screen is covered again");
+                g_overlay.returning = true;
+            }
+            if (g_overlay.returning) {
                 *dismissed = false;
                 PublishDismissed(false);
             }
         }
+        g_overlay.returnAsked = false;
+        HoldReturnKey(returnKey, *dismissed, used);
 
         // A dismissed appearance stays dismissed until the screen is used again.
         if (*dismissed) {
@@ -216,7 +230,9 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                 continue;
             }
         }
-        g_otherDisplays.Clear();  // the password screen is over
+        // The password screen is over. The stills on the other displays stay under a screen that comes back
+        // over it until it is whole again (Appearance::Returned).
+        if (!g_overlay.returning) g_otherDisplays.Clear();
         PublishDismissed(false);
 
         screen::GateInput in;
@@ -229,6 +245,10 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // A DisplayPort monitor that powers down leaves no display at all for a while.
         in.noDisplays = GetSystemMetrics(SM_CMONITORS) == 0;
         const screen::Gate gate = screen::Decide(in);
+        if (g_overlay.returning && gate != screen::Gate::GoLive) {
+            g_overlay.returning = false;
+            g_otherDisplays.Clear();
+        }
         if (gate == screen::Gate::GoLive) {
             g_overlay.seenAt = GetTickCount64();
             ALOG(L"overlay: logon screen (signed in %d, locked %d, lock notified %d, had a user %d, session state %d) "

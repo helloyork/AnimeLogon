@@ -13,6 +13,8 @@
 //   hang        draws; woken, takes over and its frame thread stops (no heartbeat), alive
 //   idle        draws; woken, takes over, and a moment later is back at its idle picture (kIdle),
 //               beating until it is stopped, then leaves with 0
+//   covered     draws; woken, takes over and has the password screen until it is stopped, its room
+//               "covering=<Command::covering>", then leaves with 3
 //   furnished   as frames; woken, it takes the components it is handed (Command::furniture), says
 //               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
 //               (Status::furniture 1000), before it takes over
@@ -329,7 +331,11 @@ int wmain(int argc, wchar_t **argv) {
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);
         }
-        if (woken && GetTickCount64() - tookOverAt > 300) {
+        if (woken && behave == L"covered") {
+            char room[64] = {};
+            snprintf(room, sizeof(room), "covering=%ld", cmd->covering);
+            memcpy(st->room, room, sizeof(room));
+        } else if (woken && GetTickCount64() - tookOverAt > 300) {
             if (behave != L"idle") return (int)ipc::kExitDismissed;
             InterlockedExchange(&st->state, ipc::kIdle);
         }

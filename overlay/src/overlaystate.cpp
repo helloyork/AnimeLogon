@@ -16,6 +16,7 @@
 
 #include "events.h"
 #include "keyhook.h"
+#include "passwordreturn.h"
 
 namespace overlay {
 
@@ -76,6 +77,26 @@ void Wake(const wchar_t *how) {
     // A click wakes too; after any wake no further key is withheld.
     keyhook::State().armed.store(false);
     ALOG(L"wake: %s -- fading out", how);
+}
+
+// Holds `password_return_key` while the password screen is up after a dismissal, and lets go of it
+// otherwise (passwordreturn.h). Called once a turn of both loops.
+void HoldReturnKey(bool wanted, bool dismissed, bool used) {
+    static bool held = false, refused = false;
+    const bool down = wanted && dismissed && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    const bool hold = g_overlay.notify && passwordreturn::HoldKey(wanted, dismissed, used, GoingDown(), held, down);
+    if (!hold) refused = false;
+    if (hold == held || (hold && refused)) return;
+    if (!hold) {
+        UnregisterHotKey(g_overlay.notify, kReturnHotkeyId);
+        held = false;
+        return;
+    }
+    g_overlay.returnAsked = false;
+    held = RegisterHotKey(g_overlay.notify, kReturnHotkeyId, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
+    refused = !held;
+    if (held) ALOG(L"return key: Esc brings the lock screen back while the password screen is up");
+    else ALOG(L"return key: Esc could not be taken (%lu) -- it stays Windows'", GetLastError());
 }
 
 // How long the wake transition takes: the primary display's theme's (plan.h), none for a cut.

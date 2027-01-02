@@ -12,6 +12,12 @@
 // always has, so a crash on the password screen can never turn into a cover over somebody typing.
 // Nor while a plugin's engine has the password screen: the engine decides when it goes back to its
 // own idle picture (plugins.h), and the overlay covers again then.
+//
+// The key (settings.h `password_return_key`) covers the screen again at once. Somebody asks for it, so it
+// does so after any dismissal: in an overlay started dismissed too, and over a plugin's engine, which stays
+// beneath until the screen has come back whole (plugins.h Replace). It is a hotkey (RegisterHotKey), held
+// only while the password screen is up after a dismissal: Windows tells the overlay of that one key, and the
+// overlay sees nothing else that is typed there.
 #pragma once
 
 #include <cstdint>
@@ -25,6 +31,13 @@ struct Input {
     bool pluginHasScreen = false; // a plugin's engine took the password screen over at the wake
     uint32_t idleMs = 0;          // since the last input of any kind (GetLastInputInfo)
 };
+
+// Whether the key that covers the password screen again is to be held now. `down`: that key is down
+// already -- the very press that woke the screen, say -- whose repeats are no new press; one already `held`
+// stays so.
+inline bool HoldKey(bool wanted, bool dismissed, bool used, bool goingDown, bool held, bool down) {
+    return wanted && dismissed && !used && !goingDown && (held || !down);
+}
 
 // Whether the parked overlay is to cover the password screen again now.
 inline bool Due(const Input &in) {

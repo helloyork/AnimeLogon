@@ -13,6 +13,9 @@ Changes merged into the develop branch for the next release.
 
 - **Use the same sign-in background for all accounts** (Settings › General, off by default): on some PCs, the sign-in screen shows Windows’ default blue picture right after startup instead of the theme’s. If yours does, turn this on and restart. The sign-in screen then shows the theme’s picture for every account.
 
+- **Press Esc on the password screen to return to the lock screen** (Settings › Lock screen, off by default): if you wake the lock screen by accident, Esc brings it back at once. It works with plug-in themes too.
+- When the lock screen comes back over the password screen, by Esc or after the time you set, it plays the theme's wake transition backwards: fading in, shrinking into place or sliding down.
+
 ### Fixed
 
 - The Lottie animations of scenes and components are read with the security fixes ThorVG has published since 1.1.4, ahead of its next release.

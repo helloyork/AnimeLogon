@@ -2701,6 +2701,7 @@
   "settings.password_return.never": "Never",
   "settings.password_return.seconds_n": "{n} seconds",
   "settings.password_return.seconds_n.one": "1 second",
+  "settings.password_return_key": "Press Esc on the password screen to return to the lock screen",
   "settings.screen.follow": "Current theme ({name})",
   "settings.sound": "Sound",
   "settings.sound.device": "Output device",

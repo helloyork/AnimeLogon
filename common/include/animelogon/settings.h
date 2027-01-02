@@ -101,6 +101,13 @@ enum class KeepDisplayOn {
 // screen up until the session is used, as before.
 constexpr int kPasswordReturnMin = 5, kPasswordReturnMax = 3600;
 
+// `password_return_key`: a key that covers Windows' password screen with the lock screen again at once.
+// While that screen is up after a wake, Windows does not get the key.
+enum class PasswordReturnKey {
+    None,
+    Esc,
+};
+
 // The icon in the notification area (animelogon.exe --tray) offers the themes most recently put on
 // the logon screen: `tray_recent` of them, between kTrayRecentMin and Max. settings.ini remembers
 // up to kRecentMax.
@@ -364,6 +371,7 @@ struct Settings {
     bool signInBackgroundForAll = false;
     KeepDisplayOn keepDisplayOn = KeepDisplayOn::Off;  // `keep_display_on`
     int passwordReturn = 0;                            // `password_return`: seconds, 0 for never
+    PasswordReturnKey passwordReturnKey = PasswordReturnKey::None;  // `password_return_key`
     // `clock_hours`, `clock_ampm`, `clock_date`, `clock_language`: what the clock says,
     // whichever theme and component show it.
     ClockStyle clock;
@@ -481,6 +489,8 @@ const wchar_t *ToString(OtherDisplays displays);
 bool Parse(std::wstring_view text, OtherDisplays *out);  // blur, picture or black
 const wchar_t *ToString(KeepDisplayOn keep);
 bool Parse(std::wstring_view text, KeepDisplayOn *out);  // off, always or plugged_in
+const wchar_t *ToString(PasswordReturnKey key);
+bool Parse(std::wstring_view text, PasswordReturnKey *out);  // none or esc
 const wchar_t *ToString(RotationTrigger trigger);
 bool Parse(std::wstring_view text, RotationTrigger *out);  // interval, lock or start
 const wchar_t *ToString(RotationOrder order);

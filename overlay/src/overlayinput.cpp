@@ -405,6 +405,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_HOTKEY:
+        if (wp == kReturnHotkeyId) g_overlay.returnAsked = true;
         if (wp == kRescueHotkeyId) {
             ALOG(L"rescue: Ctrl+Alt+F11 -- taking the video off and pausing it");
             g_overlay.leaving = true;

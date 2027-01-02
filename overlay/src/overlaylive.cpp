@@ -5,6 +5,7 @@
 #include "overlaylive.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "animelogon/alctext.h"
 #include "animelogon/backendhost.h"
@@ -59,6 +60,7 @@ std::optional<LiveEnd> Appearance::Prepare() {
     g_overlay.holdFade = false;
     g_overlay.keyhookOn = false;
     g_overlay.fadeStart = 0.0;
+    g_overlay.returnAsked = false;
     g_overlay.displayOn = true;
     g_overlay.displayOffAt = 0;
     g_overlay.displayOffInput = 0;
@@ -116,6 +118,9 @@ std::optional<LiveEnd> Appearance::Prepare() {
     // The displays the windows are made for, to notice a change that posts no WM_DISPLAYCHANGE.
     madeFor = displaylayout::Current();
     if (opt.windowed) plan = WindowedPlan(std::move(plan));
+    // A cut back is the ordinary cover: there at once.
+    returning = std::exchange(g_overlay.returning, false) && WakeSeconds(plan) > 0.0f;
+    gone = returning ? 1.0f : 0.0f;
     scenes.Prepare(presenter,plan);
     webs.Prepare(plan);
     // However this returns, no page runs on.
@@ -163,7 +168,9 @@ std::optional<LiveEnd> Appearance::Cover() {
                     presenter.WallpaperStatus(t.wallpaper) == Presenter::ImageState::Ready);
     }
     withStill = !opt.windowed && !targets.empty() && !allReady && LoadStill(presenter);
-    coverFirst = !opt.windowed && !targets.empty() && (allReady || withStill);
+    // Coming back, there is no hurry to hide the password screen, which has been in view: the windows stay
+    // hidden until there is the wallpaper to come in with.
+    coverFirst = !returning && !opt.windowed && !targets.empty() && (allReady || withStill);
     if (!coverFirst) {
         openPlayers();
         // A display whose video cannot be opened gets the built-in wallpaper.
@@ -192,6 +199,7 @@ std::optional<LiveEnd> Appearance::Cover() {
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
         presenter.Render(pictures, 0.0f, 1.0f);
         rendered(pictures);
+        plugins.ComeBackOver(true);
         presenter.Show();
         ALOG(L"cover: %s is up, %llu ms after the logon screen", withStill ? L"the sign-in background" : L"the wallpaper",
              GetTickCount64() - g_overlay.seenAt);
@@ -240,11 +248,19 @@ std::optional<LiveEnd> Appearance::Cover() {
     }
     // A plugin's engine starts once the screen is covered: its first frame can be a while coming, and
     // its still stays up until then. On the ordinary desktop (--windowed) it would draw nothing.
-    if (!opt.windowed) {
-        plugins.Begin(presenter.device(), presenter.primary(), engineRate(), plan.render.quality, settings.audio.device);
+    // Coming back over an engine that has the password screen, it waits: that engine's picture is beneath.
+    pluginWaits = returning && plugins.Watching();
+    if (!opt.windowed && !pluginWaits) {
+        BeginPlugin(false);
         Beat();
     }
     return std::nullopt;
+}
+
+// Starts a plugin's engine, or has the one from the password screen leave first (`replaces`).
+void Appearance::BeginPlugin(bool replaces) {
+    if (replaces) plugins.Replace(presenter.device(), presenter.primary(), engineRate(), plan.render.quality, settings.audio.device);
+    else plugins.Begin(presenter.device(), presenter.primary(), engineRate(), plan.render.quality, settings.audio.device);
 }
 
 // Raw input, the rescue hotkey, the display's power state and the keyboard hook's word all go
@@ -388,7 +404,9 @@ void Appearance::FirstFrame() {
         webs.Tick(true, animelogon::kFpsDisplay);
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
         if (ready || GetTickCount64() >= until) {
-            if (!presenter.Render(pictures, 0.0f, 1.0f) && presenter.DeviceLost() && !staticAfterReset()) done = true;
+            const wayout::Look look = wayout::At(plan.wake, gone);
+            presenter.SetLeave(look.scale, look.rise);
+            if (!presenter.Render(pictures, 0.0f, look.opacity) && presenter.DeviceLost() && !staticAfterReset()) done = true;
             rendered(pictures);
             break;
         }
@@ -396,12 +414,13 @@ void Appearance::FirstFrame() {
     }
     Beat();
     if (!done) {
+        plugins.ComeBackOver(true);
         if (!emergency) presenter.Show();
         Watch(watchdog::kLiveMs, L"showing the screen");
         ALOG(L"overlay: live on %zu display(s), %llu ms after the logon screen; the watchdog allows the frame loop %llu s",
              targets.size(), GetTickCount64() - g_overlay.seenAt, watchdog::kLiveMs / 1000);
     }
-    if (!done && !opt.windowed) {
+    if (!done && !opt.windowed && !returning) {
         g_otherDisplays.Prepare(plan, settings.otherDisplays, WakeSeconds(plan));
         g_momentStills.Keep(plan);
     }
@@ -411,6 +430,7 @@ void Appearance::FrameLoop() {
     // --- frame loop --------------------------------------------------------------------
     timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     start = GetTickCount64();
+    returnStart = PreciseSeconds();
     entranceStart = PreciseSeconds();  // what the components' entrances count from
     entranceHeld = withComponents && plugins.FirstFrameDue();
     componentsFading = withComponents;

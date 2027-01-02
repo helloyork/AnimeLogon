@@ -51,6 +51,7 @@ namespace overlay {
 
 constexpr wchar_t kWindowClass[] = L"AnimeLogonOverlay";
 constexpr int kRescueHotkeyId = 0xA10E;  // Ctrl+Alt+F11
+constexpr int kReturnHotkeyId = 0xA10F;  // `password_return_key` (passwordreturn.h)
 // Exit code telling the launcher to start the next overlay parked (see kDismissedFlag); the
 // watchdog's too (overlayexit.h).
 constexpr int kExitDismissed = (int)overlayexit::kDismissed;
@@ -88,6 +89,11 @@ struct Overlay {
     double fadeStart = 0.0;  // when it was woken, in PreciseSeconds()
     // Woken, but the wake transition waits: a plugin's engine is being handed the screen (plugins.h).
     bool holdFade = false;
+    // The password screen is covered again after a wake, by its key or by nobody using it
+    // (passwordreturn.h): the next appearance comes in as the theme's wake transition played backwards.
+    bool returning = false;
+    bool returnAsked = false;  // the key was pressed
+    HWND notify = nullptr;     // the window that is there between appearances too, never shown
     bool displayOn = true;
     ULONGLONG displayOffAt = 0;
     DWORD displayOffInput = 0;
@@ -129,6 +135,7 @@ double PreciseSeconds();
 bool GoingDown();
 void Wake(const wchar_t *how);
 float WakeSeconds(const plan::Plan &plan);
+void HoldReturnKey(bool wanted, bool dismissed, bool used);
 float WakeProgress(const plan::Plan &plan, double at);
 bool InputSinceDark();
 bool PumpMessages();

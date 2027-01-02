@@ -2701,6 +2701,7 @@
   "settings.password_return.never": "戻らない",
   "settings.password_return.seconds_n": "{n} 秒",
   "settings.password_return.seconds_n.one": "{n} 秒",
+  "settings.password_return_key": "パスワード画面で Esc キーを押すとロック画面に戻る",
   "settings.screen.follow": "現在のテーマに従う ({name})",
   "settings.sound": "サウンド",
   "settings.sound.device": "出力デバイス",

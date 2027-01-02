@@ -185,6 +185,29 @@ bool Plugins::Turn(const plan::Plan &plan, ID3D11Device *device, HWND insertAfte
     return true;
 }
 
+void Plugins::ComeBackOver(bool on) {
+    if (watching_) engine_.ComeBackOver(on);
+}
+
+void Plugins::Replace(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality, const std::wstring &soundDevice) {
+    if (!engine_.Started()) {
+        Begin(device, insertAfter, fps, quality, soundDevice);
+        return;
+    }
+    // It had the password screen without failing there: that lock went well.
+    if (watching_) Clear();
+    ALOG(L"plugin: the screen is back over the password screen -- the engine beneath it is asked to leave");
+    watching_ = idle_ = false;
+    live_ = true;
+    starting_ = failed_ = woken_ = tookOver_ = away_ = leftAway_ = false;
+    fade_ = lastFrame_ = 0;
+    frames_ = 0;
+    engine_.AskToStop();
+    partBy_ = GetTickCount64() + kPartMs;
+    const Microsoft::WRL::ComPtr<ID3D11Device> on = device;
+    after_ = [this, on, insertAfter, fps, quality, soundDevice] { Begin(on.Get(), insertAfter, fps, quality, soundDevice); };
+}
+
 void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality, const std::wstring &soundDevice) {
     JoinStill();
     partBy_ = 0;

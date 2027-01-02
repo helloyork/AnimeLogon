@@ -306,6 +306,10 @@ void Engine::AskToStop() {
     if (s_ && s_->process) InterlockedExchange(&s_->command->stop, 1);
 }
 
+void Engine::ComeBackOver(bool on) {
+    if (s_ && s_->process) InterlockedExchange(&s_->command->covering, on ? 1 : 0);
+}
+
 void Engine::Kill() {
     if (s_ && s_->process) TerminateProcess(s_->process, pluginipc::kExitDismissed);
     Drop();

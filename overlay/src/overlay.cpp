@@ -133,6 +133,7 @@ int wmain(int argc, wchar_t **argv) {
 
     // Session lock and unlock notifications arrive at a window that is never shown.
     HWND notify = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    g_overlay.notify = notify;
     if (!opt.windowed && (!notify || !WTSRegisterSessionNotification(notify, NOTIFY_FOR_THIS_SESSION)))
         ALOG(L"overlay: no session notifications (%lu) -- relying on the session state", GetLastError());
     // So do the display's power changes, between appearances too: music a wake left playing pauses
@@ -203,6 +204,7 @@ int wmain(int argc, wchar_t **argv) {
         break;
     }
 
+    HoldReturnKey(false, false, false);
     if (notify) {
         WTSUnRegisterSessionNotification(notify);
         DestroyWindow(notify);
